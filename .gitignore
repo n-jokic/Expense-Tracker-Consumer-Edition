@@ -47,5 +47,12 @@ models/*.gguf
 # ── QA ephemeral repro artifacts ─────────────────────────────────────────────
 qa/_tmp/
 qa/_tmp_audit/
+
+# ── Mobile (Expo / React Native) ───────────────────────────────────────────────
+mobile/node_modules/
+mobile/.expo/
+mobile/*.log
+mobile/.data/
+node_modules/
 # ── ephemeral test tmp leftovers ──────────────────────────────────────────────
 .tmp/

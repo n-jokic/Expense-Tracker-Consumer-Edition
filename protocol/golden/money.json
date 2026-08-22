@@ -1,0 +1,847 @@
+{
+  "cases": {
+    "get_rates": [
+      {
+        "expect": {
+          "BAM": 1.9558,
+          "BGN": 1.9558,
+          "CHF": 0.94,
+          "CZK": 25.0,
+          "EUR": 1.0,
+          "GBP": 0.85,
+          "HRK": 7.5345,
+          "HUF": 400.0,
+          "PLN": 4.3,
+          "RON": 5.0,
+          "RSD": 117.0,
+          "USD": 1.08
+        },
+        "settings": {}
+      },
+      {
+        "expect": {
+          "BAM": 1.9558,
+          "BGN": 1.9558,
+          "CHF": 0.94,
+          "CZK": 25.0,
+          "EUR": 1.0,
+          "GBP": 0.85,
+          "HRK": 7.5345,
+          "HUF": 400.0,
+          "PLN": 4.3,
+          "RON": 5.0,
+          "RSD": 117.0,
+          "USD": 1.08
+        },
+        "settings": {
+          "currency_rates": {}
+        }
+      },
+      {
+        "expect": {
+          "BAM": 1.9558,
+          "BGN": 1.9558,
+          "CHF": 0.9,
+          "CZK": 25.0,
+          "EUR": 1.0,
+          "GBP": 0.85,
+          "HRK": 7.5345,
+          "HUF": 400.0,
+          "PLN": 4.3,
+          "RON": 5.0,
+          "RSD": 117.0,
+          "USD": 1.05
+        },
+        "settings": {
+          "currency_rates": {
+            "CHF": 0.9,
+            "USD": 1.05
+          }
+        }
+      },
+      {
+        "expect": {
+          "BAM": 1.9558,
+          "BGN": 1.9558,
+          "CHF": 0.94,
+          "CZK": 25.0,
+          "EUR": 1.0,
+          "GBP": 0.85,
+          "HRK": 7.5345,
+          "HUF": 400.0,
+          "PLN": 4.3,
+          "RON": 5.0,
+          "RSD": 117.0,
+          "USD": 1.08
+        },
+        "settings": {
+          "currency_rates": {
+            "GBP": 0,
+            "RON": -2,
+            "USD": "bad"
+          }
+        }
+      },
+      {
+        "expect": {
+          "BAM": 1.9558,
+          "BGN": 1.9558,
+          "CHF": 0.94,
+          "CZK": 25.0,
+          "EUR": 1.0,
+          "GBP": 0.85,
+          "HRK": 7.5345,
+          "HUF": 400.0,
+          "PLN": 4.3,
+          "RON": 5.0,
+          "RSD": 117.0,
+          "USD": 1.08
+        },
+        "settings": {
+          "currency_rates": {
+            "EUR": 2.0
+          }
+        }
+      },
+      {
+        "expect": {
+          "BAM": 1.9558,
+          "BGN": 1.9558,
+          "CHF": 0.94,
+          "CZK": 25.0,
+          "EUR": 1.0,
+          "GBP": 0.85,
+          "HRK": 7.5345,
+          "HUF": 400.0,
+          "PLN": 4.3,
+          "RON": 5.0,
+          "RSD": 118.5,
+          "USD": 1.08
+        },
+        "settings": {
+          "exchange_rate": 118.5
+        }
+      },
+      {
+        "expect": {
+          "BAM": 1.9558,
+          "BGN": 1.9558,
+          "CHF": 0.94,
+          "CZK": 25.0,
+          "EUR": 1.0,
+          "GBP": 0.85,
+          "HRK": 7.5345,
+          "HUF": 400.0,
+          "PLN": 4.3,
+          "RON": 5.0,
+          "RSD": 117.7,
+          "USD": 1.08
+        },
+        "settings": {
+          "currency_rates": {
+            "RSD": 117.7
+          },
+          "exchange_rate": 999
+        }
+      }
+    ],
+    "to_eur": [
+      {
+        "amount": 0.0,
+        "currency": "EUR",
+        "expect": 0.0,
+        "rates": {
+          "BAM": 1.9558,
+          "BGN": 1.9558,
+          "CHF": 0.94,
+          "CZK": 25.0,
+          "EUR": 1.0,
+          "GBP": 0.85,
+          "HRK": 7.5345,
+          "HUF": 400.0,
+          "PLN": 4.3,
+          "RON": 5.0,
+          "RSD": 117.0,
+          "USD": 1.08
+        }
+      },
+      {
+        "amount": 0.1,
+        "currency": "EUR",
+        "expect": 0.1,
+        "rates": {
+          "BAM": 1.9558,
+          "BGN": 1.9558,
+          "CHF": 0.94,
+          "CZK": 25.0,
+          "EUR": 1.0,
+          "GBP": 0.85,
+          "HRK": 7.5345,
+          "HUF": 400.0,
+          "PLN": 4.3,
+          "RON": 5.0,
+          "RSD": 117.0,
+          "USD": 1.08
+        }
+      },
+      {
+        "amount": 123.456789,
+        "currency": "EUR",
+        "expect": 123.4568,
+        "rates": {
+          "BAM": 1.9558,
+          "BGN": 1.9558,
+          "CHF": 0.94,
+          "CZK": 25.0,
+          "EUR": 1.0,
+          "GBP": 0.85,
+          "HRK": 7.5345,
+          "HUF": 400.0,
+          "PLN": 4.3,
+          "RON": 5.0,
+          "RSD": 117.0,
+          "USD": 1.08
+        }
+      },
+      {
+        "amount": -42.5,
+        "currency": "EUR",
+        "expect": -42.5,
+        "rates": {
+          "BAM": 1.9558,
+          "BGN": 1.9558,
+          "CHF": 0.94,
+          "CZK": 25.0,
+          "EUR": 1.0,
+          "GBP": 0.85,
+          "HRK": 7.5345,
+          "HUF": 400.0,
+          "PLN": 4.3,
+          "RON": 5.0,
+          "RSD": 117.0,
+          "USD": 1.08
+        }
+      },
+      {
+        "amount": 1000000.0,
+        "currency": "EUR",
+        "expect": 1000000.0,
+        "rates": {
+          "BAM": 1.9558,
+          "BGN": 1.9558,
+          "CHF": 0.94,
+          "CZK": 25.0,
+          "EUR": 1.0,
+          "GBP": 0.85,
+          "HRK": 7.5345,
+          "HUF": 400.0,
+          "PLN": 4.3,
+          "RON": 5.0,
+          "RSD": 117.0,
+          "USD": 1.08
+        }
+      },
+      {
+        "amount": 1.00005,
+        "currency": "EUR",
+        "expect": 1.0001,
+        "rates": {
+          "BAM": 1.9558,
+          "BGN": 1.9558,
+          "CHF": 0.94,
+          "CZK": 25.0,
+          "EUR": 1.0,
+          "GBP": 0.85,
+          "HRK": 7.5345,
+          "HUF": 400.0,
+          "PLN": 4.3,
+          "RON": 5.0,
+          "RSD": 117.0,
+          "USD": 1.08
+        }
+      },
+      {
+        "amount": 2.675,
+        "currency": "EUR",
+        "expect": 2.675,
+        "rates": {
+          "BAM": 1.9558,
+          "BGN": 1.9558,
+          "CHF": 0.94,
+          "CZK": 25.0,
+          "EUR": 1.0,
+          "GBP": 0.85,
+          "HRK": 7.5345,
+          "HUF": 400.0,
+          "PLN": 4.3,
+          "RON": 5.0,
+          "RSD": 117.0,
+          "USD": 1.08
+        }
+      },
+      {
+        "amount": 100.0,
+        "currency": "EUR",
+        "expect": 100.0,
+        "rates": {
+          "BAM": 1.9558,
+          "BGN": 1.9558,
+          "CHF": 0.94,
+          "CZK": 25.0,
+          "EUR": 1.0,
+          "GBP": 0.85,
+          "HRK": 7.5345,
+          "HUF": 400.0,
+          "PLN": 4.3,
+          "RON": 5.0,
+          "RSD": 117.0,
+          "USD": 1.08
+        }
+      },
+      {
+        "amount": -99.99,
+        "currency": "EUR",
+        "expect": -99.99,
+        "rates": {
+          "BAM": 1.9558,
+          "BGN": 1.9558,
+          "CHF": 0.94,
+          "CZK": 25.0,
+          "EUR": 1.0,
+          "GBP": 0.85,
+          "HRK": 7.5345,
+          "HUF": 400.0,
+          "PLN": 4.3,
+          "RON": 5.0,
+          "RSD": 117.0,
+          "USD": 1.08
+        }
+      },
+      {
+        "amount": 100.0,
+        "currency": "RSD",
+        "expect": 0.8547,
+        "rates": {
+          "BAM": 1.9558,
+          "BGN": 1.9558,
+          "CHF": 0.94,
+          "CZK": 25.0,
+          "EUR": 1.0,
+          "GBP": 0.85,
+          "HRK": 7.5345,
+          "HUF": 400.0,
+          "PLN": 4.3,
+          "RON": 5.0,
+          "RSD": 117.0,
+          "USD": 1.08
+        }
+      },
+      {
+        "amount": -99.99,
+        "currency": "RSD",
+        "expect": -0.8546,
+        "rates": {
+          "BAM": 1.9558,
+          "BGN": 1.9558,
+          "CHF": 0.94,
+          "CZK": 25.0,
+          "EUR": 1.0,
+          "GBP": 0.85,
+          "HRK": 7.5345,
+          "HUF": 400.0,
+          "PLN": 4.3,
+          "RON": 5.0,
+          "RSD": 117.0,
+          "USD": 1.08
+        }
+      },
+      {
+        "amount": 100.0,
+        "currency": "USD",
+        "expect": 92.5926,
+        "rates": {
+          "BAM": 1.9558,
+          "BGN": 1.9558,
+          "CHF": 0.94,
+          "CZK": 25.0,
+          "EUR": 1.0,
+          "GBP": 0.85,
+          "HRK": 7.5345,
+          "HUF": 400.0,
+          "PLN": 4.3,
+          "RON": 5.0,
+          "RSD": 117.0,
+          "USD": 1.08
+        }
+      },
+      {
+        "amount": -99.99,
+        "currency": "USD",
+        "expect": -92.5833,
+        "rates": {
+          "BAM": 1.9558,
+          "BGN": 1.9558,
+          "CHF": 0.94,
+          "CZK": 25.0,
+          "EUR": 1.0,
+          "GBP": 0.85,
+          "HRK": 7.5345,
+          "HUF": 400.0,
+          "PLN": 4.3,
+          "RON": 5.0,
+          "RSD": 117.0,
+          "USD": 1.08
+        }
+      },
+      {
+        "amount": 100.0,
+        "currency": "GBP",
+        "expect": 117.6471,
+        "rates": {
+          "BAM": 1.9558,
+          "BGN": 1.9558,
+          "CHF": 0.94,
+          "CZK": 25.0,
+          "EUR": 1.0,
+          "GBP": 0.85,
+          "HRK": 7.5345,
+          "HUF": 400.0,
+          "PLN": 4.3,
+          "RON": 5.0,
+          "RSD": 117.0,
+          "USD": 1.08
+        }
+      },
+      {
+        "amount": -99.99,
+        "currency": "GBP",
+        "expect": -117.6353,
+        "rates": {
+          "BAM": 1.9558,
+          "BGN": 1.9558,
+          "CHF": 0.94,
+          "CZK": 25.0,
+          "EUR": 1.0,
+          "GBP": 0.85,
+          "HRK": 7.5345,
+          "HUF": 400.0,
+          "PLN": 4.3,
+          "RON": 5.0,
+          "RSD": 117.0,
+          "USD": 1.08
+        }
+      },
+      {
+        "amount": 100.0,
+        "currency": "CHF",
+        "expect": 106.383,
+        "rates": {
+          "BAM": 1.9558,
+          "BGN": 1.9558,
+          "CHF": 0.94,
+          "CZK": 25.0,
+          "EUR": 1.0,
+          "GBP": 0.85,
+          "HRK": 7.5345,
+          "HUF": 400.0,
+          "PLN": 4.3,
+          "RON": 5.0,
+          "RSD": 117.0,
+          "USD": 1.08
+        }
+      },
+      {
+        "amount": -99.99,
+        "currency": "CHF",
+        "expect": -106.3723,
+        "rates": {
+          "BAM": 1.9558,
+          "BGN": 1.9558,
+          "CHF": 0.94,
+          "CZK": 25.0,
+          "EUR": 1.0,
+          "GBP": 0.85,
+          "HRK": 7.5345,
+          "HUF": 400.0,
+          "PLN": 4.3,
+          "RON": 5.0,
+          "RSD": 117.0,
+          "USD": 1.08
+        }
+      },
+      {
+        "amount": 100.0,
+        "currency": "HRK",
+        "expect": 13.2723,
+        "rates": {
+          "BAM": 1.9558,
+          "BGN": 1.9558,
+          "CHF": 0.94,
+          "CZK": 25.0,
+          "EUR": 1.0,
+          "GBP": 0.85,
+          "HRK": 7.5345,
+          "HUF": 400.0,
+          "PLN": 4.3,
+          "RON": 5.0,
+          "RSD": 117.0,
+          "USD": 1.08
+        }
+      },
+      {
+        "amount": -99.99,
+        "currency": "HRK",
+        "expect": -13.271,
+        "rates": {
+          "BAM": 1.9558,
+          "BGN": 1.9558,
+          "CHF": 0.94,
+          "CZK": 25.0,
+          "EUR": 1.0,
+          "GBP": 0.85,
+          "HRK": 7.5345,
+          "HUF": 400.0,
+          "PLN": 4.3,
+          "RON": 5.0,
+          "RSD": 117.0,
+          "USD": 1.08
+        }
+      },
+      {
+        "amount": 100.0,
+        "currency": "BAM",
+        "expect": 51.13,
+        "rates": {
+          "BAM": 1.9558,
+          "BGN": 1.9558,
+          "CHF": 0.94,
+          "CZK": 25.0,
+          "EUR": 1.0,
+          "GBP": 0.85,
+          "HRK": 7.5345,
+          "HUF": 400.0,
+          "PLN": 4.3,
+          "RON": 5.0,
+          "RSD": 117.0,
+          "USD": 1.08
+        }
+      },
+      {
+        "amount": -99.99,
+        "currency": "BAM",
+        "expect": -51.1249,
+        "rates": {
+          "BAM": 1.9558,
+          "BGN": 1.9558,
+          "CHF": 0.94,
+          "CZK": 25.0,
+          "EUR": 1.0,
+          "GBP": 0.85,
+          "HRK": 7.5345,
+          "HUF": 400.0,
+          "PLN": 4.3,
+          "RON": 5.0,
+          "RSD": 117.0,
+          "USD": 1.08
+        }
+      },
+      {
+        "amount": 100.0,
+        "currency": "HUF",
+        "expect": 0.25,
+        "rates": {
+          "BAM": 1.9558,
+          "BGN": 1.9558,
+          "CHF": 0.94,
+          "CZK": 25.0,
+          "EUR": 1.0,
+          "GBP": 0.85,
+          "HRK": 7.5345,
+          "HUF": 400.0,
+          "PLN": 4.3,
+          "RON": 5.0,
+          "RSD": 117.0,
+          "USD": 1.08
+        }
+      },
+      {
+        "amount": -99.99,
+        "currency": "HUF",
+        "expect": -0.25,
+        "rates": {
+          "BAM": 1.9558,
+          "BGN": 1.9558,
+          "CHF": 0.94,
+          "CZK": 25.0,
+          "EUR": 1.0,
+          "GBP": 0.85,
+          "HRK": 7.5345,
+          "HUF": 400.0,
+          "PLN": 4.3,
+          "RON": 5.0,
+          "RSD": 117.0,
+          "USD": 1.08
+        }
+      },
+      {
+        "amount": 100.0,
+        "currency": "RON",
+        "expect": 20.0,
+        "rates": {
+          "BAM": 1.9558,
+          "BGN": 1.9558,
+          "CHF": 0.94,
+          "CZK": 25.0,
+          "EUR": 1.0,
+          "GBP": 0.85,
+          "HRK": 7.5345,
+          "HUF": 400.0,
+          "PLN": 4.3,
+          "RON": 5.0,
+          "RSD": 117.0,
+          "USD": 1.08
+        }
+      },
+      {
+        "amount": -99.99,
+        "currency": "RON",
+        "expect": -19.998,
+        "rates": {
+          "BAM": 1.9558,
+          "BGN": 1.9558,
+          "CHF": 0.94,
+          "CZK": 25.0,
+          "EUR": 1.0,
+          "GBP": 0.85,
+          "HRK": 7.5345,
+          "HUF": 400.0,
+          "PLN": 4.3,
+          "RON": 5.0,
+          "RSD": 117.0,
+          "USD": 1.08
+        }
+      },
+      {
+        "amount": 100.0,
+        "currency": "BGN",
+        "expect": 51.13,
+        "rates": {
+          "BAM": 1.9558,
+          "BGN": 1.9558,
+          "CHF": 0.94,
+          "CZK": 25.0,
+          "EUR": 1.0,
+          "GBP": 0.85,
+          "HRK": 7.5345,
+          "HUF": 400.0,
+          "PLN": 4.3,
+          "RON": 5.0,
+          "RSD": 117.0,
+          "USD": 1.08
+        }
+      },
+      {
+        "amount": -99.99,
+        "currency": "BGN",
+        "expect": -51.1249,
+        "rates": {
+          "BAM": 1.9558,
+          "BGN": 1.9558,
+          "CHF": 0.94,
+          "CZK": 25.0,
+          "EUR": 1.0,
+          "GBP": 0.85,
+          "HRK": 7.5345,
+          "HUF": 400.0,
+          "PLN": 4.3,
+          "RON": 5.0,
+          "RSD": 117.0,
+          "USD": 1.08
+        }
+      },
+      {
+        "amount": 100.0,
+        "currency": "PLN",
+        "expect": 23.2558,
+        "rates": {
+          "BAM": 1.9558,
+          "BGN": 1.9558,
+          "CHF": 0.94,
+          "CZK": 25.0,
+          "EUR": 1.0,
+          "GBP": 0.85,
+          "HRK": 7.5345,
+          "HUF": 400.0,
+          "PLN": 4.3,
+          "RON": 5.0,
+          "RSD": 117.0,
+          "USD": 1.08
+        }
+      },
+      {
+        "amount": -99.99,
+        "currency": "PLN",
+        "expect": -23.2535,
+        "rates": {
+          "BAM": 1.9558,
+          "BGN": 1.9558,
+          "CHF": 0.94,
+          "CZK": 25.0,
+          "EUR": 1.0,
+          "GBP": 0.85,
+          "HRK": 7.5345,
+          "HUF": 400.0,
+          "PLN": 4.3,
+          "RON": 5.0,
+          "RSD": 117.0,
+          "USD": 1.08
+        }
+      },
+      {
+        "amount": 100.0,
+        "currency": "CZK",
+        "expect": 4.0,
+        "rates": {
+          "BAM": 1.9558,
+          "BGN": 1.9558,
+          "CHF": 0.94,
+          "CZK": 25.0,
+          "EUR": 1.0,
+          "GBP": 0.85,
+          "HRK": 7.5345,
+          "HUF": 400.0,
+          "PLN": 4.3,
+          "RON": 5.0,
+          "RSD": 117.0,
+          "USD": 1.08
+        }
+      },
+      {
+        "amount": -99.99,
+        "currency": "CZK",
+        "expect": -3.9996,
+        "rates": {
+          "BAM": 1.9558,
+          "BGN": 1.9558,
+          "CHF": 0.94,
+          "CZK": 25.0,
+          "EUR": 1.0,
+          "GBP": 0.85,
+          "HRK": 7.5345,
+          "HUF": 400.0,
+          "PLN": 4.3,
+          "RON": 5.0,
+          "RSD": 117.0,
+          "USD": 1.08
+        }
+      },
+      {
+        "amount": 217.5,
+        "currency": "USD",
+        "expect": 202.2315,
+        "rates": {
+          "BAM": 1.9558,
+          "BGN": 1.9558,
+          "CHF": 0.94,
+          "CZK": 25.0,
+          "EUR": 1.0,
+          "GBP": 0.85,
+          "HRK": 7.5345,
+          "HUF": 400.0,
+          "PLN": 4.3,
+          "RON": 5.0,
+          "RSD": 117.3,
+          "USD": 1.0755
+        }
+      },
+      {
+        "amount": 11730.0,
+        "currency": "RSD",
+        "expect": 100.0,
+        "rates": {
+          "BAM": 1.9558,
+          "BGN": 1.9558,
+          "CHF": 0.94,
+          "CZK": 25.0,
+          "EUR": 1.0,
+          "GBP": 0.85,
+          "HRK": 7.5345,
+          "HUF": 400.0,
+          "PLN": 4.3,
+          "RON": 5.0,
+          "RSD": 117.3,
+          "USD": 1.0755
+        }
+      },
+      {
+        "amount": 55.55,
+        "currency": "XYZ",
+        "expect": 55.55,
+        "rates": {
+          "EUR": 1.0
+        }
+      },
+      {
+        "amount": 10.0,
+        "currency": "USD",
+        "expect_error_prefix": "Invalid exchange rate for USD",
+        "rates": {
+          "USD": 0
+        }
+      },
+      {
+        "amount": 10.0,
+        "currency": "USD",
+        "expect_error_prefix": "Invalid exchange rate for USD",
+        "rates": {
+          "USD": -1.2
+        }
+      },
+      {
+        "amount": 10.0,
+        "currency": "USD",
+        "expect_error_prefix": "Invalid exchange rate for USD",
+        "rates": {
+          "USD": null
+        }
+      }
+    ]
+  },
+  "constants": {
+    "default_rates": {
+      "BAM": 1.9558,
+      "BGN": 1.9558,
+      "CHF": 0.94,
+      "CZK": 25.0,
+      "EUR": 1.0,
+      "GBP": 0.85,
+      "HRK": 7.5345,
+      "HUF": 400.0,
+      "PLN": 4.3,
+      "RON": 5.0,
+      "RSD": 117.0,
+      "USD": 1.08
+    },
+    "max_amount": 1000000.0,
+    "supported_currencies": {
+      "BAM": "KM",
+      "BGN": "\u043b\u0432",
+      "CHF": "CHF",
+      "CZK": "K\u010d",
+      "EUR": "\u20ac",
+      "GBP": "\u00a3",
+      "HRK": "kn",
+      "HUF": "Ft",
+      "PLN": "z\u0142",
+      "RON": "lei",
+      "RSD": "din",
+      "USD": "$"
+    }
+  },
+  "meta": {
+    "generator": "tools/golden_gen.py",
+    "note": "TS mirror: mobile/core/src/money.ts must match cent-exact",
+    "rounding": "CPython round(x, 4) -- correctly rounded, ties-to-even",
+    "source": "domain/money.py"
+  }
+}

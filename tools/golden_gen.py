@@ -1,0 +1,138 @@
+"""golden_gen.py -- language-parity fixtures (Phase 0).
+
+Generates protocol/golden/money.json from the REAL Python currency engine
+(domain/money.py). The TypeScript mirror in mobile/core/src/money.ts must
+reproduce every case cent-exact; CI fails on drift.
+
+Deterministic output: fixed case list, sorted keys, no timestamps -- so
+--check is a pure byte comparison.
+
+Usage:
+    python tools/golden_gen.py            # (re)write protocol/golden/money.json
+    python tools/golden_gen.py --check    # exit 0 iff committed file matches
+"""
+from __future__ import annotations
+
+import json
+import sys
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+from domain.money import (  # noqa: E402  (path set above)
+    DEFAULT_RATES,
+    MAX_AMOUNT,
+    SUPPORTED_CURRENCIES,
+    get_rates,
+    to_eur,
+)
+
+OUT_PATH = ROOT / "protocol" / "golden" / "money.json"
+
+
+def build_document() -> dict:
+    to_eur_cases: list[dict] = []
+
+    def add_to_eur(amount: float, currency: str, rates: dict) -> None:
+        entry: dict = {
+            "amount": amount,
+            "currency": currency,
+            "rates": rates,
+        }
+        try:
+            entry["expect"] = to_eur(amount, currency, rates)
+        except ValueError as exc:
+            entry["expect_error_prefix"] = str(exc).split(":")[0]
+        to_eur_cases.append(entry)
+
+    base = dict(DEFAULT_RATES)
+
+    # EUR passthrough exercises round(x, 4) directly (half-even).
+    for amt in (0.0, 0.1, 123.456789, -42.5, MAX_AMOUNT, 1.00005, 2.675):
+        add_to_eur(amt, "EUR", base)
+
+    # Every supported currency at default rates, positive and negative.
+    for cur in SUPPORTED_CURRENCIES:
+        add_to_eur(100.0, cur, base)
+        add_to_eur(-99.99, cur, base)
+
+    # Custom stored rates (as users override them in Settings).
+    custom = dict(DEFAULT_RATES)
+    custom.update({"USD": 1.0755, "RSD": 117.3})
+    add_to_eur(217.5, "USD", custom)
+    add_to_eur(11730.0, "RSD", custom)
+
+    # Missing rate key falls back to 1.0 (engine contract).
+    add_to_eur(55.55, "XYZ", {"EUR": 1.0})
+
+    # Invalid rates raise ValueError (zero / negative / null).
+    add_to_eur(10.0, "USD", {"USD": 0})
+    add_to_eur(10.0, "USD", {"USD": -1.2})
+    add_to_eur(10.0, "USD", {"USD": None})
+    # NOTE: NaN rates are guarded identically on both sides but are not
+    # JSON-serialisable, so they are intentionally absent from fixtures;
+    # sync_core.validate_fields rejects non-finite floats upstream.
+
+    get_rates_cases: list[dict] = []
+
+    def add_get_rates(settings: dict) -> None:
+        get_rates_cases.append(
+            {"settings": settings, "expect": get_rates(settings)}
+        )
+
+    add_get_rates({})
+    add_get_rates({"currency_rates": {}})  # empty dict -> legacy branch
+    add_get_rates({"currency_rates": {"USD": 1.05, "CHF": 0.9}})
+    add_get_rates({"currency_rates": {"USD": "bad", "GBP": 0, "RON": -2}})  # filtered
+    add_get_rates({"currency_rates": {"EUR": 2.0}})  # EUR forced back to 1.0
+    add_get_rates({"exchange_rate": 118.5})  # legacy single-rate override
+    add_get_rates(
+        {"currency_rates": {"RSD": 117.7}, "exchange_rate": 999}
+    )  # new-style wins
+
+    return {
+        "meta": {
+            "generator": "tools/golden_gen.py",
+            "source": "domain/money.py",
+            "rounding": "CPython round(x, 4) -- correctly rounded, ties-to-even",
+            "note": "TS mirror: mobile/core/src/money.ts must match cent-exact",
+        },
+        "constants": {
+            "supported_currencies": SUPPORTED_CURRENCIES,
+            "default_rates": DEFAULT_RATES,
+            "max_amount": MAX_AMOUNT,
+        },
+        "cases": {"to_eur": to_eur_cases, "get_rates": get_rates_cases},
+    }
+
+
+def render() -> str:
+    return (
+        json.dumps(build_document(), indent=2, sort_keys=True, ensure_ascii=True)
+        + "\n"
+    )
+
+
+def main() -> int:
+    rendered = render()
+    if "--check" in sys.argv[1:]:
+        if not OUT_PATH.exists():
+            print(f"MISSING: {OUT_PATH.relative_to(ROOT)} (run golden_gen.py)")
+            return 1
+        current = OUT_PATH.read_text(encoding="utf-8")
+        if current == rendered:
+            print(f"OK: {OUT_PATH.relative_to(ROOT)} matches current engine")
+            return 0
+        print(f"DRIFT: {OUT_PATH.relative_to(ROOT)} differs from current engine")
+        return 1
+    OUT_PATH.parent.mkdir(parents=True, exist_ok=True)
+    OUT_PATH.write_text(rendered, encoding="utf-8", newline="\n")
+    doc = json.loads(rendered)
+    n = len(doc["cases"]["to_eur"]) + len(doc["cases"]["get_rates"])
+    print(f"WROTE {OUT_PATH.relative_to(ROOT)} ({n} cases)")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
