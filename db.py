@@ -3689,7 +3689,10 @@ def resolve_sync_conflict(user_id, conflict_id):
 
 
 _SYNC_MODELS = {"expenses": Expense, "income": Income, "savings": Savings,
-                "savings_accounts": SavingsAccount}
+                "savings_accounts": SavingsAccount,
+                # Sync v3 (mobile Phase 2): additive whitelist extension so
+                # conflict resolution can also apply loans + holdings.
+                "loans": Loan, "holdings": Holding}
 
 
 def apply_record_fields(user_id, table_name, record_id, fields) -> bool:

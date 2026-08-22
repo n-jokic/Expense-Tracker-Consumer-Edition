@@ -29,7 +29,7 @@ from datetime import datetime, date
 from sqlalchemy.exc import IntegrityError
 
 from db import (
-    get_session, Expense, Income, Savings, SavingsAccount,
+    get_session, Expense, Income, Savings, SavingsAccount, Loan, Holding,
     add_sync_conflict, log_audit, get_settings,
 )
 from utils import (
@@ -40,13 +40,18 @@ from utils import (
 )
 
 SYNC_MODELS = {"expenses": Expense, "income": Income, "savings": Savings,
-               "savings_accounts": SavingsAccount}
+               "savings_accounts": SavingsAccount,
+               # Sync v3 (mobile Phase 2): the phone's loans + holdings join
+               # the whitelist — additive only; existing tables untouched.
+               "loans": Loan, "holdings": Holding}
 PROTECTED = ("id", "user_id", "created_at", "updated_at")
 
 # Fields a NEW record must include (the server fills id/user_id itself);
 # updates may send any subset.
 REQUIRED_FIELDS = {
     "savings_accounts": ("goal_name",),
+    "loans": ("name",),
+    "holdings": ("symbol",),
 }
 
 MAX_CHANGES = 500        # reject sync calls with more changes
@@ -78,6 +83,20 @@ FIELD_SCHEMAS = {
         "currency": "str", "amount_eur": "float", "annual_rate": "float",
         "start_date": "date", "maturity_date": "date", "status": "str",
         "notes": "str", "is_deleted": "bool",
+    },
+    # v3: neither table is soft-deleted desktop-side — a device delete is a
+    # hard delete via the existing tombstone-less path (documented in plan).
+    "loans": {
+        "name": "str", "principal": "float", "currency": "str",
+        "principal_eur": "float", "annual_rate": "float",
+        "start_date": "date", "term_months": "int", "payment_day": "int",
+        "status": "str", "early_repayment_surcharge_type": "str",
+        "early_repayment_surcharge_value": "float", "notes": "str",
+    },
+    "holdings": {
+        "symbol": "str", "name": "str", "quantity": "float",
+        "currency": "str", "cost_total": "float", "cost_eur": "float",
+        "last_price": "float", "last_price_date": "datetime",
     },
 }
 
@@ -226,6 +245,28 @@ def _recompute_derived_eur(table: str, clean: dict, rates: dict, existing=None) 
                 amt = getattr(existing, "amount", None)
             if ("amount" in clean or "currency" in clean or "amount_eur" in clean) and amt is not None:
                 clean["amount_eur"] = to_eur(float(amt), cur, rates)
+        elif table == "loans":
+            cur = clean.get("currency")
+            if cur is None and existing is not None:
+                cur = getattr(existing, "currency", "EUR")
+            elif cur is None:
+                cur = "EUR"
+            p = clean.get("principal")
+            if p is None and existing is not None and "principal_eur" in clean:
+                p = getattr(existing, "principal", None)
+            if ("principal" in clean or "currency" in clean or "principal_eur" in clean) and p is not None:
+                clean["principal_eur"] = to_eur(float(p), cur, rates)
+        elif table == "holdings":
+            cur = clean.get("currency")
+            if cur is None and existing is not None:
+                cur = getattr(existing, "currency", "EUR")
+            elif cur is None:
+                cur = "EUR"
+            ct = clean.get("cost_total")
+            if ct is None and existing is not None and "cost_eur" in clean:
+                ct = getattr(existing, "cost_total", None)
+            if ("cost_total" in clean or "currency" in clean or "cost_eur" in clean) and ct is not None:
+                clean["cost_eur"] = to_eur(float(ct), cur, rates)
     except (ValueError, TypeError) as e:
         # Propagate as validation error by raising; caller will handle
         raise ValueError(str(e))
@@ -279,6 +320,16 @@ def validate_fields(table: str, fields: dict, rates: dict | None = None):
                     clean[k] = s
                 else:
                     clean[k] = s
+            elif spec == "int":
+                # v3: whole-number fields (loan term_months, payment_day)
+                iv = int(v)
+                clean[k] = iv
+            elif spec == "datetime":
+                # v3: full timestamps (holdings.last_price_date)
+                dtv = datetime.fromisoformat(str(v))
+                if getattr(dtv, "tzinfo", None) is not None:
+                    dtv = dtv.replace(tzinfo=None)
+                clean[k] = dtv
             elif spec == "float":
                 f = float(v)
                 if not math.isfinite(f):
@@ -351,6 +402,28 @@ def validate_fields(table: str, fields: dict, rates: dict | None = None):
                         if not (0 <= f <= 100):
                             errors.append(f"{k} must be >= 0 and <= 100")
                             continue
+                elif table == "loans":
+                    if k == "principal":
+                        if not (f > 0 and f <= MAX_AMOUNT):
+                            errors.append(f"{k} must be > 0 and <= {MAX_AMOUNT:g}")
+                            continue
+                    elif k == "principal_eur":
+                        if not (f > 0 and f <= MAX_AMOUNT):
+                            errors.append(f"{k} must be > 0 and <= {MAX_AMOUNT:g}")
+                            continue
+                    elif k == "annual_rate":
+                        if not (0 <= f <= 100):
+                            errors.append(f"{k} must be >= 0 and <= 100")
+                            continue
+                    elif k == "early_repayment_surcharge_value":
+                        if not (f >= 0 and f <= MAX_AMOUNT):
+                            errors.append(f"{k} must be >= 0 and <= {MAX_AMOUNT:g}")
+                            continue
+                elif table == "holdings":
+                    if k in ("quantity", "cost_total", "cost_eur", "last_price"):
+                        if not (f >= 0 and f <= MAX_AMOUNT):
+                            errors.append(f"{k} must be >= 0 and <= {MAX_AMOUNT:g}")
+                            continue
                 clean[k] = f
             elif spec == "bool":
                 # bool("false") is True — parse explicitly instead.
@@ -388,6 +461,21 @@ def validate_fields(table: str, fields: dict, rates: dict | None = None):
             errors.append("goal_name must not be blank")
         if "status" in clean and clean["status"] not in ("active", "closed"):
             errors.append("unknown status")
+    if table == "loans":
+        if "status" in clean and clean["status"] not in ("active", "paid_off"):
+            errors.append("unknown status")
+        if ("early_repayment_surcharge_type" in clean
+                and clean["early_repayment_surcharge_type"] not in ("fixed", "percent")):
+            errors.append("unknown surcharge type")
+        if "term_months" in clean and not (1 <= int(clean["term_months"]) <= 600):
+            errors.append("term_months must be 1..600")
+        if "payment_day" in clean and not (1 <= int(clean["payment_day"]) <= 28):
+            errors.append("payment_day must be 1..28")
+    if table == "holdings":
+        # symbol is the phone's primary display key; a blank one would make
+        # the row invisible in every portfolio view.
+        if "symbol" in clean and not str(clean["symbol"]).strip():
+            errors.append("symbol must not be blank")
     # Server-side recompute of derived EUR fields when rates are supplied
     if rates is not None and not errors:
         try:
@@ -559,11 +647,19 @@ def snapshot(user_id: int, since=None, limit: int = SNAPSHOT_LIMIT):
     truncated = False
     since = parse_since(since)
     for table, model in SYNC_MODELS.items():
+        # v3 tables (loans, holdings) carry created_at only — no updated_at
+        # column. Ordering falls back to it, and the delta filter is SKIPPED
+        # for them so incremental pulls stay complete (rows re-sent and
+        # deduped by id) instead of silently missing later PC-side edits.
+        stamp_col = getattr(model, "updated_at", None)
+        has_stamp = stamp_col is not None
+        if not has_stamp:
+            stamp_col = model.created_at
         with get_session() as s:
             qq = (s.query(model).filter(model.user_id == user_id)
-                  .order_by(model.updated_at.asc()))
-            if since is not None:
-                qq = qq.filter(model.updated_at > since)
+                  .order_by(stamp_col.asc()))
+            if since is not None and has_stamp:
+                qq = qq.filter(stamp_col > since)
             rows = qq.limit(limit).all()
         out[table] = [_serialize(r) for r in rows]
         if len(rows) >= limit:

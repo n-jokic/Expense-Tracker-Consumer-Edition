@@ -119,7 +119,15 @@ Expense-Tracker-Consumer-Edition/      <- existing Python layout untouched
 
 ## Workstream B — Sync v3 (desktop edits start here; additive-only)
 
-- [ ] Extend SYNC_MODELS whitelists: budgets, recurring, loans,
+- [~] Extend SYNC_MODELS whitelists: budgets, recurring, loans,
+      (r16: loans + holdings DONE — validation incl. new int/datetime
+      specs, business guards, EUR recompute for principal_eur/cost_eur,
+      snapshot inclusion, conflict-path apply_record_fields; 6 new tests
+      in tests/test_sync_v3.py. DISCOVERED GAP: those two tables have no
+      updated_at column, so delta snapshots re-send all rows (deduped by
+      id) instead of time-filtering — correct but wasteful; add columns +
+      migration before enabling delta-heavy loan/asset editing. budgets +
+      recurring whitelists still to come.)
       big_purchases, salary_raises, holdings, holding_prices, holding_lots,
       income_templates, trips, user_milestones, custom_milestones —
       sync_core.py. user_taxonomy rides /api/v2/bootstrap instead of row-sync
