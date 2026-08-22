@@ -30,6 +30,7 @@ from sqlalchemy.exc import IntegrityError
 
 from db import (
     get_session, Expense, Income, Savings, SavingsAccount, Loan, Holding,
+    Budget, Recurring,
     add_sync_conflict, log_audit, get_settings,
 )
 from utils import (
@@ -43,8 +44,20 @@ SYNC_MODELS = {"expenses": Expense, "income": Income, "savings": Savings,
                "savings_accounts": SavingsAccount,
                # Sync v3 (mobile Phase 2): the phone's loans + holdings join
                # the whitelist — additive only; existing tables untouched.
-               "loans": Loan, "holdings": Holding}
+               "loans": Loan, "holdings": Holding,
+               # r20: budgets + recurring templates (monthly plan data the
+               # ledger screen needs offline). Additive; see plan.md Phase 2.
+               "budgets": Budget, "recurring": Recurring}
 PROTECTED = ("id", "user_id", "created_at", "updated_at")
+
+# Fields that may legitimately arrive as null from devices (nullable model
+# columns); everything else must be typed per FIELD_SCHEMAS.
+NULLABLE_FIELDS = {
+    "loans": {"start_date"},
+    "holdings": {"last_price_date"},
+    "recurring": {"due_day", "start_month", "notes", "deleted_at"},
+    "budgets": set(),
+}
 
 # Fields a NEW record must include (the server fills id/user_id itself);
 # updates may send any subset.
@@ -101,6 +114,19 @@ FIELD_SCHEMAS = {
         "symbol": "str", "name": "str", "quantity": "float",
         "currency": "str", "cost_total": "float", "cost_eur": "float",
         "last_price": "float", "last_price_date": "datetime",
+    },
+    # r20: budgets (one row per category/subcategory per month) and
+    # recurring expense templates. No *_eur derivation for budgets.
+    "budgets": {
+        "year": "int", "month": "int", "category": "str",
+        "subcategory": "str", "budgeted_eur": "float",
+    },
+    "recurring": {
+        "category": "str", "subcategory": "str", "description": "str",
+        "amount": "float", "currency": "str", "amount_eur": "float",
+        "due_day": "int", "start_month": "str", "notes": "str",
+        "active": "bool", "sort_order": "int", "is_deleted": "bool",
+        "deleted_at": "datetime",
     },
 }
 
@@ -271,6 +297,19 @@ def _recompute_derived_eur(table: str, clean: dict, rates: dict, existing=None) 
                 ct = getattr(existing, "cost_total", None)
             if ("cost_total" in clean or "currency" in clean or "cost_eur" in clean) and ct is not None:
                 clean["cost_eur"] = to_eur(float(ct), cur, rates)
+        elif table == "recurring":
+            # Mirrors the income/expenses treatment: the template's amount
+            # converts through the user's rate table, never client trust.
+            cur = clean.get("currency")
+            if cur is None and existing is not None:
+                cur = getattr(existing, "currency", "EUR")
+            elif cur is None:
+                cur = "EUR"
+            amt = clean.get("amount")
+            if amt is None and existing is not None and "amount_eur" in clean:
+                amt = getattr(existing, "amount", None)
+            if ("amount" in clean or "currency" in clean or "amount_eur" in clean) and amt is not None:
+                clean["amount_eur"] = to_eur(float(amt), cur, rates)
     except (ValueError, TypeError) as e:
         # Propagate as validation error by raising; caller will handle
         raise ValueError(str(e))
@@ -296,6 +335,14 @@ def validate_fields(table: str, fields: dict, rates: dict | None = None):
         spec = schema.get(k)
         if spec is None:
             errors.append(f"unknown field {k}")
+            continue
+        if v is None:
+            # Nullable columns accept explicit nulls; anything else is a
+            # type error so typos never silently erase data.
+            if k in NULLABLE_FIELDS.get(table, set()):
+                clean[k] = None
+                continue
+            errors.append(f"{k} must not be null")
             continue
         try:
             if spec == "date":
@@ -480,6 +527,29 @@ def validate_fields(table: str, fields: dict, rates: dict | None = None):
         # the row invisible in every portfolio view.
         if "symbol" in clean and not str(clean["symbol"]).strip():
             errors.append("symbol must not be blank")
+    if table == "budgets":
+        if "year" in clean and not (2000 <= int(clean["year"]) <= 2100):
+            errors.append("year must be 2000..2100")
+        if "month" in clean and not (1 <= int(clean["month"]) <= 12):
+            errors.append("month must be 1..12")
+        if "budgeted_eur" in clean and float(clean["budgeted_eur"]) < 0:
+            errors.append("budgeted_eur must be >= 0")
+    if table == "recurring":
+        if "due_day" in clean and clean["due_day"] is not None \
+                and not (1 <= int(clean["due_day"]) <= 31):
+            errors.append("due_day must be 1..31")
+        if "start_month" in clean and clean["start_month"] is not None:
+            sm = str(clean["start_month"])
+            import re as _re
+            if sm != "" and not _re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", sm):
+                errors.append("start_month must be YYYY-MM or empty")
+        if "category" in clean:
+            clean["category"], clean["subcategory"] = remap_category_subcategory(
+                clean["category"], str(clean.get("subcategory") or ""))
+            if clean["category"] not in CATEGORIES:
+                errors.append("unknown category")
+        if clean.get("subcategory") and clean["subcategory"] not in ALL_SUBCATS:
+            errors.append("unknown subcategory")
     # Server-side recompute of derived EUR fields when rates are supplied
     if rates is not None and not errors:
         try:
@@ -651,14 +721,17 @@ def snapshot(user_id: int, since=None, limit: int = SNAPSHOT_LIMIT):
     truncated = False
     since = parse_since(since)
     for table, model in SYNC_MODELS.items():
-        # v3 tables (loans, holdings) carry created_at only — no updated_at
-        # column. Ordering falls back to it, and the delta filter is SKIPPED
-        # for them so incremental pulls stay complete (rows re-sent and
-        # deduped by id) instead of silently missing later PC-side edits.
+        # v3 tables carry varying stamp coverage: loans/holdings have
+        # created_at only, budgets have NO timestamps at all. Ordering
+        # falls back progressively and the delta filter is SKIPPED when no
+        # updated_at exists, so incremental pulls stay complete (rows
+        # re-sent and deduped by id) instead of missing PC-side edits.
         stamp_col = getattr(model, "updated_at", None)
         has_stamp = stamp_col is not None
         if not has_stamp:
-            stamp_col = model.created_at
+            stamp_col = getattr(model, "created_at", None)
+        if stamp_col is None:
+            stamp_col = model.id
         with get_session() as s:
             qq = (s.query(model).filter(model.user_id == user_id)
                   .order_by(stamp_col.asc()))

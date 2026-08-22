@@ -3692,7 +3692,9 @@ _SYNC_MODELS = {"expenses": Expense, "income": Income, "savings": Savings,
                 "savings_accounts": SavingsAccount,
                 # Sync v3 (mobile Phase 2): additive whitelist extension so
                 # conflict resolution can also apply loans + holdings.
-                "loans": Loan, "holdings": Holding}
+                "loans": Loan, "holdings": Holding,
+                # r20: monthly-plan data for the phone ledger screen.
+                "budgets": Budget, "recurring": Recurring}
 
 
 def apply_record_fields(user_id, table_name, record_id, fields) -> bool:

@@ -97,6 +97,40 @@ def test_holding_snapshot_and_apply_record_fields(test_user):
     assert float(row["cost_total"]) == 600.0
 
 
+
+
+def test_budgets_validation_and_snapshot(test_user):
+    clean, errs = validate_fields("budgets", {
+        "year": 2026, "month": 1, "category": "Groceries",
+        "subcategory": "", "budgeted_eur": 200.0,
+    }, rates=None)
+    assert errs == [] and clean['year'] == 2026
+    _, errs2 = validate_fields("budgets", {"month": 13}, rates=None)
+    assert any("month" in e for e in errs2)
+    _, errs3 = validate_fields("budgets", {"year": 1900}, rates=None)
+    assert any("year" in e for e in errs3)
+    _, errs4 = validate_fields("budgets", {"budgeted_eur": -5}, rates=None)
+    assert any("budgeted_eur" in e for e in errs4)
+    out, _t = snapshot(test_user, since=None)
+    assert "budgets" in out and "recurring" in out
+
+
+def test_recurring_validation_nullable_and_recompute(test_user):
+    clean, errs = validate_fields("recurring", {
+        "category": "Housing & Utilities", "description": "Rent",
+        "amount": 800.0, "currency": "EUR", "amount_eur": -1.0,
+        "due_day": None, "start_month": "2026-01", "active": True,
+    }, rates={"EUR": 1.0})
+    assert errs == []
+    assert clean["amount_eur"] == pytest.approx(800.0)
+    assert clean["due_day"] is None  # explicit null lands as null
+    _, errs2 = validate_fields("recurring", {"start_month": "2026-13"}, rates=None)
+    assert any("start_month" in e for e in errs2)
+    _, errs3 = validate_fields("recurring", {"due_day": 32}, rates=None)
+    assert any("due_day" in e for e in errs3)
+    _, errs4 = validate_fields("recurring", {"category": "Nope"}, rates=None)
+    assert any("unknown category" in e for e in errs4)
+
 def test_apply_changes_end_to_end_loan(test_user):
     changes = [{"table": "loans", "action": "create", "id": "v3-l2",
                 "fields": {"name": "Mortgage", "principal": 100000.0,

@@ -126,8 +126,15 @@ Expense-Tracker-Consumer-Edition/      <- existing Python layout untouched
       in tests/test_sync_v3.py. DISCOVERED GAP: those two tables have no
       updated_at column, so delta snapshots re-send all rows (deduped by
       id) instead of time-filtering — correct but wasteful; add columns +
-      migration before enabling delta-heavy loan/asset editing. budgets +
-      recurring whitelists still to come.)
+      migration before enabling delta-heavy loan/asset editing.
+      r20: budgets + recurring DONE — nullable-field mechanism (due_day/
+      start_month/deleted_at/last_price_date accept explicit nulls), int
+      guards, YYYY-MM start_month, taxonomy remap for recurring categories,
+      amount_eur recompute for templates; snapshot generalized for tables
+      with NO timestamp columns (budgets order by id, delta filter skipped).
+      Remaining whitelists: holding_prices, holding_lots, income_templates,
+      trips, user_milestones, custom_milestones, big_purchases,
+      salary_raises — deferred until their phone screens exist (YAGNI).)
       big_purchases, salary_raises, holdings, holding_prices, holding_lots,
       income_templates, trips, user_milestones, custom_milestones —
       sync_core.py. user_taxonomy rides /api/v2/bootstrap instead of row-sync
