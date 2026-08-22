@@ -81,6 +81,14 @@ export interface LocalStore {
   updateAccount(a: TermAccount): Promise<void>;
   deleteAccount(id: string): Promise<void>;
 
+  /** Merge server-pulled rows (id-replace, else append). */
+  upsertSynced(rows: {
+    expenses?: Expense[];
+    incomes?: Income[];
+    loans?: Loan[];
+    holdings?: Holding[];
+  }): Promise<void>;
+
   /** Loans + holdings complete the six FIN-01 sources on-device. */
   listLoans(): Promise<Loan[]>;
   addLoan(l: Loan): Promise<void>;
@@ -166,6 +174,22 @@ export class MemoryStore implements LocalStore {
   deleteAccount(id: string): Promise<void> {
     this.accountsList = this.accountsList.filter((x) => x.id !== id);
     return Promise.resolve();
+  }
+  async upsertSynced(rows: {
+    expenses?: Expense[];
+    incomes?: Income[];
+    loans?: Loan[];
+    holdings?: Holding[];
+  }): Promise<void> {
+    const put = <T extends { id: string }>(arr: T[], row: T): void => {
+      const i = arr.findIndex((x) => x.id === row.id);
+      if (i >= 0) arr[i] = row;
+      else arr.push(row);
+    };
+    for (const e of rows.expenses ?? []) put(this.expenses, e);
+    for (const i of rows.incomes ?? []) put(this.incomes, i);
+    for (const l of rows.loans ?? []) put(this.loanList, l);
+    for (const h of rows.holdings ?? []) put(this.holdingList, h);
   }
   private loanList: Loan[] = [];
   async listLoans(): Promise<Loan[]> {

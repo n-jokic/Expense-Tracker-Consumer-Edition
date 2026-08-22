@@ -22,7 +22,9 @@ import {
   openStore,
 } from "./src/store";
 import { unallocatedBreakdown } from "./core/src/invariant";
-import { getBootstrap, pair } from "./src/syncClient";
+import { getBootstrap, pair, pushChanges } from "./src/syncClient";
+import { planSnapshotMerge } from "./core/src/sync";
+import { rowToExpense, rowToHolding, rowToIncome, rowToLoan } from "./core/src/merge";
 import { monthBounds } from "./core/src/periods";
 import { expenseSummary } from "./core/src/summary";
 import { pyRound } from "./core/src/money";
@@ -68,6 +70,8 @@ export default function App() {
   const [syncCode, setSyncCode] = useState("");
   const [syncInfo, setSyncInfo] = useState<string | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
+  const [syncToken, setSyncToken] = useState<string | null>(null);
+  const [pullInfo, setPullInfo] = useState<string | null>(null);
 
   useEffect(() => {
     store.getAccount().then(setAccount);
@@ -505,12 +509,37 @@ export default function App() {
             onPress={() => {
               setSyncError(null);
               pair(syncUrl, syncCode)
-                .then(({ token, user_id }) => getBootstrap(syncUrl, token))
+                .then(({ token }) => { setSyncToken(token); return getBootstrap(syncUrl, token); })
                 .then((b) => setSyncInfo(`Paired as user ${b.user_id} - protocol v${b.protocol_version} - revision ${b.revision} - ${b.taxonomy.categories.length} categories`))
                 .catch((e) => setSyncError(e instanceof Error ? e.message : String(e)));
             }}
           />
           {syncInfo && <Text style={st.muted}>{syncInfo}</Text>}
+          {syncToken && (
+            <Button title="Pull server data" onPress={() => {
+              setSyncError(null);
+              pushChanges(syncUrl, syncToken, [], null)
+                .then(({ snapshot }) => {
+                  const plan = planSnapshotMerge(snapshot as never);
+                  const by: Record<string, Record<string, unknown>[]> = {};
+                  for (const p of plan) {
+                    (by[p.table] ??= []).push(p.row);
+                  }
+                  const mapped = {
+                    expenses: (by.expenses ?? []).map(rowToExpense),
+                    incomes: (by.income ?? []).map(rowToIncome),
+                    loans: (by.loans ?? []).map(rowToLoan),
+                    holdings: (by.holdings ?? []).map(rowToHolding),
+                  };
+                  return store.upsertSynced(mapped).then(() => {
+                    refreshLedger();
+                    setPullInfo(`Merged ${mapped.expenses.length}e/${mapped.incomes.length}i/${mapped.loans.length}l/${mapped.holdings.length}h`);
+                  });
+                })
+                .catch((e) => setSyncError(e instanceof Error ? e.message : String(e)));
+            }} />
+          )}
+          {pullInfo && <Text style={st.muted}>{pullInfo}</Text>}
           {syncError && <Text style={[st.muted, st.closed]}>{syncError}</Text>}
         </View>
         <Modal visible={editing !== null} transparent animationType="slide">

@@ -13,6 +13,8 @@ const fx = JSON.parse(readFileSync(fixturePath, "utf-8"));
 
 import { buildSyncRequest, parseBootstrap, planSnapshotMerge, summarizeSyncResult,
   type SyncSnapshot } from "../src/sync.ts";
+import { Outbox } from "../src/outbox.ts";
+import { rowToExpense, rowToLoan } from "../src/merge.ts";
 
 let pass = 0;
 const failures: string[] = [];
@@ -66,6 +68,38 @@ try {
   check("bootstrap: valid parsed with defaults", b.revision === 7 && b.protocol_version === 3);
 } catch (e) {
   check("bootstrap: valid parsed with defaults", false, String(e));
+}
+
+// -- outbox: LWW dedupe, drain cap, selective ack ------------------------------
+{
+  const ob = new Outbox();
+  ob.push("expenses", "e1", { amount_eur: 5 });
+  ob.push("expenses", "e1", { amount_eur: 7 }); // LWW replaces
+  ob.push("income", "i1", { actual_eur: 9 });
+  check("outbox: last-write-wins per (table,id)", ob.size === 2, String(ob.size));
+  const drained = ob.drain(1);
+  check("outbox: drain honors cap", drained.length === 1 && drained[0].id === "e1");
+  ob.ack([{ table: "expenses", id: "e1" }]);
+  check("outbox: ack removes only applied", ob.size === 1);
+  let threw = false;
+  try { ob.push("", "x", {}); } catch { threw = true; }
+  check("outbox: rejects empty table/id", threw);
+}
+
+// -- server-row mappers against the REAL captured rows ------------------------
+{
+  const e = rowToExpense({
+    id: "fx-e1", date: "2026-01-10T00:00:00", amount_eur: 12.5,
+    currency: "EUR", category: "Groceries", description: "Fixture shop",
+  });
+  check("mapper: expense keeps business date + eur",
+    e.createdAt === "2026-01-10" && e.amountEur === 12.5 && e.category === "Groceries");
+}
+
+if (fx.loan_row) {
+  const l = rowToLoan(fx.loan_row);
+  check("mapper: loan carries recomputed principal from fixture",
+    l.principalEur === 5000.0 && l.name === "Car loan");
 }
 
 if (failures.length) {

@@ -182,6 +182,12 @@ Expense-Tracker-Consumer-Edition/      <- existing Python layout untouched
       suites, passing unchanged.)
 
 Phone-side sync engine:
+      (r23: outbox queue (LWW per table+id, drain cap 500, selective ack) +
+      server-row mappers in core; store gains typed upsertSynced; App pairs,
+      pulls a full snapshot, and merges expenses/income/loans/holdings into
+      local stores — verified against the captured fixture rows. Remaining:
+      durable persistence for token/outbox, savings/accounts mappers,
+      incremental since-cursor usage, conflict cards.)
 
 - [ ] Pairing flow (scan QR -> token stored in Keychain).
 - [ ] Outbox queue + foreground/background sync (WorkManager / BGTaskScheduler;
