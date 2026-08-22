@@ -736,8 +736,8 @@ The v2 protocol is security-hardened:
 
 The syncable tables are expenses, income, savings, and term-deposit accounts
 (`savings_accounts`). Every sync-originated create/update is written to the
-**audit log** (marked "via sync"). The offline PWA client itself is the next
-milestone — the server contract is ready.
+**audit log** (marked "via sync"). A standalone offline-first phone app
+(React Native, under `mobile/`) is in development against this contract.
 
 ### Receipt OCR setup (optional)
 
@@ -1067,8 +1067,9 @@ Cloudflare Tunnel) and disable open registration as above.
 
 ## Roadmap
 
-- **Offline phone PWA** — the sync server contract is ready; the client app is
-  the next milestone.
+- **Standalone phone app** — offline-first React Native companion
+  (`mobile/`), parity-tested against golden fixtures; optional PC sync via
+  the existing API or Tailscale. The old PWA idea is superseded.
 - **ML upgrades, measurement-first** — the suggestion telemetry collected
   today will drive: subcategory prediction, character n-grams, a higher
   training floor, ETS backtesting against seasonal-naive baselines, and
