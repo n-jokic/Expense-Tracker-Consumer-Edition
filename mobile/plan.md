@@ -171,7 +171,9 @@ staging (mail ingestion stays PC-side; results arrive as synced expenses).
       against seeded real-DB fixtures; still to port with goldens: FIFO lot
       consumption + sell-tax math (#15), monthly aggregation semantics;
       cent-exact against protocol/golden fixtures.
-- [ ] Ledger pages: log expense/income, history editor, savings goals + term
+- [~] Ledger pages: log expense/income, history editor, savings goals + term
+      (r10: month-navigable expense log + parity-math month summary header
+      shipped; income logging, editors, goals/accounts still to come)
       deposits, budgets, recurring, loans, wishlist, milestones/rewards,
       recurring income templates board (IncomeTemplate Log-now + dedup).
 - [ ] Household screen: owner column + admin kick, per-area share_prefs

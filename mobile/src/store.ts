@@ -13,7 +13,9 @@ export type Expense = {
   id: string;
   amountEur: number;
   currency: string;
+  category: string;
   note: string;
+  /** ISO timestamp; day-partitioning uses the UTC date part for now. */
   createdAt: string;
 };
 
