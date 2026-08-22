@@ -38,12 +38,14 @@ function pow10(n: number): bigint {
 /**
  * Quantize a DECIMAL STRING (shortest round-trip repr, as produced by both
  * Python repr(float) and JS String(number)) to `scale` digits after the
- * point, ties-to-even. Mirrors Decimal(str(x)).quantize(...) semantics.
+ * point. Default ties-to-even (Decimal.quantize default); mode "half-up"
+ * mirrors Decimal ROUND_HALF_UP (ties away from zero, sign-aware).
  * Returns value * 10^scale as BigInt.
  */
 export function decimalStringToScaled(
   s: string,
   scale: number,
+  mode: "even" | "half-up" = "even",
 ): bigint {
   let str = s.trim();
   let neg = false;
@@ -82,9 +84,12 @@ export function decimalStringToScaled(
     remNum = mag % q;
     remDen = q;
   }
-  if (remNum * 2n > remDen || (remNum * 2n === remDen && sInt % 2n === 1n)) {
-    sInt += 1n;
-  }
+  const overHalf = remNum * 2n > remDen;
+  const atHalf = remNum * 2n === remDen;
+  const bump =
+    overHalf ||
+    (atHalf && (mode === "half-up" || sInt % 2n === 1n));
+  if (bump) sInt += 1n;
   return neg ? -sInt : sInt;
 }
 

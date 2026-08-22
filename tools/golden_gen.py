@@ -231,6 +231,109 @@ def build_document() -> dict:
     add_parse("2026-02-30")   # impossible date -> error
     add_parse("22/08/2026")   # wrong format -> error
 
+    # ── Portfolio sells: FIFO consumption + realized-gain legs (#15) ─────────
+    from services.portfolio_commands import sell_holding_units  # noqa: E402
+
+    def _snapshot_portfolio(uid: int, hid: str, ref: str | None = None) -> dict:
+        lots = [{
+            "quantity": float(l.quantity),
+            "cost_total": float(l.cost_total),
+            "cost_eur": float(l.cost_eur),
+        } for l in db.get_holding_lots(uid, hid).itertuples(index=False)]
+        holdings = db.get_holdings(uid)
+        hrow = None
+        if not holdings.empty:
+            hr = holdings[holdings["id"] == hid]
+            if not hr.empty:
+                r0 = hr.iloc[0].to_dict()
+                hrow = {"quantity": float(r0["quantity"]),
+                        "cost_total": float(r0["cost_total"]),
+                        "cost_eur": float(r0["cost_eur"])}
+        incomes = [{"actual_eur": float(row["actual_eur"]),
+                    "budgeted_eur": float(row["budgeted_eur"])}
+                   for row in db.get_income(uid).to_dict("records")
+                   if str(row.get("source")) == "Investment sale"
+                   and (ref is None
+                        or str(row.get("settlement_ref")) == ref)]
+        return {"lots_after": lots, "holding_after": hrow,
+                "sale_income_rows": incomes}
+
+    pf_uid = db.create_user("golden_pf", "goldenpf@example.com", "x", "PF")
+    db.save_settings(pf_uid, {"tax_model": {"country": "DE"}})
+    hid = db.add_holding(pf_uid, {
+        "symbol": "msft", "name": "Microsoft", "quantity": 10.0,
+        "currency": "USD", "cost_total": 2000.0, "cost_eur": 1800.0,
+        "last_price": 0.0})
+    for ld, q_, ct, ce in [
+        (date(2025, 1, 15), 3.0, 600.0, 540.0),
+        (date(2025, 6, 1), 4.0, 800.0, 720.0),
+        (date(2025, 9, 30), 3.0, 600.0, 540.0),
+    ]:
+        db.add_holding_lot(pf_uid, hid, {"lot_date": ld, "quantity": q_,
+                                         "cost_total": ct, "cost_eur": ce})
+
+    portfolio_cases = []
+
+    # Sale 1: partial cross-lot FIFO (consumes lot1 fully + part of lot2).
+    ref1 = "sell:" + str(hid) + ":2026-01-15:4.5"
+    sell_holding_units(pf_uid, hid, 4.5, 250.0, sell_date=date(2026, 1, 15))
+    snap1 = _snapshot_portfolio(pf_uid, hid, ref1)
+    portfolio_cases.append({
+        "kind": "partial",
+        "input": {
+            "holding": {"quantity": 10.0, "cost_total": 2000.0,
+                        "cost_eur": 1800.0},
+            "lots": [
+                {"quantity": 3.0, "cost_total": 600.0, "cost_eur": 540.0},
+                {"quantity": 4.0, "cost_total": 800.0, "cost_eur": 720.0},
+                {"quantity": 3.0, "cost_total": 600.0, "cost_eur": 540.0},
+            ],
+            "qty": 4.5, "price": 250.0,
+            # NOTE: pinned ACTUAL behaviour — saving {"country":"DE"} alone
+            # does not materialise the DE preset rate (get_tax_model merges
+            # only stored keys over the 'none' preset), so the effective
+            # default rate here is 0.0.
+            "tax_rate": 0.0,
+        },
+        "expect": snap1,
+    })
+
+    # Sale 2: explicit tax rate -> real tax leg (exercises _q2 ROUND_HALF_UP:
+    # 108 * 0.26375 = 28.485 -> 28.49).
+    ref2 = "sell:" + str(hid) + ":2026-01-20:2.0"
+    sell_holding_units(pf_uid, hid, 2.0, 260.0, sell_date=date(2026, 1, 20),
+                       tax_rate=0.26375)
+    snap2 = _snapshot_portfolio(pf_uid, hid, ref2)
+    portfolio_cases.append({
+        "kind": "explicit_rate",
+        "input": {
+            "holding": {"quantity": 5.5, "cost_total": 1100.0,
+                        "cost_eur": 990.0},
+            "lots": [
+                {"quantity": 2.5, "cost_total": 500.0, "cost_eur": 450.0},
+                {"quantity": 3.0, "cost_total": 600.0, "cost_eur": 540.0},
+            ],
+            "qty": 2.0, "price": 260.0, "tax_rate": 0.26375,
+        },
+        "expect": snap2,
+    })
+
+    # Sale 2: oversell must raise.
+    oversell_prefix = ""
+    try:
+        sell_holding_units(pf_uid, hid, 999.0, 250.0,
+                           sell_date=date(2026, 1, 16))
+    except Exception as exc:
+        oversell_prefix = str(exc).split("-")[0].strip()
+    portfolio_cases.append({
+        "kind": "oversell_error",
+        "input": {"holding": {"quantity": 5.5, "cost_total": 1100.0,
+                              "cost_eur": 990.0},
+                  "lots": [], "qty": 999.0, "price": 250.0,
+                  "tax_rate": 0.26375},
+        "expect_error_prefix": oversell_prefix,
+    })
+
     return {
         "meta": {
             "generator": "tools/golden_gen.py",
@@ -256,6 +359,7 @@ def build_document() -> dict:
             "loan_scenario": scenario_cases,
             "unallocated": invariant_cases,
             "periods": period_cases,
+            "portfolio_sells": portfolio_cases,
         },
     }
 

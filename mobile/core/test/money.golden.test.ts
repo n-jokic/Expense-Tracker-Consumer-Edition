@@ -142,6 +142,50 @@ for (const c of fx.cases.periods as Array<{
   }
 }
 
+// -- portfolio sells (FIFO + tax legs, seeded-command fixtures) --------------
+import { fifoSell } from "../src/portfolio.ts";
+
+for (const c of fx.cases.portfolio_sells as Array<{
+  kind: string;
+  input: {
+    holding: { quantity: number; cost_total: number; cost_eur: number };
+    lots: Array<{ quantity: number; cost_total: number; cost_eur: number }>;
+    qty: number; price: number; tax_rate: number;
+  };
+  expect?: {
+    lots_after: Array<{ quantity: number; cost_total: number; cost_eur: number }>;
+    holding_after: { quantity: number; cost_total: number; cost_eur: number } | null;
+    sale_income_rows: Array<{ actual_eur: number; budgeted_eur: number }>;
+  };
+  expect_error_prefix?: string;
+}>) {
+  const label = "portfolio_sell[" + c.kind + "]";
+  try {
+    const r = fifoSell(c.input.holding, c.input.lots, c.input.qty,
+      c.input.price, c.input.tax_rate);
+    if (c.expect_error_prefix !== undefined) {
+      check(label, false, `expected error, got ${JSON.stringify(r.saleLeg)}`);
+      continue;
+    }
+    const want = c.expect!;
+    let ok = true;
+    let detail = "";
+    const cmpLots = canon(r.lotsAfter) === canon(want.lots_after);
+    const cmpHolding = canon(r.holdingAfter) === canon(want.holding_after);
+    const cmpLeg = want.sale_income_rows.length === 1 &&
+      r.saleLeg.actual_eur === want.sale_income_rows[0].actual_eur &&
+      r.saleLeg.budgeted_eur === want.sale_income_rows[0].budgeted_eur;
+    if (!cmpLots) { ok = false; detail += ` lots ${JSON.stringify(r.lotsAfter)} vs ${JSON.stringify(want.lots_after)};`; }
+    if (!cmpHolding) { ok = false; detail += ` holding ${JSON.stringify(r.holdingAfter)} vs ${JSON.stringify(want.holding_after)};`; }
+    if (!cmpLeg) { ok = false; detail += ` leg ${r.saleLeg.actual_eur} vs ${want.sale_income_rows[0]?.actual_eur};`; }
+    check(label, ok, detail || "ok");
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (c.expect_error_prefix !== undefined && msg.startsWith(c.expect_error_prefix)) pass++;
+    else check(label, false, `unexpected error: ${msg}`);
+  }
+}
+
 // -- loan_scenario -----------------------------------------------------------
 import { loanScenario } from "../src/finance.ts";
 

@@ -400,6 +400,128 @@
         "kind": "parse_date"
       }
     ],
+    "portfolio_sells": [
+      {
+        "expect": {
+          "holding_after": {
+            "cost_eur": 990.0,
+            "cost_total": 1100.0,
+            "quantity": 5.5
+          },
+          "lots_after": [
+            {
+              "cost_eur": 450.0,
+              "cost_total": 500.0,
+              "quantity": 2.5
+            },
+            {
+              "cost_eur": 540.0,
+              "cost_total": 600.0,
+              "quantity": 3.0
+            }
+          ],
+          "sale_income_rows": [
+            {
+              "actual_eur": 202.5,
+              "budgeted_eur": 202.5
+            }
+          ]
+        },
+        "input": {
+          "holding": {
+            "cost_eur": 1800.0,
+            "cost_total": 2000.0,
+            "quantity": 10.0
+          },
+          "lots": [
+            {
+              "cost_eur": 540.0,
+              "cost_total": 600.0,
+              "quantity": 3.0
+            },
+            {
+              "cost_eur": 720.0,
+              "cost_total": 800.0,
+              "quantity": 4.0
+            },
+            {
+              "cost_eur": 540.0,
+              "cost_total": 600.0,
+              "quantity": 3.0
+            }
+          ],
+          "price": 250.0,
+          "qty": 4.5,
+          "tax_rate": 0.0
+        },
+        "kind": "partial"
+      },
+      {
+        "expect": {
+          "holding_after": {
+            "cost_eur": 630.0,
+            "cost_total": 700.0,
+            "quantity": 3.5
+          },
+          "lots_after": [
+            {
+              "cost_eur": 90.0,
+              "cost_total": 100.0,
+              "quantity": 0.5
+            },
+            {
+              "cost_eur": 540.0,
+              "cost_total": 600.0,
+              "quantity": 3.0
+            }
+          ],
+          "sale_income_rows": [
+            {
+              "actual_eur": 79.51,
+              "budgeted_eur": 79.51
+            }
+          ]
+        },
+        "input": {
+          "holding": {
+            "cost_eur": 990.0,
+            "cost_total": 1100.0,
+            "quantity": 5.5
+          },
+          "lots": [
+            {
+              "cost_eur": 450.0,
+              "cost_total": 500.0,
+              "quantity": 2.5
+            },
+            {
+              "cost_eur": 540.0,
+              "cost_total": 600.0,
+              "quantity": 3.0
+            }
+          ],
+          "price": 260.0,
+          "qty": 2.0,
+          "tax_rate": 0.26375
+        },
+        "kind": "explicit_rate"
+      },
+      {
+        "expect_error_prefix": "cannot sell 999.0",
+        "input": {
+          "holding": {
+            "cost_eur": 990.0,
+            "cost_total": 1100.0,
+            "quantity": 5.5
+          },
+          "lots": [],
+          "price": 250.0,
+          "qty": 999.0,
+          "tax_rate": 0.26375
+        },
+        "kind": "oversell_error"
+      }
+    ],
     "to_eur": [
       {
         "amount": 0.0,
