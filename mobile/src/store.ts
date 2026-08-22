@@ -35,6 +35,15 @@ export type SavingsEntry = {
   createdAt: string;
 };
 
+export type TermAccount = {
+  id: string;
+  /** Mirrors desktop savings_accounts.goal_name. */
+  goalName: string;
+  amountEur: number;
+  /** active | closed — only ACTIVE balances count as locked principal. */
+  status: string;
+};
+
 export interface LocalStore {
   getAccount(): Promise<Account | null>;
   putAccount(account: Account): Promise<void>;
@@ -52,6 +61,12 @@ export interface LocalStore {
   deleteIncome(id: string): Promise<void>;
   updateSavings(s: SavingsEntry): Promise<void>;
   deleteSavings(id: string): Promise<void>;
+
+  /** Fixed-term deposits (FIN-01 'term allocations'). */
+  listAccounts(): Promise<TermAccount[]>;
+  addAccount(a: TermAccount): Promise<void>;
+  updateAccount(a: TermAccount): Promise<void>;
+  deleteAccount(id: string): Promise<void>;
 }
 
 /** Phase-0 store: process-lifetime only. Replaced by op-sqlite + SQLCipher. */
@@ -111,6 +126,22 @@ export class MemoryStore implements LocalStore {
   }
   deleteSavings(id: string): Promise<void> {
     this.savingsEntries = this.savingsEntries.filter((x) => x.id !== id);
+    return Promise.resolve();
+  }
+  private accountsList: TermAccount[] = [];
+  async listAccounts(): Promise<TermAccount[]> {
+    return [...this.accountsList];
+  }
+  addAccount(a: TermAccount): Promise<void> {
+    this.accountsList.push(a);
+    return Promise.resolve();
+  }
+  updateAccount(a: TermAccount): Promise<void> {
+    this.replaceById(this.accountsList, a);
+    return Promise.resolve();
+  }
+  deleteAccount(id: string): Promise<void> {
+    this.accountsList = this.accountsList.filter((x) => x.id !== id);
     return Promise.resolve();
   }
 }

@@ -11,7 +11,7 @@ import {
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
 
-import { Account, Expense, Income, SavingsEntry, openStore } from "./src/store";
+import { Account, Expense, Income, SavingsEntry, TermAccount, openStore } from "./src/store";
 import { unallocatedBreakdown } from "./core/src/invariant";
 import { monthBounds } from "./core/src/periods";
 import { expenseSummary } from "./core/src/summary";
@@ -38,12 +38,13 @@ export default function App() {
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [incomes, setIncomes] = useState<Income[]>([]);
   const [savings, setSavings] = useState<SavingsEntry[]>([]);
-  const [mode, setMode] = useState<"expense" | "income" | "savings">("expense");
+  const [accounts, setAccounts] = useState<TermAccount[]>([]);
+  const [mode, setMode] = useState<"expense" | "income" | "savings" | "account">("expense");
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
   const [category, setCategory] = useState("");
   const [monthCursor, setMonthCursor] = useState<string | null>(null); // null = current
-  const [editing, setEditing] = useState<{ kind: "expense" | "income" | "savings"; id: string } | null>(null);
+  const [editing, setEditing] = useState<{ kind: "expense" | "income" | "savings" | "account"; id: string } | null>(null);
   const [editAmount, setEditAmount] = useState("");
   const [editLabel, setEditLabel] = useState(""); // category / source / goal
   const [editNote, setEditNote] = useState("");
@@ -56,6 +57,7 @@ export default function App() {
     store.listExpenses().then(setExpenses);
     store.listIncomes().then(setIncomes);
     store.listSavings().then(setSavings);
+    store.listAccounts().then(setAccounts);
   };
   useEffect(refreshLedger, [account]);
 
@@ -105,7 +107,7 @@ export default function App() {
     income: incomes.map((i) => ({ actual_eur: i.amountEur })),
     expenses: expenses.map((e) => ({ amount_eur: e.amountEur })),
     savings: savings.map((s) => ({ deposited_eur: s.amountEur })),
-    accounts: [],
+    accounts: accounts.filter((a) => a.status !== "closed").map((a) => ({ amount_eur: a.amountEur })),
     loans: [],
     holdings: [],
   });
@@ -123,7 +125,7 @@ export default function App() {
     return d >= bounds.start && d < bounds.end;
   });
 
-  const openEditor = (kind: "expense" | "income" | "savings", id: string) => {
+  const openEditor = (kind: "expense" | "income" | "savings" | "account", id: string) => {
     if (kind === "expense") {
       const e = expenses.find((x) => x.id === id);
       if (!e) return;
@@ -136,11 +138,17 @@ export default function App() {
       setEditAmount(String(i.amountEur));
       setEditLabel(i.source);
       setEditNote("");
-    } else {
+    } else if (kind === "savings") {
       const s = savings.find((x) => x.id === id);
       if (!s) return;
       setEditAmount(String(s.amountEur));
       setEditLabel(s.goalName);
+      setEditNote("");
+    } else {
+      const a = accounts.find((x) => x.id === id);
+      if (!a) return;
+      setEditAmount(String(a.amountEur));
+      setEditLabel(a.goalName);
       setEditNote("");
     }
     setEditing({ kind, id });
@@ -158,10 +166,14 @@ export default function App() {
       const i = incomes.find((x) => x.id === editing.id);
       if (!i) return;
       void store.updateIncome({ ...i, amountEur: pyRound(eur, 2), source: editLabel.trim() || "Income" }).then(refreshLedger);
-    } else {
+    } else if (editing.kind === "savings") {
       const s = savings.find((x) => x.id === editing.id);
       if (!s) return;
       void store.updateSavings({ ...s, amountEur: pyRound(eur, 2), goalName: editLabel.trim() || "Goal" }).then(refreshLedger);
+    } else {
+      const a = accounts.find((x) => x.id === editing.id);
+      if (!a) return;
+      void store.updateAccount({ ...a, amountEur: pyRound(eur, 2), goalName: editLabel.trim() || "Deposit" }).then(refreshLedger);
     }
     setEditing(null);
   };
@@ -170,7 +182,8 @@ export default function App() {
     if (!editing) return;
     if (editing.kind === "expense") void store.deleteExpense(editing.id).then(refreshLedger);
     else if (editing.kind === "income") void store.deleteIncome(editing.id).then(refreshLedger);
-    else void store.deleteSavings(editing.id).then(refreshLedger);
+    else if (editing.kind === "savings") void store.deleteSavings(editing.id).then(refreshLedger);
+    else void store.deleteAccount(editing.id).then(refreshLedger);
     setEditing(null);
   };
   const inMonth = expenses.filter((e) => {
@@ -181,6 +194,23 @@ export default function App() {
     " " + bounds.start.slice(0, 4);
 
   const submitLedger = () => {
+    if (mode === "account") {
+      const eur = Number(amount.replace(",", "."));
+      if (!Number.isFinite(eur) || eur <= 0) return;
+      store
+        .addAccount({
+          id: String(Date.now()),
+          goalName: note.trim() || "Deposit",
+          amountEur: pyRound(eur, 2),
+          status: "active",
+        })
+        .then(() => {
+          setAmount("");
+          setNote("");
+          refreshLedger();
+        });
+      return;
+    }
     if (mode === "savings") {
       const eur = Number(amount.replace(",", "."));
       if (!Number.isFinite(eur) || eur === 0) return;
@@ -278,6 +308,10 @@ export default function App() {
             title={mode === "savings" ? "● Savings" : "Savings"}
             onPress={() => setMode("savings")}
           />
+          <Button
+            title={mode === "account" ? "● Term" : "Term"}
+            onPress={() => setMode("account")}
+          />
         </View>
         <View style={st.form}>
           <TextInput
@@ -285,6 +319,7 @@ export default function App() {
             placeholder={
               mode === "expense" ? "Amount (EUR)" :
               mode === "income" ? "Amount received (EUR)" :
+              mode === "account" ? "Locked principal (EUR)" :
               "Deposit (+) / withdrawal (−) EUR"
             }
             keyboardType="decimal-pad"
@@ -304,7 +339,7 @@ export default function App() {
             value={note}
             onChangeText={setNote}
           />
-          <Button title={mode === "savings" ? "Move" : mode === "income" ? "Log income" : "Log"} onPress={submitLedger} />
+          <Button title={mode === "account" ? "Open" : mode === "savings" ? "Move" : mode === "income" ? "Log income" : "Log"} onPress={submitLedger} />
         </View>
         <ScrollView style={st.list}>
           {inMonth.length === 0 && (
@@ -324,6 +359,14 @@ export default function App() {
               +€{i.amountEur.toFixed(2)} · {i.source}
             </Text>
           ))}
+          {accounts.length > 0 && (
+            <Text style={st.section}>Term accounts</Text>
+          )}
+          {[...accounts].reverse().map((a) => (
+            <Text key={a.id} style={[st.row, a.status === "closed" && st.closed]} onPress={() => openEditor("account", a.id)}>
+              €{a.amountEur.toFixed(2)} → {a.goalName}{a.status === "closed" ? " (closed)" : ""}
+            </Text>
+          ))}
           {inMonthSavings.length > 0 && (
             <Text style={st.section}>Savings moves</Text>
           )}
@@ -337,7 +380,7 @@ export default function App() {
           <View style={st.sheetWrap}>
             <View style={st.sheet}>
               <Text style={st.h1}>
-                Edit {editing?.kind === "expense" ? "expense" : editing?.kind === "income" ? "income" : "savings move"}
+                Edit {editing?.kind === "expense" ? "expense" : editing?.kind === "income" ? "income" : editing?.kind === "savings" ? "savings move" : "term account"}
               </Text>
               <TextInput
                 style={st.input}
@@ -348,7 +391,7 @@ export default function App() {
               />
               <TextInput
                 style={st.input}
-                placeholder={editing?.kind === "expense" ? "Category" : editing?.kind === "income" ? "Source" : "Goal"}
+                placeholder={editing?.kind === "expense" ? "Category" : editing?.kind === "income" ? "Source" : editing?.kind === "savings" ? "Goal" : "Goal / deposit name"}
                 value={editLabel}
                 onChangeText={setEditLabel}
                 autoCapitalize="words"
@@ -395,6 +438,7 @@ const st = StyleSheet.create({
   modeRow: { flexDirection: "row", gap: 8 },
   section: { fontWeight: "700", marginTop: 8, opacity: 0.7 },
   income: { color: "#1a7f37" },
+  closed: { opacity: 0.45 },
   sheetWrap: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.4)" },
   sheet: { backgroundColor: "white", padding: 20, gap: 10, borderTopLeftRadius: 16, borderTopRightRadius: 16 },
 });
