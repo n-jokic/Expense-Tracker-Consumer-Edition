@@ -381,5 +381,13 @@ phone loss (revocation + encryption-at-rest + no cloud copy).
   leap/non-leap February, strptime-lenient non-padded months, error family)
   and parse_date (UTC round-trip validity check rejects impossible dates);
   today-relative branches mirror local date.today(); runner at 79 checks.
-  Next in Phase 1: FIFO lot consumption (#15) goldens, monthly aggregation,
-  ledger screens against the frozen LocalStore interface.
+  Next in Phase 1: monthly aggregation goldens; ledger screens against the
+  frozen LocalStore interface.
+- Round 5: FIFO lot consumption (#15) ported with seeded-command fixtures —
+  sell_holding_units executed against a REAL database; fixtures pin lot
+  mutations (round6), _q2 ROUND_HALF_UP legs (28.485->28.49 tie), the
+  get_tax_model merge quirk (country-only save leaves rate at 'none'
+  default), oversell guard incl. Python float repr in messages; TS mirror
+  mobile/core/src/portfolio.ts; runner at 82 checks. Rounding semantics now
+  pinned separately for all THREE modes (exact-binary round(), repr-decimal
+  ties-even, repr-decimal HALF_UP).
