@@ -1,0 +1,24 @@
+name: mobile-core-golden
+
+on:
+  push:
+    paths:
+      - "mobile/**"
+      - "protocol/**"
+      - "tools/**"
+      - "domain/**"
+      - ".github/workflows/mobile.yml"
+
+jobs:
+  golden-parity:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+      # Zero-dependency core: no npm install required for the parity gate.
+      - run: node --experimental-strip-types mobile/core/test/money.golden.test.ts
+      # Regeneration must be a no-op whenever fixtures are committed.
+      - run: python tools/golden_gen.py --check
+        if: runner.os != 'Windows'

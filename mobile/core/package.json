@@ -1,0 +1,7 @@
+{
+  "name": "@expense-tracker/core",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "Golden-tested domain core mirroring the desktop Python engine (domain/, services/finance_queries semantics). Zero runtime dependencies."
+}

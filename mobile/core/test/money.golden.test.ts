@@ -1,0 +1,88 @@
+/**
+ * Golden-parity runner for the TS currency engine.
+ *
+ * Zero dependencies: run with
+ *   node --experimental-strip-types mobile/core/test/money.golden.test.ts
+ * Exits non-zero listing every divergent case. Consumes the fixtures the
+ * Python side generates (tools/golden_gen.py -> protocol/golden/money.json).
+ */
+import { readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { fileURLToPath } from "node:url";
+
+import { DEFAULT_RATES, MAX_AMOUNT, SUPPORTED_CURRENCIES, getRates, toEur } from "../src/money.ts";
+
+const here = dirname(fileURLToPath(import.meta.url));
+const repoRoot = resolve(here, "..", "..", "..");
+const fixturePath = join(repoRoot, "protocol", "golden", "money.json");
+const fx = JSON.parse(readFileSync(fixturePath, "utf8"));
+
+const fails: string[] = [];
+let pass = 0;
+
+function check(name: string, ok: boolean, detail: string): void {
+  if (ok) pass++;
+  else fails.push(`${name}: ${detail}`);
+}
+
+// -- constants (order-insensitive) -------------------------------------------
+const canon0 = (v: unknown): string =>
+  JSON.stringify(v, (_k, val: unknown) =>
+    val && typeof val === "object" && !Array.isArray(val)
+      ? Object.fromEntries(Object.entries(val as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : val);
+check("constants.max_amount", MAX_AMOUNT === fx.constants.max_amount,
+  `got ${MAX_AMOUNT}, want ${fx.constants.max_amount}`);
+check("constants.default_rates",
+  canon0(DEFAULT_RATES) === canon0(fx.constants.default_rates),
+  "default rates differ");
+check("constants.supported_currencies",
+  canon0(SUPPORTED_CURRENCIES) === canon0(fx.constants.supported_currencies),
+  "currency symbols differ");
+
+// -- to_eur ------------------------------------------------------------------
+for (const c of fx.cases.to_eur as Array<{
+  amount: number; currency: string; rates: Record<string, unknown>;
+  expect?: number; expect_error_prefix?: string;
+}>) {
+  const label = `to_eur(${c.amount}, ${c.currency})`;
+  try {
+    const got = toEur(c.amount, c.currency, c.rates ?? {});
+    if (c.expect_error_prefix !== undefined) {
+      check(label, false, `expected error ${c.expect_error_prefix}, got ${got}`);
+    } else if (got !== c.expect) {
+      check(label, false, `got ${got}, want ${c.expect}`);
+    } else {
+      pass++;
+    }
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (c.expect_error_prefix !== undefined && msg.startsWith(c.expect_error_prefix)) pass++;
+    else check(label, false, `unexpected error: ${msg}`);
+  }
+}
+
+// -- get_rates (order-insensitive deep compare) ------------------------------
+const canon = (v: unknown): string =>
+  JSON.stringify(v, (_k, val: unknown) =>
+    val && typeof val === "object" && !Array.isArray(val)
+      ? Object.fromEntries(Object.entries(val as Record<string, unknown>).sort(([a], [b]) => (a < b ? -1 : 1)))
+      : val);
+
+for (const c of fx.cases.get_rates as Array<{ settings: Record<string, unknown>; expect: Record<string, number> }>) {
+  const label = `get_rates(${JSON.stringify(c.settings)})`;
+  try {
+    const got = getRates(c.settings);
+    check(label, canon(got) === canon(c.expect),
+      `got ${canon(got)}, want ${canon(c.expect)}`);
+  } catch (e) {
+    check(label, false, `unexpected error: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
+if (fails.length > 0) {
+  console.error(`GOLDEN PARITY FAILED (${fails.length} of ${pass + fails.length} checks):`);
+  for (const f of fails) console.error("  - " + f);
+  process.exit(1);
+}
+console.log(`GOLDEN PARITY OK: ${pass} checks match domain/money.py`);
