@@ -67,15 +67,19 @@ Expense-Tracker-Consumer-Edition/      <- existing Python layout untouched
 
 ### Setup tasks
 
-- [ ] Harden .gitignore: mobile/node_modules, .expo, venv dirs,
+- [x] Harden .gitignore: mobile/node_modules, .expo, venv dirs,
       data/_pytest_tmp, build outputs.
-- [ ] Scaffold mobile/ Expo project (TypeScript, ESLint/Prettier, Jest).
-- [ ] Export OpenAPI spec from api.py FastAPI app to protocol/openapi.json
-      (+ generator script / CI job).
-- [ ] Implement tools/golden_gen.py: runs real Python finance functions on
-      seeded DBs (pattern: tests/conftest.py), emits JSON fixtures to
-      protocol/golden/; wire into pytest.
-- [ ] CI workflow: path-filtered jobs (python / mobile / golden-parity).
+- [x] Scaffold mobile/ Expo project (TypeScript; zero-dep node runner
+      stands in for Jest until native deps install — see README).
+- [x] Export OpenAPI spec from api.py FastAPI app to protocol/openapi.json
+      (tools/export_openapi.py; 4 paths committed).
+- [x] Implement tools/golden_gen.py: runs real Python engine functions
+      (domain/money.py slice for Phase 0; seeded-DB finance_queries cases are
+      the documented Phase 1 extension), emits protocol/golden/money.json
+      (44 cases); wired into pytest via tests/test_golden_fixtures.py drift
+      gate (--check byte comparison, deterministic output).
+[x] CI workflows added (.github/workflows/python.yml,
+      mobile.yml — path-filtered triggers; first cloud run happens on push).
 
 ---
 
@@ -85,12 +89,17 @@ Expense-Tracker-Consumer-Edition/      <- existing Python layout untouched
 |---|---|
 | Phone access today = browser (LAN QR panel); Tailscale README-recommended; tunnel script; VPS/Docker+Caddy | README.md, run_tunnel.bat, Caddyfile |
 | Sync API exists: pairing (one-time code -> hashed bearer token, rate-limited), v2 push/pull with server-issued cursor, field whitelists, atomic compare-and-update, snapshot | api.py, sync_core.py, agent instructions/connectivity/sync-and-household.md |
-| Only 4 of 21 tables syncable (expenses, income, savings, savings_accounts) | sync_core.py:42 |
+| Only 4 of 25 tables syncable (expenses, income, savings, savings_accounts); api.py + sync_core.py unchanged since plan baseline 036d7e6 | sync_core.py:42, git diff |
 | Whole-record conflicts land in sync_conflicts with manual resolution; resurrection gate protects tombstones; derived EUR fields recomputed server-side from PC rates | sync_core.py (_apply_update, create_record) |
 | Caps: 500 changes/call, 5000 rows/table snapshot, STR_MAX 500 | sync_core.py |
 | LLM: llama.cpp GGUF Gemma 3 1B Q4_K_M (~0.9 GB) or BYOK; deterministic fast-routes need no model; outbound sanitizer | llm.py, ai/router.py, ai/safety.py |
 | OCR server-side RapidOCR/Tesseract (ONNX-based) line items + reconciliation; images memory-only; cloud fallback OFF | ocr.py, ingestion/receipt/* |
 | ML: statsmodels forecast + backtest metrics, TF-IDF+LogReg categorizer, IsolationForest anomalies, ML registry | forecasting.py, insights.py, db.py MlModel |
+| Trips planner shipped: Trip table+CRUD, envelope pacing (cumulative-vs-ideal), packing checklist, Open-Meteo weather + Nominatim search (cached, offline-safe) | app_pages/travel.py, db.py Trip (#14) |
+| Portfolio sells shipped: FIFO HoldingLot backfill, sell command with invariant-exact income leg, tax_model presets (DE/NL), unrealized accrual projection + opt-in booking | db.py HoldingLot, services (#15) |
+| Recurring income board shipped: IncomeTemplate table synced from salary settings, month-deduped Log-now, unlogged-income checklist | db.py IncomeTemplate, Income.template_id (#25) |
+| User-configurable categories shipped: UserTaxonomy table + seed + remap + reorder, effective_categories cache, force-remap delete; validation/import now taxonomy-aware | db.py UserTaxonomy, domain/validation.py (#16) |
+| Agent mutations shipped: reversible undo framework, 9 guarded MCP tools, ask-page confirm/undo/redo cards with threshold caps; native Gemini provider; paste-email staging + on-demand IMAP poller | services/commands.py, mcp_server.py, llm.py (#22, #26) |
 | README roadmap: Offline phone PWA ... client app is the next milestone | README.md line 1018 |
 
 ---
@@ -111,9 +120,13 @@ Expense-Tracker-Consumer-Edition/      <- existing Python layout untouched
 ## Workstream B — Sync v3 (desktop edits start here; additive-only)
 
 - [ ] Extend SYNC_MODELS whitelists: budgets, recurring, loans,
-      big_purchases, salary_raises, holdings, holding_prices, user_milestones,
-      custom_milestones (+ trips once item #14 lands) — sync_core.py.
-- [ ] GET /api/v2/bootstrap: settings incl. rates JSON + effective taxonomy.
+      big_purchases, salary_raises, holdings, holding_prices, holding_lots,
+      income_templates, trips, user_milestones, custom_milestones —
+      sync_core.py. user_taxonomy rides /api/v2/bootstrap instead of row-sync
+      until phone-side category editing is scheduled (see open decisions).
+- [ ] GET /api/v2/bootstrap: settings incl. rates JSON + effective per-user
+      taxonomy (UserTaxonomy-backed effective_categories, not static constants)
+      + household share_prefs snapshot.
 - [ ] Optional POST /api/v2/ask: orchestrator for paired devices
       (token-gated, sanitized via ai.safety, audited).
 - [ ] Schema-version negotiation: client sends schema_version; mismatch ->
@@ -122,7 +135,8 @@ Expense-Tracker-Consumer-Edition/      <- existing Python layout untouched
       Settings -> Sync display).
 - [ ] Transport policy: LAN HTTP ok; off-LAN requires Tailscale/TLS; document
       self-signed-cert pinning tradeoffs.
-- [ ] Tests extending tests/test_sync_v2.py and tests/test_api.py patterns:
+- [ ] Tests extending tests/test_sync.py +
+      tests/test_sync_resurrection.py and tests/test_api.py patterns:
       new-table whitelists, bootstrap endpoint, version gate,
       tombstone/resurrection preserved, cross-user isolation retained.
 
@@ -142,20 +156,31 @@ rewards/milestones/fun-money, travel envelopes/checklists, dashboard KPIs and
 charts, rule-based insights, deterministic Ask routes, settings, audit view.
 ADAPTED: receipts (camera -> OCR -> review sheet), bank import (PDFKit/pdf.js
 + ported parsers), forecast (precompute-on-sync; offline period-average band),
-portfolio (cached prices, refresh online). SERVER-ONLY/delegated: full
-local-Gemma advisor quality, email alerts (phone uses local notifications), MCP.
+portfolio including FIFO sells + tax projections (cached prices, refresh
+online). SERVER-ONLY/delegated: full local-Gemma advisor quality, email alerts
+(phone uses local notifications), MCP agent tools, IMAP poller + paste-email
+staging (mail ingestion stays PC-side; results arrive as synced expenses).
 
 - [ ] Golden-tested TS core: money math, FX conversion, validators
-      (semantics of services/finance_queries.py + domain/validation.py),
+      (taxonomy-aware semantics of services/finance_queries.py +
+      domain/validation.py), FIFO lot consumption + sell-tax math (#15),
       cent-exact against protocol/golden fixtures.
 - [ ] Ledger pages: log expense/income, history editor, savings goals + term
-      deposits, budgets, recurring, loans, wishlist, milestones/rewards.
-- [ ] Travel: trips, envelopes, checklists, pacing (offline weather optional).
+      deposits, budgets, recurring, loans, wishlist, milestones/rewards,
+      recurring income templates board (IncomeTemplate Log-now + dedup).
+- [ ] Household screen: owner column + admin kick, per-area share_prefs
+      (hidden/visible/editable), ownership transfer (parity with #21b).
+- [ ] Travel: trip CRUD + envelopes + pacing (cumulative-vs-ideal), packing
+      checklist, savings-gap top-up card; weather/destination via cached
+      adapters with offline fallback (desktop parity with #14).
 - [ ] Dashboard: KPIs, budget bars, sparklines, net-worth strip, one-tap
       presets (coffee/lunch/transit).
 - [ ] Insights: rule-based scans offline; ML/anomaly results shown from
       last-sync cache.
 - [ ] Deterministic Ask port (T0): fast-routes + validated chart answers.
+- [ ] Ask proposal-flow parity: confirm / undo / redo cards honoring the
+      desktop command layer's threshold + rate caps (#26 reversible
+      mutations); proposals re-validated before apply.
 - [ ] OCR: ONNX Runtime Mobile running existing RapidOCR models; fallback
       ML Kit / Apple Vision; reconciliation logic golden-tested; row-level
       review sheet; offline capture queue.
@@ -167,7 +192,9 @@ local-Gemma advisor quality, email alerts (phone uses local notifications), MCP.
       MediaPipe LLM Inference (Android) where applicable; Apple Foundation
       Models (iOS 18+) where available.
 - [ ] AI T2 delegate-to-PC via POST /api/v2/ask (auto-selected when reachable).
-- [ ] AI T3 BYOK cloud provider setting (reuse desktop provider concepts).
+- [ ] AI T3 BYOK cloud provider setting (reuse desktop provider concepts;
+      desktop already ships a native Gemini adapter alongside
+      OpenAI-compatible APIs).
 
 ## Workstream D — Mobile UX adaptation
 
@@ -231,7 +258,7 @@ Home Assistant/Nabu Casa (~$65/yr convenience cloud), Buckets $64 one-time.
 | -1 (optional) | PWA stopgap polish of web UI | S | pending |
 | 0 | Repo scaffold + protocol extraction + RN walking skeleton (encrypted DB, local account, expense/income/savings CRUD offline) | M | pending |
 | 1 | Ledger parity on device + golden tests cent-exact | M-L | pending |
-| 2 | Sync v3 desktop (whitelists, bootstrap, version gate) + phone sync engine + conflict cards + Tailscale/LAN guides | L | pending |
+| 2 | Sync v3 desktop (whitelists incl. trips/income_templates/holding_lots, bootstrap with taxonomy + share_prefs, version gate) + phone sync engine + conflict cards + Tailscale/LAN guides | L | pending |
 | 3 | Intelligence: T0 port, on-device OCR, categorizer, forecast-on-sync, ask delegation, T1 packs | M-L | pending |
 | 4 | UX depth: camera flow, widgets, notifications, share-sheet import, portfolio/insights/travel screens, tablet | L | pending |
 | 5 | Stores: demo mode, labels, compliance, beta then release; Pro gates | M | pending |
@@ -242,12 +269,17 @@ Phase checklists:
 - [ ] PWA manifest + mobile-CSS polish aligned with README roadmap.
 
 ### Phase 0 — walking skeleton
-- [ ] All Setup tasks above complete.
-- [ ] mobile/core package with first money-math functions + first golden
-      fixtures passing cent-exact.
-- [ ] App runs airplane-mode; local account created; expense/income/savings
-      entries persist encrypted across restarts.
-- [ ] CI green: python / mobile / golden-parity jobs.
+- [x] All Setup tasks above complete.
+- [x] mobile/core package with first money-math functions + first golden
+      fixtures passing cent-exact — GOLDEN PARITY OK: 47 checks match
+      domain/money.py (incl. CPython-exact ties-to-even rounding via BigInt
+      decimal decomposition).
+- [~] App runs airplane-mode; account create + expense logging implemented;
+      ENCRYPTED persistence across restarts still pending op-sqlite install
+      and a device/emulator run (store interface frozen in src/store.ts).
+- [~] CI green: workflows added; local gates green (scoped suite 41 passed;
+      full suite 912 passed with only the documented pre-existing
+      environmental 6F/11E set); cloud run lands on next push.
 
 ### Phase 1 — ledger parity
 - [ ] All Workstream A items except demo-mode polish.
@@ -289,7 +321,9 @@ phone loss (revocation + encryption-at-rest + no cloud copy).
 ## Acceptance criteria (final gate)
 
 - [ ] Golden tests: TS core equals Python money math, cent-exact, CI-enforced.
-- [ ] Protocol suite green incl. tombstone/resurrection + cross-user isolation.
+- [ ] Protocol suite green incl. tombstone/resurrection + cross-user
+      isolation (tests/test_sync.py + tests/test_sync_resurrection.py +
+      tests/test_api.py).
 - [ ] Autonomy: 30-day simulated offline reconciles; cold start to logged
       expense in at most 3 taps.
 - [ ] Security: no plaintext token outside Keychain/Keystore; off-LAN sync
@@ -308,3 +342,22 @@ phone loss (revocation + encryption-at-rest + no cloud copy).
   grounded in verified repo facts; owner locked platform (RN/Expo), monorepo
   organization, monetization model; scope confirmed: no desktop-app behavior
   changes at any phase; desktop code edits additive-only starting Phase 2.
+- Repo drift review (HEAD 9d9fc54, README v1.0): improvement wave #12-#27
+  landed (6a9aaf9..1d3f7b2). Plan updated: schema 21 -> 25 tables
+  (IncomeTemplate, Trip, HoldingLot, UserTaxonomy); sync gap restated 4/25
+  (api.py + sync_core.py untouched since baseline); trips moved into Phase 2
+  whitelists; FIFO sell math + taxonomy-aware validation added to golden-test
+  scope; income templates board, household admin/sharing, ask-page
+  confirm/undo cards added to parity scope; IMAP/email staging + MCP marked
+  SERVER-ONLY.
+- Phase 0 landed (this session): tools/golden_gen.py + export_openapi.py +
+  tests/test_golden_fixtures.py; protocol/golden/money.json (44 cases) +
+  protocol/openapi.json; mobile/ scaffold (Expo config, App.tsx skeleton,
+  store interface) + mobile/core/src/money.ts passing all 47 golden checks;
+  .gitignore hardened; path-filtered workflows added. Gates: scoped suite
+  41 passed; full pytest 912 passed / 6F+11E = documented pre-existing
+  environmental set only. Remaining for phase exit: op-sqlite encrypted
+  persistence + device smoke.
+- Open decision recorded: phone-side category management — read-only from
+  /api/v2/bootstrap first (recommended) vs full CRUD with force-remap flows
+  in a later phase.
