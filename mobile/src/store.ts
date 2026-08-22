@@ -19,17 +19,28 @@ export type Expense = {
   createdAt: string;
 };
 
+export type Income = {
+  id: string;
+  source: string;
+  amountEur: number;
+  /** ISO timestamp; day-partitioning uses the UTC date part for now. */
+  createdAt: string;
+};
+
 export interface LocalStore {
   getAccount(): Promise<Account | null>;
   putAccount(account: Account): Promise<void>;
   listExpenses(): Promise<Expense[]>;
   addExpense(e: Expense): Promise<void>;
+  listIncomes(): Promise<Income[]>;
+  addIncome(i: Income): Promise<void>;
 }
 
 /** Phase-0 store: process-lifetime only. Replaced by op-sqlite + SQLCipher. */
 export class MemoryStore implements LocalStore {
   private account: Account | null = null;
   private expenses: Expense[] = [];
+  private incomes: Income[] = [];
 
   async getAccount(): Promise<Account | null> {
     return this.account;
@@ -42,6 +53,12 @@ export class MemoryStore implements LocalStore {
   }
   async addExpense(e: Expense): Promise<void> {
     this.expenses.push(e);
+  }
+  async listIncomes(): Promise<Income[]> {
+    return [...this.incomes];
+  }
+  async addIncome(i: Income): Promise<void> {
+    this.incomes.push(i);
   }
 }
 

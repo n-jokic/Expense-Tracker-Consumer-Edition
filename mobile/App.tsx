@@ -11,7 +11,8 @@ import {
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
 
-import { Account, Expense, openStore } from "./src/store";
+import { Account, Expense, Income, openStore } from "./src/store";
+import { unallocatedBreakdown } from "./core/src/invariant";
 import { monthBounds } from "./core/src/periods";
 import { expenseSummary } from "./core/src/summary";
 import { pyRound } from "./core/src/money";
@@ -35,6 +36,8 @@ export default function App() {
   const [account, setAccount] = useState<Account | null>(null);
   const [name, setName] = useState("");
   const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [incomes, setIncomes] = useState<Income[]>([]);
+  const [mode, setMode] = useState<"expense" | "income">("expense");
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
   const [category, setCategory] = useState("");
@@ -44,10 +47,11 @@ export default function App() {
     store.getAccount().then(setAccount);
   }, []);
 
-  const refreshExpenses = () => {
+  const refreshLedger = () => {
     store.listExpenses().then(setExpenses);
+    store.listIncomes().then(setIncomes);
   };
-  useEffect(refreshExpenses, [account]);
+  useEffect(refreshLedger, [account]);
 
   if (!account) {
     return (
@@ -82,12 +86,23 @@ export default function App() {
         amount_eur: e.amountEur,
         category: e.category,
       })),
-      income: [],
+      income: incomes.map((i) => ({
+        date: i.createdAt.slice(0, 10),
+        actual_eur: i.amountEur,
+      })),
       budgets: [],
       settings: { fun_money: 0, monthly_budget: 0 },
     },
     monthCursor ?? "current",
   );
+  const unallocated = unallocatedBreakdown({
+    income: incomes.map((i) => ({ actual_eur: i.amountEur })),
+    expenses: expenses.map((e) => ({ amount_eur: e.amountEur })),
+    savings: [],
+    accounts: [],
+    loans: [],
+    holdings: [],
+  });
   const inMonth = expenses.filter((e) => {
     const d = e.createdAt.slice(0, 10);
     return d >= bounds.start && d < bounds.end;
@@ -95,7 +110,24 @@ export default function App() {
   const monthLabel = MONTH_NAMES[Number(bounds.start.slice(5, 7)) - 1] +
     " " + bounds.start.slice(0, 4);
 
-  const logExpense = () => {
+  const submitLedger = () => {
+    if (mode === "income") {
+      const eur = Number(amount.replace(",", "."));
+      if (!Number.isFinite(eur) || eur <= 0) return;
+      store
+        .addIncome({
+          id: String(Date.now()),
+          source: note.trim() || "Income",
+          amountEur: pyRound(eur, 2),
+          createdAt: new Date().toISOString(),
+        })
+        .then(() => {
+          setAmount("");
+          setNote("");
+          refreshLedger();
+        });
+      return;
+    }
     const eur = Number(amount.replace(",", "."));
     if (!Number.isFinite(eur) || eur <= 0) return;
     store
@@ -110,7 +142,7 @@ export default function App() {
       .then(() => {
         setAmount("");
         setNote("");
-        refreshExpenses();
+        refreshLedger();
       });
   };
 
@@ -131,6 +163,7 @@ export default function App() {
         <View style={st.summary}>
           <Text style={st.summaryLine}>Spent €{summary.spent_eur.toFixed(2)}</Text>
           <Text style={st.summaryLine}>Net −€{(-summary.net_eur).toFixed(2)}</Text>
+          <Text style={st.muted}>Unallocated €{unallocated.unallocated_eur.toFixed(2)}</Text>
           {summary.top_category && (
             <Text style={st.muted}>Top: {summary.top_category.category} 
               €{summary.top_category.amount_eur.toFixed(2)}</Text>
@@ -140,10 +173,20 @@ export default function App() {
           )}
         </View>
 
+        <View style={st.modeRow}>
+          <Button
+            title={mode === "expense" ? "● Expense" : "Expense"}
+            onPress={() => setMode("expense")}
+          />
+          <Button
+            title={mode === "income" ? "● Income" : "Income"}
+            onPress={() => setMode("income")}
+          />
+        </View>
         <View style={st.form}>
           <TextInput
             style={[st.input, st.grow]}
-            placeholder="Amount (EUR)"
+            placeholder={mode === "expense" ? "Amount (EUR)" : "Amount received (EUR)"}
             keyboardType="decimal-pad"
             value={amount}
             onChangeText={setAmount}
@@ -161,7 +204,7 @@ export default function App() {
             value={note}
             onChangeText={setNote}
           />
-          <Button title="Log" onPress={logExpense} />
+          <Button title={mode === "expense" ? "Log" : "Log income"} onPress={submitLedger} />
         </View>
         <ScrollView style={st.list}>
           {inMonth.length === 0 && (
@@ -197,4 +240,5 @@ const st = StyleSheet.create({
   month: { fontSize: 17, fontWeight: "600", flexGrow: 1, textAlign: "center" },
   summary: { flexDirection: "column", gap: 2 },
   summaryLine: { fontSize: 16, fontWeight: "500" },
+  modeRow: { flexDirection: "row", gap: 8 },
 });
