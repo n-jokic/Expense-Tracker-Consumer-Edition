@@ -54,5 +54,7 @@ mobile/.expo/
 mobile/*.log
 mobile/.data/
 node_modules/
+data/_golden_tmp/
+data/_golden_tmp/
 # ── ephemeral test tmp leftovers ──────────────────────────────────────────────
 .tmp/

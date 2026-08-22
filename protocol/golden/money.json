@@ -954,6 +954,74 @@
           "USD": null
         }
       }
+    ],
+    "unallocated": [
+      {
+        "expect": {
+          "financing_inflows_eur": 5000.0,
+          "holdings_allocations_eur": 0.0,
+          "inflows_eur": 2500.02,
+          "outflows_eur": 153.72,
+          "savings_allocations_eur": 400.0,
+          "term_allocations_eur": 0.0,
+          "unallocated_eur": 6946.3
+        },
+        "inputs": {
+          "accounts": [],
+          "expenses": [
+            {
+              "amount_eur": 12.5
+            },
+            {
+              "amount_eur": 33.33
+            },
+            {
+              "amount_eur": 107.8949
+            }
+          ],
+          "holdings": [],
+          "income": [
+            {
+              "actual_eur": 500.01
+            },
+            {
+              "actual_eur": 1000.005
+            },
+            {
+              "actual_eur": 1000.005
+            }
+          ],
+          "loans": [
+            {
+              "principal_eur": 5000.0
+            }
+          ],
+          "savings": [
+            {
+              "deposited_eur": 400.0
+            }
+          ]
+        }
+      },
+      {
+        "expect": {
+          "financing_inflows_eur": 0.0,
+          "holdings_allocations_eur": 0.0,
+          "inflows_eur": 0.0,
+          "outflows_eur": 0.0,
+          "savings_allocations_eur": 0.0,
+          "term_allocations_eur": 0.0,
+          "unallocated_eur": 0.0
+        },
+        "inputs": {
+          "accounts": [],
+          "expenses": [],
+          "holdings": [],
+          "income": [],
+          "loans": [],
+          "savings": []
+        }
+      }
     ]
   },
   "constants": {
@@ -994,7 +1062,8 @@
     "sources": [
       "domain/money.py",
       "finance.py::annuity_payment",
-      "services/finance_queries.py::loan_scenario"
+      "services/finance_queries.py::loan_scenario",
+      "services/finance_queries.py::unallocated_breakdown (seeded DB)"
     ]
   }
 }

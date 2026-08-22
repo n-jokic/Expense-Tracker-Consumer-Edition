@@ -16,7 +16,7 @@ from __future__ import annotations
 import json
 import os
 import sys
-import tempfile
+import uuid
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -24,9 +24,17 @@ sys.path.insert(0, str(ROOT))
 
 # finance_queries imports db at module level; point the persistence layer at a
 # throwaway location BEFORE the import so generation never touches real data.
-_TMP = tempfile.mkdtemp(prefix="golden_gen_")
-os.environ.setdefault("EXPENSE_TRACKER_DATA_DIR", _TMP)
-os.environ.setdefault("DB_PATH", str(Path(_TMP) / "golden.db"))
+# Workspace-backed temp: the sandbox blocks SQLite opens in system %TEMP%
+# (same constraint tests/conftest.py documents), and a fixed DB key keeps the
+# seeded database hermetic instead of touching the live data/.secret_key.
+_TMP = ROOT / "data" / "_golden_tmp" / f"gen_{uuid.uuid4().hex[:8]}"
+_TMP.mkdir(parents=True, exist_ok=True)
+os.environ["EXPENSE_TRACKER_DATA_DIR"] = str(_TMP)
+os.environ["DB_PATH"] = str(_TMP / "golden.db")
+os.environ["BACKUP_DIR"] = str(_TMP / "backups")
+os.environ["EXPENSE_TRACKER_DB_KEY"] = (
+    "4e6f5a7c9b1d3e5f7a9c1b3d5f7e9a1c3b5d7f9e1a3c5b7d9f1e3a5c7b9d1f3e"
+)
 
 from domain.money import (  # noqa: E402  (path set above)
     DEFAULT_RATES,
@@ -137,6 +145,62 @@ def build_document() -> dict:
             "expect": loan_scenario(p, rt, t, extra),
         })
 
+    # ── Canonical virtual unallocated-funds invariant (FIN-01) ──────────────
+    # Seeded REAL database (throwaway location set before import); expected
+    # values come from services.finance_queries.unallocated_breakdown itself.
+    from datetime import date  # noqa: E402
+
+    import db  # noqa: E402
+    import services.commands as cmds  # noqa: E402
+    import services.finance_queries as fq  # noqa: E402
+
+    db.init_db()
+
+    def _seed_invariant_user(username: str) -> tuple[int, dict]:
+        uid = db.create_user(username, f"{username}@example.com", "x", username)
+        db.add_income(uid, {"date": date(2026, 1, 1), "source": "Salary",
+                            "income_type": "Salary", "actual": 1000.005,
+                            "actual_eur": 1000.005})
+        db.add_income(uid, {"date": date(2026, 1, 2), "source": "Side",
+                            "income_type": "Freelance", "actual": 1000.005,
+                            "actual_eur": 1000.005})
+        db.add_income(uid, {"date": date(2026, 1, 3), "source": "Gift",
+                            "income_type": "Other", "actual": 500.01,
+                            "actual_eur": 500.01})  # sum -> cents quantize case
+        for amt in (12.5, 33.33, 107.8949):
+            db.add_expense(uid, {"date": date(2026, 1, 10), "amount": amt,
+                                 "currency": "EUR", "amount_eur": amt,
+                                 "category": "Groceries", "description": "x"})
+        db.add_loan(uid, {"name": "Car", "principal": 5000.0,
+                          "principal_eur": 5000.0, "annual_rate": 4.9,
+                          "term_months": 36})
+        cmds.deposit_to_goal(uid, "Emergency", 400.0)
+        inputs = {
+            "income": [
+                {"actual_eur": row["actual_eur"]}
+                for row in db.get_income(uid).to_dict("records")],
+            "expenses": [{"amount_eur": row["amount_eur"]}
+                         for row in db.get_expenses(uid).to_dict("records")],
+            "savings": [{"deposited_eur": row["deposited_eur"]}
+                        for row in db.get_savings(uid).to_dict("records")],
+            "accounts": [],
+            "loans": [{"principal_eur": row["principal_eur"]}
+                      for row in db.get_loans(uid).to_dict("records")],
+            "holdings": [],
+        }
+        return uid, {"inputs": inputs,
+                     "expect": fq.unallocated_breakdown(uid)}
+
+    invariant_cases = []
+    _, populated = _seed_invariant_user("golden_populated")
+    invariant_cases.append(populated)
+    empty_uid = db.create_user("golden_empty", "golden2@example.com", "x", "E")
+    invariant_cases.append({
+        "inputs": {"income": [], "expenses": [], "savings": [],
+                   "accounts": [], "loans": [], "holdings": []},
+        "expect": fq.unallocated_breakdown(empty_uid),
+    })
+
     return {
         "meta": {
             "generator": "tools/golden_gen.py",
@@ -144,6 +208,7 @@ def build_document() -> dict:
                 "domain/money.py",
                 "finance.py::annuity_payment",
                 "services/finance_queries.py::loan_scenario",
+                "services/finance_queries.py::unallocated_breakdown (seeded DB)",
             ],
             "rounding": "CPython round(x, n) -- correctly rounded, ties-to-even",
             "note": "TS mirror: mobile/core must match cent-exact",
@@ -158,6 +223,7 @@ def build_document() -> dict:
             "get_rates": get_rates_cases,
             "annuity_payment": annuity_cases,
             "loan_scenario": scenario_cases,
+            "unallocated": invariant_cases,
         },
     }
 
