@@ -22,6 +22,7 @@ import {
   openStore,
 } from "./src/store";
 import { unallocatedBreakdown } from "./core/src/invariant";
+import { getBootstrap, pair } from "./src/syncClient";
 import { monthBounds } from "./core/src/periods";
 import { expenseSummary } from "./core/src/summary";
 import { pyRound } from "./core/src/money";
@@ -63,6 +64,10 @@ export default function App() {
   const [editAmount, setEditAmount] = useState("");
   const [editLabel, setEditLabel] = useState(""); // category / source / goal
   const [editNote, setEditNote] = useState("");
+  const [syncUrl, setSyncUrl] = useState("");
+  const [syncCode, setSyncCode] = useState("");
+  const [syncInfo, setSyncInfo] = useState<string | null>(null);
+  const [syncError, setSyncError] = useState<string | null>(null);
 
   useEffect(() => {
     store.getAccount().then(setAccount);
@@ -476,6 +481,38 @@ export default function App() {
             </Text>
           ))}
         </ScrollView>
+
+        <View style={st.section}>
+          <Text style={st.h2}>PC sync (experimental)</Text>
+          <TextInput
+            style={st.input}
+            placeholder="Sync API URL (e.g. http://192.168.1.10:8502)"
+            value={syncUrl}
+            onChangeText={setSyncUrl}
+            autoCapitalize="none"
+            autoCorrect={false}
+          />
+          <TextInput
+            style={st.input}
+            placeholder="Pairing code (see PC Settings -> Sync)"
+            value={syncCode}
+            onChangeText={setSyncCode}
+            autoCapitalize="characters"
+          />
+          <Button
+            title="Pair"
+            disabled={!syncUrl.trim() || syncCode.trim().length < 4}
+            onPress={() => {
+              setSyncError(null);
+              pair(syncUrl, syncCode)
+                .then(({ token, user_id }) => getBootstrap(syncUrl, token))
+                .then((b) => setSyncInfo(`Paired as user ${b.user_id} - protocol v${b.protocol_version} - revision ${b.revision} - ${b.taxonomy.categories.length} categories`))
+                .catch((e) => setSyncError(e instanceof Error ? e.message : String(e)));
+            }}
+          />
+          {syncInfo && <Text style={st.muted}>{syncInfo}</Text>}
+          {syncError && <Text style={[st.muted, st.closed]}>{syncError}</Text>}
+        </View>
         <Modal visible={editing !== null} transparent animationType="slide">
           <View style={st.sheetWrap}>
             <View style={st.sheet}>
@@ -522,6 +559,7 @@ const st = StyleSheet.create({
   wrap: { flex: 1, padding: 16, gap: 8 },
   center: { flex: 1, justifyContent: "center", padding: 24, gap: 12 },
   h1: { fontSize: 22, fontWeight: "700" },
+  h2: { fontSize: 17, fontWeight: "600" },
   muted: { opacity: 0.6 },
   input: {
     borderWidth: 1, borderColor: "#bbb", borderRadius: 8,

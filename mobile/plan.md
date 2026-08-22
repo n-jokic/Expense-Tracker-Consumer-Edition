@@ -161,8 +161,13 @@ Expense-Tracker-Consumer-Edition/      <- existing Python layout untouched
       qrcode dep (zero new dependencies); LAN URL via UDP-socket trick in
       api.sync_api_url(), EXPENSE_TRACKER_SYNC_PORT override honored;
       tests/test_pair_payload.py)
-- [ ] Transport policy: LAN HTTP ok; off-LAN requires Tailscale/TLS; document
+- [x] Transport policy: LAN HTTP ok; off-LAN requires Tailscale/TLS; document
       self-signed-cert pinning tradeoffs.
+      (r22: mobile/sync-transport.md — normative matrix + pinning trade-offs
+      + client rules (never auto-upgrade scheme, cert failures abort);
+      r22 also landed the RN transport wrapper mobile/src/syncClient.ts
+      (pair/bootstrap/426-aware push) and the App.tsx pairing panel showing
+      live bootstrap facts; change-push merge lands with the outbox.)
 - [~] Tests extending tests/test_sync.py +
       tests/test_sync_resurrection.py and tests/test_api.py patterns:
       new-table whitelists, bootstrap endpoint, version gate,
