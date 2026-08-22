@@ -57,7 +57,10 @@ def _expense(rid="e1", **fields):
 
 
 def test_health(client):
-    assert client.get("/health").json() == {"status": "ok"}
+    # v3 adds protocol_version to the health payload.
+    body = client.get("/health").json()
+    assert body["status"] == "ok"
+    assert body["protocol_version"] == 3
 
 
 def test_pair_success_and_invalid_code(client, test_user):

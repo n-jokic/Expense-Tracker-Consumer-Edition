@@ -73,6 +73,9 @@ class SyncRequest(BaseModel):
     since: Optional[str] = None
     changes: list[Change] = Field(default_factory=list,
                                   max_length=sync_core.MAX_CHANGES)
+    # Schema-version negotiation (Sync v3): absent = legacy client, accepted
+    # as current; a WRONG version gets 426 Upgrade Required.
+    schema_version: Optional[int] = None
 
 
 def _auth(authorization: Optional[str]) -> dict:
@@ -89,7 +92,17 @@ def _auth(authorization: Optional[str]) -> dict:
 
 @app.get("/health")
 def health():
-    return {"status": "ok"}
+    return {"status": "ok", "protocol_version": sync_core.PROTOCOL_VERSION}
+
+
+def _check_schema_version(req_schema_version: Optional[int]) -> None:
+    """426 Upgrade Required when a client names a protocol we don't speak."""
+    if req_schema_version is not None and req_schema_version != sync_core.PROTOCOL_VERSION:
+        raise HTTPException(
+            status_code=426,
+            detail={"message": "schema version mismatch — update the app",
+                    "required": sync_core.PROTOCOL_VERSION,
+                    "received": req_schema_version})
 
 
 @app.post("/api/pair")
@@ -132,6 +145,7 @@ def _bump_after_sync(user_id: int, result: dict) -> None:
 @app.post("/api/v2/sync")
 def sync_v2(req: SyncRequest, authorization: Optional[str] = Header(default=None)):
     init_db()
+    _check_schema_version(req.schema_version)
     dev = _auth(authorization)
     # Server-issued cursor: the device's recorded last sync time. A client
     # cannot forge a null/future `since` to skip conflict detection.
@@ -163,6 +177,7 @@ def bootstrap(authorization: Optional[str] = Header(default=None)):
     cats, cats_dict = effective_taxonomy(uid)
     return {
         "user_id": uid,
+        "protocol_version": sync_core.PROTOCOL_VERSION,
         "revision": get_data_revision(uid),
         "settings": settings,
         "rates": get_rates(settings),

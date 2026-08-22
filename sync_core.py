@@ -54,6 +54,10 @@ REQUIRED_FIELDS = {
     "holdings": ("symbol",),
 }
 
+# Protocol version (Sync v3). Clients send schema_version on every call;
+# None (legacy clients) is accepted as current for backward compatibility.
+PROTOCOL_VERSION = 3
+
 MAX_CHANGES = 500        # reject sync calls with more changes
 SNAPSHOT_LIMIT = 5000    # cap snapshot rows per table
 STR_MAX = 500            # cap string field length

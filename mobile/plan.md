@@ -141,8 +141,12 @@ Expense-Tracker-Consumer-Edition/      <- existing Python layout untouched
       household slice — noted on that item.)
 - [ ] Optional POST /api/v2/ask: orchestrator for paired devices
       (token-gated, sanitized via ai.safety, audited).
-- [ ] Schema-version negotiation: client sends schema_version; mismatch ->
+- [x] Schema-version negotiation: client sends schema_version; mismatch ->
       upgrade-required response; local mode unaffected.
+      (r18: PROTOCOL_VERSION=3 in sync_core; absent field = legacy client
+      accepted as current — old builds keep syncing; wrong version gets 426
+      with required/received detail; version also exposed via /health and
+      /api/v2/bootstrap; tests/test_schema_negotiation.py)
 - [ ] QR pairing payload {url, one-time-code} (one-scan pairing; extend
       Settings -> Sync display).
 - [ ] Transport policy: LAN HTTP ok; off-LAN requires Tailscale/TLS; document
