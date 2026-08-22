@@ -162,6 +162,8 @@ online). SERVER-ONLY/delegated: full local-Gemma advisor quality, email alerts
 staging (mail ingestion stays PC-side; results arrive as synced expenses).
 
 - [~] Golden-tested TS core: money math, FX conversion, validators
+  (r5: 82 checks — constants/FX, annuity+loan math, FIN-01 invariant over
+  seeded real DB, month_bounds/parse_date, FIFO sells incl. tax legs)
       (taxonomy-aware semantics of services/finance_queries.py +
       domain/validation.py), canonical loan math (finance.annuity_payment +
       finance_queries.loan_scenario — first Phase-1 slice; 61 checks green);
@@ -270,7 +272,8 @@ Home Assistant/Nabu Casa (~$65/yr convenience cloud), Buckets $64 one-time.
 Phase checklists:
 
 ### Phase -1 (optional stopgap)
-- [ ] PWA manifest + mobile-CSS polish aligned with README roadmap.
+- [x] PWA track superseded by the locked standalone-app decision
+      (r8: README roadmap updated accordingly; no PWA will ship).
 
 ### Phase 0 — walking skeleton
 - [x] All Setup tasks above complete.
