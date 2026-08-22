@@ -44,6 +44,19 @@ export type TermAccount = {
   status: string;
 };
 
+export type Loan = {
+  id: string;
+  name: string;
+  principalEur: number;
+};
+
+export type Holding = {
+  id: string;
+  symbol: string;
+  /** Cost basis in EUR (desktop: cost_eur) — the invariant's cash proxy. */
+  costEur: number;
+};
+
 export interface LocalStore {
   getAccount(): Promise<Account | null>;
   putAccount(account: Account): Promise<void>;
@@ -67,6 +80,16 @@ export interface LocalStore {
   addAccount(a: TermAccount): Promise<void>;
   updateAccount(a: TermAccount): Promise<void>;
   deleteAccount(id: string): Promise<void>;
+
+  /** Loans + holdings complete the six FIN-01 sources on-device. */
+  listLoans(): Promise<Loan[]>;
+  addLoan(l: Loan): Promise<void>;
+  updateLoan(l: Loan): Promise<void>;
+  deleteLoan(id: string): Promise<void>;
+  listHoldings(): Promise<Holding[]>;
+  addHolding(h: Holding): Promise<void>;
+  updateHolding(h: Holding): Promise<void>;
+  deleteHolding(id: string): Promise<void>;
 }
 
 /** Phase-0 store: process-lifetime only. Replaced by op-sqlite + SQLCipher. */
@@ -142,6 +165,38 @@ export class MemoryStore implements LocalStore {
   }
   deleteAccount(id: string): Promise<void> {
     this.accountsList = this.accountsList.filter((x) => x.id !== id);
+    return Promise.resolve();
+  }
+  private loanList: Loan[] = [];
+  async listLoans(): Promise<Loan[]> {
+    return [...this.loanList];
+  }
+  addLoan(l: Loan): Promise<void> {
+    this.loanList.push(l);
+    return Promise.resolve();
+  }
+  updateLoan(l: Loan): Promise<void> {
+    this.replaceById(this.loanList, l);
+    return Promise.resolve();
+  }
+  deleteLoan(id: string): Promise<void> {
+    this.loanList = this.loanList.filter((x) => x.id !== id);
+    return Promise.resolve();
+  }
+  private holdingList: Holding[] = [];
+  async listHoldings(): Promise<Holding[]> {
+    return [...this.holdingList];
+  }
+  addHolding(h: Holding): Promise<void> {
+    this.holdingList.push(h);
+    return Promise.resolve();
+  }
+  updateHolding(h: Holding): Promise<void> {
+    this.replaceById(this.holdingList, h);
+    return Promise.resolve();
+  }
+  deleteHolding(id: string): Promise<void> {
+    this.holdingList = this.holdingList.filter((x) => x.id !== id);
     return Promise.resolve();
   }
 }

@@ -11,7 +11,16 @@ import {
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
 
-import { Account, Expense, Income, SavingsEntry, TermAccount, openStore } from "./src/store";
+import {
+  Account,
+  Expense,
+  Holding,
+  Income,
+  Loan,
+  SavingsEntry,
+  TermAccount,
+  openStore,
+} from "./src/store";
 import { unallocatedBreakdown } from "./core/src/invariant";
 import { monthBounds } from "./core/src/periods";
 import { expenseSummary } from "./core/src/summary";
@@ -39,12 +48,18 @@ export default function App() {
   const [incomes, setIncomes] = useState<Income[]>([]);
   const [savings, setSavings] = useState<SavingsEntry[]>([]);
   const [accounts, setAccounts] = useState<TermAccount[]>([]);
-  const [mode, setMode] = useState<"expense" | "income" | "savings" | "account">("expense");
+  const [loans, setLoans] = useState<Loan[]>([]);
+  const [holdings, setHoldings] = useState<Holding[]>([]);
+  const [mode, setMode] = useState<
+    "expense" | "income" | "savings" | "account" | "loan" | "holding"
+  >("expense");
   const [amount, setAmount] = useState("");
   const [note, setNote] = useState("");
   const [category, setCategory] = useState("");
   const [monthCursor, setMonthCursor] = useState<string | null>(null); // null = current
-  const [editing, setEditing] = useState<{ kind: "expense" | "income" | "savings" | "account"; id: string } | null>(null);
+  const [editing, setEditing] = useState<
+    { kind: "expense" | "income" | "savings" | "account" | "loan" | "holding"; id: string } | null
+  >(null);
   const [editAmount, setEditAmount] = useState("");
   const [editLabel, setEditLabel] = useState(""); // category / source / goal
   const [editNote, setEditNote] = useState("");
@@ -58,6 +73,8 @@ export default function App() {
     store.listIncomes().then(setIncomes);
     store.listSavings().then(setSavings);
     store.listAccounts().then(setAccounts);
+    store.listLoans().then(setLoans);
+    store.listHoldings().then(setHoldings);
   };
   useEffect(refreshLedger, [account]);
 
@@ -108,8 +125,8 @@ export default function App() {
     expenses: expenses.map((e) => ({ amount_eur: e.amountEur })),
     savings: savings.map((s) => ({ deposited_eur: s.amountEur })),
     accounts: accounts.filter((a) => a.status !== "closed").map((a) => ({ amount_eur: a.amountEur })),
-    loans: [],
-    holdings: [],
+    loans: loans.map((l) => ({ principal_eur: l.principalEur })),
+    holdings: holdings.map((h) => ({ cost_eur: h.costEur })),
   });
   const goalMap = new Map<string, number>();
   for (const s of savings) {
@@ -125,7 +142,10 @@ export default function App() {
     return d >= bounds.start && d < bounds.end;
   });
 
-  const openEditor = (kind: "expense" | "income" | "savings" | "account", id: string) => {
+  const openEditor = (
+    kind: "expense" | "income" | "savings" | "account" | "loan" | "holding",
+    id: string,
+  ) => {
     if (kind === "expense") {
       const e = expenses.find((x) => x.id === id);
       if (!e) return;
@@ -144,11 +164,23 @@ export default function App() {
       setEditAmount(String(s.amountEur));
       setEditLabel(s.goalName);
       setEditNote("");
-    } else {
+    } else if (kind === "account") {
       const a = accounts.find((x) => x.id === id);
       if (!a) return;
       setEditAmount(String(a.amountEur));
       setEditLabel(a.goalName);
+      setEditNote("");
+    } else if (kind === "loan") {
+      const l = loans.find((x) => x.id === id);
+      if (!l) return;
+      setEditAmount(String(l.principalEur));
+      setEditLabel(l.name);
+      setEditNote("");
+    } else if (kind === "holding") {
+      const h = holdings.find((x) => x.id === id);
+      if (!h) return;
+      setEditAmount(String(h.costEur));
+      setEditLabel(h.symbol);
       setEditNote("");
     }
     setEditing({ kind, id });
@@ -170,10 +202,18 @@ export default function App() {
       const s = savings.find((x) => x.id === editing.id);
       if (!s) return;
       void store.updateSavings({ ...s, amountEur: pyRound(eur, 2), goalName: editLabel.trim() || "Goal" }).then(refreshLedger);
-    } else {
+    } else if (editing.kind === "account") {
       const a = accounts.find((x) => x.id === editing.id);
       if (!a) return;
       void store.updateAccount({ ...a, amountEur: pyRound(eur, 2), goalName: editLabel.trim() || "Deposit" }).then(refreshLedger);
+    } else if (editing.kind === "loan") {
+      const l = loans.find((x) => x.id === editing.id);
+      if (!l) return;
+      void store.updateLoan({ ...l, principalEur: pyRound(eur, 2), name: editLabel.trim() || "Loan" }).then(refreshLedger);
+    } else if (editing.kind === "holding") {
+      const h = holdings.find((x) => x.id === editing.id);
+      if (!h) return;
+      void store.updateHolding({ ...h, costEur: pyRound(eur, 2), symbol: editLabel.trim().toUpperCase() }).then(refreshLedger);
     }
     setEditing(null);
   };
@@ -183,6 +223,8 @@ export default function App() {
     if (editing.kind === "expense") void store.deleteExpense(editing.id).then(refreshLedger);
     else if (editing.kind === "income") void store.deleteIncome(editing.id).then(refreshLedger);
     else if (editing.kind === "savings") void store.deleteSavings(editing.id).then(refreshLedger);
+    else if (editing.kind === "loan") void store.deleteLoan(editing.id).then(refreshLedger);
+    else if (editing.kind === "holding") void store.deleteHolding(editing.id).then(refreshLedger);
     else void store.deleteAccount(editing.id).then(refreshLedger);
     setEditing(null);
   };
@@ -194,6 +236,38 @@ export default function App() {
     " " + bounds.start.slice(0, 4);
 
   const submitLedger = () => {
+    if (mode === "loan") {
+      const eur = Number(amount.replace(",", "."));
+      if (!Number.isFinite(eur) || eur <= 0) return;
+      store
+        .addLoan({
+          id: String(Date.now()),
+          name: note.trim() || "Loan",
+          principalEur: pyRound(eur, 2),
+        })
+        .then(() => {
+          setAmount("");
+          setNote("");
+          refreshLedger();
+        });
+      return;
+    }
+    if (mode === "holding") {
+      const eur = Number(amount.replace(",", "."));
+      if (!Number.isFinite(eur) || eur <= 0) return;
+      store
+        .addHolding({
+          id: String(Date.now()),
+          symbol: note.trim().toUpperCase() || "ASSET",
+          costEur: pyRound(eur, 2),
+        })
+        .then(() => {
+          setAmount("");
+          setNote("");
+          refreshLedger();
+        });
+      return;
+    }
     if (mode === "account") {
       const eur = Number(amount.replace(",", "."));
       if (!Number.isFinite(eur) || eur <= 0) return;
@@ -312,6 +386,14 @@ export default function App() {
             title={mode === "account" ? "● Term" : "Term"}
             onPress={() => setMode("account")}
           />
+          <Button
+            title={mode === "loan" ? "● Loan" : "Loan"}
+            onPress={() => setMode("loan")}
+          />
+          <Button
+            title={mode === "holding" ? "● Asset" : "Asset"}
+            onPress={() => setMode("holding")}
+          />
         </View>
         <View style={st.form}>
           <TextInput
@@ -320,6 +402,8 @@ export default function App() {
               mode === "expense" ? "Amount (EUR)" :
               mode === "income" ? "Amount received (EUR)" :
               mode === "account" ? "Locked principal (EUR)" :
+              mode === "loan" ? "Principal (EUR)" :
+              mode === "holding" ? "Cost basis EUR" :
               "Deposit (+) / withdrawal (−) EUR"
             }
             keyboardType="decimal-pad"
@@ -339,7 +423,7 @@ export default function App() {
             value={note}
             onChangeText={setNote}
           />
-          <Button title={mode === "account" ? "Open" : mode === "savings" ? "Move" : mode === "income" ? "Log income" : "Log"} onPress={submitLedger} />
+          <Button title={mode === "account" ? "Open" : mode === "loan" ? "Add loan" : mode === "holding" ? "Add asset" : mode === "savings" ? "Move" : mode === "income" ? "Log income" : "Log"} onPress={submitLedger} />
         </View>
         <ScrollView style={st.list}>
           {inMonth.length === 0 && (
@@ -365,6 +449,22 @@ export default function App() {
           {[...accounts].reverse().map((a) => (
             <Text key={a.id} style={[st.row, a.status === "closed" && st.closed]} onPress={() => openEditor("account", a.id)}>
               €{a.amountEur.toFixed(2)} → {a.goalName}{a.status === "closed" ? " (closed)" : ""}
+            </Text>
+          ))}
+          {loans.length > 0 && (
+            <Text style={st.section}>Loans</Text>
+          )}
+          {loans.map((l) => (
+            <Text key={l.id} style={[st.row, st.liability]} onPress={() => openEditor("loan", l.id)}>
+              −€{l.principalEur.toFixed(2)} · {l.name}
+            </Text>
+          ))}
+          {holdings.length > 0 && (
+            <Text style={st.section}>Assets (cost basis)</Text>
+          )}
+          {holdings.map((h) => (
+            <Text key={h.id} style={st.row} onPress={() => openEditor("holding", h.id)}>
+              {h.symbol} · €{h.costEur.toFixed(2)}
             </Text>
           ))}
           {inMonthSavings.length > 0 && (
@@ -439,6 +539,7 @@ const st = StyleSheet.create({
   section: { fontWeight: "700", marginTop: 8, opacity: 0.7 },
   income: { color: "#1a7f37" },
   closed: { opacity: 0.45 },
+  liability: { color: "#b3261e" },
   sheetWrap: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.4)" },
   sheet: { backgroundColor: "white", padding: 20, gap: 10, borderTopLeftRadius: 16, borderTopRightRadius: 16 },
 });

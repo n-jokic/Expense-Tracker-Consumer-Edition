@@ -176,9 +176,9 @@ staging (mail ingestion stays PC-side; results arrive as synced expenses).
       goals with deposit/withdrawal and live balances — all feeding the
       parity-math summary header incl. the FIN-01 unallocated invariant;
       r13: tap-to-edit modal for all three row kinds (edit/delete);
-      r14: term accounts shipped (open/list/edit/close) — four of six
-      FIN-01 input sources live on-device (loans + holdings screens
-      still to come)
+      r14: term accounts shipped (open/list/edit/close); r15: loans +
+      holdings shipped — ALL SIX FIN-01 input sources now live on-device,
+      feeding the parity-math summary header and the live invariant)
       deposits, budgets, recurring, loans, wishlist, milestones/rewards,
       recurring income templates board (IncomeTemplate Log-now + dedup).
 - [ ] Household screen: owner column + admin kick, per-area share_prefs
