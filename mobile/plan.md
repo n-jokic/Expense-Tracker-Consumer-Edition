@@ -377,3 +377,9 @@ phone loss (revocation + encryption-at-rest + no cloud copy).
   (mobile/core/src/invariant.ts) adds Decimal(str(x))-semantics quantizer
   (shortest-repr, distinct from CPython round's exact-binary path);
   populated + empty-user cases green — runner at 63 checks.
+- Round 4: period helpers ported with goldens — month_bounds (year rollover,
+  leap/non-leap February, strptime-lenient non-padded months, error family)
+  and parse_date (UTC round-trip validity check rejects impossible dates);
+  today-relative branches mirror local date.today(); runner at 79 checks.
+  Next in Phase 1: FIFO lot consumption (#15) goldens, monthly aggregation,
+  ledger screens against the frozen LocalStore interface.
