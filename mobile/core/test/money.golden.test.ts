@@ -80,6 +80,47 @@ for (const c of fx.cases.get_rates as Array<{ settings: Record<string, unknown>;
   }
 }
 
+// -- annuity_payment ---------------------------------------------------------
+import { annuityPayment } from "../src/finance.ts";
+
+for (const c of fx.cases.annuity_payment as Array<{
+  principal: number; annual_rate_pct: number; term_months: number; expect: number;
+}>) {
+  const label = `annuity_payment(${c.principal}, ${c.annual_rate_pct}, ${c.term_months})`;
+  const got = annuityPayment(c.principal, c.annual_rate_pct, c.term_months);
+  check(label, got === c.expect, `got ${got}, want ${c.expect}`);
+}
+
+// -- loan_scenario -----------------------------------------------------------
+import { loanScenario } from "../src/finance.ts";
+
+for (const c of fx.cases.loan_scenario as Array<{
+  principal_eur: number; annual_rate_pct: number; term_months: number;
+  extra_monthly_eur: number; expect: Record<string, unknown>;
+}>) {
+  const label = `loan_scenario(${c.principal_eur}, ${c.annual_rate_pct}, ${c.term_months}, +${c.extra_monthly_eur})`;
+  const got = loanScenario(c.principal_eur, c.annual_rate_pct, c.term_months, c.extra_monthly_eur);
+  const want = c.expect;
+  const gotKeys = Object.keys(got).sort().join(",");
+  const wantKeys = Object.keys(want).sort().join(",");
+  if (gotKeys !== wantKeys) {
+    check(label, false, `key mismatch: got [${gotKeys}] want [${wantKeys}]`);
+    continue;
+  }
+  let ok = true;
+  let detail = "";
+  for (const k of Object.keys(want)) {
+    const g = (got as Record<string, unknown>)[k];
+    const w = want[k];
+    const same = typeof w === "number" ? g === w : JSON.stringify(g) === JSON.stringify(w);
+    if (!same) {
+      ok = false;
+      detail += ` ${k}: got ${g}, want ${w};`;
+    }
+  }
+  check(label, ok, detail || "ok");
+}
+
 if (fails.length > 0) {
   console.error(`GOLDEN PARITY FAILED (${fails.length} of ${pass + fails.length} checks):`);
   for (const f of fails) console.error("  - " + f);
