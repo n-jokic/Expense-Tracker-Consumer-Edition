@@ -14,11 +14,19 @@ Usage:
 from __future__ import annotations
 
 import json
+import os
 import sys
+import tempfile
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
+
+# finance_queries imports db at module level; point the persistence layer at a
+# throwaway location BEFORE the import so generation never touches real data.
+_TMP = tempfile.mkdtemp(prefix="golden_gen_")
+os.environ.setdefault("EXPENSE_TRACKER_DATA_DIR", _TMP)
+os.environ.setdefault("DB_PATH", str(Path(_TMP) / "golden.db"))
 
 from domain.money import (  # noqa: E402  (path set above)
     DEFAULT_RATES,
@@ -27,6 +35,8 @@ from domain.money import (  # noqa: E402  (path set above)
     get_rates,
     to_eur,
 )
+from finance import annuity_payment  # noqa: E402
+from services.finance_queries import loan_scenario  # noqa: E402
 
 OUT_PATH = ROOT / "protocol" / "golden" / "money.json"
 
@@ -91,19 +101,64 @@ def build_document() -> dict:
         {"currency_rates": {"RSD": 117.7}, "exchange_rate": 999}
     )  # new-style wins
 
+    # ── Phase-1 slice: canonical loan math (pure functions, no DB) ──────────
+    annuity_cases: list[dict] = []
+    for principal, rate, term in [
+        (10000.0, 0.0, 12),
+        (0.0, 5.0, 12),
+        (-500.0, 5.9, 24),
+        (15000.0, 5.9, 36),
+        (250000.0, 3.99, 120),
+        (8000.0, 24.0, 6),
+        (100.0, 0.1, 3),
+        (12345.67, 7.25, 60),
+    ]:
+        annuity_cases.append({
+            "principal": principal,
+            "annual_rate_pct": rate,
+            "term_months": term,
+            "expect": annuity_payment(principal, rate, term),
+        })
+
+    scenario_cases: list[dict] = []
+    for p, rt, t, extra in [
+        (10000.0, 5.9, 36, 0.0),
+        (10000.0, 5.9, 36, 100.0),
+        (1200.0, 0.0, 12, 50.0),      # zero-rate branch
+        (10000.0, 1200.0, 36, 10.0),  # payment <= interest-only guard
+        (100.0, 0.0, 1, 200.0),       # overpayment clamp (interest_saved=0)
+        (25000.0, 2.49, 84, 250.0),
+    ]:
+        scenario_cases.append({
+            "principal_eur": p,
+            "annual_rate_pct": rt,
+            "term_months": t,
+            "extra_monthly_eur": extra,
+            "expect": loan_scenario(p, rt, t, extra),
+        })
+
     return {
         "meta": {
             "generator": "tools/golden_gen.py",
-            "source": "domain/money.py",
-            "rounding": "CPython round(x, 4) -- correctly rounded, ties-to-even",
-            "note": "TS mirror: mobile/core/src/money.ts must match cent-exact",
+            "sources": [
+                "domain/money.py",
+                "finance.py::annuity_payment",
+                "services/finance_queries.py::loan_scenario",
+            ],
+            "rounding": "CPython round(x, n) -- correctly rounded, ties-to-even",
+            "note": "TS mirror: mobile/core must match cent-exact",
         },
         "constants": {
             "supported_currencies": SUPPORTED_CURRENCIES,
             "default_rates": DEFAULT_RATES,
             "max_amount": MAX_AMOUNT,
         },
-        "cases": {"to_eur": to_eur_cases, "get_rates": get_rates_cases},
+        "cases": {
+            "to_eur": to_eur_cases,
+            "get_rates": get_rates_cases,
+            "annuity_payment": annuity_cases,
+            "loan_scenario": scenario_cases,
+        },
     }
 
 

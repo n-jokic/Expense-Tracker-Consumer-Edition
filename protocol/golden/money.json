@@ -1,5 +1,55 @@
 {
   "cases": {
+    "annuity_payment": [
+      {
+        "annual_rate_pct": 0.0,
+        "expect": 833.3333333333334,
+        "principal": 10000.0,
+        "term_months": 12
+      },
+      {
+        "annual_rate_pct": 5.0,
+        "expect": 0.0,
+        "principal": 0.0,
+        "term_months": 12
+      },
+      {
+        "annual_rate_pct": 5.9,
+        "expect": 0.0,
+        "principal": -500.0,
+        "term_months": 24
+      },
+      {
+        "annual_rate_pct": 5.9,
+        "expect": 455.6497185272857,
+        "principal": 15000.0,
+        "term_months": 36
+      },
+      {
+        "annual_rate_pct": 3.99,
+        "expect": 2529.940475802727,
+        "principal": 250000.0,
+        "term_months": 120
+      },
+      {
+        "annual_rate_pct": 24.0,
+        "expect": 1428.2064986816192,
+        "principal": 8000.0,
+        "term_months": 6
+      },
+      {
+        "annual_rate_pct": 0.1,
+        "expect": 33.338889043177126,
+        "principal": 100.0,
+        "term_months": 3
+      },
+      {
+        "annual_rate_pct": 7.25,
+        "expect": 245.91786187097279,
+        "principal": 12345.67,
+        "term_months": 60
+      }
+    ],
     "get_rates": [
       {
         "expect": {
@@ -143,6 +193,105 @@
           },
           "exchange_rate": 999
         }
+      }
+    ],
+    "loan_scenario": [
+      {
+        "annual_rate_pct": 5.9,
+        "expect": {
+          "annual_rate_pct": 5.9,
+          "monthly_payment": 303.77,
+          "principal_eur": 10000.0,
+          "term_months": 36
+        },
+        "extra_monthly_eur": 0.0,
+        "principal_eur": 10000.0,
+        "term_months": 36
+      },
+      {
+        "annual_rate_pct": 5.9,
+        "expect": {
+          "annual_rate_pct": 5.9,
+          "extra_monthly_eur": 100.0,
+          "interest_saved_eur": 33.9,
+          "monthly_payment": 303.77,
+          "monthly_with_extra": 403.77,
+          "months_needed_with_extra": 27,
+          "months_saved": 9,
+          "principal_eur": 10000.0,
+          "term_months": 36
+        },
+        "extra_monthly_eur": 100.0,
+        "principal_eur": 10000.0,
+        "term_months": 36
+      },
+      {
+        "annual_rate_pct": 0.0,
+        "expect": {
+          "annual_rate_pct": 0.0,
+          "extra_monthly_eur": 50.0,
+          "interest_saved_eur": 0,
+          "monthly_payment": 100.0,
+          "monthly_with_extra": 150.0,
+          "months_needed_with_extra": 8,
+          "months_saved": 4,
+          "principal_eur": 1200.0,
+          "term_months": 12
+        },
+        "extra_monthly_eur": 50.0,
+        "principal_eur": 1200.0,
+        "term_months": 12
+      },
+      {
+        "annual_rate_pct": 1200.0,
+        "expect": {
+          "annual_rate_pct": 1200.0,
+          "extra_monthly_eur": 10.0,
+          "interest_saved_eur": 259900.0,
+          "monthly_payment": 10000.0,
+          "monthly_with_extra": 10010.0,
+          "months_needed_with_extra": 10,
+          "months_saved": 26,
+          "principal_eur": 10000.0,
+          "term_months": 36
+        },
+        "extra_monthly_eur": 10.0,
+        "principal_eur": 10000.0,
+        "term_months": 36
+      },
+      {
+        "annual_rate_pct": 0.0,
+        "expect": {
+          "annual_rate_pct": 0.0,
+          "extra_monthly_eur": 200.0,
+          "interest_saved_eur": 0,
+          "monthly_payment": 100.0,
+          "monthly_with_extra": 300.0,
+          "months_needed_with_extra": 1,
+          "months_saved": 0,
+          "principal_eur": 100.0,
+          "term_months": 1
+        },
+        "extra_monthly_eur": 200.0,
+        "principal_eur": 100.0,
+        "term_months": 1
+      },
+      {
+        "annual_rate_pct": 2.49,
+        "expect": {
+          "annual_rate_pct": 2.49,
+          "extra_monthly_eur": 250.0,
+          "interest_saved_eur": 835.47,
+          "monthly_payment": 324.62,
+          "monthly_with_extra": 574.62,
+          "months_needed_with_extra": 46,
+          "months_saved": 38,
+          "principal_eur": 25000.0,
+          "term_months": 84
+        },
+        "extra_monthly_eur": 250.0,
+        "principal_eur": 25000.0,
+        "term_months": 84
       }
     ],
     "to_eur": [
@@ -840,8 +989,12 @@
   },
   "meta": {
     "generator": "tools/golden_gen.py",
-    "note": "TS mirror: mobile/core/src/money.ts must match cent-exact",
-    "rounding": "CPython round(x, 4) -- correctly rounded, ties-to-even",
-    "source": "domain/money.py"
+    "note": "TS mirror: mobile/core must match cent-exact",
+    "rounding": "CPython round(x, n) -- correctly rounded, ties-to-even",
+    "sources": [
+      "domain/money.py",
+      "finance.py::annuity_payment",
+      "services/finance_queries.py::loan_scenario"
+    ]
   }
 }
