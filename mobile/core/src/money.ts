@@ -36,6 +36,59 @@ function pow10(n: number): bigint {
 }
 
 /**
+ * Quantize a DECIMAL STRING (shortest round-trip repr, as produced by both
+ * Python repr(float) and JS String(number)) to `scale` digits after the
+ * point, ties-to-even. Mirrors Decimal(str(x)).quantize(...) semantics.
+ * Returns value * 10^scale as BigInt.
+ */
+export function decimalStringToScaled(
+  s: string,
+  scale: number,
+): bigint {
+  let str = s.trim();
+  let neg = false;
+  if (str.startsWith("-")) {
+    neg = true;
+    str = str.slice(1);
+  } else if (str.startsWith("+")) {
+    str = str.slice(1);
+  }
+  let exp10 = 0;
+  const eIdx = str.search(/[eE]/);
+  if (eIdx >= 0) {
+    exp10 = Number(str.slice(eIdx + 1));
+    str = str.slice(0, eIdx);
+  }
+  const dot = str.indexOf(".");
+  let digits: string;
+  if (dot >= 0) {
+    exp10 -= str.length - dot - 1;
+    digits = str.slice(0, dot) + str.slice(dot + 1);
+  } else {
+    digits = str;
+  }
+  while (digits.length > 1 && digits.startsWith("0")) digits = digits.slice(1);
+  const mag = digits === "" ? 0n : BigInt(digits);
+  // value = mag * 10^exp10 ; scaled = value * 10^scale
+  const total = exp10 + scale;
+  let sInt: bigint;
+  let remNum = 0n;
+  let remDen = 1n;
+  if (total >= 0) {
+    sInt = mag * pow10(total);
+  } else {
+    const q = pow10(-total);
+    sInt = mag / q;
+    remNum = mag % q;
+    remDen = q;
+  }
+  if (remNum * 2n > remDen || (remNum * 2n === remDen && sInt % 2n === 1n)) {
+    sInt += 1n;
+  }
+  return neg ? -sInt : sInt;
+}
+
+/**
  * Exact decimal decomposition of a finite double:
  *   |x| = digits * 10^exp   (digits: integer BigInt)
  * derived from the IEEE-754 bit pattern without any floating-point scaling.

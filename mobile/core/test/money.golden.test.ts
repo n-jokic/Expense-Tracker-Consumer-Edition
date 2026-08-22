@@ -91,6 +91,30 @@ for (const c of fx.cases.annuity_payment as Array<{
   check(label, got === c.expect, `got ${got}, want ${c.expect}`);
 }
 
+// -- unallocated invariant (seeded-DB fixtures) ------------------------------
+import { unallocatedBreakdown } from "../src/invariant.ts";
+
+for (const c of fx.cases.unallocated as Array<{
+  inputs: Parameters<typeof unallocatedBreakdown>[0];
+  expect: Record<string, number>;
+}>) {
+  const label = "unallocated(" + c.inputs.income.length + " incomes)" + ":";
+  try {
+    const got = unallocatedBreakdown(c.inputs);
+    let ok = true;
+    let detail = "";
+    for (const k of Object.keys(c.expect)) {
+      if (got[k] !== c.expect[k]) {
+        ok = false;
+        detail += " " + k + ": got " + got[k] + ", want " + c.expect[k] + ";";
+      }
+    }
+    check(label, ok, detail || "ok");
+  } catch (e) {
+    check(label, false, e instanceof Error ? e.message : String(e));
+  }
+}
+
 // -- loan_scenario -----------------------------------------------------------
 import { loanScenario } from "../src/finance.ts";
 
