@@ -186,8 +186,17 @@ Phone-side sync engine:
       server-row mappers in core; store gains typed upsertSynced; App pairs,
       pulls a full snapshot, and merges expenses/income/loans/holdings into
       local stores — verified against the captured fixture rows. Remaining:
-      durable persistence for token/outbox, savings/accounts mappers,
-      incremental since-cursor usage, conflict cards.)
+      durable persistence for token/outbox, incremental usage, conflict
+      cards.
+      r24: merge coverage COMPLETED for all six screen-backed tables
+      (savings entries + term accounts added). Fixture hardening: delta
+      contract pinned per-table (timestamped tables deliver once; stamp-less
+      loans/holdings/recurring re-send for id-dedup), failed-entries embedded
+      in the artifact. The pipeline exposed + fixed a REAL server bug
+      (rejected creates were laundered into 'applied') and forced an honest
+      scope call: budgets are NOT syncable — Budget's PK is a server-owned
+      integer autoincrement, incompatible with client-minted string ids;
+      removed from the whitelist before any client shipped.)
 
 - [ ] Pairing flow (scan QR -> token stored in Keychain).
 - [ ] Outbox queue + foreground/background sync (WorkManager / BGTaskScheduler;

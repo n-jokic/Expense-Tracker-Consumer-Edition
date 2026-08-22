@@ -24,7 +24,8 @@ import {
 import { unallocatedBreakdown } from "./core/src/invariant";
 import { getBootstrap, pair, pushChanges } from "./src/syncClient";
 import { planSnapshotMerge } from "./core/src/sync";
-import { rowToExpense, rowToHolding, rowToIncome, rowToLoan } from "./core/src/merge";
+import { rowToExpense, rowToHolding, rowToIncome, rowToLoan, rowToSavingsEntry,
+  rowToTermAccount } from "./core/src/merge";
 import { monthBounds } from "./core/src/periods";
 import { expenseSummary } from "./core/src/summary";
 import { pyRound } from "./core/src/money";
@@ -528,12 +529,17 @@ export default function App() {
                   const mapped = {
                     expenses: (by.expenses ?? []).map(rowToExpense),
                     incomes: (by.income ?? []).map(rowToIncome),
+                    savingsEntries: (by.savings ?? []).map(rowToSavingsEntry),
+                    accounts: (by.savings_accounts ?? []).map(rowToTermAccount),
                     loans: (by.loans ?? []).map(rowToLoan),
                     holdings: (by.holdings ?? []).map(rowToHolding),
                   };
                   return store.upsertSynced(mapped).then(() => {
                     refreshLedger();
-                    setPullInfo(`Merged ${mapped.expenses.length}e/${mapped.incomes.length}i/${mapped.loans.length}l/${mapped.holdings.length}h`);
+                    const n = mapped.expenses.length + mapped.incomes.length +
+                      mapped.savingsEntries.length + mapped.accounts.length +
+                      mapped.loans.length + mapped.holdings.length;
+                    setPullInfo(`Merged ${n} records across 6 tables`);
                   });
                 })
                 .catch((e) => setSyncError(e instanceof Error ? e.message : String(e)));

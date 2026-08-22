@@ -85,6 +85,8 @@ export interface LocalStore {
   upsertSynced(rows: {
     expenses?: Expense[];
     incomes?: Income[];
+    savingsEntries?: SavingsEntry[];
+    accounts?: TermAccount[];
     loans?: Loan[];
     holdings?: Holding[];
   }): Promise<void>;
@@ -178,6 +180,8 @@ export class MemoryStore implements LocalStore {
   async upsertSynced(rows: {
     expenses?: Expense[];
     incomes?: Income[];
+    savingsEntries?: SavingsEntry[];
+    accounts?: TermAccount[];
     loans?: Loan[];
     holdings?: Holding[];
   }): Promise<void> {
@@ -188,6 +192,8 @@ export class MemoryStore implements LocalStore {
     };
     for (const e of rows.expenses ?? []) put(this.expenses, e);
     for (const i of rows.incomes ?? []) put(this.incomes, i);
+    for (const s of rows.savingsEntries ?? []) put(this.savingsEntries, s);
+    for (const a of rows.accounts ?? []) put(this.accountsList, a);
     for (const l of rows.loans ?? []) put(this.loanList, l);
     for (const h of rows.holdings ?? []) put(this.holdingList, h);
   }
