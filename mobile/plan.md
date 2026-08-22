@@ -165,9 +165,10 @@ staging (mail ingestion stays PC-side; results arrive as synced expenses).
       (taxonomy-aware semantics of services/finance_queries.py +
       domain/validation.py), canonical loan math (finance.annuity_payment +
       finance_queries.loan_scenario — first Phase-1 slice; 61 checks green);
-      still to port with goldens: FIFO lot consumption + sell-tax math (#15),
-      monthly aggregation semantics; cent-exact against protocol/golden
-      fixtures.
+      canonical unallocated-funds invariant (FIN-01) ported + verified
+      against seeded real-DB fixtures; still to port with goldens: FIFO lot
+      consumption + sell-tax math (#15), monthly aggregation semantics;
+      cent-exact against protocol/golden fixtures.
 - [ ] Ledger pages: log expense/income, history editor, savings goals + term
       deposits, budgets, recurring, loans, wishlist, milestones/rewards,
       recurring income templates board (IncomeTemplate Log-now + dedup).
@@ -369,3 +370,10 @@ phone loss (revocation + encryption-at-rest + no cloud copy).
   cases, parity runner at 61 checks green; Expo SDK 53 deps installed via
   workspace-local npm cache (global npm-cache EPERM under sandbox); device
   smoke still pending (no adb/emulator on this host).
+- Round 3: FIN-01 invariant parity landed — golden_gen seeds a REAL
+  SQLCipher database (workspace-backed temp + fixed DB key, mirroring the
+  sandbox contract documented in tests/conftest.py) and captures
+  unallocated_breakdown inputs+expectations; TS mirror
+  (mobile/core/src/invariant.ts) adds Decimal(str(x))-semantics quantizer
+  (shortest-repr, distinct from CPython round's exact-binary path);
+  populated + empty-user cases green — runner at 63 checks.
