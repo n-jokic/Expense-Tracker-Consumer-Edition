@@ -186,6 +186,30 @@ for (const c of fx.cases.portfolio_sells as Array<{
   }
 }
 
+// -- monthly expense summary -------------------------------------------------
+import { expenseSummary } from "../src/summary.ts";
+
+for (const c of fx.cases.expense_summary as Array<{
+  month: string;
+  inputs: Parameters<typeof expenseSummary>[0];
+  expect: Record<string, unknown>;
+}>) {
+  const label = "expense_summary[" + c.month + "]";
+  const got = expenseSummary(c.inputs, c.month);
+  const want = c.expect as Record<string, unknown>;
+  let ok = true;
+  let detail = "";
+  for (const k of Object.keys(want)) {
+    const g = (got as unknown as Record<string, unknown>)[k];
+    const w = want[k];
+    if (typeof w === "number" ? g !== w : canon(g) !== canon(w)) {
+      ok = false;
+      detail += " " + k + ": " + JSON.stringify(g) + " vs " + JSON.stringify(w) + ";";
+    }
+  }
+  check(label, ok, detail || "ok");
+}
+
 // -- loan_scenario -----------------------------------------------------------
 import { loanScenario } from "../src/finance.ts";
 

@@ -50,6 +50,211 @@
         "term_months": 60
       }
     ],
+    "expense_summary": [
+      {
+        "expect": {
+          "budget_remaining_eur": 34.17,
+          "budget_total_eur": 140.0,
+          "fun_money_eur": 25.5,
+          "income_eur": 1500.25,
+          "month": "2026-01",
+          "month_end": "2026-02-01",
+          "month_start": "2026-01-01",
+          "monthly_budget_eur": 1200.0,
+          "net_eur": 1394.42,
+          "spent_eur": 105.83,
+          "top_category": {
+            "amount_eur": 45.83,
+            "category": "Groceries"
+          }
+        },
+        "inputs": {
+          "budgets": [
+            {
+              "budgeted_eur": 60.0,
+              "category": "Fun",
+              "month": 1,
+              "subcategory": "",
+              "year": 2026
+            },
+            {
+              "budgeted_eur": 200.0,
+              "category": "Groceries",
+              "month": 1,
+              "subcategory": "",
+              "year": 2026
+            },
+            {
+              "budgeted_eur": 80.0,
+              "category": "Groceries",
+              "month": 1,
+              "subcategory": "Fresh",
+              "year": 2026
+            }
+          ],
+          "expenses": [
+            {
+              "amount_eur": 99.99,
+              "category": "Groceries",
+              "date": "2026-02-05T00:00:00"
+            },
+            {
+              "amount_eur": 20.0,
+              "category": "Fun",
+              "date": "2026-01-21T00:00:00"
+            },
+            {
+              "amount_eur": 40.0,
+              "category": "Dining",
+              "date": "2026-01-15T00:00:00"
+            },
+            {
+              "amount_eur": 33.33,
+              "category": "Groceries",
+              "date": "2026-01-12T00:00:00"
+            },
+            {
+              "amount_eur": 12.5,
+              "category": "Groceries",
+              "date": "2026-01-10T00:00:00"
+            }
+          ],
+          "income": [
+            {
+              "actual_eur": 250.0,
+              "date": "2026-02-01T00:00:00"
+            },
+            {
+              "actual_eur": 500.25,
+              "date": "2026-01-20T00:00:00"
+            },
+            {
+              "actual_eur": 1000.0,
+              "date": "2026-01-01T00:00:00"
+            }
+          ],
+          "settings": {
+            "fun_money": 25.5,
+            "monthly_budget": 1200.0
+          }
+        },
+        "month": "2026-01"
+      },
+      {
+        "expect": {
+          "budget_remaining_eur": -99.99,
+          "budget_total_eur": 0.0,
+          "fun_money_eur": 25.5,
+          "income_eur": 250.0,
+          "month": "2026-02",
+          "month_end": "2026-03-01",
+          "month_start": "2026-02-01",
+          "monthly_budget_eur": 1200.0,
+          "net_eur": 150.01,
+          "spent_eur": 99.99,
+          "top_category": {
+            "amount_eur": 99.99,
+            "category": "Groceries"
+          }
+        },
+        "inputs": {
+          "budgets": [
+            {
+              "budgeted_eur": 60.0,
+              "category": "Fun",
+              "month": 1,
+              "subcategory": "",
+              "year": 2026
+            },
+            {
+              "budgeted_eur": 200.0,
+              "category": "Groceries",
+              "month": 1,
+              "subcategory": "",
+              "year": 2026
+            },
+            {
+              "budgeted_eur": 80.0,
+              "category": "Groceries",
+              "month": 1,
+              "subcategory": "Fresh",
+              "year": 2026
+            }
+          ],
+          "expenses": [
+            {
+              "amount_eur": 99.99,
+              "category": "Groceries",
+              "date": "2026-02-05T00:00:00"
+            },
+            {
+              "amount_eur": 20.0,
+              "category": "Fun",
+              "date": "2026-01-21T00:00:00"
+            },
+            {
+              "amount_eur": 40.0,
+              "category": "Dining",
+              "date": "2026-01-15T00:00:00"
+            },
+            {
+              "amount_eur": 33.33,
+              "category": "Groceries",
+              "date": "2026-01-12T00:00:00"
+            },
+            {
+              "amount_eur": 12.5,
+              "category": "Groceries",
+              "date": "2026-01-10T00:00:00"
+            }
+          ],
+          "income": [
+            {
+              "actual_eur": 250.0,
+              "date": "2026-02-01T00:00:00"
+            },
+            {
+              "actual_eur": 500.25,
+              "date": "2026-01-20T00:00:00"
+            },
+            {
+              "actual_eur": 1000.0,
+              "date": "2026-01-01T00:00:00"
+            }
+          ],
+          "settings": {
+            "fun_money": 25.5,
+            "monthly_budget": 1200.0
+          }
+        },
+        "month": "2026-02"
+      },
+      {
+        "expect": {
+          "budget_remaining_eur": 0.0,
+          "budget_total_eur": 0.0,
+          "fun_money_eur": 0.0,
+          "income_eur": 0.0,
+          "month": "2026-01",
+          "month_end": "2026-02-01",
+          "month_start": "2026-01-01",
+          "monthly_budget_eur": 0.0,
+          "net_eur": 0.0,
+          "spent_eur": 0.0,
+          "top_category": null
+        },
+        "inputs": {
+          "budgets": [],
+          "expenses": [],
+          "income": [],
+          "settings": {
+            "fun_money": 0.0,
+            "monthly_budget": 0.0
+          }
+        },
+        "month": "2026-01"
+      }
+    ],
     "get_rates": [
       {
         "expect": {
@@ -1292,7 +1497,8 @@
       "finance.py::annuity_payment",
       "services/finance_queries.py::loan_scenario",
       "services/finance_queries.py::unallocated_breakdown (seeded DB)",
-      "services/finance_queries.py::month_bounds/parse_date"
+      "services/finance_queries.py::month_bounds/parse_date",
+      "services/finance_queries.py::get_expense_summary"
     ]
   }
 }

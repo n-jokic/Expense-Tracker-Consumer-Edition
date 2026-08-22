@@ -334,6 +334,75 @@ def build_document() -> dict:
         "expect_error_prefix": oversell_prefix,
     })
 
+    # ── Monthly aggregation: get_expense_summary (ledger header math) ────────
+    def _iso_expect(obj):
+        if isinstance(obj, date):
+            return obj.isoformat()
+        if isinstance(obj, tuple):
+            return [_iso_expect(v) for v in obj]
+        if isinstance(obj, list):
+            return [_iso_expect(v) for v in obj]
+        if isinstance(obj, dict):
+            return {k: _iso_expect(v) for k, v in obj.items()}
+        return obj
+
+    sum_uid = db.create_user("golden_sum", "goldensum@example.com", "x", "S")
+    db.save_settings(sum_uid, {"fun_money": 25.5, "monthly_budget": 1200})
+    # Category-level row is OVERRIDDEN by the Fresh sub-row (effective-budget
+    # semantics); Fun stands alone; nothing exists for 2026-02.
+    for yy, mm, cat, sub, val in [
+        (2026, 1, "Groceries", "", 200.0),
+        (2026, 1, "Groceries", "Fresh", 80.0),
+        (2026, 1, "Fun", "", 60.0),
+    ]:
+        db.add_budget(sum_uid, {"year": yy, "month": mm, "category": cat,
+                                "subcategory": sub, "budgeted_eur": val})
+    for dd, amt, cat in [
+        ((2026, 1, 10), 12.5, "Groceries"),
+        ((2026, 1, 12), 33.33, "Groceries"),
+        ((2026, 1, 15), 40.0, "Dining"),
+        ((2026, 1, 21), 20.0, "Fun"),
+        ((2026, 2, 5), 99.99, "Groceries"),
+    ]:
+        db.add_expense(sum_uid, {"date": date(*dd), "amount": amt,
+                                 "currency": "EUR", "amount_eur": amt,
+                                 "category": cat, "description": "x"})
+    for dd, amt in [((2026, 1, 1), 1000.0), ((2026, 1, 20), 500.25),
+                    ((2026, 2, 1), 250.0)]:
+        db.add_income(sum_uid, {"date": date(*dd), "source": "Job",
+                                "income_type": "Salary", "actual": amt,
+                                "actual_eur": amt})
+
+    def _summary_inputs(uid: int) -> dict:
+        exps = [{"date": r["date"].isoformat(),
+                 "amount_eur": float(r["amount_eur"]),
+                 "category": str(r["category"] or "")}
+                for r in db.get_expenses(uid).to_dict("records")]
+        incs = [{"date": r["date"].isoformat(),
+                 "actual_eur": float(r["actual_eur"])}
+                for r in db.get_income(uid).to_dict("records")]
+        buds = [{"year": int(r["year"]), "month": int(r["month"]),
+                 "category": str(r["category"] or ""),
+                 "subcategory": str(r["subcategory"] or ""),
+                 "budgeted_eur": float(r["budgeted_eur"] or 0)}
+                for r in db.get_budgets(uid).to_dict("records")]
+        st = db.get_settings(uid) or {}
+        return {
+            "expenses": exps, "income": incs, "budgets": buds,
+            "settings": {"fun_money": float(st.get("fun_money") or 0),
+                         "monthly_budget": float(st.get("monthly_budget") or 0)},
+        }
+
+    summary_cases = []
+    for uid_s, label_m in [(sum_uid, None), (sum_uid, "2026-02"),
+                           (empty_uid, "2026-01")]:
+        m_arg = label_m or "2026-01"
+        summary_cases.append({
+            "month": m_arg,
+            "inputs": _summary_inputs(uid_s),
+            "expect": _iso_expect(fq.get_expense_summary(uid_s, m_arg)),
+        })
+
     return {
         "meta": {
             "generator": "tools/golden_gen.py",
@@ -343,6 +412,7 @@ def build_document() -> dict:
                 "services/finance_queries.py::loan_scenario",
                 "services/finance_queries.py::unallocated_breakdown (seeded DB)",
                 "services/finance_queries.py::month_bounds/parse_date",
+                "services/finance_queries.py::get_expense_summary",
             ],
             "rounding": "CPython round(x, n) -- correctly rounded, ties-to-even",
             "note": "TS mirror: mobile/core must match cent-exact",
@@ -360,6 +430,7 @@ def build_document() -> dict:
             "unallocated": invariant_cases,
             "periods": period_cases,
             "portfolio_sells": portfolio_cases,
+            "expense_summary": summary_cases,
         },
     }
 
