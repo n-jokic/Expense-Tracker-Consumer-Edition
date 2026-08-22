@@ -62,10 +62,21 @@ def test_sync_golden_fixtures_match_current_api() -> None:
 
 def test_sync_golden_document_shape() -> None:
     doc = json.loads(SYNC.read_text(encoding="utf-8"))
-    assert doc["sync_applied_count"] == 6
+    assert doc["sync_applied_count"] == 7
     assert doc["sync_failed_count"] == 0
     # Server-side EUR recompute pinned: client sent plausible-but-wrong
     # values; the stored rows carry the recomputed ones.
     assert doc["loan_row"]["principal_eur"] == 5000.0
     assert abs(doc["holding_row"]["cost_eur"] - 1851.8519) < 1e-6
-    assert len(doc["snapshot_tables"]) == 8
+    assert len(doc["snapshot_tables"]) == 7
+    # Delta contract: timestamped tables deliver once; stamp-less tables
+    # (loans/holdings/recurring) re-send every sync (id dedup).
+    d = doc["second_sync_delta"]
+    for t in ("expenses", "income", "savings", "savings_accounts"):
+        assert d[t] == 0, f"{t} should not re-send"
+    for t in ("loans", "holdings", "recurring"):
+        assert d[t] >= 1, f"{t} must re-send"
+    # All six captured rows present in the full first snapshot.
+    for key in ("expense_row", "income_row", "loan_row", "holding_row",
+                "savings_row", "account_row"):
+        assert doc[key] is not None, key

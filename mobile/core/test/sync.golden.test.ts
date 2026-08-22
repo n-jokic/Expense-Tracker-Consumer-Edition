@@ -14,7 +14,8 @@ const fx = JSON.parse(readFileSync(fixturePath, "utf-8"));
 import { buildSyncRequest, parseBootstrap, planSnapshotMerge, summarizeSyncResult,
   type SyncSnapshot } from "../src/sync.ts";
 import { Outbox } from "../src/outbox.ts";
-import { rowToExpense, rowToLoan } from "../src/merge.ts";
+import { rowToExpense, rowToHolding, rowToIncome, rowToLoan, rowToSavingsEntry,
+  rowToTermAccount } from "../src/merge.ts";
 
 let pass = 0;
 const failures: string[] = [];
@@ -28,8 +29,8 @@ check("fixture: loan principal_eur recomputed to 5000", fx.loan_row.principal_eu
   String(fx.loan_row?.principal_eur));
 check("fixture: holding cost_eur recomputed via USD rate", Math.abs(fx.holding_row.cost_eur - 1851.8519) < 1e-9,
   String(fx.holding_row?.cost_eur));
-check("fixture: all six changes applied", fx.sync_applied_count === 6 && fx.sync_failed_count === 0);
-check("fixture: snapshot carries eight tables", fx.snapshot_tables.length === 8);
+check("fixture: all seven changes applied", fx.sync_applied_count === 7 && fx.sync_failed_count === 0);
+check("fixture: snapshot carries seven tables", fx.snapshot_tables.length === 7);
 
 // -- planSnapshotMerge over real rows -----------------------------------------
 const snap: SyncSnapshot = {};
@@ -88,12 +89,18 @@ try {
 
 // -- server-row mappers against the REAL captured rows ------------------------
 {
-  const e = rowToExpense({
-    id: "fx-e1", date: "2026-01-10T00:00:00", amount_eur: 12.5,
-    currency: "EUR", category: "Groceries", description: "Fixture shop",
-  });
-  check("mapper: expense keeps business date + eur",
+  const e = rowToExpense(fx.expense_row);
+  check("mapper: expense (real row) keeps business date + eur",
     e.createdAt === "2026-01-10" && e.amountEur === 12.5 && e.category === "Groceries");
+  const i = rowToIncome(fx.income_row);
+  check("mapper: income (real row) maps actual_eur",
+    i.source === "Salary" && i.amountEur === 1000.0 && i.createdAt === "2026-01-25");
+  const s = rowToSavingsEntry(fx.savings_row);
+  check("mapper: savings entry (real row) maps deposited_eur",
+    s.goalName === "Emergency" && s.amountEur === 400.0);
+  const a = rowToTermAccount(fx.account_row);
+  check("mapper: term account (real row) maps rate+status",
+    a.amountEur === 1000.0 && a.annualRate === 2.5 && a.status === "active");
 }
 
 if (fx.loan_row) {
@@ -101,6 +108,19 @@ if (fx.loan_row) {
   check("mapper: loan carries recomputed principal from fixture",
     l.principalEur === 5000.0 && l.name === "Car loan");
 }
+
+if (fx.holding_row) {
+  const h = rowToHolding(fx.holding_row);
+  check("mapper: holding carries recomputed cost from fixture",
+    Math.abs(h.costEur - 1851.8519) < 1e-9 && h.symbol === "VWCE");
+}
+
+// delta contract pinned by the capture itself
+check("delta: stamped tables empty on second sync",
+  fx.second_sync_delta.expenses === 0 && fx.second_sync_delta.income === 0 &&
+  fx.second_sync_delta.savings === 0 && fx.second_sync_delta.savings_accounts === 0);
+check("delta: stamp-less tables re-send",
+  fx.second_sync_delta.loans >= 1 && fx.second_sync_delta.recurring >= 1);
 
 if (failures.length) {
   console.error(`SYNC PARITY FAILED (${failures.length} of ${pass + failures.length}):`);

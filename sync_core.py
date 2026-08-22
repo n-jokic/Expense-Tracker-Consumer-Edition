@@ -45,9 +45,12 @@ SYNC_MODELS = {"expenses": Expense, "income": Income, "savings": Savings,
                # Sync v3 (mobile Phase 2): the phone's loans + holdings join
                # the whitelist — additive only; existing tables untouched.
                "loans": Loan, "holdings": Holding,
-               # r20: budgets + recurring templates (monthly plan data the
-               # ledger screen needs offline). Additive; see plan.md Phase 2.
-               "budgets": Budget, "recurring": Recurring}
+               # r20/r24: recurring templates sync; budgets DO NOT — Budget's
+               # PK is a server-owned INTEGER autoincrement, incompatible with
+               # offline-first client-minted string ids (create_record would
+               # reject every client id). Revisit if budgets ever migrate to
+               # uuid PKs. See tests/test_sync_v3.py::test_budgets_excluded.
+               "recurring": Recurring}
 PROTECTED = ("id", "user_id", "created_at", "updated_at")
 
 # Fields that may legitimately arrive as null from devices (nullable model
@@ -56,7 +59,6 @@ NULLABLE_FIELDS = {
     "loans": {"start_date"},
     "holdings": {"last_price_date"},
     "recurring": {"due_day", "start_month", "notes", "deleted_at"},
-    "budgets": set(),
 }
 
 # Fields a NEW record must include (the server fills id/user_id itself);
@@ -115,12 +117,8 @@ FIELD_SCHEMAS = {
         "currency": "str", "cost_total": "float", "cost_eur": "float",
         "last_price": "float", "last_price_date": "datetime",
     },
-    # r20: budgets (one row per category/subcategory per month) and
-    # recurring expense templates. No *_eur derivation for budgets.
-    "budgets": {
-        "year": "int", "month": "int", "category": "str",
-        "subcategory": "str", "budgeted_eur": "float",
-    },
+    # r24: recurring expense templates sync; budgets excluded (integer PK,
+    # see SYNC_MODELS note).
     "recurring": {
         "category": "str", "subcategory": "str", "description": "str",
         "amount": "float", "currency": "str", "amount_eur": "float",
@@ -696,9 +694,15 @@ def apply_changes(user_id: int, changes: list, since=None) -> dict:
         res = _apply_update(user_id, table, rid, clean, since)
         if res is None:
             ok, final_id = create_record(user_id, table, rid, clean)
-            entry = {"id": rid, "table": table,
-                     "status": "created" if ok else "failed"}
-            if ok and final_id != rid:
+            if not ok:
+                # r24 bugfix: create rejections were laundered into
+                # 'applied' with status='failed' — devices could believe a
+                # record exists when it does not. They must surface here.
+                failed.append({"id": rid, "table": table,
+                               "error": "create rejected"})
+                continue
+            entry = {"id": rid, "table": table, "status": "created"}
+            if final_id != rid:
                 entry["new_id"] = final_id  # id remapped for this client
             applied.append(entry)
         elif "conflict" in res:

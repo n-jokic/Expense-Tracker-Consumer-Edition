@@ -1,10 +1,61 @@
 {
+  "account_row": {
+    "amount": 1000.0,
+    "amount_eur": 1000.0,
+    "annual_rate": 2.5,
+    "created_at": "<ts>",
+    "currency": "EUR",
+    "deleted_at": "<ts-or-null>",
+    "early_annual_rate": null,
+    "goal_name": "Emergency",
+    "id": "fx-a1",
+    "is_deleted": false,
+    "maturity_date": null,
+    "name": "Term 12m",
+    "notes": "",
+    "start_date": null,
+    "status": "active",
+    "updated_at": "<ts>",
+    "user_id": "<uid>"
+  },
   "bootstrap": {
     "has_settings": true,
     "rates_EUR_is_1": true,
     "revision_is_int": true,
     "taxonomy_len": 13
   },
+  "expense_row": {
+    "amount": 12.5,
+    "amount_eur": 12.5,
+    "category": "Groceries",
+    "created_at": "<ts>",
+    "currency": "EUR",
+    "date": "2026-01-10",
+    "deleted_at": "<ts-or-null>",
+    "description": "Fixture shop",
+    "id": "fx-e1",
+    "is_deleted": false,
+    "loan_id": null,
+    "loan_payment_type": "regular",
+    "loan_surcharge_eur": 0.0,
+    "notes": "",
+    "rec_template_id": null,
+    "recurring": false,
+    "subcategory": "",
+    "suggest_accepted": null,
+    "suggest_category": null,
+    "suggest_confidence": null,
+    "suggest_merchant": null,
+    "suggest_model_version": null,
+    "suggest_source": null,
+    "suggest_subcategory": null,
+    "suggest_subcategory_accepted": null,
+    "suggest_subcategory_confidence": null,
+    "suggest_subcategory_source": null,
+    "updated_at": "<ts>",
+    "user_id": "<uid>"
+  },
+  "failed_entries": [],
   "holding_row": {
     "cost_eur": 1851.8519,
     "cost_total": 2000.0,
@@ -16,6 +67,27 @@
     "name": "",
     "quantity": 10.0,
     "symbol": "VWCE",
+    "user_id": "<uid>"
+  },
+  "income_row": {
+    "actual": 1000.0,
+    "actual_eur": 1000.0,
+    "budgeted": 0.0,
+    "budgeted_eur": 0.0,
+    "created_at": "<ts>",
+    "currency": "EUR",
+    "date": "2026-01-25",
+    "deleted_at": "<ts-or-null>",
+    "hours": null,
+    "id": "fx-i1",
+    "income_type": "Salary",
+    "is_deleted": false,
+    "notes": "",
+    "rate": null,
+    "settlement_ref": null,
+    "source": "Salary",
+    "template_id": null,
+    "updated_at": "<ts>",
     "user_id": "<uid>"
   },
   "loan_row": {
@@ -39,8 +111,26 @@
     "source": "api.py /api/v2/bootstrap + /api/v2/sync"
   },
   "recomputed_principal_eur_gt_4900": false,
-  "snapshot_counts": {
-    "budgets": 0,
+  "savings_row": {
+    "accrual_key": null,
+    "balance_eur": 0.0,
+    "created_at": "<ts>",
+    "currency": "EUR",
+    "date": "2026-01-05",
+    "deleted_at": "<ts-or-null>",
+    "deposited": 400.0,
+    "deposited_eur": 400.0,
+    "goal_name": "Emergency",
+    "id": "fx-s1",
+    "interest_rate": 0.0,
+    "is_deleted": false,
+    "notes": "",
+    "settlement_ref": null,
+    "target_eur": 0.0,
+    "updated_at": "<ts>",
+    "user_id": "<uid>"
+  },
+  "second_sync_delta": {
     "expenses": 0,
     "holdings": 1,
     "income": 0,
@@ -49,8 +139,16 @@
     "savings": 0,
     "savings_accounts": 0
   },
+  "snapshot_counts": {
+    "expenses": 1,
+    "holdings": 1,
+    "income": 1,
+    "loans": 1,
+    "recurring": 1,
+    "savings": 1,
+    "savings_accounts": 1
+  },
   "snapshot_tables": [
-    "budgets",
     "expenses",
     "holdings",
     "income",
@@ -59,6 +157,6 @@
     "savings",
     "savings_accounts"
   ],
-  "sync_applied_count": 6,
+  "sync_applied_count": 7,
   "sync_failed_count": 0
 }

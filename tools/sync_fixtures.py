@@ -76,9 +76,6 @@ def build_document() -> dict:
             {"table": "holdings", "id": "fx-h1", "fields": {
                 "symbol": "VWCE", "quantity": 10.0,
                 "cost_total": 2000.0, "currency": "USD", "cost_eur": 1800.0}},
-            {"table": "budgets", "id": "fx-b1", "fields": {
-                "year": 2026, "month": 1, "category": "Groceries",
-                "subcategory": "", "budgeted_eur": 300.0}},
             {"table": "recurring", "id": "fx-r1", "fields": {
                 "category": "Housing & Utilities", "description": "Rent",
                 "amount": 800.0, "currency": "EUR", "amount_eur": 800.0,
@@ -86,15 +83,33 @@ def build_document() -> dict:
         ]
         # Plausible-but-WRONG client EUR values: guards pass, server recompute
         # must overwrite (negative values would be rejected instead — pinned).
-        changes[2]["fields"]["principal_eur"] = 1.0
-        changes[5]["fields"]["amount_eur"] = -1.0
+        # Targeted BY ID: positional indices shift whenever the list grows.
+        for _ch in changes:
+            if _ch["id"] == "fx-l1":
+                _ch["fields"]["principal_eur"] = 1.0
+            if _ch["id"] == "fx-r1":
+                _ch["fields"]["amount_eur"] = -1.0
+        changes.extend([
+            {"table": "savings", "id": "fx-s1", "fields": {
+                "date": "2026-01-05", "goal_name": "Emergency",
+                "deposited": 400.0, "currency": "EUR", "deposited_eur": 400.0}},
+            {"table": "savings_accounts", "id": "fx-a1", "fields": {
+                "goal_name": "Emergency", "name": "Term 12m",
+                "amount": 1000.0, "currency": "EUR", "amount_eur": 1000.0,
+                "annual_rate": 2.5, "status": "active"}},
+        ])
         syncreq = {"since": None, "schema_version": 3, "changes": changes}
         resp = client.post("/api/v2/sync", json=syncreq, headers=H)
         assert resp.status_code == 200, resp.text
         sync_out = resp.json()
-        snap_resp = client.post("/api/v2/sync", json={
+        # First-ever sync: server cursor is null -> FULL snapshot.
+        snap = sync_out["snapshot"]
+        # Second sync pins the delta contract: timestamped tables return an
+        # EMPTY delta (cursor advanced past them); stamp-less tables
+        # (loans/holdings/recurring) re-send and rely on id dedup (r16 note).
+        delta_resp = client.post("/api/v2/sync", json={
             "since": None, "schema_version": 3, "changes": []}, headers=H)
-        snap = snap_resp.json()['snapshot']
+        delta = delta_resp.json()["snapshot"]
     db.delete_user_account(uid)
     doc = {
         "meta": {"source": "api.py /api/v2/bootstrap + /api/v2/sync"},
@@ -106,12 +121,24 @@ def build_document() -> dict:
         },
         "sync_applied_count": len(sync_out["applied"]),
         "sync_failed_count": len(sync_out["failed"]),
+        # Pinned empty: any entry here means the server rejected a valid
+        # client change and the fixture documents exactly why.
+        "failed_entries": sync_out["failed"],
         "recomputed_principal_eur_gt_4900": any(
             r.get("record_id") == "fx-l1" for r in sync_out["applied"])
             and True,
         "snapshot_tables": sorted(snap.keys()),
         "snapshot_counts": {t: len(rows) for t, rows in snap.items()},
+        "second_sync_delta": {t: len(v) for t, v in delta.items()},
+        "expense_row": next(
+            (r for r in snap["expenses"] if r["id"] == "fx-e1"), None),
+        "income_row": next(
+            (r for r in snap["income"] if r["id"] == "fx-i1"), None),
         "loan_row": next((r for r in snap["loans"] if r["id"] == "fx-l1"), None),
+        "savings_row": next(
+            (r for r in snap["savings"] if r["id"] == "fx-s1"), None),
+        "account_row": next(
+            (r for r in snap["savings_accounts"] if r["id"] == "fx-a1"), None),
         "holding_row": next((r for r in snap["holdings"] if r["id"] == "fx-h1"), None),
     }
     return _scrub(doc)

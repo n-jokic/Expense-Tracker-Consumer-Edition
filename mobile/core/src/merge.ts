@@ -47,3 +47,25 @@ export type HoldingRow = { id: string; symbol: string; costEur: number };
 export function rowToHolding(row: Record<string, unknown>): HoldingRow {
   return { id: str(row.id), symbol: str(row.symbol), costEur: num(row.cost_eur) };
 }
+
+export type SavingsEntryRow = { id: string; goalName: string; amountEur: number; createdAt: string };
+export function rowToSavingsEntry(row: Record<string, unknown>): SavingsEntryRow {
+  return {
+    id: str(row.id),
+    goalName: str(row.goal_name),
+    amountEur: num(row.deposited_eur),
+    createdAt: day(row.date ?? row.created_at),
+  };
+}
+
+export type TermAccountRow = { id: string; goalName: string; amountEur: number; annualRate: number; status: "active" | "closed" };
+export function rowToTermAccount(row: Record<string, unknown>): TermAccountRow {
+  const status = str(row.status, "active");
+  return {
+    id: str(row.id),
+    goalName: str(row.goal_name),
+    amountEur: num(row.amount_eur),
+    annualRate: num(row.annual_rate),
+    status: status === "closed" ? "closed" : "active",
+  };
+}

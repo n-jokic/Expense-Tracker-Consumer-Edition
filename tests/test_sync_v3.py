@@ -99,20 +99,15 @@ def test_holding_snapshot_and_apply_record_fields(test_user):
 
 
 
-def test_budgets_validation_and_snapshot(test_user):
-    clean, errs = validate_fields("budgets", {
-        "year": 2026, "month": 1, "category": "Groceries",
-        "subcategory": "", "budgeted_eur": 200.0,
-    }, rates=None)
-    assert errs == [] and clean['year'] == 2026
-    _, errs2 = validate_fields("budgets", {"month": 13}, rates=None)
-    assert any("month" in e for e in errs2)
-    _, errs3 = validate_fields("budgets", {"year": 1900}, rates=None)
-    assert any("year" in e for e in errs3)
-    _, errs4 = validate_fields("budgets", {"budgeted_eur": -5}, rates=None)
-    assert any("budgeted_eur" in e for e in errs4)
+def test_budgets_excluded_and_recurring_snapshot(test_user):
+    """r24: Budget's integer autoincrement PK cannot accept client-minted
+    string ids, so budgets are NOT syncable (create_record would reject
+    every push). Recurring (uuid PK) remains syncable."""
+    from sync_core import SYNC_MODELS
+    assert "budgets" not in SYNC_MODELS
+    assert "recurring" in SYNC_MODELS
     out, _t = snapshot(test_user, since=None)
-    assert "budgets" in out and "recurring" in out
+    assert "budgets" not in out and "recurring" in out
 
 
 def test_recurring_validation_nullable_and_recompute(test_user):
