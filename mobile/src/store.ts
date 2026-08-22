@@ -27,6 +27,14 @@ export type Income = {
   createdAt: string;
 };
 
+export type SavingsEntry = {
+  id: string;
+  /** Mirrors desktop goal_name — deposits (+) and withdrawals (-). */
+  goalName: string;
+  amountEur: number;
+  createdAt: string;
+};
+
 export interface LocalStore {
   getAccount(): Promise<Account | null>;
   putAccount(account: Account): Promise<void>;
@@ -34,6 +42,8 @@ export interface LocalStore {
   addExpense(e: Expense): Promise<void>;
   listIncomes(): Promise<Income[]>;
   addIncome(i: Income): Promise<void>;
+  listSavings(): Promise<SavingsEntry[]>;
+  addSavings(s: SavingsEntry): Promise<void>;
 }
 
 /** Phase-0 store: process-lifetime only. Replaced by op-sqlite + SQLCipher. */
@@ -59,6 +69,13 @@ export class MemoryStore implements LocalStore {
   }
   async addIncome(i: Income): Promise<void> {
     this.incomes.push(i);
+  }
+  private savingsEntries: SavingsEntry[] = [];
+  async listSavings(): Promise<SavingsEntry[]> {
+    return [...this.savingsEntries];
+  }
+  async addSavings(s: SavingsEntry): Promise<void> {
+    this.savingsEntries.push(s);
   }
 }
 
