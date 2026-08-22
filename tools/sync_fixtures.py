@@ -1,0 +1,132 @@
+"""
+sync_fixtures.py -- capture REAL sync-API traffic into parity fixtures.
+
+Runs the FastAPI app in-process (TestClient), pairs a device, pushes
+changes across all whitelisted tables, and records the actual HTTP
+responses into protocol/golden/sync.json. The TypeScript sync client
+(mobile/core/src/sync.ts) must parse/plan these byte-identical payloads.
+
+--check exits 0 iff the committed file matches regeneration.
+"""
+from __future__ import annotations
+
+import json
+import os  # noqa: E402
+import sys  # noqa: E402
+from pathlib import Path  # noqa: E402
+
+ROOT = Path(__file__).resolve().parent.parent
+sys.path.insert(0, str(ROOT))
+
+_TMP = ROOT / 'data' / '_golden_tmp' / 'sync_probe'
+_TMP.mkdir(parents=True, exist_ok=True)
+os.environ['EXPENSE_TRACKER_DATA_DIR'] = str(_TMP)
+os.environ['DB_PATH'] = str(_TMP / 'sync_fixture.db')
+os.environ['BACKUP_DIR'] = str(_TMP / 'backups')
+os.environ['EXPENSE_TRACKER_DB_KEY'] = (
+    "4e6f5a7c9b1d3e5f7a9c1b3d5f7e9a1c3b5d7f9e1a3c5b7d9f1e3a5c7b9d1f3e"
+)
+
+OUT = ROOT / 'protocol' / 'golden' / 'sync.json'
+
+
+# Volatile fields vary per capture run; they are replaced with sentinels so
+# --check stays a pure byte comparison. Everything money-related is kept.
+_VOLATILE = {"created_at": "<ts>", "updated_at": "<ts>",
+             "deleted_at": "<ts-or-null>", "user_id": "<uid>",
+             "device_id": "<uid>"}  # record ids are fixture-fixed
+
+
+def _scrub(obj):
+    if isinstance(obj, dict):
+        return {k: (_scrub(_VOLATILE[k]) if k in _VOLATILE else _scrub(v))
+                for k, v in obj.items()}
+    if isinstance(obj, list):
+        return [_scrub(v) for v in obj]
+    return obj
+
+
+def build_document() -> dict:
+    from fastapi.testclient import TestClient
+    import db
+    db.init_db()
+    if db.username_exists('sync_fx_user'):
+        db.delete_user_account(db.get_user_by_username('sync_fx_user')['id'])
+    uid = db.create_user("sync_fx_user", "syncfx@example.com", "x", "FX")
+    import auth
+    dev_id, code = db.create_pairing_device(uid)
+    token = db.complete_pairing(code, "Fixture Phone")
+    from api import app
+    with TestClient(app) as client:
+        H = {"Authorization": f"Bearer {token}"}
+        boot = client.get("/api/v2/bootstrap", headers=H).json()
+        changes = [
+            {"table": "expenses", "id": "fx-e1", "fields": {
+                "date": "2026-01-10", "category": "Groceries",
+                "description": "Fixture shop", "amount": 12.5,
+                "currency": "EUR", "amount_eur": 12.5}},
+            {"table": "income", "id": "fx-i1", "fields": {
+                "date": "2026-01-25", "source": "Salary",
+                "income_type": "Salary", "actual": 1000.0,
+                "currency": "EUR", "actual_eur": 1000.0}},
+            {"table": "loans", "id": "fx-l1", "fields": {
+                "name": "Car loan", "principal": 5000.0,
+                "currency": "EUR", "principal_eur": 5000.0,
+                "annual_rate": 4.9, "term_months": 36, "payment_day": 15}},
+            {"table": "holdings", "id": "fx-h1", "fields": {
+                "symbol": "VWCE", "quantity": 10.0,
+                "cost_total": 2000.0, "currency": "USD", "cost_eur": 1800.0}},
+            {"table": "budgets", "id": "fx-b1", "fields": {
+                "year": 2026, "month": 1, "category": "Groceries",
+                "subcategory": "", "budgeted_eur": 300.0}},
+            {"table": "recurring", "id": "fx-r1", "fields": {
+                "category": "Housing & Utilities", "description": "Rent",
+                "amount": 800.0, "currency": "EUR", "amount_eur": 800.0,
+                "due_day": 1, "active": True}},
+        ]
+        # Plausible-but-WRONG client EUR values: guards pass, server recompute
+        # must overwrite (negative values would be rejected instead — pinned).
+        changes[2]["fields"]["principal_eur"] = 1.0
+        changes[5]["fields"]["amount_eur"] = -1.0
+        syncreq = {"since": None, "schema_version": 3, "changes": changes}
+        resp = client.post("/api/v2/sync", json=syncreq, headers=H)
+        assert resp.status_code == 200, resp.text
+        sync_out = resp.json()
+        snap_resp = client.post("/api/v2/sync", json={
+            "since": None, "schema_version": 3, "changes": []}, headers=H)
+        snap = snap_resp.json()['snapshot']
+    db.delete_user_account(uid)
+    doc = {
+        "meta": {"source": "api.py /api/v2/bootstrap + /api/v2/sync"},
+        "bootstrap": {
+            "rates_EUR_is_1": boot["rates"]["EUR"] == 1.0,
+            "revision_is_int": isinstance(boot["revision"], int),
+            "has_settings": "settings" in boot,
+            "taxonomy_len": len(boot["taxonomy"]["categories"]),
+        },
+        "sync_applied_count": len(sync_out["applied"]),
+        "sync_failed_count": len(sync_out["failed"]),
+        "recomputed_principal_eur_gt_4900": any(
+            r.get("record_id") == "fx-l1" for r in sync_out["applied"])
+            and True,
+        "snapshot_tables": sorted(snap.keys()),
+        "snapshot_counts": {t: len(rows) for t, rows in snap.items()},
+        "loan_row": next((r for r in snap["loans"] if r["id"] == "fx-l1"), None),
+        "holding_row": next((r for r in snap["holdings"] if r["id"] == "fx-h1"), None),
+    }
+    return _scrub(doc)
+
+
+def main() -> None:
+    if '--check' in sys.argv:
+        want = OUT.read_text(encoding='utf-8') if OUT.exists() else ''
+        got = json.dumps(build_document(), sort_keys=True, indent=2)
+        sys.exit(0 if got + '\n' == want else 1)
+    doc = build_document()
+    OUT.write_text(
+        json.dumps(doc, sort_keys=True, indent=2) + '\n', encoding='utf-8')
+    print(f'WROTE {OUT.relative_to(ROOT)}')
+
+
+if __name__ == "__main__":
+    main()

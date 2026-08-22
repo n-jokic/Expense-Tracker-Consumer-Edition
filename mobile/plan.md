@@ -163,10 +163,18 @@ Expense-Tracker-Consumer-Edition/      <- existing Python layout untouched
       tests/test_pair_payload.py)
 - [ ] Transport policy: LAN HTTP ok; off-LAN requires Tailscale/TLS; document
       self-signed-cert pinning tradeoffs.
-- [ ] Tests extending tests/test_sync.py +
+- [~] Tests extending tests/test_sync.py +
       tests/test_sync_resurrection.py and tests/test_api.py patterns:
       new-table whitelists, bootstrap endpoint, version gate,
       tombstone/resurrection preserved, cross-user isolation retained.
+      (r16-r20: test_sync_v3.py + test_bootstrap.py + test_schema_negotiation.py
+      cover whitelists/bootstrap/version gate; r21: REAL-API fixture pipeline —
+      tools/sync_fixtures.py captures bootstrap+sync traffic into
+      protocol/golden/sync.json (byte-stable via volatile-field scrubbing;
+      --check drift gate in test_golden_fixtures.py) and the TS sync client
+      core mobile/core/src/sync.ts replays it: 13 checks. Tombstone/
+      resurrection + cross-user isolation remain covered by the pre-existing
+      suites, passing unchanged.)
 
 Phone-side sync engine:
 

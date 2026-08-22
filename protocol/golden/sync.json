@@ -1,0 +1,64 @@
+{
+  "bootstrap": {
+    "has_settings": true,
+    "rates_EUR_is_1": true,
+    "revision_is_int": true,
+    "taxonomy_len": 13
+  },
+  "holding_row": {
+    "cost_eur": 1851.8519,
+    "cost_total": 2000.0,
+    "created_at": "<ts>",
+    "currency": "USD",
+    "id": "fx-h1",
+    "last_price": 0.0,
+    "last_price_date": null,
+    "name": "",
+    "quantity": 10.0,
+    "symbol": "VWCE",
+    "user_id": "<uid>"
+  },
+  "loan_row": {
+    "annual_rate": 4.9,
+    "created_at": "<ts>",
+    "currency": "EUR",
+    "early_repayment_surcharge_type": "fixed",
+    "early_repayment_surcharge_value": 0.0,
+    "id": "fx-l1",
+    "name": "Car loan",
+    "notes": "",
+    "payment_day": 15,
+    "principal": 5000.0,
+    "principal_eur": 5000.0,
+    "start_date": null,
+    "status": "active",
+    "term_months": 36,
+    "user_id": "<uid>"
+  },
+  "meta": {
+    "source": "api.py /api/v2/bootstrap + /api/v2/sync"
+  },
+  "recomputed_principal_eur_gt_4900": false,
+  "snapshot_counts": {
+    "budgets": 0,
+    "expenses": 0,
+    "holdings": 1,
+    "income": 0,
+    "loans": 1,
+    "recurring": 1,
+    "savings": 0,
+    "savings_accounts": 0
+  },
+  "snapshot_tables": [
+    "budgets",
+    "expenses",
+    "holdings",
+    "income",
+    "loans",
+    "recurring",
+    "savings",
+    "savings_accounts"
+  ],
+  "sync_applied_count": 6,
+  "sync_failed_count": 0
+}

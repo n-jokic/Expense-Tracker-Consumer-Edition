@@ -17,6 +17,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 GEN = ROOT / "tools" / "golden_gen.py"
 MONEY = ROOT / "protocol" / "golden" / "money.json"
+SYNC_GEN = ROOT / "tools" / "sync_fixtures.py"
+SYNC = ROOT / "protocol" / "golden" / "sync.json"
 
 
 def test_golden_fixtures_match_current_engine() -> None:
@@ -39,3 +41,31 @@ def test_golden_money_document_shape() -> None:
     assert len(doc["cases"]["get_rates"]) >= 5
     assert any("expect_error_prefix" in c for c in doc["cases"]["to_eur"])
     assert doc["constants"]["default_rates"]["EUR"] == 1.0
+
+
+def test_sync_golden_fixtures_match_current_api() -> None:
+    """Sync v3 (mobile Phase 2): the captured API artifact must match what
+    the CURRENT server produces — a protocol change fails here before the
+    TypeScript sync client can silently diverge."""
+    res = subprocess.run(
+        [sys.executable, str(SYNC_GEN), "--check"],
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+        timeout=180,
+    )
+    assert res.returncode == 0, (
+        "sync golden fixtures drifted from api.py/sync_core; "
+        f"regenerate with: python tools/sync_fixtures.py\n{res.stdout}{res.stderr}"
+    )
+
+
+def test_sync_golden_document_shape() -> None:
+    doc = json.loads(SYNC.read_text(encoding="utf-8"))
+    assert doc["sync_applied_count"] == 6
+    assert doc["sync_failed_count"] == 0
+    # Server-side EUR recompute pinned: client sent plausible-but-wrong
+    # values; the stored rows carry the recomputed ones.
+    assert doc["loan_row"]["principal_eur"] == 5000.0
+    assert abs(doc["holding_row"]["cost_eur"] - 1851.8519) < 1e-6
+    assert len(doc["snapshot_tables"]) == 8
