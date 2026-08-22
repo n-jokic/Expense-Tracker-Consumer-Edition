@@ -6,7 +6,7 @@
  */
 import React, { useEffect, useState } from "react";
 import {
-  Button, KeyboardAvoidingView, Platform, SafeAreaView, ScrollView,
+  Button, KeyboardAvoidingView, Modal, Platform, SafeAreaView, ScrollView,
   StyleSheet, Text, TextInput, View,
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
@@ -43,6 +43,10 @@ export default function App() {
   const [note, setNote] = useState("");
   const [category, setCategory] = useState("");
   const [monthCursor, setMonthCursor] = useState<string | null>(null); // null = current
+  const [editing, setEditing] = useState<{ kind: "expense" | "income" | "savings"; id: string } | null>(null);
+  const [editAmount, setEditAmount] = useState("");
+  const [editLabel, setEditLabel] = useState(""); // category / source / goal
+  const [editNote, setEditNote] = useState("");
 
   useEffect(() => {
     store.getAccount().then(setAccount);
@@ -110,6 +114,65 @@ export default function App() {
     goalMap.set(s.goalName, (goalMap.get(s.goalName) || 0) + s.amountEur);
   }
   const goalBalances = [...goalMap].map(([goal, balance]) => ({ goal, balance }));
+  const inMonthIncomes = incomes.filter((i) => {
+    const d = i.createdAt.slice(0, 10);
+    return d >= bounds.start && d < bounds.end;
+  });
+  const inMonthSavings = savings.filter((s) => {
+    const d = s.createdAt.slice(0, 10);
+    return d >= bounds.start && d < bounds.end;
+  });
+
+  const openEditor = (kind: "expense" | "income" | "savings", id: string) => {
+    if (kind === "expense") {
+      const e = expenses.find((x) => x.id === id);
+      if (!e) return;
+      setEditAmount(String(e.amountEur));
+      setEditLabel(e.category);
+      setEditNote(e.note);
+    } else if (kind === "income") {
+      const i = incomes.find((x) => x.id === id);
+      if (!i) return;
+      setEditAmount(String(i.amountEur));
+      setEditLabel(i.source);
+      setEditNote("");
+    } else {
+      const s = savings.find((x) => x.id === id);
+      if (!s) return;
+      setEditAmount(String(s.amountEur));
+      setEditLabel(s.goalName);
+      setEditNote("");
+    }
+    setEditing({ kind, id });
+  };
+
+  const saveEdit = () => {
+    if (!editing) return;
+    const eur = Number(editAmount.replace(",", "."));
+    if (!Number.isFinite(eur)) return;
+    if (editing.kind === "expense") {
+      const e = expenses.find((x) => x.id === editing.id);
+      if (!e) return;
+      void store.updateExpense({ ...e, amountEur: pyRound(eur, 2), category: editLabel.trim(), note: editNote.trim() }).then(refreshLedger);
+    } else if (editing.kind === "income") {
+      const i = incomes.find((x) => x.id === editing.id);
+      if (!i) return;
+      void store.updateIncome({ ...i, amountEur: pyRound(eur, 2), source: editLabel.trim() || "Income" }).then(refreshLedger);
+    } else {
+      const s = savings.find((x) => x.id === editing.id);
+      if (!s) return;
+      void store.updateSavings({ ...s, amountEur: pyRound(eur, 2), goalName: editLabel.trim() || "Goal" }).then(refreshLedger);
+    }
+    setEditing(null);
+  };
+
+  const deleteRow = () => {
+    if (!editing) return;
+    if (editing.kind === "expense") void store.deleteExpense(editing.id).then(refreshLedger);
+    else if (editing.kind === "income") void store.deleteIncome(editing.id).then(refreshLedger);
+    else void store.deleteSavings(editing.id).then(refreshLedger);
+    setEditing(null);
+  };
   const inMonth = expenses.filter((e) => {
     const d = e.createdAt.slice(0, 10);
     return d >= bounds.start && d < bounds.end;
@@ -248,12 +311,64 @@ export default function App() {
             <Text style={st.muted}>Nothing logged this month.</Text>
           )}
           {[...inMonth].reverse().map((e) => (
-            <Text key={e.id} style={st.row}>
+            <Text key={e.id} style={st.row} onPress={() => openEditor("expense", e.id)}>
               €{e.amountEur.toFixed(2)}{e.category ? ` · ${e.category}` : ""}
               {e.note ? ` — ${e.note}` : ""}
             </Text>
           ))}
+          {inMonthIncomes.length > 0 && (
+            <Text style={st.section}>Income</Text>
+          )}
+          {[...inMonthIncomes].reverse().map((i) => (
+            <Text key={i.id} style={[st.row, st.income]} onPress={() => openEditor("income", i.id)}>
+              +€{i.amountEur.toFixed(2)} · {i.source}
+            </Text>
+          ))}
+          {inMonthSavings.length > 0 && (
+            <Text style={st.section}>Savings moves</Text>
+          )}
+          {[...inMonthSavings].reverse().map((s) => (
+            <Text key={s.id} style={st.row} onPress={() => openEditor("savings", s.id)}>
+              {s.amountEur >= 0 ? "+" : "−"}€{Math.abs(s.amountEur).toFixed(2)} → {s.goalName}
+            </Text>
+          ))}
         </ScrollView>
+        <Modal visible={editing !== null} transparent animationType="slide">
+          <View style={st.sheetWrap}>
+            <View style={st.sheet}>
+              <Text style={st.h1}>
+                Edit {editing?.kind === "expense" ? "expense" : editing?.kind === "income" ? "income" : "savings move"}
+              </Text>
+              <TextInput
+                style={st.input}
+                placeholder="Amount (EUR)"
+                keyboardType="decimal-pad"
+                value={editAmount}
+                onChangeText={setEditAmount}
+              />
+              <TextInput
+                style={st.input}
+                placeholder={editing?.kind === "expense" ? "Category" : editing?.kind === "income" ? "Source" : "Goal"}
+                value={editLabel}
+                onChangeText={setEditLabel}
+                autoCapitalize="words"
+              />
+              {editing?.kind === "expense" && (
+                <TextInput
+                  style={st.input}
+                  placeholder="Note"
+                  value={editNote}
+                  onChangeText={setEditNote}
+                />
+              )}
+              <View style={st.form}>
+                <Button title="Save" onPress={saveEdit} />
+                <Button title="Delete" onPress={deleteRow} />
+                <Button title="Cancel" onPress={() => setEditing(null)} />
+              </View>
+            </View>
+          </View>
+        </Modal>
         <StatusBar style="auto" />
       </SafeAreaView>
     </KeyboardAvoidingView>
@@ -278,4 +393,8 @@ const st = StyleSheet.create({
   summary: { flexDirection: "column", gap: 2 },
   summaryLine: { fontSize: 16, fontWeight: "500" },
   modeRow: { flexDirection: "row", gap: 8 },
+  section: { fontWeight: "700", marginTop: 8, opacity: 0.7 },
+  income: { color: "#1a7f37" },
+  sheetWrap: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.4)" },
+  sheet: { backgroundColor: "white", padding: 20, gap: 10, borderTopLeftRadius: 16, borderTopRightRadius: 16 },
 });

@@ -175,7 +175,8 @@ staging (mail ingestion stays PC-side; results arrive as synced expenses).
       (r10-r12: month-navigable expense log, income logging, savings
       goals with deposit/withdrawal and live balances — all feeding the
       parity-math summary header incl. the FIN-01 unallocated invariant;
-      history editors and term accounts still to come)
+      r13: tap-to-edit modal for all three row kinds (edit/delete);
+      term accounts still to come)
       deposits, budgets, recurring, loans, wishlist, milestones/rewards,
       recurring income templates board (IncomeTemplate Log-now + dedup).
 - [ ] Household screen: owner column + admin kick, per-area share_prefs

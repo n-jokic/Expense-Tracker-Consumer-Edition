@@ -44,6 +44,14 @@ export interface LocalStore {
   addIncome(i: Income): Promise<void>;
   listSavings(): Promise<SavingsEntry[]>;
   addSavings(s: SavingsEntry): Promise<void>;
+
+  /** History editing (r13): full replace by id; hard delete is local-only. */
+  updateExpense(e: Expense): Promise<void>;
+  deleteExpense(id: string): Promise<void>;
+  updateIncome(i: Income): Promise<void>;
+  deleteIncome(id: string): Promise<void>;
+  updateSavings(s: SavingsEntry): Promise<void>;
+  deleteSavings(id: string): Promise<void>;
 }
 
 /** Phase-0 store: process-lifetime only. Replaced by op-sqlite + SQLCipher. */
@@ -76,6 +84,34 @@ export class MemoryStore implements LocalStore {
   }
   async addSavings(s: SavingsEntry): Promise<void> {
     this.savingsEntries.push(s);
+  }
+  private replaceById<T extends { id: string }>(arr: T[], row: T): void {
+    const i = arr.findIndex((x) => x.id === row.id);
+    if (i >= 0) arr[i] = row;
+  }
+  updateExpense(e: Expense): Promise<void> {
+    this.replaceById(this.expenses, e);
+    return Promise.resolve();
+  }
+  deleteExpense(id: string): Promise<void> {
+    this.expenses = this.expenses.filter((x) => x.id !== id);
+    return Promise.resolve();
+  }
+  updateIncome(i: Income): Promise<void> {
+    this.replaceById(this.incomes, i);
+    return Promise.resolve();
+  }
+  deleteIncome(id: string): Promise<void> {
+    this.incomes = this.incomes.filter((x) => x.id !== id);
+    return Promise.resolve();
+  }
+  updateSavings(s: SavingsEntry): Promise<void> {
+    this.replaceById(this.savingsEntries, s);
+    return Promise.resolve();
+  }
+  deleteSavings(id: string): Promise<void> {
+    this.savingsEntries = this.savingsEntries.filter((x) => x.id !== id);
+    return Promise.resolve();
   }
 }
 
