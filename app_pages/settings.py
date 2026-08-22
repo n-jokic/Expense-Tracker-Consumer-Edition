@@ -12,6 +12,7 @@ import pandas as pd
 import streamlit as st
 
 import queries as q
+import api as sync_api
 from forecasting import ml_status_line
 from db import (
     BACKUP_DIR,
@@ -665,6 +666,26 @@ with tab_sync:
     if pair_code:
         st.success(f"Pairing code: **`{pair_code}`** — valid for 10 minutes. "
                    "Enter it in the phone app (or the /api/pair endpoint).")
+        # Sync v3 (mobile Phase 2): one-scan pairing. The QR encodes the JSON
+        # payload {url, code} so the phone app can pair without typing.
+        try:
+            payload = {"url": sync_api.sync_api_url(), "code": pair_code}
+            payload_json = json.dumps(payload)
+            import qrcode
+            qr = qrcode.QRCode(border=1, box_size=6)
+            qr.add_data(payload_json)
+            qr.make(fit=True)
+            img = qr.make_image(fill_color="black", back_color="white")
+            buf = io.BytesIO()
+            img.save(buf, format="PNG")
+            left, right = st.columns([1, 2])
+            with left:
+                st.image(buf.getvalue(), caption="Scan to pair")
+            with right:
+                st.caption("Payload encoded above (manual entry fallback):")
+                st.code(payload_json, language=None)
+        except Exception as e:
+            st.caption(f"QR unavailable ({safe_error(e)}) — use the code above.")
         if st.button("Clear code", icon=":material/close:", width="stretch"):
             st.session_state.pop("pair_code", None)
             st.rerun()

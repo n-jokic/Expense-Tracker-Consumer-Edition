@@ -56,6 +56,32 @@ def _pair_rate_limited(ip: str) -> bool:
         return False
 
 
+def sync_api_url() -> str:
+    """Best-effort LAN URL of this sync API for QR pairing payloads.
+
+    Uses a UDP 'connected' socket trick to find the primary LAN address
+    without sending packets; falls back to localhost when offline. The port
+    honors EXPENSE_TRACKER_SYNC_PORT so reverse proxies can advertise their
+    own public URL.
+    """
+    import socket
+    ip = "127.0.0.1"
+    try:
+        s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+        try:
+            s.connect(("10.255.255.255", 1))
+            ip = s.getsockname()[0]
+        finally:
+            s.close()
+    except OSError:
+        pass
+    try:
+        port = int(os.environ.get("EXPENSE_TRACKER_SYNC_PORT", "8502"))
+    except ValueError:
+        port = 8502
+    return f"http://{ip}:{port}"
+
+
 # ── Request models ────────────────────────────────────────────────────────────
 
 class PairRequest(BaseModel):

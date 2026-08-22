@@ -147,8 +147,13 @@ Expense-Tracker-Consumer-Edition/      <- existing Python layout untouched
       accepted as current — old builds keep syncing; wrong version gets 426
       with required/received detail; version also exposed via /health and
       /api/v2/bootstrap; tests/test_schema_negotiation.py)
-- [ ] QR pairing payload {url, one-time-code} (one-scan pairing; extend
+- [x] QR pairing payload {url, one-time-code} (one-scan pairing; extend
       Settings -> Sync display).
+      (r19: SHIPPED — Settings→Sync renders a scannable QR of the JSON
+      payload {url, code} next to the manual code, using the already-present
+      qrcode dep (zero new dependencies); LAN URL via UDP-socket trick in
+      api.sync_api_url(), EXPENSE_TRACKER_SYNC_PORT override honored;
+      tests/test_pair_payload.py)
 - [ ] Transport policy: LAN HTTP ok; off-LAN requires Tailscale/TLS; document
       self-signed-cert pinning tradeoffs.
 - [ ] Tests extending tests/test_sync.py +
