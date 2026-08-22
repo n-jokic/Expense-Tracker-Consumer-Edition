@@ -132,9 +132,13 @@ Expense-Tracker-Consumer-Edition/      <- existing Python layout untouched
       income_templates, trips, user_milestones, custom_milestones —
       sync_core.py. user_taxonomy rides /api/v2/bootstrap instead of row-sync
       until phone-side category editing is scheduled (see open decisions).
-- [ ] GET /api/v2/bootstrap: settings incl. rates JSON + effective per-user
+- [x] GET /api/v2/bootstrap: settings incl. rates JSON + effective per-user
       taxonomy (UserTaxonomy-backed effective_categories, not static constants)
       + household share_prefs snapshot.
+      (r17: SHIPPED — settings, canonical get_rates JSON, effective taxonomy
+      incl. reserved Uncategorized, data revision + server_time; token-authed
+      read-only; tests/test_bootstrap.py. share_prefs snapshot deferred to the
+      household slice — noted on that item.)
 - [ ] Optional POST /api/v2/ask: orchestrator for paired devices
       (token-gated, sanitized via ai.safety, audited).
 - [ ] Schema-version negotiation: client sends schema_version; mismatch ->

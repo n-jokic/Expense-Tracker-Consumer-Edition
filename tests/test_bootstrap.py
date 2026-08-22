@@ -1,0 +1,70 @@
+"""
+Bootstrap endpoint tests (Sync v3, mobile Phase 2): GET /api/v2/bootstrap
+returns settings, canonical rates, effective taxonomy, and data revision
+behind token auth.
+"""
+
+import pytest
+from fastapi.testclient import TestClient
+
+import api
+from db import (
+    init_db, create_user, delete_user_account, username_exists,
+    get_user_by_username, create_pairing_device, complete_pairing,
+)
+from auth import hash_password
+from domain.taxonomy import CATEGORIES
+
+TEST_USERNAME = "bootstrap_test_user"
+TEST_EMAIL = "bootstrap_test@example.com"
+
+
+@pytest.fixture()
+def test_user():
+    init_db()
+    if username_exists(TEST_USERNAME):
+        delete_user_account(get_user_by_username(TEST_USERNAME)["id"])
+    uid = create_user(TEST_USERNAME, TEST_EMAIL, hash_password("test1234"), "Boot")
+    yield uid
+    delete_user_account(uid)
+
+
+@pytest.fixture()
+def client():
+    api._pair_attempts.clear()
+    with TestClient(api.app) as c:
+        yield c
+    api._pair_attempts.clear()
+
+
+@pytest.fixture()
+def auth_token(test_user):
+    dev_id, code = create_pairing_device(test_user)
+    return complete_pairing(code, "Boot Phone")
+
+
+def test_bootstrap_requires_token(client):
+    assert client.get('/api/v2/bootstrap').status_code == 401
+    assert client.get('/api/v2/bootstrap',
+                      headers={"Authorization": "Bearer nope"}).status_code == 401
+
+
+def test_bootstrap_shape_and_values(client, auth_token, test_user):
+    r = client.get('/api/v2/bootstrap',
+                   headers={"Authorization": f"Bearer {auth_token}"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body['user_id'] == test_user
+    assert isinstance(body['revision'], int)
+    assert isinstance(body['server_time'], str)
+    # Canonical rates: EUR forced to 1.0 (same engine as desktop math).
+    assert body['rates']['EUR'] == 1.0
+    # Effective taxonomy: all defaults present plus the reserved
+    # 'Uncategorized' marker the live registry seeds last.
+    eff = body['taxonomy']['categories']
+    assert set(CATEGORIES).issubset(set(eff))
+    assert 'Uncategorized' in eff
+    assert isinstance(body['taxonomy']['subcategories'], dict)
+    # Settings carry the documented knobs.
+    assert "fun_money" in body["settings"]
+    assert "monthly_budget" in body["settings"]

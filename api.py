@@ -19,13 +19,16 @@ development — see README for the caveats.
 import os
 import time
 import threading
+from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import FastAPI, HTTPException, Header, Request
 from pydantic import BaseModel, Field
 
 from db import (init_db, complete_pairing, device_by_token, touch_device_sync,
-                bump_data_revision)
+                bump_data_revision, get_settings, effective_taxonomy,
+                get_data_revision)
+from utils import get_rates
 import sync_core
 
 app = FastAPI(title="Expense Tracker Sync API")
@@ -141,6 +144,31 @@ def sync_v2(req: SyncRequest, authorization: Optional[str] = Header(default=None
     return {"applied": result["applied"], "conflicts": result["conflicts"],
             "failed": result["failed"], "snapshot": snap,
             "truncated": truncated}
+
+
+@app.get("/api/v2/bootstrap")
+def bootstrap(authorization: Optional[str] = Header(default=None)):
+    """One-shot pull for a freshly paired phone (Sync v3).
+
+    Returns everything a client needs before its first delta sync: the
+    user's settings (incl. fun money / monthly budget), the CANONICAL rates
+    JSON (same engine as desktop money math), the effective per-user
+    taxonomy (honoring renames/deletes), and the current data revision so
+    the client can detect divergence. Read-only; requires a valid token.
+    """
+    init_db()
+    dev = _auth(authorization)
+    uid = dev["user_id"]
+    settings = get_settings(uid)
+    cats, cats_dict = effective_taxonomy(uid)
+    return {
+        "user_id": uid,
+        "revision": get_data_revision(uid),
+        "settings": settings,
+        "rates": get_rates(settings),
+        "taxonomy": {"categories": cats, "subcategories": cats_dict},
+        "server_time": datetime.now(timezone.utc).isoformat(),
+    }
 
 
 if __name__ == "__main__":
