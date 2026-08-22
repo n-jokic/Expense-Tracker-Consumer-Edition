@@ -161,10 +161,13 @@ online). SERVER-ONLY/delegated: full local-Gemma advisor quality, email alerts
 (phone uses local notifications), MCP agent tools, IMAP poller + paste-email
 staging (mail ingestion stays PC-side; results arrive as synced expenses).
 
-- [ ] Golden-tested TS core: money math, FX conversion, validators
+- [~] Golden-tested TS core: money math, FX conversion, validators
       (taxonomy-aware semantics of services/finance_queries.py +
-      domain/validation.py), FIFO lot consumption + sell-tax math (#15),
-      cent-exact against protocol/golden fixtures.
+      domain/validation.py), canonical loan math (finance.annuity_payment +
+      finance_queries.loan_scenario — first Phase-1 slice; 61 checks green);
+      still to port with goldens: FIFO lot consumption + sell-tax math (#15),
+      monthly aggregation semantics; cent-exact against protocol/golden
+      fixtures.
 - [ ] Ledger pages: log expense/income, history editor, savings goals + term
       deposits, budgets, recurring, loans, wishlist, milestones/rewards,
       recurring income templates board (IncomeTemplate Log-now + dedup).
@@ -361,3 +364,8 @@ phone loss (revocation + encryption-at-rest + no cloud copy).
 - Open decision recorded: phone-side category management — read-only from
   /api/v2/bootstrap first (recommended) vs full CRUD with force-remap flows
   in a later phase.
+- Phase 1 started (round 2): golden harness extended to seeded-env import of
+  services.finance_queries (loan_scenario) + finance.annuity_payment — 14 new
+  cases, parity runner at 61 checks green; Expo SDK 53 deps installed via
+  workspace-local npm cache (global npm-cache EPERM under sandbox); device
+  smoke still pending (no adb/emulator on this host).
