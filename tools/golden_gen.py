@@ -201,6 +201,36 @@ def build_document() -> dict:
         "expect": fq.unallocated_breakdown(empty_uid),
     })
 
+    # ── Period helpers (pure; today-relative branches excluded on purpose) ──
+    period_cases: list[dict] = []
+
+    def add_month(arg):
+        entry = {"kind": "month_bounds", "arg": arg}
+        try:
+            first, nxt = fq.month_bounds(arg)
+            entry["expect"] = [first.isoformat(), nxt.isoformat()]
+        except ValueError as exc:
+            entry["expect_error_prefix"] = str(exc).split(":")[0]
+        period_cases.append(entry)
+
+    def add_parse(arg):
+        entry = {"kind": "parse_date", "arg": arg}
+        try:
+            entry["expect"] = fq.parse_date(arg).isoformat()
+        except ValueError as exc:
+            entry["expect_error_prefix"] = str(exc).split(":")[0]
+        period_cases.append(entry)
+
+    for m in ("2026-08", "2026-12", "2024-02", "2023-02", "2026-1", "  2026-07 ",
+              "1999-11", "2100-06"):
+        add_month(m)
+    add_month("2026-13")   # invalid month -> error
+    add_month("Aug-2026")  # wrong format -> error
+    for d in ("2026-08-22", "2024-02-29", " 2026-01-05 ", "2026-1-9"):
+        add_parse(d)
+    add_parse("2026-02-30")   # impossible date -> error
+    add_parse("22/08/2026")   # wrong format -> error
+
     return {
         "meta": {
             "generator": "tools/golden_gen.py",
@@ -209,6 +239,7 @@ def build_document() -> dict:
                 "finance.py::annuity_payment",
                 "services/finance_queries.py::loan_scenario",
                 "services/finance_queries.py::unallocated_breakdown (seeded DB)",
+                "services/finance_queries.py::month_bounds/parse_date",
             ],
             "rounding": "CPython round(x, n) -- correctly rounded, ties-to-even",
             "note": "TS mirror: mobile/core must match cent-exact",
@@ -224,6 +255,7 @@ def build_document() -> dict:
             "annuity_payment": annuity_cases,
             "loan_scenario": scenario_cases,
             "unallocated": invariant_cases,
+            "periods": period_cases,
         },
     }
 

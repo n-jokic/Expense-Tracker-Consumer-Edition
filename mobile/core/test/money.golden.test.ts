@@ -115,6 +115,33 @@ for (const c of fx.cases.unallocated as Array<{
   }
 }
 
+// -- period helpers ----------------------------------------------------------
+import { monthBounds, parseDate } from "../src/periods.ts";
+
+for (const c of fx.cases.periods as Array<{
+  kind: "month_bounds" | "parse_date";
+  arg: string | null;
+  expect?: unknown;
+  expect_error_prefix?: string;
+}>) {
+  const label = c.kind + "(" + JSON.stringify(c.arg) + ")";
+  try {
+    if (c.kind === "month_bounds") {
+      const r = monthBounds(c.arg as string | null);
+      const arr = [r.start, r.end];
+      check(label, JSON.stringify(arr) === JSON.stringify(c.expect),
+        `got ${JSON.stringify(arr)}, want ${JSON.stringify(c.expect)}`);
+    } else {
+      const got = parseDate(c.arg as string | null);
+      check(label, got === c.expect, `got ${got}, want ${c.expect}`);
+    }
+  } catch (e) {
+    const msg = e instanceof Error ? e.message : String(e);
+    if (c.expect_error_prefix !== undefined && msg.startsWith(c.expect_error_prefix)) pass++;
+    else check(label, false, `unexpected error: ${msg}`);
+  }
+}
+
 // -- loan_scenario -----------------------------------------------------------
 import { loanScenario } from "../src/finance.ts";
 

@@ -294,6 +294,112 @@
         "term_months": 84
       }
     ],
+    "periods": [
+      {
+        "arg": "2026-08",
+        "expect": [
+          "2026-08-01",
+          "2026-09-01"
+        ],
+        "kind": "month_bounds"
+      },
+      {
+        "arg": "2026-12",
+        "expect": [
+          "2026-12-01",
+          "2027-01-01"
+        ],
+        "kind": "month_bounds"
+      },
+      {
+        "arg": "2024-02",
+        "expect": [
+          "2024-02-01",
+          "2024-03-01"
+        ],
+        "kind": "month_bounds"
+      },
+      {
+        "arg": "2023-02",
+        "expect": [
+          "2023-02-01",
+          "2023-03-01"
+        ],
+        "kind": "month_bounds"
+      },
+      {
+        "arg": "2026-1",
+        "expect": [
+          "2026-01-01",
+          "2026-02-01"
+        ],
+        "kind": "month_bounds"
+      },
+      {
+        "arg": "  2026-07 ",
+        "expect": [
+          "2026-07-01",
+          "2026-08-01"
+        ],
+        "kind": "month_bounds"
+      },
+      {
+        "arg": "1999-11",
+        "expect": [
+          "1999-11-01",
+          "1999-12-01"
+        ],
+        "kind": "month_bounds"
+      },
+      {
+        "arg": "2100-06",
+        "expect": [
+          "2100-06-01",
+          "2100-07-01"
+        ],
+        "kind": "month_bounds"
+      },
+      {
+        "arg": "2026-13",
+        "expect_error_prefix": "month must be 'current', 'last', or 'YYYY-MM'",
+        "kind": "month_bounds"
+      },
+      {
+        "arg": "Aug-2026",
+        "expect_error_prefix": "month must be 'current', 'last', or 'YYYY-MM'",
+        "kind": "month_bounds"
+      },
+      {
+        "arg": "2026-08-22",
+        "expect": "2026-08-22",
+        "kind": "parse_date"
+      },
+      {
+        "arg": "2024-02-29",
+        "expect": "2024-02-29",
+        "kind": "parse_date"
+      },
+      {
+        "arg": " 2026-01-05 ",
+        "expect": "2026-01-05",
+        "kind": "parse_date"
+      },
+      {
+        "arg": "2026-1-9",
+        "expect": "2026-01-09",
+        "kind": "parse_date"
+      },
+      {
+        "arg": "2026-02-30",
+        "expect_error_prefix": "date must be 'YYYY-MM-DD', 'today', or 'yesterday'",
+        "kind": "parse_date"
+      },
+      {
+        "arg": "22/08/2026",
+        "expect_error_prefix": "date must be 'YYYY-MM-DD', 'today', or 'yesterday'",
+        "kind": "parse_date"
+      }
+    ],
     "to_eur": [
       {
         "amount": 0.0,
@@ -1063,7 +1169,8 @@
       "domain/money.py",
       "finance.py::annuity_payment",
       "services/finance_queries.py::loan_scenario",
-      "services/finance_queries.py::unallocated_breakdown (seeded DB)"
+      "services/finance_queries.py::unallocated_breakdown (seeded DB)",
+      "services/finance_queries.py::month_bounds/parse_date"
     ]
   }
 }
