@@ -270,7 +270,14 @@ staging (mail ingestion stays PC-side; results arrive as synced expenses).
       adapters with offline fallback (desktop parity with #14).
 - [ ] Dashboard: KPIs, budget bars, sparklines, net-worth strip, one-tap
       presets (coffee/lunch/transit).
-- [ ] Insights: rule-based scans offline; ML/anomaly results shown from
+- [~] Insights: rule-based scans offline; ML/anomaly results shown from
+      sync.
+      (r32: RULE SCANS ported + pinned — month_over_month incl. zero-prev
+      and Dec->Jan wrap, top_category_this_month with sorted-first tie
+      break (pandas idxmax semantics), unusual_expenses strict > avg*mult;
+      protocol/golden/insights.json via tools/insights_fixtures.py,
+      core/src/insights.ts replays 10/10. REMAINING under this line:
+      anomaly/ML results rendered from the sync payload.)
       last-sync cache.
 - [x] Deterministic Ask port (T0): fast-routes + validated chart answers.
       (r28: core/src/ask.ts transcribes DETERMINISTIC_PATTERNS order-

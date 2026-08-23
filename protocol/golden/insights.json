@@ -1,0 +1,46 @@
+{
+  "meta": {
+    "source": "services/finance_queries.py rule scans"
+  },
+  "mom_empty": {
+    "change_pct": 0.0,
+    "current": 0.0,
+    "previous": 0.0,
+    "trend": "same"
+  },
+  "mom_no_col": {
+    "change_pct": 0.0,
+    "current": 0.0,
+    "previous": 0.0,
+    "trend": "same"
+  },
+  "mom_wrap": {
+    "change_pct": 50.0,
+    "current": 210.0,
+    "previous": 140.0,
+    "trend": "up"
+  },
+  "mom_zero_prev": {
+    "change_pct": 100.0,
+    "current": 80.0,
+    "previous": 0.0,
+    "trend": "up"
+  },
+  "top_main": {
+    "amount_eur": 130.0,
+    "category": "Groceries"
+  },
+  "top_none": null,
+  "top_tie": {
+    "amount_eur": 50.0,
+    "category": "Alpha"
+  },
+  "unusual_empty_len": 0,
+  "unusual_flagged": [
+    {
+      "amount_eur": 201.0,
+      "category": "Groceries",
+      "date": "2026-01-06"
+    }
+  ]
+}

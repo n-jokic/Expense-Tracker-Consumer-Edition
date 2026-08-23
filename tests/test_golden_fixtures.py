@@ -25,6 +25,8 @@ CAT_GEN = ROOT / "tools" / "categorizer_fixtures.py"
 CAT = ROOT / "protocol" / "golden" / "categorizer.json"
 FC_GEN = ROOT / "tools" / "forecast_fixtures.py"
 FC = ROOT / "protocol" / "golden" / "forecast.json"
+INS_GEN = ROOT / "tools" / "insights_fixtures.py"
+INS = ROOT / "protocol" / "golden" / "insights.json"
 
 
 def test_golden_fixtures_match_current_engine() -> None:
@@ -120,6 +122,21 @@ def test_forecast_golden_matches_current_primitives() -> None:
     assert res.returncode == 0, (
         "forecast goldens drifted from forecasting.py; regenerate with: "
         f"python tools/forecast_fixtures.py\n{res.stdout}{res.stderr}"
+    )
+
+
+def test_insights_golden_matches_current_scans() -> None:
+    """Rule-scan drift gate (mobile offline insights parity)."""
+    res = subprocess.run(
+        [sys.executable, str(INS_GEN), "--check"],
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+        timeout=120,
+    )
+    assert res.returncode == 0, (
+        "insights goldens drifted from finance_queries.py; regenerate with: "
+        f"python tools/insights_fixtures.py\n{res.stdout}{res.stderr}"
     )
 
 
