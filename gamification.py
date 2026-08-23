@@ -61,12 +61,15 @@ MILESTONE_INDEX = {m["id"]: m for m in MILESTONES}
 
 # ── Streak functions ──────────────────────────────────────────────────────────
 
-def get_logging_streak(expenses_df: pd.DataFrame) -> int:
-    """Return consecutive days with at least one expense logged, ending today or yesterday."""
+def get_logging_streak(expenses_df: pd.DataFrame,
+                       today: date | None = None) -> int:
+    """Return consecutive days with at least one expense logged, ending
+    today or yesterday. ``today`` is injectable for deterministic
+    fixtures/tests; omitting it keeps the real system date."""
     if expenses_df.empty:
         return 0
     unique_days = set(expenses_df["date"].dt.date.dropna().tolist())
-    today       = date.today()
+    today       = today or date.today()
     streak      = 0
     check       = today if today in unique_days else today - timedelta(days=1)
     while check in unique_days:

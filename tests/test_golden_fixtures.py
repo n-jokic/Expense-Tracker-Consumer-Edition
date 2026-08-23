@@ -174,6 +174,21 @@ def test_income_golden_matches_current_dedup() -> None:
     )
 
 
+def test_gamification_golden_matches_current_evaluators() -> None:
+    """Streak/milestone drift gate (mobile rewards parity)."""
+    res = subprocess.run(
+        [sys.executable, str(GAM_GEN), "--check"],
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+        timeout=120,
+    )
+    assert res.returncode == 0, (
+        "gamification goldens drifted from gamification.py; regenerate with: "
+        f"python tools/gamification_fixtures.py\n{res.stdout}{res.stderr}"
+    )
+
+
 def test_sync_golden_document_shape() -> None:
     doc = json.loads(SYNC.read_text(encoding="utf-8"))
     assert doc["sync_applied_count"] == 7

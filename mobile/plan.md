@@ -273,6 +273,13 @@ staging (mail ingestion stays PC-side; results arrive as synced expenses).
       feeding the parity-math summary header and the live invariant)
       deposits, budgets, recurring, loans, wishlist, milestones/rewards,
       recurring income templates board (IncomeTemplate Log-now + dedup).
+      (r38: MILESTONE/STREAK EVALUATORS ported — get_logging_streak
+      (anchor now injectable for tests; desktop default unchanged),
+      budget_adherence_streak walk incl. effective_category_budgets
+      sub-replace semantics, detect_raise sequence scan; pinned via
+      tools/gamification_fixtures.py -> protocol/golden/gamification.json;
+      core/src/gamification.ts replays 12/12. Badge DEFINITIONS list +
+      milestone UI remain.)
       (r36: DEDUP MATH ported — settlement_ref 'tpl:{id}:{y}:{m}' guard and
       _unlogged_income_templates matching (template_id hit OR exact
       desc+amount fallback; inactive/other-month excluded) pinned via

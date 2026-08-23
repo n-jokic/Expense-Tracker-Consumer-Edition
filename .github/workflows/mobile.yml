@@ -28,6 +28,7 @@ jobs:
       - run: node --experimental-strip-types mobile/core/test/ask.transport.test.ts
       - run: node --experimental-strip-types mobile/core/test/income.golden.test.ts
       - run: node --experimental-strip-types mobile/core/test/rateCache.test.ts
+      - run: node --experimental-strip-types mobile/core/test/gamification.golden.test.ts
       # Regeneration must be a no-op whenever fixtures are committed.
       - run: python tools/golden_gen.py --check
       - run: python tools/sync_fixtures.py --check
@@ -37,4 +38,5 @@ jobs:
       - run: python tools/insights_fixtures.py --check
       - run: python tools/travel_fixtures.py --check
       - run: python tools/income_fixtures.py --check
+      - run: python tools/gamification_fixtures.py --check
         if: runner.os != 'Windows'

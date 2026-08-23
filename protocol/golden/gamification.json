@@ -1,0 +1,56 @@
+{
+  "adherence_streak_from_2026_06": 2,
+  "meta": {
+    "source": "gamification.py streaks + milestones"
+  },
+  "raise_cases": [
+    {
+      "detected": true,
+      "label": "raise"
+    },
+    {
+      "detected": false,
+      "label": "no_raise"
+    },
+    {
+      "detected": true,
+      "label": "dip_then_raise"
+    },
+    {
+      "detected": false,
+      "label": "one_row"
+    },
+    {
+      "detected": false,
+      "label": "other_type_ignored"
+    }
+  ],
+  "streak_cases": [
+    {
+      "label": "today_anchor",
+      "streak": 3,
+      "today": "2026-06-15"
+    },
+    {
+      "label": "yesterday_anchor",
+      "streak": 3,
+      "today": "2026-06-15"
+    },
+    {
+      "label": "gap_breaks",
+      "streak": 1,
+      "today": "2026-06-15"
+    },
+    {
+      "label": "single_old",
+      "streak": 0,
+      "today": "2026-06-15"
+    },
+    {
+      "label": "empty",
+      "streak": 0,
+      "today": "2026-06-15"
+    }
+  ],
+  "today": "2026-06-15"
+}
