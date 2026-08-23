@@ -289,6 +289,13 @@ staging (mail ingestion stays PC-side; results arrive as synced expenses).
       pinned via tools/term_fixtures.py -> protocol/golden/terms.json;
       core/src/term.ts replays 22/22. Term accounts now use the exact
       desktop model on-device.)
+      (r46: LOAN SIMULATOR ported — finance.loan_schedule month-by-month
+      walk against ACTUAL payments (bucket by calendar month from first
+      due; interest books when due passes OR a payment lands; missed/
+      partial extends payoff; surcharge=interest-only; zero-rate ceil;
+      unamortizable => unbounded) + _first_due/_next_due clamping pinned
+      via tools/loan_fixtures.py -> protocol/golden/loans.json;
+      core/src/loans.ts replays 12/12.)
       deposits, budgets, recurring, loans, wishlist, milestones/rewards,
       recurring income templates board (IncomeTemplate Log-now + dedup).
       (r38: MILESTONE/STREAK EVALUATORS ported — get_logging_streak

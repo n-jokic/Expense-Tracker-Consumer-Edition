@@ -45,6 +45,8 @@ WL_GEN = ROOT / "tools" / "wishlist_fixtures.py"
 WL = ROOT / "protocol" / "golden" / "wishlist.json"
 TERM_GEN = ROOT / "tools" / "term_fixtures.py"
 TERM = ROOT / "protocol" / "golden" / "terms.json"
+LN_GEN = ROOT / "tools" / "loan_fixtures.py"
+LN = ROOT / "protocol" / "golden" / "loans.json"
 
 
 def test_golden_fixtures_match_current_engine() -> None:
@@ -290,6 +292,21 @@ def test_term_golden_matches_current_chain() -> None:
     assert res.returncode == 0, (
         "term goldens drifted from finance.py; regenerate with: "
         f"python tools/term_fixtures.py\n{res.stdout}{res.stderr}"
+    )
+
+
+def test_loan_schedule_golden_matches_current_engine() -> None:
+    """Loan-simulator drift gate (mobile loans board parity)."""
+    res = subprocess.run(
+        [sys.executable, str(LN_GEN), "--check"],
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+        timeout=120,
+    )
+    assert res.returncode == 0, (
+        "loan goldens drifted from finance.py; regenerate with: "
+        f"python tools/loan_fixtures.py\n{res.stdout}{res.stderr}"
     )
 
 
