@@ -305,9 +305,15 @@ staging (mail ingestion stays PC-side; results arrive as synced expenses).
       identifier-only field names, bool-y rejected, 60-row cap, title
       fallback); case matrix mirrors tests/test_ai_charts.py; runner now
       60 checks. T0 COMPLETE.)
-- [ ] Ask proposal-flow parity: confirm / undo / redo cards honoring the
+- [~] Ask proposal-flow parity: confirm / undo / redo cards honoring the
       desktop command layer's threshold + rate caps (#26 reversible
       mutations); proposals re-validated before apply.
+      (r34: APPLY PATH done end-to-end — POST /api/v2/ask/apply re-validates
+      via services.commands.set_budget, enforces MAX_AGENT_MUTATIONS_PER_DAY
+      (429) and the per-user confirm threshold (needs_confirmation +
+      threshold_eur when unconfirmed); syncClient.askQuestion/applyProposal
+      transport with injectable fetch, 11 stubbed-fetch checks. REMAINING
+      under this line: undo/redo cards UI + card visuals.)
 - [ ] OCR: ONNX Runtime Mobile running existing RapidOCR models; fallback
       ML Kit / Apple Vision; reconciliation logic golden-tested; row-level
       review sheet; offline capture queue.

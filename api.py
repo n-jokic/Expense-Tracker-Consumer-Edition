@@ -240,6 +240,55 @@ def ask_question(req: AskIn,
     return result
 
 
+class ApplyProposalIn(BaseModel):
+    """Phone-side confirmation of an A7 advisor proposal (#26 parity).
+    Re-validated server-side via services.commands.set_budget — the stored
+    or transmitted proposal is never trusted blindly."""
+    type: str
+    category: Optional[str] = None
+    amount_eur: Optional[float] = None
+    year: Optional[int] = None
+    month: Optional[int] = None
+    confirmed: bool = False
+
+
+@app.post("/api/v2/ask/apply")
+def apply_proposal(req: ApplyProposalIn,
+                   authorization: Optional[str] = Header(default=None)):
+    """Execute one CONFIRMED advisor proposal from the phone.
+
+    Mirrors the desktop confirm-card contract: rate-capped at
+    MAX_AGENT_MUTATIONS_PER_DAY per rolling 24h; amounts above the user's
+    confirm threshold require confirmed=true (the phone shows its own
+    card first). Every field is re-validated in services.commands."""
+    init_db()
+    dev = _auth(authorization)
+    uid = dev["user_id"]
+    from services import commands as _cmd
+    if _cmd.mutation_rate_limited(uid):
+        raise HTTPException(status_code=429, detail=(
+            "agent mutation cap reached "
+            f"({_cmd.MAX_AGENT_MUTATIONS_PER_DAY}/24h)"))
+    if req.type != "budget_change":
+        raise HTTPException(status_code=422,
+                            detail="unsupported proposal type")
+    amount = float(req.amount_eur or 0)
+    if not req.confirmed and _cmd.mutation_requires_confirmation(uid, amount):
+        return {"applied": False,
+                "requires_confirmation": True,
+                "threshold_eur": _cmd.confirm_threshold_eur(uid)}
+    try:
+        res = _cmd.set_budget(uid, str(req.category or ""),
+                              float(req.amount_eur or 0),
+                              year=req.year, month=req.month)
+    except _cmd.CommandError as exc:
+        raise HTTPException(status_code=400, detail=str(exc))
+    _cmd.record_agent_mutation(uid)
+    return {"applied": True, "requires_confirmation": False,
+            "revision": res.revision,
+            "affected_ids": list(res.affected_ids)}
+
+
 class ResolveRequest(BaseModel):
     """Phone-side conflict resolution (Sync v3). "device" applies the
     device value to the server record; "server" keeps the PC version."""

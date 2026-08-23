@@ -92,3 +92,74 @@ def test_empty_question(client, auth_header):
     r = client.post("/api/v2/ask", json={"question": "   "}, headers=auth_header)
     body = r.json()
     assert body["error"] == "Empty question."
+
+
+def test_apply_requires_auth(client):
+    r = client.post("/api/v2/ask/apply", json={"type": "budget_change"})
+    assert r.status_code == 401
+
+
+def test_apply_small_amount_applies(client, auth_header, test_user):
+    r = client.post(
+        "/api/v2/ask/apply",
+        json={"type": "budget_change", "category": "Dining Out",
+              "amount_eur": 120.0, "confirmed": True},
+        headers=auth_header,
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["applied"] is True and body["requires_confirmation"] is False
+    assert body["affected_ids"], body
+    # Budget row actually written for the current period.
+    from datetime import date as _d
+    rows = get_budgets(test_user)
+    recs = rows.to_dict("records") if hasattr(rows, "to_dict") else list(rows)
+    assert any(float(rec.get("budgeted_eur") or 0) == 120.0 for rec in recs)
+
+
+def test_apply_large_amount_needs_confirm_first(client, auth_header):
+    r = client.post(
+        "/api/v2/ask/apply",
+        json={"type": "budget_change", "category": "Groceries",
+              "amount_eur": 5000.0, "confirmed": False},
+        headers=auth_header,
+    )
+    assert r.status_code == 200
+    body = r.json()
+    assert body["applied"] is False
+    assert body["requires_confirmation"] is True
+    assert body["threshold_eur"] > 0
+
+
+def test_apply_unknown_category_400(client, auth_header):
+    r = client.post(
+        "/api/v2/ask/apply",
+        json={"type": "budget_change", "category": "Nonexistent Cat",
+              "amount_eur": 10.0, "confirmed": True},
+        headers=auth_header,
+    )
+    assert r.status_code == 400
+
+
+def test_apply_unsupported_type_422(client, auth_header):
+    r = client.post(
+        "/api/v2/ask/apply",
+        json={"type": "delete_everything", "confirmed": True},
+        headers=auth_header,
+    )
+    assert r.status_code == 422
+
+
+def test_apply_rate_limited(client, auth_header, test_user):
+    from db import get_settings, save_settings
+    from datetime import datetime as _dt
+    save_settings(test_user, {"agent_call_counts": [
+        _dt.utcnow().isoformat() for _ in range(20)]})
+    assert len((get_settings(test_user) or {}).get("agent_call_counts") or []) == 20
+    r = client.post(
+        "/api/v2/ask/apply",
+        json={"type": "budget_change", "category": "Dining Out",
+              "amount_eur": 50.0, "confirmed": True},
+        headers=auth_header,
+    )
+    assert r.status_code == 429

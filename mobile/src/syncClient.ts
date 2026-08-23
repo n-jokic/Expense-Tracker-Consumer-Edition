@@ -3,7 +3,7 @@
  * primitives in core/sync.ts; token persistence is the store's job.
  * Transport policy lives in mobile/sync-transport.md.
  */
-import { parseBootstrap, summarizeSyncResult, type BootstrapJson, type ChangeInput } from "../core/src/sync";
+import { parseBootstrap, summarizeSyncResult, type BootstrapJson, type ChangeInput } from "../core/src/sync.ts";
 
 export const PROTOCOL_VERSION = 3;
 
@@ -154,4 +154,97 @@ export async function pullAll(
     if (!r.truncated) return { snapshot: merged, pages, newIdMap };
   }
   return { snapshot: merged, pages, newIdMap };
+}
+
+export type AskProposalJson = {
+  type?: string;
+  category?: string | null;
+  amount_eur?: number | null;
+  year?: number | null;
+  month?: number | null;
+  requires_confirmation?: boolean;
+  message?: string;
+  [key: string]: unknown;
+};
+
+export type AskOutcome = {
+  answer: string | null;
+  error: string | null;
+  proposal: AskProposalJson | null;
+  requiresLocalModel: boolean;
+  toolCalls: Array<{ tool: string; result: Record<string, unknown> }>;
+};
+
+/** Deterministic ask over /api/v2/ask (r33). */
+export async function askQuestion(
+  baseUrl: string,
+  token: string,
+  question: string,
+): Promise<AskOutcome> {
+  const res = await fetch(normalizeUrl(baseUrl) + "/api/v2/ask", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    body: JSON.stringify({ question }),
+  });
+  if (!res.ok) throw new Error(`ask failed (${res.status})`);
+  const j = (await res.json()) as Record<string, unknown>;
+  return {
+    answer: (j.answer as string | null) ?? null,
+    error: (j.error as string | null) ?? null,
+    proposal: (j.proposal as AskProposalJson | null) ?? null,
+    requiresLocalModel: j.requires_local_model === true,
+    toolCalls: ((j.tool_calls as Array<Record<string, unknown>>) ?? []).map(
+      (tc) => ({
+        tool: String(tc.tool ?? ""),
+        result: (tc.result as Record<string, unknown>) ?? {},
+      }),
+    ),
+  };
+}
+
+export type ApplyOutcome =
+  | { kind: "applied"; revision: number | null; affectedIds: string[] }
+  | { kind: "needs_confirmation"; thresholdEur: number }
+  | { kind: "rejected"; detail: string }
+  | { kind: "rate_limited"; detail: string };
+
+/** Confirm-card apply over /api/v2/ask/apply (threshold/rate-cap aware). */
+export async function applyProposal(
+  baseUrl: string,
+  token: string,
+  proposal: AskProposalJson,
+  confirmed: boolean,
+): Promise<ApplyOutcome> {
+  const res = await fetch(normalizeUrl(baseUrl) + "/api/v2/ask/apply", {
+    method: "POST",
+    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    body: JSON.stringify({
+      type: String(proposal.type ?? ""),
+      category: proposal.category ?? null,
+      amount_eur: proposal.amount_eur ?? null,
+      year: proposal.year ?? null,
+      month: proposal.month ?? null,
+      confirmed,
+    }),
+  });
+  if (res.status === 429) {
+    const d = await res.text();
+    return { kind: "rate_limited", detail: d || "rate limited" };
+  }
+  if (res.status === 400) {
+    return { kind: "rejected", detail: await res.text() };
+  }
+  if (!res.ok) throw new Error(`apply failed (${res.status})`);
+  const j = (await res.json()) as Record<string, unknown>;
+  if (j.requires_confirmation === true) {
+    return {
+      kind: "needs_confirmation",
+      thresholdEur: Number(j.threshold_eur ?? 0),
+    };
+  }
+  return {
+    kind: "applied",
+    revision: (j.revision as number | null) ?? null,
+    affectedIds: (j.affected_ids as string[]) ?? [],
+  };
 }
