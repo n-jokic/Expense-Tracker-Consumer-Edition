@@ -1051,6 +1051,47 @@ def save_receipt_items(user_id: int, items: list[dict], *, entry_date=None,
 
 # ── D2 (item 11): %-auto-allocation of freshly logged income ─────────────────
 
+def plan_auto_allocation(income_amount_eur: float, targets: list,
+                         pool_eur: float) -> dict:
+    """Pure split preview for %-auto-allocation (phone parity twin).
+
+    Applies the SAME math as apply_auto_allocations without any side
+    effects: percent split of the income across targets, pro-rata scaling
+    when the request exceeds the unallocated pool (never overdrawn), and
+    half-cent skips. Returns {"enabled", "requested", "scale", "scaled",
+    "entries": [{type, ref, pct, amount_eur}], "skipped": [...]}.
+    """
+    summary = {"enabled": False, "requested": 0.0, "scale": 1.0,
+               "scaled": False, "entries": [], "skipped": []}
+    rules_ok = isinstance(targets, list)
+    if not rules_ok:
+        return summary
+    usable = [t for t in targets
+              if isinstance(t, dict) and float(t.get("pct") or 0.0) > 0]
+    if not usable:
+        return summary
+    summary["enabled"] = True
+    total_pct = sum(float(t["pct"]) for t in usable)
+    requested = _q2(income_amount_eur * total_pct / 100.0)
+    summary["requested"] = requested
+    scale = 1.0
+    if requested > pool_eur + 0.005 and requested > 0:
+        scale = max(0.0, pool_eur) / requested
+        summary["scaled"] = True
+    summary["scale"] = scale
+    for t in usable:
+        ttype = str(t.get("type"))
+        tref = str(t.get("ref"))
+        pct = float(t["pct"])
+        amount = _q2(income_amount_eur * pct / 100.0 * scale)
+        entry = {"type": ttype, "ref": tref, "pct": pct, "amount_eur": amount}
+        if amount < 0.005:
+            summary["skipped"].append(entry)
+            continue
+        summary["entries"].append(entry)
+    return summary
+
+
 def apply_auto_allocations(user_id: int, *, income_amount_eur: float,
                            income_date) -> dict:
     """Split fresh income into goals/loans by user-defined %-rules.
@@ -1077,27 +1118,20 @@ def apply_auto_allocations(user_id: int, *, income_amount_eur: float,
     rules = db.get_settings(user_id).get("auto_alloc_rules") or {}
     if not isinstance(rules, dict) or not rules.get("enabled"):
         return summary
-    summary["enabled"] = True
-    targets = [t for t in (rules.get("targets") or [])
-               if isinstance(t, dict) and float(t.get("pct") or 0.0) > 0]
-    if not targets:
-        return summary
     pool = fq.unallocated_funds_eur(user_id)
-    total_pct = sum(float(t["pct"]) for t in targets)
-    requested = _q2(income_amount_eur * total_pct / 100.0)
-    scale = 1.0
-    if requested > pool + 0.005 and requested > 0:
-        scale = max(0.0, pool) / requested
-        summary["scaled"] = True
-    for t in targets:
-        ttype = str(t.get("type"))
-        tref = str(t.get("ref"))
-        pct = float(t["pct"])
-        amount = _q2(income_amount_eur * pct / 100.0 * scale)
-        entry = {"type": ttype, "ref": tref, "pct": pct, "amount_eur": amount}
-        if amount < 0.005:
-            summary["skipped"].append(entry)
-            continue
+    # Single source of truth for split/scale/skip math (phone previews use
+    # plan_auto_allocation directly):
+    plan = plan_auto_allocation(income_amount_eur,
+                                rules.get("targets") or [], pool)
+    if not plan["enabled"]:
+        return summary
+    summary["enabled"] = True
+    summary["scaled"] = plan["scaled"]
+    for entry in plan["entries"]:
+        ttype = str(entry["type"])
+        tref = str(entry["ref"])
+        pct = float(entry["pct"])
+        amount = float(entry["amount_eur"])
         try:
             if ttype == "goal":
                 res = deposit_to_goal(user_id, goal_name=tref,

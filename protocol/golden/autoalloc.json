@@ -1,0 +1,160 @@
+{
+  "cases": [
+    {
+      "enabled": true,
+      "entries": [
+        {
+          "amount_eur": 299.99,
+          "pct": 30.0,
+          "ref": "Emergency",
+          "type": "goal"
+        },
+        {
+          "amount_eur": 200.0,
+          "pct": 20.0,
+          "ref": "loan-1",
+          "type": "loan"
+        },
+        {
+          "amount_eur": 0.01,
+          "pct": 0.001,
+          "ref": "Tiny",
+          "type": "goal"
+        }
+      ],
+      "income": 1000.0,
+      "label": "fits",
+      "pool": 500.0,
+      "requested": 500.01,
+      "scale": 0.999980000399992,
+      "scaled": true,
+      "skipped": []
+    },
+    {
+      "enabled": true,
+      "entries": [
+        {
+          "amount_eur": 120.0,
+          "pct": 30.0,
+          "ref": "Emergency",
+          "type": "goal"
+        },
+        {
+          "amount_eur": 80.0,
+          "pct": 20.0,
+          "ref": "loan-1",
+          "type": "loan"
+        }
+      ],
+      "income": 1000.0,
+      "label": "scaled",
+      "pool": 200.0,
+      "requested": 500.01,
+      "scale": 0.3999920001599968,
+      "scaled": true,
+      "skipped": [
+        {
+          "amount_eur": 0.0,
+          "pct": 0.001,
+          "ref": "Tiny",
+          "type": "goal"
+        }
+      ]
+    },
+    {
+      "enabled": true,
+      "entries": [
+        {
+          "amount_eur": 299.99,
+          "pct": 30.0,
+          "ref": "Emergency",
+          "type": "goal"
+        },
+        {
+          "amount_eur": 199.99,
+          "pct": 20.0,
+          "ref": "loan-1",
+          "type": "loan"
+        },
+        {
+          "amount_eur": 0.01,
+          "pct": 0.001,
+          "ref": "Tiny",
+          "type": "goal"
+        }
+      ],
+      "income": 1000.0,
+      "label": "boundary_ok",
+      "pool": 499.995,
+      "requested": 500.01,
+      "scale": 0.999970000599988,
+      "scaled": true,
+      "skipped": []
+    },
+    {
+      "enabled": true,
+      "entries": [],
+      "income": 1000.0,
+      "label": "zero_pool",
+      "pool": 0.0,
+      "requested": 500.01,
+      "scale": 0.0,
+      "scaled": true,
+      "skipped": [
+        {
+          "amount_eur": 0.0,
+          "pct": 30.0,
+          "ref": "Emergency",
+          "type": "goal"
+        },
+        {
+          "amount_eur": 0.0,
+          "pct": 20.0,
+          "ref": "loan-1",
+          "type": "loan"
+        },
+        {
+          "amount_eur": 0.0,
+          "pct": 0.001,
+          "ref": "Tiny",
+          "type": "goal"
+        }
+      ]
+    },
+    {
+      "enabled": true,
+      "entries": [
+        {
+          "amount_eur": 30.0,
+          "pct": 30.0,
+          "ref": "Emergency",
+          "type": "goal"
+        },
+        {
+          "amount_eur": 20.0,
+          "pct": 20.0,
+          "ref": "loan-1",
+          "type": "loan"
+        }
+      ],
+      "income": 100.0,
+      "label": "tiny_skip",
+      "pool": 50.0,
+      "requested": 50.0,
+      "scale": 1.0,
+      "scaled": false,
+      "skipped": [
+        {
+          "amount_eur": 0.0,
+          "pct": 0.001,
+          "ref": "Tiny",
+          "type": "goal"
+        }
+      ]
+    }
+  ],
+  "empty_targets_enabled": false,
+  "meta": {
+    "source": "services/commands.plan_auto_allocation"
+  }
+}

@@ -37,6 +37,8 @@ REC_GEN = ROOT / "tools" / "recurring_fixtures.py"
 REC = ROOT / "protocol" / "golden" / "recurring.json"
 SAL_GEN = ROOT / "tools" / "salary_fixtures.py"
 SAL = ROOT / "protocol" / "golden" / "salary.json"
+AA_GEN = ROOT / "tools" / "autoalloc_fixtures.py"
+AA = ROOT / "protocol" / "golden" / "autoalloc.json"
 
 
 def test_golden_fixtures_match_current_engine() -> None:
@@ -222,6 +224,21 @@ def test_salary_cycle_golden_matches_current_engine() -> None:
     assert res.returncode == 0, (
         "salary goldens drifted from domain/periods.py; regenerate with: "
         f"python tools/salary_fixtures.py\n{res.stdout}{res.stderr}"
+    )
+
+
+def test_autoalloc_golden_matches_current_planner() -> None:
+    """Auto-allocation split drift gate (phone preview parity)."""
+    res = subprocess.run(
+        [sys.executable, str(AA_GEN), "--check"],
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+        timeout=120,
+    )
+    assert res.returncode == 0, (
+        "autoalloc goldens drifted from services/commands.py; regenerate: "
+        f"python tools/autoalloc_fixtures.py\n{res.stdout}{res.stderr}"
     )
 
 

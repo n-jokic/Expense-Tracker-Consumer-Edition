@@ -31,6 +31,7 @@ jobs:
       - run: node --experimental-strip-types mobile/core/test/gamification.golden.test.ts
       - run: node --experimental-strip-types mobile/core/test/recurring.golden.test.ts
       - run: node --experimental-strip-types mobile/core/test/salary.golden.test.ts
+      - run: node --experimental-strip-types mobile/core/test/autoalloc.golden.test.ts
       # Regeneration must be a no-op whenever fixtures are committed.
       - run: python tools/golden_gen.py --check
       - run: python tools/sync_fixtures.py --check
@@ -43,4 +44,5 @@ jobs:
       - run: python tools/gamification_fixtures.py --check
       - run: python tools/recurring_fixtures.py --check
       - run: python tools/salary_fixtures.py --check
+      - run: python tools/autoalloc_fixtures.py --check
         if: runner.os != 'Windows'
