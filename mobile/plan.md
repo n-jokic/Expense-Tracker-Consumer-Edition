@@ -317,6 +317,13 @@ staging (mail ingestion stays PC-side; results arrive as synced expenses).
       tools/merchant_fixtures.py -> protocol/golden/merchants.json;
       core/src/merchant.ts replays 26/26. The phone can now normalize raw
       input before the pinned categorizer — OCR/import loop closes.)
+      (r51: POOL SUMS + TAXONOMY ported — domain/taxonomy.py CATEGORIES
+      (12 cats / 48 subcats) as core/src/taxonomy.ts data, plus
+      utils.fun_spent (cat-or-sub pool, month scope) and
+      utils.travel_spent ('Cat \u203a Sub' pairs incl. blank-sub
+      whole-category rule, bare cat/sub membership, OR-combination)
+      pinned via tools/pools_fixtures.py -> protocol/golden/pools.json;
+      core/src/pools.ts replays 14/14.)
       deposits, budgets, recurring, loans, wishlist, milestones/rewards,
       recurring income templates board (IncomeTemplate Log-now + dedup).
       (r38: MILESTONE/STREAK EVALUATORS ported — get_logging_streak
