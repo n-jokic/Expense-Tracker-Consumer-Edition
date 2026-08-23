@@ -27,7 +27,9 @@ from pydantic import BaseModel, Field
 
 from db import (init_db, complete_pairing, device_by_token, touch_device_sync,
                 bump_data_revision, get_settings, effective_taxonomy,
-                get_data_revision)
+                get_data_revision,
+                get_sync_conflicts, resolve_sync_conflict,
+                apply_record_fields)
 from utils import get_rates
 import sync_core
 
@@ -210,6 +212,52 @@ def bootstrap(authorization: Optional[str] = Header(default=None)):
         "taxonomy": {"categories": cats, "subcategories": cats_dict},
         "server_time": datetime.now(timezone.utc).isoformat(),
     }
+
+class ResolveRequest(BaseModel):
+    """Phone-side conflict resolution (Sync v3). "device" applies the
+    device value to the server record; "server" keeps the PC version."""
+    choice: str
+
+
+@app.get("/api/v2/conflicts")
+def list_conflicts(resolved: bool = False,
+                   authorization: Optional[str] = Header(default=None)):
+    """Unresolved sync conflicts for this device's user (newest first),
+    capped at 100. Additive Sync v3 surface: until now only the desktop
+    Settings UI could see these."""
+    init_db()
+    dev = _auth(authorization)
+    rows = get_sync_conflicts(dev["user_id"], resolved=resolved)[:100]
+    return {"conflicts": rows, "count": len(rows)}
+
+
+@app.post("/api/v2/conflicts/{conflict_id}/resolve")
+def resolve_conflict(conflict_id: int, req: ResolveRequest,
+                     authorization: Optional[str] = Header(default=None)):
+    """Resolve one conflict. choice="device" writes the device value into
+    the server record first; choice="server" keeps the PC version. Both
+    mark the conflict resolved. Cross-user ids resolve to 404."""
+    init_db()
+    dev = _auth(authorization)
+    if req.choice not in ("device", "server"):
+        raise HTTPException(status_code=422, detail="choice must be device or server")
+    uid = dev["user_id"]
+    mine = [c for c in get_sync_conflicts(uid, resolved=False)
+            if c["id"] == conflict_id]
+    if not mine:
+        raise HTTPException(status_code=404, detail="conflict not found")
+    c = mine[0]
+    applied = False
+    if req.choice == "device":
+        dv = c["device_value"] or {}
+        if isinstance(dv, dict) and dv and c["record_id"]:
+            applied = apply_record_fields(uid, c["table_name"],
+                                          c["record_id"], dv)
+            if applied:
+                bump_data_revision(uid)
+    ok = resolve_sync_conflict(uid, conflict_id)
+    return {"resolved": bool(ok), "applied": applied,
+            "choice": req.choice}
 
 
 if __name__ == "__main__":
