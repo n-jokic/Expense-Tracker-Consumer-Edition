@@ -346,8 +346,13 @@ staging (mail ingestion stays PC-side; results arrive as synced expenses).
       savings_scenario with the clamp-after-multiplier and salary<=0
       rate=None edges). ML forecasts stay PC-side compute-on-sync by
       design; phone falls back to these offline primitives.)
-- [ ] FX/market refresh: cached rates with "rates as of DATE" captions; stale
+- [~] FX/market refresh: cached rates with "rates as of DATE" captions; stale
       rates never block logging.
+      (r37: POLICY LAYER done — core/src/rateCache.ts (merge-with-validation,
+      EUR pinned, 7-day staleness, caption builder, logging-can-never-fail
+      guarantee; 9 unit checks) + persist.ts makeRateCacheStore KV seam.
+      REMAINING under this line: the actual market fetch adapter at the
+      sync call site and portfolio price cache.)
 - [ ] AI T1 packs: llama.rn GGUF download (user-initiated, Pro-gated);
       MediaPipe LLM Inference (Android) where applicable; Apple Foundation
       Models (iOS 18+) where available.

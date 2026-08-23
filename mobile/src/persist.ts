@@ -24,6 +24,36 @@ export class MemoryKV implements KV {
   }
 }
 
+export type RateCacheState = {
+  rates: Record<string, number>;
+  fetchedAt: string | null;
+};
+
+export function makeRateCacheStore(kv: KV) {
+  const KEY = "rateCache.v1";
+  return {
+    async load(): Promise<RateCacheState> {
+      try {
+        const raw = await kv.get(KEY);
+        if (!raw) return { rates: {}, fetchedAt: null };
+        const j = JSON.parse(raw) as RateCacheState;
+        return {
+          rates: (j.rates as Record<string, number>) ?? {},
+          fetchedAt: j.fetchedAt ?? null,
+        };
+      } catch {
+        return { rates: {}, fetchedAt: null }; // corrupted: defaults
+      }
+    },
+    async save(state: RateCacheState): Promise<void> {
+      await kv.set(KEY, JSON.stringify(state));
+    },
+    async clear(): Promise<void> {
+      await kv.set(KEY, "");
+    },
+  };
+}
+
 export type SyncState = { token: string | null; url: string | null; outbox: Outbox };
 
 export function makeSyncStateStore(kv: KV) {
