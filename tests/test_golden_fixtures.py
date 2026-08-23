@@ -35,6 +35,8 @@ GAM_GEN = ROOT / "tools" / "gamification_fixtures.py"
 GAM = ROOT / "protocol" / "golden" / "gamification.json"
 REC_GEN = ROOT / "tools" / "recurring_fixtures.py"
 REC = ROOT / "protocol" / "golden" / "recurring.json"
+SAL_GEN = ROOT / "tools" / "salary_fixtures.py"
+SAL = ROOT / "protocol" / "golden" / "salary.json"
 
 
 def test_golden_fixtures_match_current_engine() -> None:
@@ -205,6 +207,21 @@ def test_recurring_golden_matches_current_board() -> None:
     assert res.returncode == 0, (
         "recurring goldens drifted; regenerate with: "
         f"python tools/recurring_fixtures.py\n{res.stdout}{res.stderr}"
+    )
+
+
+def test_salary_cycle_golden_matches_current_engine() -> None:
+    """Salary-cycle drift gate (mobile period bounds parity)."""
+    res = subprocess.run(
+        [sys.executable, str(SAL_GEN), "--check"],
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+        timeout=120,
+    )
+    assert res.returncode == 0, (
+        "salary goldens drifted from domain/periods.py; regenerate with: "
+        f"python tools/salary_fixtures.py\n{res.stdout}{res.stderr}"
     )
 
 

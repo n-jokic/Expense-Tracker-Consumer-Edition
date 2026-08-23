@@ -360,6 +360,10 @@ staging (mail ingestion stays PC-side; results arrive as synced expenses).
       savings_scenario with the clamp-after-multiplier and salary<=0
       rate=None edges). ML forecasts stay PC-side compute-on-sync by
       design; phone falls back to these offline primitives.)
+      (r41: SALARY-CYCLE BOUNDS ported too — domain/periods.
+      compute_salary_cycle incl. latest-salary anchor and month-length
+      clamping pinned via tools/salary_fixtures.py ->
+      protocol/golden/salary.json; core/src/periods.ts replays 7/7.)
 - [~] FX/market refresh: cached rates with "rates as of DATE" captions; stale
       rates never block logging.
       (r37: POLICY LAYER done — core/src/rateCache.ts (merge-with-validation,

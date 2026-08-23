@@ -73,3 +73,40 @@ export function parseDate(d: string | null | undefined): string {
   }
   return iso(y, mo, day);
 }
+
+/**
+ * Salary cycle bounds (parity with domain/periods.compute_salary_cycle):
+ * latest-salary anchor wins; otherwise the salary day of the current or
+ * previous month; period_end = day before the next clamped salary date.
+ */
+export function computeSalaryCycle(
+  todayISO: string,
+  salaryDay = 10,
+  latestSalaryISO: string | null = null,
+): { start: string; end: string } {
+  const iso = (d: Date): string =>
+    d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0");
+  const t = parseDate(todayISO);
+  const [ty, tm, td] = t.split("-").map(Number);
+  const clamp = (y: number, m: number): Date => {
+    const last = new Date(y, m, 0).getDate();
+    return new Date(y, m - 1, Math.min(salaryDay, last));
+  };
+  let ps: Date;
+  if (latestSalaryISO) {
+    ps = new Date(parseDate(latestSalaryISO) + "T00:00:00");
+  } else if (td >= salaryDay) {
+    ps = clamp(ty, tm);
+  } else if (tm > 1) {
+    ps = clamp(ty, tm - 1);
+  } else {
+    ps = clamp(ty - 1, 12);
+  }
+  const py = ps.getFullYear(), pm = ps.getMonth() + 1;
+  const nm = pm < 12 ? pm + 1 : 1;
+  const ny = pm < 12 ? py : py + 1;
+  const last = new Date(ny, nm, 0).getDate();
+  const peDate = new Date(ny, nm - 1, Math.min(ps.getDate(), last));
+  peDate.setDate(peDate.getDate() - 1);
+  return { start: iso(ps), end: iso(peDate) };
+}

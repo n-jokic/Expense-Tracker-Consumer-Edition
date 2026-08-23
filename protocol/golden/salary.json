@@ -1,0 +1,63 @@
+{
+  "cases": [
+    {
+      "end": "2026-07-09",
+      "label": "on_day",
+      "latest": null,
+      "salary_day": 10,
+      "start": "2026-06-10",
+      "today": "2026-06-10"
+    },
+    {
+      "end": "2026-07-09",
+      "label": "after_day",
+      "latest": null,
+      "salary_day": 10,
+      "start": "2026-06-10",
+      "today": "2026-06-25"
+    },
+    {
+      "end": "2026-06-09",
+      "label": "before_day",
+      "latest": null,
+      "salary_day": 10,
+      "start": "2026-05-10",
+      "today": "2026-06-05"
+    },
+    {
+      "end": "2026-01-09",
+      "label": "january_wrap",
+      "latest": null,
+      "salary_day": 10,
+      "start": "2025-12-10",
+      "today": "2026-01-05"
+    },
+    {
+      "end": "2026-02-27",
+      "label": "day31_feb",
+      "latest": null,
+      "salary_day": 31,
+      "start": "2026-01-31",
+      "today": "2026-02-28"
+    },
+    {
+      "end": "2026-07-11",
+      "label": "latest_anchor",
+      "latest": "2026-06-12",
+      "salary_day": 10,
+      "start": "2026-06-12",
+      "today": "2026-06-20"
+    },
+    {
+      "end": "2026-04-29",
+      "label": "day30_apr",
+      "latest": null,
+      "salary_day": 30,
+      "start": "2026-03-30",
+      "today": "2026-04-15"
+    }
+  ],
+  "meta": {
+    "source": "domain/periods.compute_salary_cycle"
+  }
+}
