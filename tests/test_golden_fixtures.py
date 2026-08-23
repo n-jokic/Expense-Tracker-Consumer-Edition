@@ -39,6 +39,8 @@ SAL_GEN = ROOT / "tools" / "salary_fixtures.py"
 SAL = ROOT / "protocol" / "golden" / "salary.json"
 AA_GEN = ROOT / "tools" / "autoalloc_fixtures.py"
 AA = ROOT / "protocol" / "golden" / "autoalloc.json"
+SAV_GEN = ROOT / "tools" / "savings_fixtures.py"
+SAV = ROOT / "protocol" / "golden" / "savings.json"
 
 
 def test_golden_fixtures_match_current_engine() -> None:
@@ -239,6 +241,21 @@ def test_autoalloc_golden_matches_current_planner() -> None:
     assert res.returncode == 0, (
         "autoalloc goldens drifted from services/commands.py; regenerate: "
         f"python tools/autoalloc_fixtures.py\n{res.stdout}{res.stderr}"
+    )
+
+
+def test_savings_timeline_golden_matches_current_engine() -> None:
+    """FIN-04 goal-timeline drift gate (mobile savings parity)."""
+    res = subprocess.run(
+        [sys.executable, str(SAV_GEN), "--check"],
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+        timeout=120,
+    )
+    assert res.returncode == 0, (
+        "savings goldens drifted from finance.py; regenerate with: "
+        f"python tools/savings_fixtures.py\n{res.stdout}{res.stderr}"
     )
 
 

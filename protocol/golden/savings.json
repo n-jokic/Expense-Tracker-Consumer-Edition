@@ -1,0 +1,140 @@
+{
+  "cases": [
+    {
+      "accrued": 5.9,
+      "asof": null,
+      "label": "simple_two_deposits",
+      "posted": 1500.0,
+      "rows": [
+        [
+          "2026-01-01",
+          1000.0,
+          3.65
+        ],
+        [
+          "2026-03-01",
+          500.0,
+          3.65
+        ]
+      ],
+      "total": 1505.9
+    },
+    {
+      "accrued": 9.0,
+      "asof": null,
+      "label": "withdrawal_keeps_rate",
+      "posted": 600.0,
+      "rows": [
+        [
+          "2026-01-01",
+          1000.0,
+          3.65
+        ],
+        [
+          "2026-04-01",
+          -400.0,
+          0.0
+        ]
+      ],
+      "total": 609.0
+    },
+    {
+      "accrued": 12.0,
+      "asof": null,
+      "label": "rate_change_on_deposit",
+      "posted": 1200.0,
+      "rows": [
+        [
+          "2026-01-01",
+          1000.0,
+          3.65
+        ],
+        [
+          "2026-05-01",
+          200.0,
+          5.0
+        ]
+      ],
+      "total": 1212.0
+    },
+    {
+      "accrued": 0.0,
+      "asof": null,
+      "label": "unusable_date_first",
+      "posted": 1000.0,
+      "rows": [
+        [
+          null,
+          300.0,
+          2.0
+        ],
+        [
+          "2026-02-01",
+          700.0,
+          3.65
+        ]
+      ],
+      "total": 1000.0
+    },
+    {
+      "accrued": 17.78,
+      "asof": "2026-06-30",
+      "label": "asof_none_vs_mid",
+      "posted": 800.0,
+      "rows": [
+        [
+          "2026-01-01",
+          1000.0,
+          3.65
+        ],
+        [
+          "2026-06-15",
+          -200.0,
+          3.65
+        ]
+      ],
+      "total": 817.78
+    },
+    {
+      "accrued": 0.0,
+      "asof": "2025-12-31",
+      "label": "pre_inception_asof",
+      "posted": 1000.0,
+      "rows": [
+        [
+          "2026-01-01",
+          1000.0,
+          3.65
+        ]
+      ],
+      "total": 1000.0
+    },
+    {
+      "accrued": 2.95,
+      "asof": null,
+      "label": "zero_balance_gap",
+      "posted": 800.0,
+      "rows": [
+        [
+          "2026-01-01",
+          500.0,
+          3.65
+        ],
+        [
+          "2026-03-01",
+          -500.0,
+          0.0
+        ],
+        [
+          "2026-05-01",
+          800.0,
+          4.1
+        ]
+      ],
+      "total": 802.95
+    }
+  ],
+  "meta": {
+    "source": "finance.goal_balance_timeline FIN-04"
+  }
+}

@@ -271,6 +271,11 @@ staging (mail ingestion stays PC-side; results arrive as synced expenses).
       r14: term accounts shipped (open/list/edit/close); r15: loans +
       holdings shipped — ALL SIX FIN-01 input sources now live on-device,
       feeding the parity-math summary header and the live invariant)
+      (r43: FIN-04 GOAL TIMELINE ported — finance.goal_balance_timeline
+      posted-balance walk + ACT/365 accrual (stable unusable-date-first
+      sort, rate set by DEPOSIT rows only, final segment INCLUDES asof)
+      pinned via tools/savings_fixtures.py ->
+      protocol/golden/savings.json; core/src/savingsGoal.ts replays 7/7.)
       deposits, budgets, recurring, loans, wishlist, milestones/rewards,
       recurring income templates board (IncomeTemplate Log-now + dedup).
       (r38: MILESTONE/STREAK EVALUATORS ported — get_logging_streak
