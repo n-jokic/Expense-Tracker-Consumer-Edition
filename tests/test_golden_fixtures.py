@@ -57,6 +57,8 @@ BI_GEN = ROOT / "tools" / "bankimport_fixtures.py"
 BI = ROOT / "protocol" / "golden" / "bankimport.json"
 PL_GEN = ROOT / "tools" / "pools_fixtures.py"
 PL = ROOT / "protocol" / "golden" / "pools.json"
+TX_GEN = ROOT / "tools" / "taxonomy_fixtures.py"
+TXX = ROOT / "protocol" / "golden" / "taxonomymigration.json"
 
 
 def test_golden_fixtures_match_current_engine() -> None:
@@ -392,6 +394,21 @@ def test_pools_golden_matches_current_sums() -> None:
     assert res.returncode == 0, (
         "pools goldens drifted from utils.py; regenerate with: "
         f"python tools/pools_fixtures.py\n{res.stdout}{res.stderr}"
+    )
+
+
+def test_taxonomy_migration_golden_matches_current_remaps() -> None:
+    """Taxonomy-migration drift gate (mobile legacy-row parity)."""
+    res = subprocess.run(
+        [sys.executable, str(TX_GEN), "--check"],
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+        timeout=120,
+    )
+    assert res.returncode == 0, (
+        "taxonomy goldens drifted from domain/taxonomy.py; regenerate with: "
+        f"python tools/taxonomy_fixtures.py\n{res.stdout}{res.stderr}"
     )
 
 

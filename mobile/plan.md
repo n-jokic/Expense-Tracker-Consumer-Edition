@@ -324,6 +324,13 @@ staging (mail ingestion stays PC-side; results arrive as synced expenses).
       whole-category rule, bare cat/sub membership, OR-combination)
       pinned via tools/pools_fixtures.py -> protocol/golden/pools.json;
       core/src/pools.ts replays 14/14.)
+      (r52: TAXONOMY MIGRATION ported — all 54 legacy->current rows,
+      remap_category_subcategory identity fallback, CATEGORY_RENAMES,
+      remap_fun_categories de-dup and remap_travel_categories
+      Entertainment/pair folding pinned via tools/taxonomy_fixtures.py
+      -> protocol/golden/taxonomymigration.json;
+      core/src/taxonomyMigration.ts replays 21/21. Legacy rows synced to
+      the phone now classify identically.)
       deposits, budgets, recurring, loans, wishlist, milestones/rewards,
       recurring income templates board (IncomeTemplate Log-now + dedup).
       (r38: MILESTONE/STREAK EVALUATORS ported — get_logging_streak

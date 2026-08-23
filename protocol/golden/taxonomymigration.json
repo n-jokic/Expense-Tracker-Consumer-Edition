@@ -1,0 +1,134 @@
+{
+  "fun": [
+    [
+      "Dining Out"
+    ],
+    [
+      "Dining Out"
+    ],
+    [],
+    [
+      "Entertainment"
+    ]
+  ],
+  "fun_inputs": [
+    [
+      "Food & Dining",
+      "Groceries",
+      "Dining Out"
+    ],
+    [
+      "Dining Out",
+      "",
+      "Food & Dining"
+    ],
+    [],
+    [
+      "Entertainment"
+    ]
+  ],
+  "meta": {
+    "source": "domain/taxonomy.py remap helpers"
+  },
+  "migration_rows": 54,
+  "remaps": [
+    {
+      "category": "Housing",
+      "new_category": "Housing & Utilities",
+      "new_subcategory": "Rent / Mortgage",
+      "subcategory": "Rent / Mortgage"
+    },
+    {
+      "category": "Housing",
+      "new_category": "Housing & Utilities",
+      "new_subcategory": "",
+      "subcategory": ""
+    },
+    {
+      "category": "Food & Dining",
+      "new_category": "Groceries",
+      "new_subcategory": "Groceries",
+      "subcategory": ""
+    },
+    {
+      "category": "Food & Dining",
+      "new_category": "Groceries",
+      "new_subcategory": "Groceries",
+      "subcategory": "Groceries"
+    },
+    {
+      "category": "Other",
+      "new_category": "Other",
+      "new_subcategory": "Miscellaneous",
+      "subcategory": ""
+    },
+    {
+      "category": "Entertainment",
+      "new_category": "Travel",
+      "new_subcategory": "Tours & Activities",
+      "subcategory": "Vacation / Travel"
+    },
+    {
+      "category": "Transport",
+      "new_category": "Travel",
+      "new_subcategory": "Flights & Trains",
+      "subcategory": "Flights & Trains"
+    },
+    {
+      "category": "Unknown Cat",
+      "new_category": "Unknown Cat",
+      "new_subcategory": "Weird Sub",
+      "subcategory": "Weird Sub"
+    },
+    {
+      "category": "Personal",
+      "new_category": "Shopping",
+      "new_subcategory": "Gifts",
+      "subcategory": "Gifts"
+    },
+    {
+      "category": "Other",
+      "new_category": "Fees & Taxes",
+      "new_subcategory": "Taxes & Fees",
+      "subcategory": "Taxes & Fees"
+    }
+  ],
+  "renames": {
+    "Food & Dining": "Groceries",
+    "Housing": "Housing & Utilities",
+    "Personal": "Shopping"
+  },
+  "travel": [
+    [
+      "Travel"
+    ],
+    [
+      "Travel"
+    ],
+    [
+      "Travel"
+    ],
+    [
+      "Dining Out",
+      "Travel"
+    ],
+    []
+  ],
+  "travel_inputs": [
+    [
+      "Entertainment"
+    ],
+    [
+      "Entertainment › Flights & Trains"
+    ],
+    [
+      "Travel › Hotels & Lodging"
+    ],
+    [
+      "Dining Out",
+      "",
+      "Entertainment"
+    ],
+    []
+  ]
+}

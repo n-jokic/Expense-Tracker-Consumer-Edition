@@ -41,6 +41,7 @@ jobs:
       - run: node --experimental-strip-types mobile/core/test/merchant.golden.test.ts
       - run: node --experimental-strip-types mobile/core/test/bankimport.golden.test.ts
       - run: node --experimental-strip-types mobile/core/test/pools.golden.test.ts
+      - run: node --experimental-strip-types mobile/core/test/taxonomyMigration.golden.test.ts
       # Regeneration must be a no-op whenever fixtures are committed.
       - run: python tools/golden_gen.py --check
       - run: python tools/sync_fixtures.py --check
@@ -63,4 +64,5 @@ jobs:
       - run: python tools/merchant_fixtures.py --check
       - run: python tools/bankimport_fixtures.py --check
       - run: python tools/pools_fixtures.py --check
+      - run: python tools/taxonomy_fixtures.py --check
         if: runner.os != 'Windows'
