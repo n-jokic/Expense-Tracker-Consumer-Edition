@@ -309,6 +309,14 @@ staging (mail ingestion stays PC-side; results arrive as synced expenses).
       budget, remaining floor 0, pct, banker-rounded display %) pinned
       via tools/budgets_fixtures.py -> protocol/golden/budgets.json;
       core/src/budgets.ts replays 13/13.)
+      (r49: MERCHANT NORMALIZER ported — domain/merchant.py
+      normalize_merchant + match_merchant incl. NFKD accent folding
+      (Unicode-aware word chars: dj keeps its stroke), bank prefixes,
+      masked cards, store/tx IDs (word-boundary anchored), suffix words,
+      alias table and every confidence/source branch; pinned via
+      tools/merchant_fixtures.py -> protocol/golden/merchants.json;
+      core/src/merchant.ts replays 26/26. The phone can now normalize raw
+      input before the pinned categorizer — OCR/import loop closes.)
       deposits, budgets, recurring, loans, wishlist, milestones/rewards,
       recurring income templates board (IncomeTemplate Log-now + dedup).
       (r38: MILESTONE/STREAK EVALUATORS ported — get_logging_streak

@@ -51,6 +51,8 @@ SP_GEN = ROOT / "tools" / "split_fixtures.py"
 SP = ROOT / "protocol" / "golden" / "loansplit.json"
 BUD_GEN = ROOT / "tools" / "budgets_fixtures.py"
 BUD = ROOT / "protocol" / "golden" / "budgets.json"
+MC_GEN = ROOT / "tools" / "merchant_fixtures.py"
+MC = ROOT / "protocol" / "golden" / "merchants.json"
 
 
 def test_golden_fixtures_match_current_engine() -> None:
@@ -341,6 +343,21 @@ def test_budgets_golden_matches_current_board() -> None:
     assert res.returncode == 0, (
         "budget goldens drifted from utils.py; regenerate with: "
         f"python tools/budgets_fixtures.py\n{res.stdout}{res.stderr}"
+    )
+
+
+def test_merchant_golden_matches_current_normalizer() -> None:
+    """Merchant-normalization drift gate (mobile OCR/categorizer parity)."""
+    res = subprocess.run(
+        [sys.executable, str(MC_GEN), "--check"],
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+        timeout=120,
+    )
+    assert res.returncode == 0, (
+        "merchant goldens drifted from domain/merchant.py; regenerate with: "
+        f"python tools/merchant_fixtures.py\n{res.stdout}{res.stderr}"
     )
 
 

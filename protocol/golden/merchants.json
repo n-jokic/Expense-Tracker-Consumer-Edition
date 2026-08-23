@@ -1,0 +1,158 @@
+{
+  "known_list": [
+    "Lidl",
+    "Kaufland",
+    "Burger King",
+    "Cafe Sdccz"
+  ],
+  "matches": [
+    {
+      "canonical": "Lidl",
+      "confidence": 0.9,
+      "normalized": "lidl",
+      "raw": "LIDL SRBIJA DOO #0183 BEOGRAD",
+      "source": "alias"
+    },
+    {
+      "canonical": "Lidl",
+      "confidence": 0.9,
+      "normalized": "lidl",
+      "raw": "LIDL-183",
+      "source": "alias"
+    },
+    {
+      "canonical": "Lidl",
+      "confidence": 0.9,
+      "normalized": "lidl",
+      "raw": "LIDL PROD 0183",
+      "source": "alias"
+    },
+    {
+      "canonical": null,
+      "confidence": 0.4,
+      "normalized": "purchase kaufalnd 12",
+      "raw": "POS PURCHASE KAUFALND 12",
+      "source": "normalized"
+    },
+    {
+      "canonical": "McDonald's",
+      "confidence": 0.9,
+      "normalized": "mcdonalds",
+      "raw": "McDonald's",
+      "source": "alias"
+    },
+    {
+      "canonical": null,
+      "confidence": 0.4,
+      "normalized": "burger king novi sad",
+      "raw": "BURGER KING NOVİ SAD",
+      "source": "normalized"
+    },
+    {
+      "canonical": "KFC",
+      "confidence": 0.9,
+      "normalized": "kfc",
+      "raw": "KFC *1234 TERMINAL 7",
+      "source": "alias"
+    },
+    {
+      "canonical": "Idea",
+      "confidence": 0.9,
+      "normalized": "idea",
+      "raw": "IDEA no. 456",
+      "source": "alias"
+    },
+    {
+      "canonical": "Maxi",
+      "confidence": 0.9,
+      "normalized": "maxi",
+      "raw": "MAXI store 22 Beograd",
+      "source": "alias"
+    },
+    {
+      "canonical": null,
+      "confidence": 0.4,
+      "normalized": "cafe sđccz",
+      "raw": "cafe ŠĐČĆŽ",
+      "source": "normalized"
+    },
+    {
+      "canonical": null,
+      "confidence": 0.4,
+      "normalized": "tx abc123456789 shop",
+      "raw": "TX ABC123456789 shop",
+      "source": "normalized"
+    },
+    {
+      "canonical": "DIS",
+      "confidence": 0.9,
+      "normalized": "dis",
+      "raw": "DIS d.o.o.",
+      "source": "alias"
+    },
+    {
+      "canonical": null,
+      "confidence": 0.0,
+      "normalized": "",
+      "raw": "",
+      "source": "none"
+    }
+  ],
+  "meta": {
+    "source": "domain/merchant.py"
+  },
+  "normalize": [
+    {
+      "normalized": "lidl",
+      "raw": "LIDL SRBIJA DOO #0183 BEOGRAD"
+    },
+    {
+      "normalized": "lidl",
+      "raw": "LIDL-183"
+    },
+    {
+      "normalized": "lidl",
+      "raw": "LIDL PROD 0183"
+    },
+    {
+      "normalized": "purchase kaufalnd 12",
+      "raw": "POS PURCHASE KAUFALND 12"
+    },
+    {
+      "normalized": "mcdonalds",
+      "raw": "McDonald's"
+    },
+    {
+      "normalized": "burger king novi sad",
+      "raw": "BURGER KING NOVİ SAD"
+    },
+    {
+      "normalized": "kfc",
+      "raw": "KFC *1234 TERMINAL 7"
+    },
+    {
+      "normalized": "idea",
+      "raw": "IDEA no. 456"
+    },
+    {
+      "normalized": "maxi",
+      "raw": "MAXI store 22 Beograd"
+    },
+    {
+      "normalized": "cafe sđccz",
+      "raw": "cafe ŠĐČĆŽ"
+    },
+    {
+      "normalized": "tx abc123456789 shop",
+      "raw": "TX ABC123456789 shop"
+    },
+    {
+      "normalized": "dis",
+      "raw": "DIS d.o.o."
+    },
+    {
+      "normalized": "",
+      "raw": ""
+    }
+  ]
+}
