@@ -84,6 +84,9 @@ export type PushOutcome = {
   failedIds: string[];
   /** Raw applied entries for precise outbox acks. */
   appliedEntries: Array<{ table: string; id: string }>;
+  /** Server-side id remaps (create collided with another user's id). */
+  newIdMap: Array<{ table: string; from: string; to: string }>;
+  truncated: boolean;
   snapshot: Record<string, unknown>;
 };
 
@@ -113,9 +116,42 @@ export async function pushChanges(
     .map((a) => a as Record<string, unknown>)
     .filter((a) => typeof a.table === "string" && typeof a.id === "string")
     .map((a) => ({ table: a.table as string, id: a.id as string }));
+  const newIdMap = rawApplied
+    .map((a) => a as Record<string, unknown>)
+    .filter((a) => typeof a.id === "string" && typeof a.new_id === "string")
+    .map((a) => ({ table: a.table as string, from: a.id as string, to: a.new_id as string }));
   return {
     ...summarizeSyncResult(json),
     appliedEntries,
+    newIdMap,
+    truncated: json.truncated === true,
     snapshot: (json.snapshot ?? {}) as Record<string, unknown>,
   };
+}
+
+export type PullPageResult = {
+  snapshot: Record<string, unknown>;
+  pages: number;
+  newIdMap: Array<{ table: string; from: string; to: string }>;
+};
+
+/** Pull until the server says the snapshot is complete (truncation paging). */
+export async function pullAll(
+  baseUrl: string,
+  token: string,
+  maxPages = 8,
+): Promise<PullPageResult> {
+  let merged: Record<string, unknown> = {};
+  let newIdMap: Array<{ table: string; from: string; to: string }> = [];
+  let pages = 0;
+  for (let i = 0; i < Math.max(1, maxPages); i++) {
+    const r = await pushChanges(baseUrl, token, [], null);
+    pages++;
+    for (const [t, rows] of Object.entries(r.snapshot)) {
+      merged[t] = [...((merged[t] as unknown[]) ?? []), ...((rows as unknown[]) ?? [])];
+    }
+    newIdMap = [...newIdMap, ...r.newIdMap];
+    if (!r.truncated) return { snapshot: merged, pages, newIdMap };
+  }
+  return { snapshot: merged, pages, newIdMap };
 }

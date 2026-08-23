@@ -32,6 +32,8 @@ check("fixture: loan principal_eur recomputed to 5000", fx.loan_row.principal_eu
 check("fixture: holding cost_eur recomputed via USD rate", Math.abs(fx.holding_row.cost_eur - 1851.8519) < 1e-9,
   String(fx.holding_row?.cost_eur));
 check("fixture: all seven changes applied", fx.sync_applied_count === 7 && fx.sync_failed_count === 0);
+check("fixture: colliding create was remapped server-side",
+  fx.expense_remapped === true && fx.expense_new_id_len36 === true);
 check("fixture: snapshot carries seven tables", fx.snapshot_tables.length === 7);
 
 // -- planSnapshotMerge over real rows -----------------------------------------

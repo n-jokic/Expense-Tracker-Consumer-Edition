@@ -91,6 +91,11 @@ export interface LocalStore {
     holdings?: Holding[];
   }): Promise<void>;
 
+  /** Server remapped a record id at create time; rename locally to match. */
+  remapSyncedId(table:
+    | "expenses" | "income" | "savings" | "savings_accounts"
+    | "loans" | "holdings", fromId: string, toId: string): Promise<void>;
+
   /** Loans + holdings complete the six FIN-01 sources on-device. */
   listLoans(): Promise<Loan[]>;
   addLoan(l: Loan): Promise<void>;
@@ -176,6 +181,18 @@ export class MemoryStore implements LocalStore {
   deleteAccount(id: string): Promise<void> {
     this.accountsList = this.accountsList.filter((x) => x.id !== id);
     return Promise.resolve();
+  }
+  async remapSyncedId(table:
+    | "expenses" | "income" | "savings" | "savings_accounts"
+    | "loans" | "holdings", fromId: string, toId: string): Promise<void> {
+    const lists: Array<{ id: string }[]> = [this.expenses, this.incomes,
+      this.savingsEntries, this.accountsList, this.loanList, this.holdingList];
+    const byTable = ["expenses", "income", "savings", "savings_accounts",
+      "loans", "holdings"] as const;
+    const list = lists[byTable.indexOf(table)];
+    const row = list.find((x) => x.id === fromId);
+    if (!row || list.some((x) => x.id === toId)) return;
+    row.id = toId;
   }
   async upsertSynced(rows: {
     expenses?: Expense[];

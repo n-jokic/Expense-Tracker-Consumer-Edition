@@ -24,6 +24,8 @@
     "revision_is_int": true,
     "taxonomy_len": 13
   },
+  "expense_new_id_len36": true,
+  "expense_remapped": true,
   "expense_row": {
     "amount": 12.5,
     "amount_eur": 12.5,
@@ -33,7 +35,7 @@
     "date": "2026-01-10",
     "deleted_at": "<ts-or-null>",
     "description": "Fixture shop",
-    "id": "fx-e1",
+    "id": "<uuid>",
     "is_deleted": false,
     "loan_id": null,
     "loan_payment_type": "regular",

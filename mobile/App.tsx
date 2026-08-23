@@ -22,7 +22,7 @@ import {
   openStore,
 } from "./src/store";
 import { unallocatedBreakdown } from "./core/src/invariant";
-import { getBootstrap, listConflicts, pair, pushChanges, resolveConflict,
+import { getBootstrap, listConflicts, pair, pullAll, pushChanges, resolveConflict,
   type ConflictJson } from "./src/syncClient";
 import { planSnapshotMerge } from "./core/src/sync";
 import { rowToExpense, rowToHolding, rowToIncome, rowToLoan, rowToSavingsEntry,
@@ -587,8 +587,13 @@ export default function App() {
           {syncToken && (
             <Button title="Pull server data" onPress={() => {
               setSyncError(null);
-              pushChanges(syncUrl, syncToken, [], null)
-                .then(({ snapshot }) => {
+              pullAll(syncUrl, syncToken)
+                .then(({ snapshot, newIdMap }) => {
+                  for (const m of newIdMap) {
+                    void store.remapSyncedId(
+                      m.table as Parameters<typeof store.remapSyncedId>[0],
+                      m.from, m.to);
+                  }
                   const plan = planSnapshotMerge(snapshot as never);
                   const by: Record<string, Record<string, unknown>[]> = {};
                   for (const p of plan) {

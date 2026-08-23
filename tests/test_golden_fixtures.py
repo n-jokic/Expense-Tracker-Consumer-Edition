@@ -92,6 +92,10 @@ def test_sync_golden_document_shape() -> None:
     doc = json.loads(SYNC.read_text(encoding="utf-8"))
     assert doc["sync_applied_count"] == 7
     assert doc["sync_failed_count"] == 0
+    # r29: create with an id owned by ANOTHER user must apply via remap —
+    # the client learns the new id through new_id, never a silent failure.
+    assert doc["expense_remapped"] is True
+    assert doc["expense_new_id_len36"] is True
     # Server-side EUR recompute pinned: client sent plausible-but-wrong
     # values; the stored rows carry the recomputed ones.
     assert doc["loan_row"]["principal_eur"] == 5000.0

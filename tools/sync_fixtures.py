@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import json
 import os  # noqa: E402
+import re  # noqa: E402
 import sys  # noqa: E402
 from pathlib import Path  # noqa: E402
 
@@ -37,10 +38,24 @@ _VOLATILE = {"created_at": "<ts>", "updated_at": "<ts>",
              "device_id": "<uid>"}  # record ids are fixture-fixed
 
 
+import re as _re
+_UUID_RE = _re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", _re.I)
+
+
 def _scrub(obj):
     if isinstance(obj, dict):
-        return {k: (_scrub(_VOLATILE[k]) if k in _VOLATILE else _scrub(v))
-                for k, v in obj.items()}
+        out = {}
+        for k, v in obj.items():
+            if k in _VOLATILE:
+                out[k] = _scrub(_VOLATILE[k])
+            elif (k == "id" and isinstance(v, str)
+                  and _UUID_RE.match(v)):
+                # Server-minted uuids (e.g. remapped ids) vary per capture.
+                out[k] = "<uuid>"
+            else:
+                out[k] = _scrub(v)
+        return out
     if isinstance(obj, list):
         return [_scrub(v) for v in obj]
     return obj
@@ -50,6 +65,18 @@ def build_document() -> dict:
     from fastapi.testclient import TestClient
     import db
     db.init_db()
+    # Second user owning the COLLIDING id forces create_record's remap path
+    # (new_id) for the main user's fx-e1 push — pinned end-to-end below.
+    if db.username_exists("sync_fx_other"):
+        db.delete_user_account(db.get_user_by_username("sync_fx_other")["id"])
+    uid2 = db.create_user("sync_fx_other", "other@example.com", "x", "O")
+    with db.get_session() as s:
+        from db import Expense as _E
+        import uuid as _u
+        s.add(_E(id="fx-e1", user_id=uid2,
+                 date=__import__("datetime").date(2026, 1, 1),
+                 category="Other", subcategory="", description="colliding",
+                 amount=1.0, currency="EUR", amount_eur=1.0))
     if db.username_exists('sync_fx_user'):
         db.delete_user_account(db.get_user_by_username('sync_fx_user')['id'])
     uid = db.create_user("sync_fx_user", "syncfx@example.com", "x", "FX")
@@ -110,8 +137,14 @@ def build_document() -> dict:
         delta_resp = client.post("/api/v2/sync", json={
             "since": None, "schema_version": 3, "changes": []}, headers=H)
         delta = delta_resp.json()["snapshot"]
+    expense_applied = next(
+        (a for a in sync_out["applied"]
+         if isinstance(a, dict) and a.get("id") == "fx-e1"), {})
+    db.delete_user_account(uid2)
     db.delete_user_account(uid)
     doc = {
+        "expense_remapped": bool(expense_applied.get("new_id")),
+        "expense_new_id_len36": len(str(expense_applied.get("new_id") or "")) == 36,
         "meta": {"source": "api.py /api/v2/bootstrap + /api/v2/sync"},
         "bootstrap": {
             "rates_EUR_is_1": boot["rates"]["EUR"] == 1.0,
@@ -130,8 +163,11 @@ def build_document() -> dict:
         "snapshot_tables": sorted(snap.keys()),
         "snapshot_counts": {t: len(rows) for t, rows in snap.items()},
         "second_sync_delta": {t: len(v) for t, v in delta.items()},
+        # The expense row was stored under its REMAPPED uuid (colliding
+        # client id) — identify it by description, not id.
         "expense_row": next(
-            (r for r in snap["expenses"] if r["id"] == "fx-e1"), None),
+            (r for r in snap["expenses"]
+             if r.get("description") == "Fixture shop"), None),
         "income_row": next(
             (r for r in snap["income"] if r["id"] == "fx-i1"), None),
         "loan_row": next((r for r in snap["loans"] if r["id"] == "fx-l1"), None),

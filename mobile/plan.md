@@ -218,7 +218,11 @@ Phone-side sync engine:
       pinned, malformed payloads skipped), src/persist.ts KV interface with
       MemoryKV default; token/url/outbox restore on mount and save on
       pair/queue/push. A durable backend (op-sqlite) only implements the
-      two-method KV and injects at one call site.)
+      two-method KV and injects at one call site.
+      r30: PROTOCOL CORRECTNESS — id-remap (new_id) surfaced by pushChanges
+      and applied via store.remapSyncedId (fixture seeds a colliding id
+      owned by another user; uuid-shaped ids scrubbed to <uuid> for byte-
+      stability); snapshot truncation handled by pullAll paging (max 8).
 
 - [ ] Pairing flow (scan QR -> token stored in Keychain).
 - [ ] Outbox queue + foreground/background sync (WorkManager / BGTaskScheduler;
