@@ -43,6 +43,8 @@ SAV_GEN = ROOT / "tools" / "savings_fixtures.py"
 SAV = ROOT / "protocol" / "golden" / "savings.json"
 WL_GEN = ROOT / "tools" / "wishlist_fixtures.py"
 WL = ROOT / "protocol" / "golden" / "wishlist.json"
+TERM_GEN = ROOT / "tools" / "term_fixtures.py"
+TERM = ROOT / "protocol" / "golden" / "terms.json"
 
 
 def test_golden_fixtures_match_current_engine() -> None:
@@ -273,6 +275,21 @@ def test_wishlist_golden_matches_current_labels() -> None:
     assert res.returncode == 0, (
         "wishlist goldens drifted from purchase_commands.py; regenerate: "
         f"python tools/wishlist_fixtures.py\n{res.stdout}{res.stderr}"
+    )
+
+
+def test_term_golden_matches_current_chain() -> None:
+    """FIN-05 term-payout drift gate (mobile term accounts parity)."""
+    res = subprocess.run(
+        [sys.executable, str(TERM_GEN), "--check"],
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+        timeout=120,
+    )
+    assert res.returncode == 0, (
+        "term goldens drifted from finance.py; regenerate with: "
+        f"python tools/term_fixtures.py\n{res.stdout}{res.stderr}"
     )
 
 

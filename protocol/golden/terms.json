@@ -1,0 +1,135 @@
+{
+  "accrued_value": {
+    "before_start": 1000.0,
+    "mid_term": 1015.3
+  },
+  "compound_months": [
+    {
+      "label": "twelve_mo",
+      "value": 1037.12
+    },
+    {
+      "label": "zero_rate",
+      "value": 1000.0
+    },
+    {
+      "label": "zero_months",
+      "value": 1000.0
+    },
+    {
+      "label": "rounding_edge",
+      "value": 100.51
+    },
+    {
+      "label": "big_amount",
+      "value": 13042.88
+    }
+  ],
+  "meta": {
+    "source": "finance.py FIN-05 term chain"
+  },
+  "months_between": [
+    {
+      "end": "2026-02-09",
+      "label": "partial_month",
+      "months": 0,
+      "start": "2026-01-10"
+    },
+    {
+      "end": "2026-02-10",
+      "label": "exact_month",
+      "months": 1,
+      "start": "2026-01-10"
+    },
+    {
+      "end": "2026-02-01",
+      "label": "month_end_shrink",
+      "months": 0,
+      "start": "2026-01-31"
+    },
+    {
+      "end": "2026-05-15",
+      "label": "year_wrap",
+      "months": 6,
+      "start": "2025-11-15"
+    },
+    {
+      "end": "2026-03-20",
+      "label": "same_day",
+      "months": 0,
+      "start": "2026-03-20"
+    },
+    {
+      "end": "2026-01-01",
+      "label": "backwards",
+      "months": 0,
+      "start": "2026-06-01"
+    }
+  ],
+  "payouts": [
+    {
+      "interest_eur": 37.12,
+      "kind": "matured",
+      "label": "kind_matured_on_day",
+      "payout_eur": 1037.12,
+      "principal_eur": 1000.0,
+      "rate_applied": 3.65
+    },
+    {
+      "interest_eur": 37.93,
+      "kind": "matured",
+      "label": "kind_matured_after_mat",
+      "payout_eur": 1537.93,
+      "principal_eur": 1500.0,
+      "rate_applied": 2.5
+    },
+    {
+      "interest_eur": 0.0,
+      "kind": "early",
+      "label": "matured",
+      "payout_eur": 1000.0,
+      "principal_eur": 1000.0,
+      "rate_applied": 0.0
+    },
+    {
+      "interest_eur": 0.0,
+      "kind": "early",
+      "label": "matured_early_close",
+      "payout_eur": 1000.0,
+      "principal_eur": 1000.0,
+      "rate_applied": 0.0
+    },
+    {
+      "interest_eur": 9.92,
+      "kind": "early",
+      "label": "early_agreed_rate",
+      "payout_eur": 2009.92,
+      "principal_eur": 2000.0,
+      "rate_applied": 1.0
+    },
+    {
+      "interest_eur": 0.0,
+      "kind": "early",
+      "label": "early_no_agreed_rate",
+      "payout_eur": 2000.0,
+      "principal_eur": 2000.0,
+      "rate_applied": 0.0
+    },
+    {
+      "interest_eur": 0.0,
+      "kind": "no_dates",
+      "label": "no_dates",
+      "payout_eur": 500.0,
+      "principal_eur": 500.0,
+      "rate_applied": 0.0
+    },
+    {
+      "interest_eur": 0.0,
+      "kind": "early",
+      "label": "end_before_start",
+      "payout_eur": 800.0,
+      "principal_eur": 800.0,
+      "rate_applied": 1.25
+    }
+  ]
+}

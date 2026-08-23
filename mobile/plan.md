@@ -282,6 +282,13 @@ staging (mail ingestion stays PC-side; results arrive as synced expenses).
       built on the r43 timeline math; pinned via tools/wishlist_fixtures.py
       -> protocol/golden/wishlist.json; core/src/wishlist.ts replays 7/7.
       Buy/refund EXECUTION stays PC-side.)
+      (r45: FIN-05 TERM CHAIN ported — months_between day-awareness,
+      compound_months banker's rounding, maturity_value, accrued_value,
+      calculate_term_payout locked early-withdrawal policy (no agreed
+      rate => PRINCIPAL ONLY; end-before-start clamped to zero days)
+      pinned via tools/term_fixtures.py -> protocol/golden/terms.json;
+      core/src/term.ts replays 22/22. Term accounts now use the exact
+      desktop model on-device.)
       deposits, budgets, recurring, loans, wishlist, milestones/rewards,
       recurring income templates board (IncomeTemplate Log-now + dedup).
       (r38: MILESTONE/STREAK EVALUATORS ported — get_logging_streak
