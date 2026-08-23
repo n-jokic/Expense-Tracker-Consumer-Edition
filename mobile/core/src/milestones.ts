@@ -6,7 +6,7 @@
  * under 12 expenses (the pinned scenarios do).
  * Pinned by protocol/golden/milestones.json.
  */
-import { budgetAdherenceStreak, detectRaise, getLoggingStreak } from "./gamification.ts";
+import { budgetAdherenceStreak, detectRaise, getLoggingStreak, type SpendRow } from "./gamification.ts";
 import { funSpent, type PoolRow } from "./pools.ts";
 
 export type MilestoneDef = { id: string; icon: string; title: string; desc: string; reward?: number };
@@ -111,7 +111,7 @@ export function getEarnedMilestones(
   if (streak >= 30) add("month_streak");
   if ((budgets ?? []).length) {
     add("first_budget");
-    const adh = budgetAdherenceStreak(exps as SpendRow[], budgets as never, ty, tm);
+    const adh = budgetAdherenceStreak(exps as SpendRow[], budgets, ty, tm);
     if (adh >= 1) add("budget_keeper");
     if (adh >= 3) add("budget_keeper_3");
   }

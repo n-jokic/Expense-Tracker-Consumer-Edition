@@ -1,15 +1,16 @@
-"""
-onboarding.py — Two-step onboarding wizard shown to new users before the main app.
-"""
+"""Two-step onboarding: preferences, then a confirmed opening snapshot."""
 
 from datetime import date
 
+import pandas as pd
 import streamlit as st
 
 import queries as q
-from db import add_expense, set_onboarding_complete, get_settings
+from db import get_settings
+from services.commands import CommandError, create_opening_snapshot, preview_opening_snapshot
+from services.finance_queries import unallocated_funds_eur
 from utils import (
-    CAT_LIST, SUPPORTED_CURRENCIES, MAX_AMOUNT,
+    SUPPORTED_CURRENCIES,
     get_rates, get_currency_symbol,
 )
 
@@ -86,53 +87,141 @@ def render_onboarding():
                     st.rerun()
 
     elif step == 2:
-        st.title("Step 2 of 2 — Log your first expense")
-        st.caption("Or skip — you can log expenses anytime from the main menu.")
+        st.title("Step 2 of 2 — Your opening position")
+        st.caption("Add what you have today. All amounts here are in EUR; you can add history later.")
 
-        settings = get_settings(user_id)
-        rates    = get_rates(settings)
+        def _records(frame):
+            records = []
+            for row in frame.to_dict("records"):
+                clean = {}
+                for key, value in row.items():
+                    if pd.isna(value):
+                        value = None
+                    elif isinstance(value, pd.Timestamp):
+                        value = value.date()
+                    clean[key] = value
+                if any(value not in (None, "") for value in clean.values()):
+                    records.append(clean)
+            return records
 
-        with st.form("onboard_exp"):
-            c1, c2 = st.columns(2)
-            with c1:
-                exp_date = st.date_input("Date", value=date.today())
-                cat      = st.selectbox("Category", CAT_LIST)
-            with c2:
-                amount = st.number_input("Amount (€)", min_value=0.0,
-                                         max_value=MAX_AMOUNT, step=1.0, format="%.2f",
-                                         value=0.0)
-                desc   = st.text_input("Description", placeholder="e.g. Weekly groceries")
+        with st.form("onboard_opening_snapshot"):
+            as_of = st.date_input("As of", value=date.today(), key="onboard_opening_asof")
+            opening_cash = st.number_input(
+                "Unallocated cash (€)", value=0.0, step=100.0, format="%.2f",
+                help="Cash not assigned to savings, term deposits, holdings, or another purpose. It may be negative.")
 
-            c_save, c_skip = st.columns(2)
-            with c_save:
-                saved = st.form_submit_button("Save & Finish", type="primary", icon=":material/check:", width="stretch")
-            with c_skip:
-                skipped = st.form_submit_button("Skip for now", width="stretch")
+            with st.expander("Savings goals", expanded=True):
+                savings = st.data_editor(
+                    pd.DataFrame(columns=["name", "liquid_balance_eur", "target_eur", "interest_rate_pct"]),
+                    num_rows="dynamic", hide_index=True, width="stretch",
+                    column_config={
+                        "name": st.column_config.TextColumn("Goal"),
+                        "liquid_balance_eur": st.column_config.NumberColumn("Liquid balance (€)", min_value=0.0, format="%.2f"),
+                        "target_eur": st.column_config.NumberColumn("Target (€)", min_value=0.0, format="%.2f"),
+                        "interest_rate_pct": st.column_config.NumberColumn("Rate %", min_value=0.0, max_value=100.0, format="%.2f"),
+                    }, key="onboard_opening_savings")
+                st.caption("Liquid balance excludes money already locked in a term deposit.")
 
-        if saved:
-            if not desc.strip():
-                st.error("Please add a description.")
-            elif amount <= 0:
-                st.error("Amount must be greater than 0.")
-            else:
+            with st.expander("Term deposits"):
+                terms = st.data_editor(
+                    pd.DataFrame(columns=["goal_name", "name", "amount_eur", "annual_rate_pct",
+                                          "start_date", "maturity_date"]),
+                    num_rows="dynamic", hide_index=True, width="stretch",
+                    column_config={
+                        "goal_name": st.column_config.TextColumn("Savings goal"),
+                        "name": st.column_config.TextColumn("Term name"),
+                        "amount_eur": st.column_config.NumberColumn("Principal (€)", min_value=0.0, format="%.2f"),
+                        "annual_rate_pct": st.column_config.NumberColumn("Rate %", min_value=0.0, max_value=100.0, format="%.2f"),
+                        "start_date": st.column_config.DateColumn("Started"),
+                        "maturity_date": st.column_config.DateColumn("Matures"),
+                    }, key="onboard_opening_terms")
+
+            with st.expander("Loans"):
+                loans = st.data_editor(
+                    pd.DataFrame(columns=["name", "outstanding_eur", "annual_rate_pct",
+                                          "remaining_months", "payment_day"]),
+                    num_rows="dynamic", hide_index=True, width="stretch",
+                    column_config={
+                        "name": st.column_config.TextColumn("Loan"),
+                        "outstanding_eur": st.column_config.NumberColumn("Outstanding now (€)", min_value=0.0, format="%.2f"),
+                        "annual_rate_pct": st.column_config.NumberColumn("Rate %", min_value=0.0, max_value=100.0, format="%.2f"),
+                        "remaining_months": st.column_config.NumberColumn("Months left", min_value=1, max_value=600, step=1),
+                        "payment_day": st.column_config.NumberColumn("Payment day", min_value=1, max_value=31, step=1),
+                    }, key="onboard_opening_loans")
+                st.caption("Enter today's outstanding balance and remaining term, not the original loan amount.")
+
+            with st.expander("Stock and ETF holdings"):
+                holdings = st.data_editor(
+                    pd.DataFrame(columns=["symbol", "name", "quantity", "cost_eur", "current_value_eur"]),
+                    num_rows="dynamic", hide_index=True, width="stretch",
+                    column_config={
+                        "symbol": st.column_config.TextColumn("Symbol"),
+                        "name": st.column_config.TextColumn("Name"),
+                        "quantity": st.column_config.NumberColumn("Quantity", min_value=0.0, format="%.8f"),
+                        "cost_eur": st.column_config.NumberColumn("Total cost basis (€)", min_value=0.0, format="%.2f"),
+                        "current_value_eur": st.column_config.NumberColumn("Current value (€)", min_value=0.0, format="%.2f"),
+                    }, key="onboard_opening_holdings")
+
+            preview_clicked = st.form_submit_button(
+                "Preview opening position", type="primary", width="stretch",
+                icon=":material/preview:")
+
+        if preview_clicked:
+            payload = {
+                "idempotency_key": "onboarding-opening-v1", "as_of": as_of,
+                "unallocated_cash_eur": opening_cash,
+                "savings_goals": _records(savings), "term_deposits": _records(terms),
+                "loans": _records(loans), "holdings": _records(holdings),
+            }
+            try:
+                st.session_state["opening_preview"] = preview_opening_snapshot(payload)
+                st.session_state["opening_payload"] = payload
+            except CommandError as exc:
+                st.session_state.pop("opening_preview", None)
+                st.session_state.pop("opening_payload", None)
+                st.error(str(exc))
+
+        preview = st.session_state.get("opening_preview")
+        if preview:
+            existing_cash = unallocated_funds_eur(user_id)
+            st.subheader("Confirm the reconciliation")
+            p1, p2, p3 = st.columns(3)
+            p1.metric("Existing unallocated", f"€{existing_cash:,.2f}")
+            p2.metric("Opening cash to add", f"€{preview['unallocated_cash_eur']:,.2f}")
+            p3.metric("Resulting unallocated", f"€{existing_cash + preview['unallocated_cash_eur']:,.2f}")
+            totals = preview["totals"]
+            st.caption(
+                f"Opening adjustment €{preview['opening_adjustment_eur']:,.2f} + "
+                f"loans €{totals['loan_principal_eur']:,.2f} − liquid savings "
+                f"€{totals['liquid_savings_eur']:,.2f} − terms €{totals['term_deposits_eur']:,.2f} "
+                f"− holding cost €{totals['holding_cost_eur']:,.2f} = opening cash "
+                f"€{preview['unallocated_cash_eur']:,.2f}.")
+            st.warning("Confirming adds these opening records in one transaction. You can edit individual records later.")
+            if st.button("Confirm & finish", type="primary", width="stretch",
+                         icon=":material/check:", key="onboard_opening_confirm"):
                 try:
-                    add_expense(user_id, {
-                        "date": exp_date, "category": cat, "subcategory": "",
-                        "description": desc, "amount": amount,
-                        "currency": "EUR", "amount_eur": amount,
-                        "recurring": False, "notes": "",
-                    })
-                except Exception as e:
-                    st.error(f"Couldn't save: {e}")
+                    create_opening_snapshot(user_id, st.session_state["opening_payload"])
+                except CommandError as exc:
+                    st.error(str(exc))
+                except Exception as exc:
+                    st.error(f"Couldn't save the opening position: {exc}")
                 else:
-                    q.bump_db_version()
-                    set_onboarding_complete(user_id)
                     st.session_state.onboarding_complete = True
-                    st.success("🎉 You're all set! Welcome to your Expense Tracker.")
-                    st.balloons()
+                    st.session_state.pop("opening_preview", None)
+                    st.session_state.pop("opening_payload", None)
                     st.rerun()
 
-        if skipped:
-            set_onboarding_complete(user_id)
-            st.session_state.onboarding_complete = True
-            st.rerun()
+        if st.button("Start with no opening balances", width="stretch",
+                     key="onboard_opening_skip"):
+            empty = {
+                "idempotency_key": "onboarding-opening-v1", "as_of": date.today(),
+                "unallocated_cash_eur": 0.0, "savings_goals": [],
+                "term_deposits": [], "loans": [], "holdings": [],
+            }
+            try:
+                create_opening_snapshot(user_id, empty)
+            except Exception as exc:
+                st.error(f"Couldn't finish setup: {exc}")
+            else:
+                st.session_state.onboarding_complete = True
+                st.rerun()

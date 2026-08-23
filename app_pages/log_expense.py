@@ -17,9 +17,10 @@ from ocr import analyze_receipt
 from ingestion.receipt.confidence import LOW_CONF
 from utils import (
     CATEGORIES, CAT_LIST, ALL_SUBCATS, SUPPORTED_CURRENCIES, MAX_AMOUNT,
-    fmt_row, fmt_dual, to_eur, get_currency_symbol,
+    fmt, fmt_row, fmt_dual, to_eur, get_currency_symbol,
     safe_error, help_expander, to_excel,
 )
+from ui.panel import page_kpi_band
 from domain.validation import is_valid_amount
 
 user_id = st.session_state.user_id
@@ -28,6 +29,21 @@ CAT_LIST, CATEGORIES = q.effective_categories(user_id)
 DC      = st.session_state.dc
 rates   = st.session_state.rates
 SYM     = get_currency_symbol(DC)
+
+st.title(":material/receipt_long: Log expense")
+st.caption("Capture today’s spending, review your history, and keep recurring costs organized.")
+
+_summary_expenses = q.expenses(user_id)
+_month_expenses = (_summary_expenses[
+    (_summary_expenses["date"].dt.year == date.today().year)
+    & (_summary_expenses["date"].dt.month == date.today().month)]
+    if not _summary_expenses.empty else _summary_expenses)
+page_kpi_band([
+    {"label": "Spent this month",
+     "value": fmt(float(_month_expenses["amount_eur"].sum())
+                  if not _month_expenses.empty else 0.0, DC, rates)},
+    {"label": "Transactions", "value": str(len(_summary_expenses))},
+])
 
 help_expander("How to log an expense",
               "Choose a category first — the subcategory list will update automatically. "

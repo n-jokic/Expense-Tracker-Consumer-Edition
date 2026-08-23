@@ -1,0 +1,40 @@
+{
+  "android": {
+    "allowBackup": false,
+    "package": "com.anonymous.expensetrackermobile"
+  },
+  "scheme": "expense-tracker",
+  "experiments": {
+    "typedRoutes": true
+  },
+  "plugins": [
+    "expo-status-bar",
+    [
+      "expo-sqlite",
+      {
+        "useSQLCipher": true
+      }
+    ],
+    [
+      "expo-secure-store",
+      {
+        "configureAndroidBackup": true
+      }
+    ],
+    [
+      "expo-camera",
+      {
+        "cameraPermission": "Allow Expense Tracker to scan pairing and receipt QR codes.",
+        "recordAudioAndroid": false
+      }
+    ],
+    [
+      "expo-local-authentication",
+      {
+        "faceIDPermission": "Allow Expense Tracker to unlock your encrypted ledger."
+      }
+    ],
+    "expo-router",
+    "expo-splash-screen"
+  ]
+}

@@ -11,6 +11,7 @@ const fixturePath = join(here, "..", "..", "..", "protocol", "golden", "ask.json
 const fx = JSON.parse(readFileSync(fixturePath, "utf-8"));
 
 import { fastRoute, repairMissingDates } from "../src/ask.ts";
+import type { Args } from "../src/ask.ts";
 import { breakdownChart, merchantsChart, validateChartSpec } from "../src/charts.ts";
 
 let pass = 0;
@@ -27,11 +28,13 @@ for (const c of fx.cases) {
   const tool = fastRoute(c.q);
   check(`route: ${c.q}`, tool === c.tool, `got ${tool} want ${c.tool}`);
   if (c.tool === null || tool === null) continue;
-  const seed = (() => {
-    if (c.q.includes("how much do I spend on coffee")) return { year: "2025", month: "3" };
-    if (c.q.includes("can i afford")) return { purchase_eur: "50,00" };
-    return {};
-  })();
+  const seed: Args = {};
+  if (c.q.includes("how much do I spend on coffee")) {
+    seed.year = "2025";
+    seed.month = "3";
+  } else if (c.q.includes("can i afford")) {
+    seed.purchase_eur = "50,00";
+  }
   const { args, ambiguous } = repairMissingDates(c.tool, seed, c.q, TODAY);
   for (const [k, v] of Object.entries(c.args)) {
     check(`args ${k} for: ${c.q}`, Number(args[k]) === Number(v), `got ${String(args[k])} want ${String(v)}`);

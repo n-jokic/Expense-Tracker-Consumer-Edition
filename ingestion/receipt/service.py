@@ -12,6 +12,9 @@ Policy:
 from __future__ import annotations
 
 import hashlib
+from collections import OrderedDict
+from copy import deepcopy
+from time import monotonic
 from typing import Any
 
 from ingestion.receipt.models import ReceiptResult, OCRDocument, FieldCandidate
@@ -23,15 +26,50 @@ from ingestion.receipt.date_extractor import extract_date_candidates
 from ingestion.receipt.currency_extractor import extract_currency_candidates
 from ingestion.receipt.confidence import score_receipt_result
 
-_CACHE: dict[str, dict] = {}
+# Keep only account-independent OCR/extraction output here.  Category
+# suggestions depend on the caller's account and are re-attached per request.
+_CACHE: OrderedDict[str, tuple[float, dict]] = OrderedDict()
+_CACHE_MAXSIZE = 128
+_CACHE_TTL_SECONDS = 15 * 60
 
 OCR_ENGINE_KEY_VERSION = f"{OCR_ENGINE_VERSION}__{PREPROCESSING_VERSION}"
 
-def _image_cache_key(image_bytes: bytes) -> str:
+def _image_cache_key(image_bytes: bytes, engine_key: str = OCR_ENGINE_KEY_VERSION) -> str:
     h = hashlib.sha256()
     h.update(image_bytes)
-    h.update(OCR_ENGINE_KEY_VERSION.encode())
+    h.update(engine_key.encode())
     return h.hexdigest()
+
+
+def _cache_get(key: str) -> dict | None:
+    entry = _CACHE.get(key)
+    if entry is None:
+        return None
+    created_at, cached = entry
+    if monotonic() - created_at > _CACHE_TTL_SECONDS:
+        del _CACHE[key]
+        return None
+    _CACHE.move_to_end(key)
+    # The public compatibility result contains mutable ReceiptResult data.
+    return deepcopy(cached)
+
+
+def _cache_put(key: str, compat: dict) -> None:
+    # Never persist user-specific classifier output in the image cache.
+    cached = deepcopy(compat)
+    cached.update({
+        "category": None,
+        "subcategory": "",
+        "confidence": 0.0,
+        "source": None,
+        "model_version": None,
+        "subcategory_confidence": None,
+        "subcategory_source": None,
+    })
+    _CACHE[key] = (monotonic(), cached)
+    _CACHE.move_to_end(key)
+    while len(_CACHE) > _CACHE_MAXSIZE:
+        _CACHE.popitem(last=False)
 
 def _best_total(cands: list[FieldCandidate]):
     return cands[0] if cands else None
@@ -46,7 +84,10 @@ def _tokens_to_text(document: OCRDocument) -> str:
     by_line: dict[int, list[str]] = {}
     for tok in document.tokens:
         by_line.setdefault(tok.line_id, []).append(tok.text)
-    return "\n".join(" ".join(by_line[lid]) for lid in sorted(by_line))
+    import re
+    text = "\n".join(" ".join(by_line[lid]) for lid in sorted(by_line))
+    # OCR engines sometimes glue an ISO date and time inside one detected box.
+    return re.sub(r"(\d{4}-\d{2}-\d{2})(\d{1,2}:\d{2})", r"\1 \2", text)
 
 
 def _build_receipt_result(document: OCRDocument, raw_text: str, user_locale=None, default_currency="EUR") -> ReceiptResult:
@@ -87,25 +128,43 @@ def _tesseract_fallback(image_bytes: bytes, user_locale=None, default_currency="
     result = _build_receipt_result(doc, text, user_locale=user_locale, default_currency=default_currency)
     return doc, text, result, None
 
-def analyze_receipt(image_bytes: bytes, expenses_df=None, user_id=None, user_locale=None, default_currency="EUR") -> dict:
+def analyze_receipt(image_bytes: bytes, expenses_df=None, user_id=None,
+                    user_locale=None, default_currency="EUR", *,
+                    ocr_runner=None, ocr_engine_version: str | None = None) -> dict:
     """Full pipeline compatible with ocr.analyze_receipt return shape."""
+    engine_key = f"{ocr_engine_version or OCR_ENGINE_VERSION}__{PREPROCESSING_VERSION}"
     # Cache
     try:
-        key = _image_cache_key(image_bytes)
-        if key in _CACHE:
-            cached = _CACHE[key]
+        key = _image_cache_key(image_bytes, engine_key)
+        cached = _cache_get(key) if key else None
+        if cached is not None:
             # still re-run category suggestion with current expenses_df
             return _with_category_suggestion(cached, expenses_df, user_id)
     except Exception:
         key = None
 
+    # Validate once before any backend or fallback sees the upload. Validation
+    # failures are terminal and must never bypass limits through Tesseract.
+    try:
+        img1 = preprocess_image(image_bytes, stage="pass1")
+    except ValueError as exc:
+        document = OCRDocument(engine="rejected", model_version=OCR_ENGINE_VERSION)
+        return {
+            "ok": False, "reason": "invalid_image", "error": str(exc),
+            "text": None, "amount": None, "merchant": None,
+            "category": None, "subcategory": "", "confidence": 0.0,
+            "subcategory_confidence": None, "subcategory_source": None,
+            "receipt_result": ReceiptResult(document=document),
+            "document": document,
+        }
+
     # RapidOCR path
     try:
-        from ingestion.receipt.rapidocr_engine import run_rapidocr
-        from PIL import Image as PILImage
+        if ocr_runner is None:
+            from ingestion.receipt.rapidocr_engine import run_rapidocr
+            ocr_runner = run_rapidocr
         # pass1
-        img1 = preprocess_image(image_bytes, stage="pass1")
-        doc1 = run_rapidocr(img1, stage="pass1")
+        doc1 = ocr_runner(img1, stage="pass1")
         # If engine unavailable, fallback
         if doc1.engine == "unavailable" or doc1.mean_confidence == 0 and not doc1.tokens:
             doc, raw_text, receipt_result, reason = _tesseract_fallback(
@@ -114,7 +173,7 @@ def analyze_receipt(image_bytes: bytes, expenses_df=None, user_id=None, user_loc
             # Build compat dict
             compat = _to_compat_dict(doc, raw_text, receipt_result, reason, expenses_df, user_id)
             if key:
-                _CACHE[key] = compat
+                _cache_put(key, compat)
             return compat
         raw_text1 = _tokens_to_text(doc1)
         result1 = _build_receipt_result(doc1, raw_text1, user_locale=user_locale, default_currency=default_currency)
@@ -123,7 +182,7 @@ def analyze_receipt(image_bytes: bytes, expenses_df=None, user_id=None, user_loc
         if not use_pass2:
             compat = _to_compat_dict(doc1, raw_text1, result1, None, expenses_df, user_id)
             if key:
-                _CACHE[key] = compat
+                _cache_put(key, compat)
             return compat
         # pass2: light grayscale path (simulate CLAHE via convert L + optional autocontrast)
         try:
@@ -134,7 +193,7 @@ def analyze_receipt(image_bytes: bytes, expenses_df=None, user_id=None, user_loc
             gray = ImageOps.autocontrast(gray, cutoff=2)
             # back to RGB for RapidOCR
             img2 = gray.convert("RGB")
-            doc2 = run_rapidocr(img2, stage="pass2")
+            doc2 = ocr_runner(img2, stage="pass2")
             raw_text2 = _tokens_to_text(doc2)
             result2 = (_build_receipt_result(doc2, raw_text2, user_locale=user_locale, default_currency=default_currency)
                        if raw_text2 else result1)
@@ -147,12 +206,12 @@ def analyze_receipt(image_bytes: bytes, expenses_df=None, user_id=None, user_loc
             else:
                 compat = _to_compat_dict(doc1, raw_text1, result1, None, expenses_df, user_id)
             if key:
-                _CACHE[key] = compat
+                _cache_put(key, compat)
             return compat
         except Exception:
             compat = _to_compat_dict(doc1, raw_text1, result1, None, expenses_df, user_id)
             if key:
-                _CACHE[key] = compat
+                _cache_put(key, compat)
             return compat
     except Exception as e:
         # Any failure -> tesseract fallback
@@ -161,7 +220,7 @@ def analyze_receipt(image_bytes: bytes, expenses_df=None, user_id=None, user_loc
                 image_bytes, user_locale=user_locale, default_currency=default_currency)
             compat = _to_compat_dict(doc, raw_text, receipt_result, reason, expenses_df, user_id)
             if key:
-                _CACHE[key] = compat
+                _cache_put(key, compat)
             return compat
         except Exception:
             return {"ok": False, "reason": "ocr_failed", "text": None, "amount": None, "merchant": None,

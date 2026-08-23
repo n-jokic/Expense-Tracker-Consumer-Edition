@@ -15,7 +15,9 @@ import queries as q
 from db import add_expense
 from services.finance_queries import (
     get_savings_summary, unallocated_breakdown, allocation_donut_slices,
+    effective_category_budgets_for_period,
 )
+from domain.periods import Period, custom_period, month_period, quarter_period, year_period
 from notifications import _unlogged_templates
 from utils import (
     NEAR_LIMIT_THRESHOLD, SAVINGS_TARGET_PCT, SAVINGS_GOAL_PCT, CHART_COLORS,
@@ -25,6 +27,11 @@ from utils import (
 )
 from ui.panel import PanelSpec, panel
 from ui.styles import C_BLUE, C_NEG, C_POS, C_PRIMARY, C_PRIMARY_SOFT, C_WARN
+from services.dashboard_panels import (
+    delete_dashboard_panel,
+    load_dashboard_panels,
+    move_dashboard_panel,
+)
 
 user_id = st.session_state.user_id
 # #16: the user's editable taxonomy drives every picker on this page
@@ -299,11 +306,11 @@ if personal_view:
             if isinstance(_last, dict) and _last.get("enabled"):
                 with st.expander("Last run", icon=":material/history:"):
                     for a in _last.get("applied", []):
-                        st.markdown(f"- ✅ {a['ref']} · {fmt(a['amount_eur'], DC, rates)}")
+                        st.markdown(f"- Applied: {a['ref']} · {fmt(a['amount_eur'], DC, rates)}")
                     for s2 in _last.get("skipped", []):
-                        st.markdown(f"- ⏭️ {s2['ref']} · skipped")
+                        st.markdown(f"- Skipped: {s2['ref']}")
                     for e2 in _last.get("errors", []):
-                        st.markdown(f"- ⚠️ {e2['ref']} · {e2.get('error', 'failed')}")
+                        st.markdown(f"- Failed: {e2['ref']} · {e2.get('error', 'failed')}")
                     if _last.get("scaled"):
                         st.caption("Requests exceeded the pool — all targets were "
                                    "scaled down pro-rata.")
@@ -385,13 +392,13 @@ if personal_view:
 
 
     _QP_DEFAULTS = [
-        {"id": "coffee", "label": "☕ Coffee", "amount": 2.50, "currency": "EUR",
+        {"id": "coffee", "label": "Coffee", "amount": 2.50, "currency": "EUR",
          "category": "Dining Out", "subcategory": "Coffee & Snacks",
          "description": "Coffee"},
-        {"id": "lunch", "label": "🍔 Lunch", "amount": 10.00, "currency": "EUR",
+        {"id": "lunch", "label": "Lunch", "amount": 10.00, "currency": "EUR",
          "category": "Dining Out", "subcategory": "Work Lunch",
          "description": "Lunch"},
-        {"id": "transit", "label": "🚌 Transit", "amount": 2.00, "currency": "EUR",
+        {"id": "transit", "label": "Transit", "amount": 2.00, "currency": "EUR",
          "category": "Transport", "subcategory": "Public Transit",
          "description": "Transit"},
     ]
@@ -426,7 +433,7 @@ if personal_view:
         st.session_state[edit_key] = True
     expanded, container = panel(
         spec, user_id=user_id, area="dashboard",
-        actions=[("✏️ Edit presets", _open_qp_edit)])
+        actions=[("Edit presets", _open_qp_edit)])
     # Read AFTER panel(): a click during THIS run must take effect
     # immediately — that is also what AppTest needs to see the editor.
     editing = bool(st.session_state.get(edit_key))
@@ -535,48 +542,77 @@ if personal_view and dfe.empty and dfi.empty:
 
 ayrs = sorted(set(
     (list(dfe["date"].dropna().dt.year.unique()) if not dfe.empty else []) +
-    (list(dfi["date"].dropna().dt.year.unique()) if not dfi.empty else [])
+    (list(dfi["date"].dropna().dt.year.unique()) if not dfi.empty else []) +
+    [date.today().year]
 ), reverse=True) or [date.today().year]
 
-# research.md U3: period filters live in the sidebar (dashboards guidance),
-# beside the currency control, freeing a full page row for content.
 with st.sidebar:
-    sy = st.selectbox("Year", ayrs, key="dash_year")
-    mo_opts = ["All months"] + [calendar.month_name[m] for m in range(1, 13)]
-    sml = st.select_slider("Month", mo_opts, key="dash_month")
-    sm  = mo_opts.index(sml)
-
-def flt(df):
-    if df.empty: return df
-    mask = df["date"].dt.year == sy
-    if sm > 0: mask = mask & (df["date"].dt.month == sm)
-    return df[mask]
-
-def prev_flt(df):
-    """Same filter, shifted one period back (month or year)."""
-    if df.empty: return df
-    if sm > 0:
-        py, pm = (sy, sm - 1) if sm > 1 else (sy - 1, 12)
-        mask = (df["date"].dt.year == py) & (df["date"].dt.month == pm)
+    period_kind = st.segmented_control(
+        "Period", ["Month", "Quarter", "Year", "Custom"],
+        default="Month", key="dash_period_kind")
+    if period_kind == "Custom":
+        default_start = date.today().replace(day=1)
+        custom_start = st.date_input("From", value=default_start,
+                                     key="dash_custom_start")
+        custom_through = st.date_input("Through", value=date.today(),
+                                       key="dash_custom_through")
+        if custom_through < custom_start:
+            st.error("Through must be on or after From.")
+            st.stop()
+        selected_period = custom_period(custom_start, custom_through + timedelta(days=1))
+        duration = selected_period.end_exclusive - selected_period.start
+        previous_period = Period(selected_period.start - duration, selected_period.start)
+        period_label = f"{custom_start:%d %b %Y} – {custom_through:%d %b %Y}"
     else:
-        mask = df["date"].dt.year == sy - 1
+        sy = st.selectbox("Year", ayrs, key="dash_period_year")
+        if period_kind == "Month":
+            month_names = [calendar.month_name[m] for m in range(1, 13)]
+            month_name = st.selectbox(
+                "Month", month_names,
+                index=(date.today().month - 1 if sy == date.today().year else 0),
+                key="dash_period_month")
+            sm = month_names.index(month_name) + 1
+            selected_period = month_period(f"{sy:04d}-{sm:02d}")
+            previous_period = month_period(
+                f"{(selected_period.start - timedelta(days=1)).year:04d}-"
+                f"{(selected_period.start - timedelta(days=1)).month:02d}")
+            period_label = f"{month_name} {sy}"
+        elif period_kind == "Quarter":
+            quarter = st.segmented_control(
+                "Quarter", [1, 2, 3, 4], default=((date.today().month - 1) // 3 + 1),
+                format_func=lambda value: f"Q{value}", key="dash_period_quarter")
+            selected_period = quarter_period(sy, quarter)
+            previous_period = (quarter_period(sy - 1, 4) if quarter == 1
+                               else quarter_period(sy, quarter - 1))
+            period_label = f"Q{quarter} {sy}"
+        else:
+            selected_period = year_period(sy)
+            previous_period = year_period(sy - 1)
+            period_label = str(sy)
+    st.caption(f"Showing {period_label}. Custom monthly budgets are prorated by day.")
+
+def flt(df, period=selected_period):
+    if df.empty: return df
+    mask = ((df["date"] >= pd.Timestamp(period.start))
+            & (df["date"] < pd.Timestamp(period.end_exclusive)))
     return df[mask]
 
 def _delta(cur, prev):
     if prev and prev > 0:
         pct = (cur - prev) / prev * 100
-        return f"{abs(pct):.0f}% vs prev"
+        return f"{pct:+.0f}% vs prev"
     return ""
 
 exp   = flt(dfe)
 inc   = flt(dfi)
-svyr  = dfs[dfs["date"].dt.year == sy] if not dfs.empty else dfs
-prev_exp = prev_flt(dfe)
-prev_inc = prev_flt(dfi)
+sv_period = flt(dfs)
+prev_exp = flt(dfe, previous_period)
+prev_inc = flt(dfi, previous_period)
+period_budgets = effective_category_budgets_for_period(dfb, selected_period)
 
 ie = float(inc["actual_eur"].sum())  if not inc.empty  else 0.0
 ee = float(exp["amount_eur"].sum())  if not exp.empty  else 0.0
-sd = float(svyr["deposited_eur"].sum()) if not svyr.empty else 0.0
+sd = float(sv_period["deposited_eur"].sum()) if not sv_period.empty else 0.0
 ne = ie - ee - sd
 sr = (sd / ie * 100) if ie > 0 else 0.0
 
@@ -586,7 +622,10 @@ pee = float(prev_exp["amount_eur"].sum()) if not prev_exp.empty else 0.0
 # ── research.md U4: hoisted KPI inputs so the whole band renders as ONE
 # horizontal strip (no orphan cards below it). Weekly series feed the metric
 # sparklines that replace the standalone sparkline panel.
-_week_days = [date.today() - timedelta(days=i) for i in range(6, -1, -1)]
+_spark_end = max(selected_period.start,
+                 min(date.today(), selected_period.end_exclusive - timedelta(days=1)))
+_week_days = [_spark_end - timedelta(days=i) for i in range(6, -1, -1)
+              if _spark_end - timedelta(days=i) >= selected_period.start]
 _week_start = pd.Timestamp(_week_days[0])
 
 def _week_series(df, col):
@@ -601,8 +640,8 @@ def _week_series(df, col):
     return pd.Series([to_display(float(v), DC, rates) for v in daily],
                      index=[d.strftime("%a") for d in _week_days])
 
-_spend_week = _week_series(dfe, "amount_eur")
-_income_week = _week_series(dfi, "actual_eur")
+_spend_week = _week_series(exp, "amount_eur")
+_income_week = _week_series(inc, "actual_eur")
 
 rec_df = q.recurring(user_id)
 rec_active = (rec_df[rec_df["active"] == True]
@@ -610,7 +649,6 @@ rec_active = (rec_df[rec_df["active"] == True]
 yearly_fixed = 0.0
 if personal_view and not rec_active.empty:
     for _, r in rec_active.iterrows():
-        # NB: sm below is the month-filter variable; this is the template start month.
         start_m = str(r.get("start_month") or "").strip()
         months = 12
         if start_m:
@@ -671,7 +709,7 @@ if personal_view:
         st.metric("Expenses", fmt(ee, DC, rates), delta=_delta(ee, pee) or None,
                   delta_color="inverse", chart_data=_spend_week, border=True)
         st.metric("Saved", fmt(sd, DC, rates), border=True)
-        st.metric("Net balance", fmt(ne, DC, rates), border=True)
+        st.metric("After goal funding", fmt(ne, DC, rates), border=True)
         st.metric("Savings rate", f"{sr:.1f}%", border=True)
         if yearly_fixed > 0:
             st.metric("Fixed costs/yr",
@@ -708,13 +746,10 @@ else:
 
 # Budget alerts (personal)
 if personal_view and not dfb.empty and not exp.empty:
-    bf = dfb[dfb["year"] == sy]
-    if sm > 0: bf = bf[bf["month"] == sm]
-    cb  = effective_category_budgets(bf)
     ca  = exp.groupby("category")["amount_eur"].sum()
     alts = []
     for c in ca.index:
-        bud_val = float(cb.get(c, 0))
+        bud_val = float(period_budgets.get(c, 0))
         act_val = float(ca.get(c, 0))
         if bud_val > 0 and act_val >= bud_val * NEAR_LIMIT_THRESHOLD:
             if act_val > bud_val:
@@ -730,21 +765,18 @@ if personal_view and not dfb.empty and not exp.empty:
             fn(f"**{c}** — spent {fmt(a, DC, rates)} of {fmt(b, DC, rates)} budget. {msg}",
                icon=":material/error:" if lvl == "error" else ":material/warning:")
 
-# Budget progress bars for the selected month (personal)
-if personal_view and sm > 0 and not dfb.empty and not exp.empty:
-    bf3 = dfb[(dfb["year"] == sy) & (dfb["month"] == sm)]
-    if not bf3.empty:
-        st.subheader(f"Budget progress — {calendar.month_name[sm]}")
-        cb3 = effective_category_budgets(bf3)
-        ca3 = exp.groupby("category")["amount_eur"].sum()
-        for c in ca3.index:
-            b = float(cb3.get(c, 0))
-            if b <= 0:
-                continue
-            a = float(ca3.get(c, 0))
-            pct = progress_ratio(a, b)
-            st.markdown(f"**{c}** — {fmt(a, DC, rates)} of {fmt(b, DC, rates)} ({pct*100:.0f}%)")
-            st.progress(pct)
+# Budget progress bars use the same selected period as actual spending.
+if personal_view and period_budgets and not exp.empty:
+    st.subheader(f"Budget progress — {period_label}")
+    ca3 = exp.groupby("category")["amount_eur"].sum()
+    for c in sorted(set(period_budgets) | set(ca3.index)):
+        b = float(period_budgets.get(c, 0))
+        if b <= 0:
+            continue
+        a = float(ca3.get(c, 0))
+        pct = progress_ratio(a, b)
+        st.markdown(f"**{c}** — {fmt(a, DC, rates)} of {fmt(b, DC, rates)} ({pct*100:.0f}%)")
+        st.progress(pct)
 
 # Fun money (current calendar month, regardless of the selected period) — personal
 settings_dash = st.session_state.settings
@@ -772,6 +804,78 @@ if personal_view and fun_allowance > 0:
                 f"({fpct*100:.0f}%{bonus_str})")
     st.progress(fpct)
 
+# Saved Ask-your-data charts are fixed recipes over this page's already-
+# filtered data. The stored spec contains no executable code, SQL, HTML,
+# arbitrary fields, URLs, or model-provided values.
+custom_panels = load_dashboard_panels(user_id) if personal_view else []
+if custom_panels:
+    st.subheader("Custom panels")
+
+    def _remove_custom_panel(panel_id):
+        if delete_dashboard_panel(user_id, panel_id):
+            st.toast("Custom panel removed.", icon=":material/delete:")
+        st.rerun()
+
+    def _move_custom_panel(panel_id, direction):
+        if move_dashboard_panel(user_id, panel_id, direction):
+            st.rerun()
+
+    for custom in custom_panels:
+        spec = PanelSpec(
+            id=f"custom_{custom['id']}", title=custom["title"],
+            icon=":material/dashboard_customize:", collapsible=True,
+            default_expanded=True,
+        )
+        expanded, container = panel(
+            spec, user_id=user_id, area="dashboard",
+            actions=[
+                ("Move up", lambda pid=custom["id"]: _move_custom_panel(pid, "up")),
+                ("Move down", lambda pid=custom["id"]: _move_custom_panel(pid, "down")),
+                ("Remove", lambda pid=custom["id"]: _remove_custom_panel(pid)),
+            ],
+        )
+        if not expanded:
+            continue
+        with container:
+            recipe = custom["recipe"]
+            kind = custom["visualization"]
+            limit = custom["limit"]
+            if exp.empty:
+                st.caption(f"No expenses in {period_label}.")
+                continue
+            if recipe == "category_spending":
+                data = (exp.groupby("category", as_index=False)["amount_eur"]
+                        .sum().nlargest(limit, "amount_eur"))
+                x, y = "category", "amount_eur"
+            elif recipe == "top_merchants":
+                data = (exp.assign(merchant=exp["description"].fillna("Unlabelled"))
+                        .groupby("merchant", as_index=False)["amount_eur"]
+                        .sum().nlargest(limit, "amount_eur"))
+                x, y = "merchant", "amount_eur"
+            else:
+                data = exp.copy()
+                data["month"] = data["date"].dt.to_period("M").astype(str)
+                data = data.groupby("month", as_index=False)["amount_eur"].sum().tail(limit)
+                x, y = "month", "amount_eur"
+            data["display_amount"] = data[y].apply(lambda value: to_display(value, DC, rates))
+            if kind == "line":
+                fig = px.line(data, x=x, y="display_amount", markers=True,
+                              color_discrete_sequence=CHART_COLORS)
+            elif kind == "bar":
+                fig = px.bar(data, x=x, y="display_amount",
+                             color_discrete_sequence=CHART_COLORS)
+            else:
+                fig = px.pie(data, names=x, values="display_amount",
+                             color_discrete_sequence=CHART_COLORS)
+            fig.update_layout(
+                plot_bgcolor="rgba(0,0,0,0)", paper_bgcolor="rgba(0,0,0,0)",
+                margin=dict(t=10, b=0), yaxis_title=SYM if kind != "pie" else None,
+            )
+            st.plotly_chart(fig, width="stretch")
+            st.caption(
+                f"Live panel · follows selected dashboard period ({period_label}) "
+                "· Source: recorded expenses · Basis: EUR")
+
 # Charts row 1
 r1a, r1b = st.columns(2)
 with r1a:
@@ -794,11 +898,9 @@ with r1b:
         if not exp.empty:
             ac = exp.groupby("category")["amount_eur"].sum().reset_index().rename(
                 columns={"amount_eur": "ae"})
-            if not dfb.empty:
-                bf2 = dfb[dfb["year"] == sy]
-                if sm > 0: bf2 = bf2[bf2["month"] == sm]
+            if period_budgets:
                 bc = pd.DataFrame(
-                    [(c, v) for c, v in effective_category_budgets(bf2).items()],
+                    list(period_budgets.items()),
                     columns=["category", "budgeted_eur"])
                 mg  = ac.merge(bc, on="category", how="outer").fillna(0)
             else:
@@ -827,19 +929,25 @@ with r1b:
     else:
         st.caption("Budget vs actual is personal — switch to Personal mode to see it.")
 
-# Monthly trends (personal — mixes income/savings with expenses)
+# Period trends (personal — mixes income/savings with expenses)
 if personal_view:
-    st.subheader("Monthly trends")
-    def mv(df, col, m):
+    st.subheader(f"Trend — {period_label}")
+    _trend_months = pd.period_range(
+        pd.Timestamp(selected_period.start),
+        pd.Timestamp(selected_period.end_exclusive) - pd.Timedelta(days=1),
+        freq="M")
+
+    def mv(df, col, month):
         if df.empty: return 0.0
-        return float(df[(df["date"].dt.year == sy) & (df["date"].dt.month == m)][col].sum())
+        return float(df[(df["date"].dt.year == month.year)
+                        & (df["date"].dt.month == month.month)][col].sum())
 
     trnd = pd.DataFrame([{
-        "Month":    calendar.month_abbr[m],
-        "Income":   to_display(mv(dfi, "actual_eur", m),    DC, rates),
-        "Expenses": to_display(mv(dfe, "amount_eur", m),    DC, rates),
-        "Savings":  to_display(mv(dfs, "deposited_eur", m), DC, rates),
-    } for m in range(1, 13)])
+        "Month":    month.strftime("%b '%y"),
+        "Income":   to_display(mv(inc, "actual_eur", month),    DC, rates),
+        "Expenses": to_display(mv(exp, "amount_eur", month),    DC, rates),
+        "Savings":  to_display(mv(sv_period, "deposited_eur", month), DC, rates),
+    } for month in _trend_months])
     fig = go.Figure()
     for col3, clr, dsh in [("Income", C_POS, "solid"), ("Expenses", C_NEG, "solid"),
                            ("Savings", C_PRIMARY, "dot")]:
@@ -853,10 +961,10 @@ if personal_view:
     # (research.md U5) so the default scroll stays scannable.
     with st.expander("Cumulative net cash flow", expanded=False):
         cf = pd.DataFrame([{
-            "Month": calendar.month_abbr[m],
-            "Net": to_display(mv(dfi, "actual_eur", m) - mv(dfe, "amount_eur", m) - mv(dfs, "deposited_eur", m),
+            "Month": month.strftime("%b '%y"),
+            "Net": to_display(mv(inc, "actual_eur", month) - mv(exp, "amount_eur", month) - mv(sv_period, "deposited_eur", month),
                               DC, rates),
-        } for m in range(1, 13)])
+        } for month in _trend_months])
         cf["Cumulative"] = cf["Net"].cumsum()
         figc = go.Figure()
         figc.add_trace(go.Scatter(x=cf["Month"], y=cf["Net"], name="Monthly net",
@@ -873,10 +981,10 @@ if personal_view:
     with r3a:
         st.subheader("Savings rate by month")
         rts = pd.DataFrame([{
-            "Month": calendar.month_abbr[m],
-            "Rate%": round(mv(dfs, "deposited_eur", m) / mv(dfi, "actual_eur", m) * 100, 1)
-                     if mv(dfi, "actual_eur", m) > 0 else 0
-        } for m in range(1, 13)])
+            "Month": month.strftime("%b '%y"),
+            "Rate%": round(mv(sv_period, "deposited_eur", month) / mv(inc, "actual_eur", month) * 100, 1)
+                     if mv(inc, "actual_eur", month) > 0 else 0
+        } for month in _trend_months])
         fig = px.bar(rts, x="Month", y="Rate%",
                      text=rts["Rate%"].apply(lambda x: f"{x:.1f}%"),
                      color="Rate%", color_continuous_scale=[C_NEG, C_WARN, C_POS],
@@ -892,8 +1000,8 @@ if personal_view:
 
     with r3b:
         st.subheader("Savings balance")
-        if not svyr.empty:
-            sp  = svyr.sort_values("date").copy()
+        if not sv_period.empty:
+            sp  = sv_period.sort_values("date").copy()
             sp["bd"] = sp["balance_eur"].apply(lambda x: to_display(x, DC, rates))
             fig = px.area(sp, x="date", y="bd", color="goal_name",
                           labels={"bd": f"Balance ({SYM})", "goal_name": "Goal"},
@@ -902,7 +1010,7 @@ if personal_view:
                               paper_bgcolor="rgba(0,0,0,0)")
             st.plotly_chart(fig, width="stretch")
         else:
-            st.caption("No savings data for this year.")
+            st.caption("No savings data for this period.")
 
 # Top 10 — behind an expander (research.md U5)
 if not exp.empty:

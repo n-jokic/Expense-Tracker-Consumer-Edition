@@ -19,6 +19,7 @@ development — see README for the caveats.
 import os
 import time
 import threading
+from copy import deepcopy
 from datetime import datetime, timezone
 from typing import Optional
 
@@ -28,8 +29,7 @@ from pydantic import BaseModel, Field
 from db import (init_db, complete_pairing, device_by_token, touch_device_sync,
                 bump_data_revision, get_settings, effective_taxonomy,
                 get_data_revision,
-                get_sync_conflicts, resolve_sync_conflict,
-                apply_record_fields)
+                get_sync_conflicts, resolve_sync_conflict_atomic)
 from utils import get_rates
 from ai.orchestrator import try_deterministic
 import sync_core
@@ -42,6 +42,18 @@ _PAIR_WINDOW_S = 600          # 10 minutes
 _PAIR_MAX_ATTEMPTS = 5
 _pair_lock = threading.Lock()
 _pair_attempts: dict = {}
+
+# Active keyset cursors are server-owned so a client cannot forge a pull
+# cursor and thereby advance its trusted conflict timestamp. A restart simply
+# makes a continuation return 409; page zero safely starts the pull again.
+_snapshot_lock = threading.Lock()
+_snapshot_sessions: dict[str, dict] = {}
+
+_MOBILE_SETTINGS_KEYS = (
+    "default_currency", "monthly_budget", "fun_money", "fun_categories",
+    "travel_budget", "travel_categories", "salary_day",
+    "bill_reminder_days", "agent_confirm_threshold_eur",
+)
 
 
 def _pair_rate_limited(ip: str) -> bool:
@@ -105,6 +117,9 @@ class SyncRequest(BaseModel):
     # Schema-version negotiation (Sync v3): absent = legacy client, accepted
     # as current; a WRONG version gets 426 Upgrade Required.
     schema_version: Optional[int] = None
+    # Large snapshots are paged with a server-bounded integer. Page > 0 is
+    # read-only: changes belong on page 0 and are never replayed.
+    snapshot_page: int = Field(default=0, ge=0, le=1000)
 
 
 def _auth(authorization: Optional[str]) -> dict:
@@ -176,25 +191,65 @@ def sync_v2(req: SyncRequest, authorization: Optional[str] = Header(default=None
     init_db()
     _check_schema_version(req.schema_version)
     dev = _auth(authorization)
-    # Server-issued cursor: the device's recorded last sync time. A client
-    # cannot forge a null/future `since` to skip conflict detection.
-    since = sync_core.parse_since(dev.get("last_sync_at"))
+    if req.snapshot_page > 0 and req.changes:
+        raise HTTPException(status_code=400,
+                            detail="snapshot continuation pages cannot contain changes")
+    # Server-owned paging state prevents a client from forging the keyset
+    # cursor and advancing its trusted conflict timestamp.
+    with _snapshot_lock:
+        if req.snapshot_page == 0:
+            state = {
+                "page": 0,
+                "since": sync_core.parse_since(dev.get("last_sync_at")),
+                "started_at": None,
+                "after": {},
+            }
+            _snapshot_sessions[dev["id"]] = state
+        else:
+            state = _snapshot_sessions.get(dev["id"])
+            if state is None or state["page"] != req.snapshot_page:
+                raise HTTPException(
+                    status_code=409,
+                    detail="snapshot session expired or page is out of order; restart at page 0")
+        state = deepcopy(state)
+    since = state["since"]
     result = sync_core.apply_changes(dev["user_id"],
                                      [c.model_dump() for c in req.changes], since)
     _bump_after_sync(dev["user_id"], result)
-    touch_device_sync(dev["id"])
-    snap, truncated = sync_core.snapshot(dev["user_id"], since)
+    if req.snapshot_page == 0:
+        with _snapshot_lock:
+            current = _snapshot_sessions.get(dev["id"])
+            if current is None or current["page"] != 0:
+                raise HTTPException(status_code=409,
+                                    detail="snapshot session was replaced; restart at page 0")
+            current["started_at"] = datetime.now(timezone.utc).replace(tzinfo=None)
+            state = deepcopy(current)
+    snap, truncated, next_after = sync_core.snapshot_page(
+        dev["user_id"], since, after=state["after"],
+        until=state["started_at"])
+    with _snapshot_lock:
+        current = _snapshot_sessions.get(dev["id"])
+        if current is None or current["page"] != req.snapshot_page:
+            raise HTTPException(status_code=409,
+                                detail="snapshot session was replaced; restart at page 0")
+        if truncated:
+            current["after"] = next_after
+            current["page"] += 1
+        else:
+            _snapshot_sessions.pop(dev["id"], None)
+    if not truncated:
+        touch_device_sync(dev["id"], state["started_at"])
     return {"applied": result["applied"], "conflicts": result["conflicts"],
             "failed": result["failed"], "snapshot": snap,
-            "truncated": truncated}
+            "truncated": truncated, "snapshot_page": req.snapshot_page}
 
 
 @app.get("/api/v2/bootstrap")
 def bootstrap(authorization: Optional[str] = Header(default=None)):
     """One-shot pull for a freshly paired phone (Sync v3).
 
-    Returns everything a client needs before its first delta sync: the
-    user's settings (incl. fun money / monthly budget), the CANONICAL rates
+    Returns everything a client needs before its first delta sync: an
+    explicit non-secret settings subset, the CANONICAL rates
     JSON (same engine as desktop money math), the effective per-user
     taxonomy (honoring renames/deletes), and the current data revision so
     the client can detect divergence. Read-only; requires a valid token.
@@ -203,12 +258,13 @@ def bootstrap(authorization: Optional[str] = Header(default=None)):
     dev = _auth(authorization)
     uid = dev["user_id"]
     settings = get_settings(uid)
+    mobile_settings = {key: settings.get(key) for key in _MOBILE_SETTINGS_KEYS}
     cats, cats_dict = effective_taxonomy(uid)
     return {
         "user_id": uid,
         "protocol_version": sync_core.PROTOCOL_VERSION,
         "revision": get_data_revision(uid),
-        "settings": settings,
+        "settings": mobile_settings,
         "rates": get_rates(settings),
         "taxonomy": {"categories": cats, "subcategories": cats_dict},
         "server_time": datetime.now(timezone.utc).isoformat(),
@@ -318,22 +374,15 @@ def resolve_conflict(conflict_id: int, req: ResolveRequest,
     if req.choice not in ("device", "server"):
         raise HTTPException(status_code=422, detail="choice must be device or server")
     uid = dev["user_id"]
-    mine = [c for c in get_sync_conflicts(uid, resolved=False)
-            if c["id"] == conflict_id]
-    if not mine:
+    try:
+        result = resolve_sync_conflict_atomic(uid, conflict_id, req.choice)
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc))
+    if result is None:
         raise HTTPException(status_code=404, detail="conflict not found")
-    c = mine[0]
-    applied = False
-    if req.choice == "device":
-        dv = c["device_value"] or {}
-        if isinstance(dv, dict) and dv and c["record_id"]:
-            applied = apply_record_fields(uid, c["table_name"],
-                                          c["record_id"], dv)
-            if applied:
-                bump_data_revision(uid)
-    ok = resolve_sync_conflict(uid, conflict_id)
-    return {"resolved": bool(ok), "applied": applied,
-            "choice": req.choice}
+    if not result["resolved"]:
+        raise HTTPException(status_code=409, detail="conflict already resolved")
+    return result
 
 
 if __name__ == "__main__":

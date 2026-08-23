@@ -1,0 +1,276 @@
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import * as LocalAuthentication from "expo-local-authentication";
+import { AppState } from "react-native";
+
+import type { Account, Expense, Holding, Income, LocalStore, Loan, SavingsEntry, TermAccount } from "./store";
+import { openDevicePersistence } from "./devicePersistence";
+import { makeBootstrapStore, makeSyncStateStore, type KV } from "./persist";
+import { Outbox } from "../core/src/outbox";
+import { type BootstrapJson, type ChangeInput, type SyncSnapshot } from "../core/src/sync";
+import { applySnapshotRows } from "../core/src/merge";
+import { completeSnapshotPages, getBootstrap, listConflicts, pair, pullAll, pushChanges, resolveConflict, type ConflictJson } from "./syncClient";
+
+export const BIOMETRIC_LOCK_KEY = "security.biometric_lock.v1";
+const message = (error: unknown) => error instanceof Error ? error.message : String(error);
+const authenticate = () => LocalAuthentication.authenticateAsync({
+  promptMessage: "Unlock Expense Tracker", cancelLabel: "Cancel",
+  fallbackLabel: "Use device passcode", disableDeviceFallback: false,
+  biometricsSecurityLevel: "strong",
+});
+
+export type UnlockState = "checking" | "locked" | "unlocked";
+export type AppProviderValue = {
+  store: LocalStore | null;
+  account: Account | null;
+  expenses: Expense[];
+  incomes: Income[];
+  savings: SavingsEntry[];
+  accounts: TermAccount[];
+  loans: Loan[];
+  holdings: Holding[];
+  loading: boolean;
+  startupError: string | null;
+  error: string | null;
+  locked: boolean;
+  unlockState: UnlockState;
+  biometricAvailable: boolean;
+  biometricEnabled: boolean;
+  syncUrl: string;
+  syncCode: string;
+  setSyncUrl: (value: string) => void;
+  setSyncCode: (value: string) => void;
+  syncToken: string | null;
+  bootstrap: BootstrapJson | null;
+  syncBusy: boolean;
+  lastSyncAt: string | null;
+  pendingCount: number;
+  conflicts: ConflictJson[];
+  syncError: string | null;
+  syncInfo: string | null;
+  pullInfo: string | null;
+  refreshLedger: () => Promise<void>;
+  retryUnlock: () => Promise<boolean>;
+  toggleBiometric: (enabled?: boolean) => Promise<boolean>;
+  createAccount: (name: string) => Promise<Account | null>;
+  queue: (table: string, id: string, fields: Record<string, unknown>) => Promise<void>;
+  pair: () => Promise<void>;
+  pull: () => Promise<void>;
+  push: () => Promise<void>;
+  resolveConflict: (id: number, choice: "device" | "server") => Promise<void>;
+};
+
+const AppContext = createContext<AppProviderValue | null>(null);
+
+export function useApp(): AppProviderValue {
+  const value = useContext(AppContext);
+  if (!value) throw new Error("useApp must be used inside AppProvider");
+  return value;
+}
+
+export function AppProvider({ children }: { children: ReactNode }) {
+  const [store, setStore] = useState<LocalStore | null>(null);
+  const [deviceKV, setDeviceKV] = useState<KV | null>(null);
+  const syncStoreRef = useRef<ReturnType<typeof makeSyncStateStore> | null>(null);
+  const bootstrapStoreRef = useRef<ReturnType<typeof makeBootstrapStore> | null>(null);
+  const outboxRef = useRef(new Outbox());
+  const syncBusyRef = useRef(false);
+  const [account, setAccount] = useState<Account | null>(null);
+  const [expenses, setExpenses] = useState<Expense[]>([]);
+  const [incomes, setIncomes] = useState<Income[]>([]);
+  const [savings, setSavings] = useState<SavingsEntry[]>([]);
+  const [accounts, setAccounts] = useState<TermAccount[]>([]);
+  const [loans, setLoans] = useState<Loan[]>([]);
+  const [holdings, setHoldings] = useState<Holding[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [startupError, setStartupError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [unlockState, setUnlockState] = useState<UnlockState>("checking");
+  const unlockStateRef = useRef<UnlockState>("checking");
+  unlockStateRef.current = unlockState;
+  const [biometricAvailable, setBiometricAvailable] = useState(false);
+  const [biometricEnabled, setBiometricEnabled] = useState(false);
+  const [syncUrl, setSyncUrl] = useState("");
+  const [syncCode, setSyncCode] = useState("");
+  const [syncToken, setSyncToken] = useState<string | null>(null);
+  const [bootstrap, setBootstrap] = useState<BootstrapJson | null>(null);
+  const [syncBusy, setSyncBusy] = useState(false);
+  const [lastSyncAt, setLastSyncAt] = useState<string | null>(null);
+  const [pendingCount, setPendingCount] = useState(0);
+  const [conflicts, setConflicts] = useState<ConflictJson[]>([]);
+  const [syncError, setSyncError] = useState<string | null>(null);
+  const [syncInfo, setSyncInfo] = useState<string | null>(null);
+  const [pullInfo, setPullInfo] = useState<string | null>(null);
+
+  const clearSensitiveState = useCallback(() => {
+    setAccount(null); setExpenses([]); setIncomes([]); setSavings([]);
+    setAccounts([]); setLoans([]); setHoldings([]); setBootstrap(null);
+    setConflicts([]); setSyncInfo(null); setPullInfo(null);
+  }, []);
+
+  const refreshLedger = useCallback(async () => {
+    if (!store || unlockStateRef.current !== "unlocked") return;
+    try {
+      const [e, i, s, a, l, h] = await Promise.all([
+        store.listExpenses(), store.listIncomes(), store.listSavings(),
+        store.listAccounts(), store.listLoans(), store.listHoldings(),
+      ]);
+      if (unlockStateRef.current !== "unlocked") return;
+      setExpenses(e); setIncomes(i); setSavings(s); setAccounts(a); setLoans(l); setHoldings(h);
+      setError(null);
+    } catch (e) { setError(message(e)); }
+  }, [store]);
+
+  useEffect(() => {
+    let active = true;
+    openDevicePersistence().then(async ({ store: opened, kv }) => {
+      if (!active) return;
+      syncStoreRef.current = makeSyncStateStore(kv); bootstrapStoreRef.current = makeBootstrapStore(kv); setDeviceKV(kv); setStore(opened);
+      const savedSync = await syncStoreRef.current.load();
+      if (!active) return;
+      outboxRef.current = savedSync.outbox; setPendingCount(savedSync.outbox.size);
+      if (savedSync.token) setSyncToken(savedSync.token);
+      if (savedSync.token && savedSync.lastSuccessAt) setLastSyncAt(savedSync.lastSuccessAt);
+      if (savedSync.url) setSyncUrl(savedSync.url);
+      const enabled = (await kv.get(BIOMETRIC_LOCK_KEY)) === "1";
+      const available = await LocalAuthentication.hasHardwareAsync() && await LocalAuthentication.isEnrolledAsync();
+      if (enabled && !available) { await kv.set(BIOMETRIC_LOCK_KEY, "0"); setBiometricEnabled(false); }
+      else setBiometricEnabled(enabled);
+      setBiometricAvailable(available);
+      if (enabled && available) {
+        const result = await authenticate();
+        setUnlockState(result.success ? "unlocked" : "locked");
+      } else setUnlockState("unlocked");
+      setLoading(false);
+    }).catch((e) => { if (active) { setStartupError(message(e)); setLoading(false); setUnlockState("locked"); } });
+    return () => { active = false; };
+  }, []);
+
+  useEffect(() => {
+    if (unlockState !== "unlocked") clearSensitiveState();
+    else void refreshLedger();
+  }, [clearSensitiveState, refreshLedger, unlockState]);
+
+  useEffect(() => {
+    if (unlockState !== "unlocked" || !store || !bootstrapStoreRef.current) return;
+    let active = true;
+    Promise.all([store.getAccount(), bootstrapStoreRef.current.load()]).then(([savedAccount, savedBootstrap]) => {
+      if (!active || unlockStateRef.current !== "unlocked") return;
+      setAccount(savedAccount);
+      if (syncToken && savedBootstrap) setBootstrap(savedBootstrap);
+    }).catch((error) => { if (active) setError(message(error)); });
+    return () => { active = false; };
+  }, [store, syncToken, unlockState]);
+
+  const retryUnlock = useCallback(async () => {
+    try { const result = await authenticate(); if (result.success) setUnlockState("unlocked"); return result.success; }
+    catch (e) { setError(message(e)); return false; }
+  }, []);
+
+  const toggleBiometric = useCallback(async (enabled = !biometricEnabled) => {
+    if (!deviceKV || !biometricAvailable) return false;
+    try {
+      if (enabled && !(await authenticate()).success) return false;
+      await deviceKV.set(BIOMETRIC_LOCK_KEY, enabled ? "1" : "0"); setBiometricEnabled(enabled); return true;
+    } catch (e) { setError(message(e)); return false; }
+  }, [biometricAvailable, biometricEnabled, deviceKV]);
+
+  const createAccount = useCallback(async (name: string) => {
+    if (!store || unlockStateRef.current !== "unlocked" || !name.trim()) return null;
+    try { const next = { id: String(Date.now()), name: name.trim() }; await store.putAccount(next); setAccount(next); return next; }
+    catch (e) { setError(message(e)); return null; }
+  }, [store]);
+
+  const queue = useCallback(async (table: string, id: string, fields: Record<string, unknown>) => {
+    if (unlockStateRef.current !== "unlocked") return;
+    try { outboxRef.current.push(table, id, fields); setPendingCount(outboxRef.current.size); await syncStoreRef.current?.saveOutbox(outboxRef.current); }
+    catch (e) { setSyncError(message(e)); }
+  }, []);
+
+  const rememberBootstrap = useCallback(async (value: BootstrapJson) => {
+    await bootstrapStoreRef.current?.save(value);
+    if (unlockStateRef.current !== "unlocked") return;
+    setBootstrap(value);
+  }, []);
+
+  const runSync = useCallback(async (action: () => Promise<void>) => {
+    if (syncBusyRef.current) return;
+    syncBusyRef.current = true;
+    setSyncBusy(true);
+    setSyncError(null);
+    try {
+      await action();
+      if (unlockStateRef.current !== "unlocked") throw new Error("Sync paused because the app locked");
+      const completedAt = new Date().toISOString();
+      await syncStoreRef.current?.saveLastSuccess(completedAt);
+      setLastSyncAt(completedAt);
+    } catch (e) {
+      setSyncError(message(e));
+    } finally {
+      syncBusyRef.current = false;
+      setSyncBusy(false);
+    }
+  }, []);
+
+  const pairAction = useCallback(async () => {
+    if (unlockStateRef.current !== "unlocked" || !syncUrl.trim() || !syncCode.trim()) return;
+    try { setSyncError(null); const result = await pair(syncUrl, syncCode); const b = await getBootstrap(syncUrl, result.token); await rememberBootstrap(b); await syncStoreRef.current?.saveToken(syncUrl.trim(), result.token); if (unlockStateRef.current !== "unlocked") return; setSyncToken(result.token); setSyncInfo(`Paired as user ${b.user_id} - protocol v${b.protocol_version} - revision ${b.revision}`); }
+    catch (e) { setSyncError(message(e)); }
+  }, [rememberBootstrap, syncCode, syncUrl]);
+
+  const applySnapshot = useCallback(async (snapshot: Record<string, unknown>, newIdMap: Array<{ table: string; from: string; to: string }>, preserve: ChangeInput[] = []) => {
+    if (!store || unlockStateRef.current !== "unlocked") return;
+    for (const m of newIdMap) await store.remapSyncedId(m.table as Parameters<LocalStore["remapSyncedId"]>[0], m.from, m.to);
+    await applySnapshotRows(store, snapshot as SyncSnapshot, preserve);
+    await refreshLedger();
+  }, [refreshLedger, store]);
+
+  const pull = useCallback(async () => {
+    if (unlockStateRef.current !== "unlocked" || !syncToken || !syncUrl.trim()) return;
+    await runSync(async () => { const result = await pullAll(syncUrl, syncToken); await applySnapshot(result.snapshot, result.newIdMap); await rememberBootstrap(await getBootstrap(syncUrl, syncToken)); if (unlockStateRef.current !== "unlocked") return; setPullInfo(`Pulled ${result.pages} page${result.pages === 1 ? "" : "s"}`); });
+  }, [applySnapshot, rememberBootstrap, runSync, syncToken, syncUrl]);
+
+  const push = useCallback(async () => {
+    if (unlockStateRef.current !== "unlocked" || !syncToken || !syncUrl.trim()) return;
+    await runSync(async () => { const drained = outboxRef.current.drain(500); const result = await pushChanges(syncUrl, syncToken, drained, null); const complete = await completeSnapshotPages(syncUrl, syncToken, result); await applySnapshot(complete.snapshot, complete.newIdMap, outboxRef.current.pendingAfter(drained, result.newIdMap)); await rememberBootstrap(await getBootstrap(syncUrl, syncToken)); if (unlockStateRef.current !== "unlocked") return; outboxRef.current.ack(result.appliedEntries, drained, result.newIdMap); setPendingCount(outboxRef.current.size); await syncStoreRef.current?.saveOutbox(outboxRef.current); setPullInfo(`Pushed ${result.applied}, ${result.conflicts} conflict(s), ${result.failed} failed`); if (result.conflicts) { const nextConflicts = await listConflicts(syncUrl, syncToken); if (unlockStateRef.current === "unlocked") setConflicts(nextConflicts); } });
+  }, [applySnapshot, rememberBootstrap, runSync, syncToken, syncUrl]);
+
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (state) => {
+      if (state !== "active") {
+        if (biometricEnabled) setUnlockState("locked");
+        return;
+      }
+      if (!syncToken || unlockStateRef.current !== "unlocked") return;
+      if (outboxRef.current.size > 0) void push();
+      else void pull();
+    });
+    return () => subscription.remove();
+  }, [biometricEnabled, pull, push, syncToken]);
+
+  const resolve = useCallback(async (id: number, choice: "device" | "server") => {
+    if (unlockStateRef.current !== "unlocked" || !syncToken || !syncUrl.trim()) return;
+    try {
+      setSyncError(null); await resolveConflict(syncUrl, syncToken, id, choice);
+      const nextConflicts = await listConflicts(syncUrl, syncToken);
+      if (unlockStateRef.current !== "unlocked") return;
+      setConflicts(nextConflicts); await refreshLedger();
+    }
+    catch (e) { setSyncError(message(e)); }
+  }, [refreshLedger, syncToken, syncUrl]);
+
+  const value = useMemo<AppProviderValue>(() => {
+    const exposed = unlockState === "unlocked";
+    return {
+      store: exposed ? store : null, account: exposed ? account : null,
+      expenses: exposed ? expenses : [], incomes: exposed ? incomes : [], savings: exposed ? savings : [],
+      accounts: exposed ? accounts : [], loans: exposed ? loans : [], holdings: exposed ? holdings : [],
+      loading, startupError, error, locked: unlockState === "locked", unlockState, biometricAvailable, biometricEnabled,
+      syncUrl, syncCode, setSyncUrl, setSyncCode, syncToken: exposed ? syncToken : null,
+      bootstrap: exposed ? bootstrap : null, syncBusy, lastSyncAt,
+      pendingCount, conflicts: exposed ? conflicts : [], syncError, syncInfo: exposed ? syncInfo : null,
+      pullInfo: exposed ? pullInfo : null, refreshLedger, retryUnlock, toggleBiometric, createAccount, queue,
+      pair: pairAction, pull, push, resolveConflict: resolve,
+    };
+  }, [account, accounts, biometricAvailable, biometricEnabled, bootstrap, conflicts, createAccount, error, expenses, holdings, incomes, lastSyncAt, loading, loans, pairAction, pendingCount, pull, pullInfo, push, queue, refreshLedger, resolve, retryUnlock, savings, startupError, store, syncBusy, syncCode, syncError, syncInfo, syncToken, syncUrl, toggleBiometric, unlockState]);
+  return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
+}

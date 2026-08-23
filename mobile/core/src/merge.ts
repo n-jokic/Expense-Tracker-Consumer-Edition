@@ -5,6 +5,8 @@
  * created_at so month filtering matches desktop semantics.
  */
 
+import { planSnapshotMerge, type ChangeInput, type SyncSnapshot } from "./sync.ts";
+
 function str(v: unknown, fallback = ""): string {
   return typeof v === "string" ? v : v == null ? fallback : String(v);
 }
@@ -68,4 +70,59 @@ export function rowToTermAccount(row: Record<string, unknown>): TermAccountRow {
     annualRate: num(row.annual_rate),
     status: status === "closed" ? "closed" : "active",
   };
+}
+
+export type SnapshotStore = {
+  upsertSynced(rows: {
+    expenses?: ExpenseRow[];
+    incomes?: IncomeRow[];
+    savingsEntries?: SavingsEntryRow[];
+    accounts?: TermAccountRow[];
+    loans?: LoanRow[];
+    holdings?: HoldingRow[];
+  }): Promise<void>;
+  deleteExpense(id: string): Promise<void>;
+  deleteIncome(id: string): Promise<void>;
+  deleteSavings(id: string): Promise<void>;
+  deleteAccount(id: string): Promise<void>;
+  deleteLoan(id: string): Promise<void>;
+  deleteHolding(id: string): Promise<void>;
+};
+
+/** Apply server rows without turning delete markers back into ledger rows. */
+export async function applySnapshotRows(
+  store: SnapshotStore,
+  snapshot: SyncSnapshot,
+  preserve: ChangeInput[] = [],
+): Promise<void> {
+  const by: Record<string, Record<string, unknown>[]> = {};
+  const tombstones: Array<{ table: string; id: string }> = [];
+  const pending = new Map(preserve.map((e) => [`${e.table}:${e.id}`, e.fields]));
+  for (const p of planSnapshotMerge(snapshot)) {
+    const fields = pending.get(`${p.table}:${p.id}`);
+    if (fields?.is_deleted === true) continue;
+    const zeroPositionHolding = p.table === "holdings"
+      && p.row.quantity === 0 && p.row.cost_total === 0 && p.row.cost_eur === 0;
+    if ((p.row.is_deleted === true || zeroPositionHolding) && fields === undefined) {
+      tombstones.push({ table: p.table, id: p.id });
+      continue;
+    }
+    (by[p.table] ??= []).push(fields ? { ...p.row, ...fields } : p.row);
+  }
+  await store.upsertSynced({
+    expenses: (by.expenses ?? []).map(rowToExpense),
+    incomes: (by.income ?? []).map(rowToIncome),
+    savingsEntries: (by.savings ?? []).map(rowToSavingsEntry),
+    accounts: (by.savings_accounts ?? []).map(rowToTermAccount),
+    loans: (by.loans ?? []).map(rowToLoan),
+    holdings: (by.holdings ?? []).map(rowToHolding),
+  });
+  for (const tombstone of tombstones) {
+    if (tombstone.table === "expenses") await store.deleteExpense(tombstone.id);
+    else if (tombstone.table === "income") await store.deleteIncome(tombstone.id);
+    else if (tombstone.table === "savings") await store.deleteSavings(tombstone.id);
+    else if (tombstone.table === "savings_accounts") await store.deleteAccount(tombstone.id);
+    else if (tombstone.table === "loans") await store.deleteLoan(tombstone.id);
+    else if (tombstone.table === "holdings") await store.deleteHolding(tombstone.id);
+  }
 }

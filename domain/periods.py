@@ -9,27 +9,78 @@ from here after R6.
 from __future__ import annotations
 
 import calendar
+from dataclasses import dataclass
 from datetime import date as _date, datetime, timedelta as _td
 
 import pandas as pd
 
 
-def month_bounds(month: str) -> tuple[_date, _date]:
-    """'current', 'last', or 'YYYY-MM' → (first_day, first_day_of_next)."""
+@dataclass(frozen=True)
+class Period:
+    """A non-empty date range with a single, half-open boundary contract."""
+
+    start: _date
+    end_exclusive: _date
+
+    def __post_init__(self) -> None:
+        if self.end_exclusive <= self.start:
+            raise ValueError("period end_exclusive must be after start")
+
+    def contains(self, value: _date) -> bool:
+        return self.start <= value < self.end_exclusive
+
+
+def custom_period(start: _date, end_exclusive: _date) -> Period:
+    return Period(start, end_exclusive)
+
+
+def year_period(year: int) -> Period:
+    return Period(_date(year, 1, 1), _date(year + 1, 1, 1))
+
+
+def quarter_period(year: int, quarter: int) -> Period:
+    if quarter not in (1, 2, 3, 4):
+        raise ValueError("quarter must be 1, 2, 3, or 4")
+    first_month = 1 + (quarter - 1) * 3
+    end_year, end_month = (year + 1, 1) if quarter == 4 else (year, first_month + 3)
+    return Period(_date(year, first_month, 1), _date(end_year, end_month, 1))
+
+
+def month_period(month: str) -> Period:
+    """'current', 'last', or 'YYYY-MM' as a half-open period."""
     m = (month or "current").strip().lower()
     today = _date.today()
     if m in ("current", "this", "now"):
         first = today.replace(day=1)
     elif m in ("last", "previous"):
-        prev = (today.replace(day=1) - _td(days=1))
-        first = prev.replace(day=1)
+        first = (today.replace(day=1) - _td(days=1)).replace(day=1)
     else:
         try:
             first = datetime.strptime(m, "%Y-%m").date().replace(day=1)
         except ValueError:
             raise ValueError("month must be 'current', 'last', or 'YYYY-MM'")
-    nxt = (first.replace(day=28) + _td(days=4)).replace(day=1)
-    return first, nxt
+    return Period(first, (first.replace(day=28) + _td(days=4)).replace(day=1))
+
+
+def month_weights(period: Period) -> list[tuple[int, int, float]]:
+    """Calendar months touched by a period and the covered fraction of each."""
+    cursor = period.start.replace(day=1)
+    result = []
+    while cursor < period.end_exclusive:
+        end = (cursor.replace(day=28) + _td(days=4)).replace(day=1)
+        overlap_start = max(cursor, period.start)
+        overlap_end = min(end, period.end_exclusive)
+        if overlap_start < overlap_end:
+            result.append((cursor.year, cursor.month,
+                           (overlap_end - overlap_start).days / (end - cursor).days))
+        cursor = end
+    return result
+
+
+def month_bounds(month: str) -> tuple[_date, _date]:
+    """'current', 'last', or 'YYYY-MM' → (first_day, first_day_of_next)."""
+    period = month_period(month)
+    return period.start, period.end_exclusive
 
 
 def parse_date(d: str | None) -> _date:

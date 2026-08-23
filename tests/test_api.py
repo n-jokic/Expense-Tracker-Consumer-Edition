@@ -4,7 +4,7 @@ pairing throttling, token auth/expiry, the v2 server-issued cursor (client
 `since` is ignored), payload caps, and cross-user isolation.
 """
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -14,6 +14,7 @@ from db import (
     init_db, create_user, delete_user_account, add_expense, get_expenses,
     get_sync_conflicts, update_expense, create_pairing_device,
     complete_pairing, username_exists, get_user_by_username,
+    save_settings,
 )
 from auth import hash_password
 
@@ -35,9 +36,11 @@ def test_user():
 @pytest.fixture()
 def client():
     api._pair_attempts.clear()
+    api._snapshot_sessions.clear()
     with TestClient(api.app) as c:
         yield c
     api._pair_attempts.clear()
+    api._snapshot_sessions.clear()
 
 
 @pytest.fixture()
@@ -129,6 +132,72 @@ def test_payload_cap_rejects_oversized_changes(client, auth_token):
     r = client.post("/api/v2/sync", json={"changes": changes},
                     headers={"Authorization": f"Bearer {auth_token}"})
     assert r.status_code == 422
+
+
+def test_snapshot_pages_hold_cursor_until_final_page(client, auth_token,
+                                                     monkeypatch):
+    cursors = []
+    touched = []
+
+    def fake_snapshot_page(user_id, since=None, limit=5000, after=None, until=None):
+        cursors.append(dict(after or {}))
+        if not after:
+            return {"expenses": [{"id": "row-1"}]}, True, {"expenses": "row-1"}
+        return {"expenses": [{"id": "row-2"}]}, False, {"expenses": "row-2"}
+
+    monkeypatch.setattr(api.sync_core, "snapshot_page", fake_snapshot_page)
+    monkeypatch.setattr(api, "touch_device_sync",
+                        lambda device_id, synced_at=None: touched.append((device_id, synced_at)))
+
+    headers = {"Authorization": f"Bearer {auth_token}"}
+    first = client.post("/api/v2/sync",
+                        json={"changes": [], "snapshot_page": 0}, headers=headers)
+    assert first.status_code == 200
+    assert first.json()["truncated"] is True
+    assert first.json()["snapshot_page"] == 0
+    assert touched == []
+
+    continuation_with_write = client.post(
+        "/api/v2/sync",
+        json={"snapshot_page": 1, "changes": [_expense("must-not-apply")]},
+        headers=headers)
+    assert continuation_with_write.status_code == 400
+
+    final = client.post("/api/v2/sync",
+                        json={"changes": [], "snapshot_page": 1}, headers=headers)
+    assert final.status_code == 200
+    assert final.json()["truncated"] is False
+    assert cursors == [{}, {"expenses": "row-1"}]
+    assert len(touched) == 1
+    assert isinstance(touched[0][1], datetime)
+
+
+def test_snapshot_continuation_requires_live_server_session(client, auth_token):
+    headers = {"Authorization": f"Bearer {auth_token}"}
+    response = client.post("/api/v2/sync",
+                           json={"changes": [], "snapshot_page": 1},
+                           headers=headers)
+    assert response.status_code == 409
+
+
+def test_bootstrap_exposes_only_mobile_safe_settings(client, test_user, auth_token):
+    save_settings(test_user, {
+        "default_currency": "USD",
+        "monthly_budget": 1234.0,
+        "ai_api_key_enc": "ciphertext-api",
+        "smtp_password_enc": "ciphertext-smtp",
+        "gh_token_enc": "ciphertext-github",
+        "imap_app_password_enc": "ciphertext-imap",
+    })
+    response = client.get(
+        "/api/v2/bootstrap",
+        headers={"Authorization": f"Bearer {auth_token}"})
+    assert response.status_code == 200
+    settings = response.json()["settings"]
+    assert settings["default_currency"] == "USD"
+    assert settings["monthly_budget"] == 1234.0
+    assert set(settings) == set(api._MOBILE_SETTINGS_KEYS)
+    assert not any(key.endswith("_enc") for key in settings)
 
 
 def test_expired_token_rejected(client, test_user):

@@ -339,7 +339,10 @@ class User(Base):
     is_admin            = Column(Boolean, default=False)
     created_at          = Column(DateTime, default=_utcnow)
     onboarding_complete = Column(Boolean, default=False)
-    data_revision       = Column(Integer, default=0)  # shared cache revision
+    # Random per-account namespace prevents a deleted/recreated SQLite row id
+    # from inheriting another user's cached (user_id, revision) reads. Keep it
+    # below 2^53 so mobile/JSON clients retain integer precision.
+    data_revision       = Column(Integer, default=lambda: secrets.randbits(52) or 1)
     household           = relationship("Household", back_populates="members")
 
 
@@ -643,6 +646,36 @@ class HoldingLot(Base):
     cost_eur     = Column(Float, default=0.0)   # remaining basis, EUR
     rate_at_buy  = Column(Float, default=1.0)   # 1 EUR = X in holding ccy
     created_at   = Column(DateTime, default=_utcnow)
+
+
+class PortfolioTransaction(Base):
+    """Immutable trade evidence; Holding remains the current-position projection."""
+    __tablename__ = "portfolio_transactions"
+    id              = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
+    user_id         = Column(Integer, ForeignKey("users.id"), nullable=False)
+    holding_id      = Column(String, nullable=True)  # retained after a full sale
+    broker          = Column(String, default="manual")
+    account_ref     = Column(String, default="")
+    external_id     = Column(String, nullable=True)
+    dedupe_key      = Column(String, unique=True, nullable=False)
+    import_batch_id = Column(String, nullable=True)
+    side            = Column(String, nullable=False)  # buy | sell
+    trade_date      = Column(Date, nullable=False)
+    settle_date     = Column(Date, nullable=True)
+    symbol          = Column(String, nullable=False)
+    name            = Column(String, default="")
+    quantity        = Column(Float, default=0.0)
+    price           = Column(Float, default=0.0)
+    currency        = Column(String, default="EUR")
+    fx_rate         = Column(Float, default=1.0)  # 1 EUR = X trade currency
+    gross_eur       = Column(Float, default=0.0)
+    fees_eur        = Column(Float, default=0.0)
+    tax_eur         = Column(Float, default=0.0)
+    net_cash_eur    = Column(Float, default=0.0)  # signed cash effect
+    basis_eur       = Column(Float, default=0.0)
+    lot_allocations = Column(JSON, nullable=True)
+    raw_data        = Column(JSON, nullable=True)
+    created_at      = Column(DateTime, default=_utcnow)
 
 
 class Device(Base):
@@ -1165,7 +1198,8 @@ def get_data_revision(user_id: int) -> int:
         return int(getattr(u, "data_revision", 0) or 0) if u else 0
 
 
-def bump_data_revision(user_id: int, include_household: bool = True) -> int:
+def bump_data_revision(user_id: int, include_household: bool = True,
+                       session=None) -> int:
     """Atomically increment the user's data revision; returns the new value.
 
     With include_household (default) every household member's revision is
@@ -1173,6 +1207,18 @@ def bump_data_revision(user_id: int, include_household: bool = True) -> int:
     moment any one of them writes.
     """
     from sqlalchemy import text
+    if session is not None:
+        ids = [int(user_id)]
+        if include_household:
+            u = session.query(User).filter(User.id == user_id).first()
+            if u and u.household_id:
+                ids = [m.id for m in session.query(User)
+                       .filter(User.household_id == u.household_id).all()]
+        session.query(User).filter(User.id.in_(ids)).update(
+            {User.data_revision: func.coalesce(User.data_revision, 0) + 1},
+            synchronize_session=False)
+        u = session.query(User).filter(User.id == user_id).first()
+        return int(getattr(u, "data_revision", 0) or 0) if u else 0
     ids = [int(user_id)]
     if include_household:
         with get_session() as s:
@@ -2651,6 +2697,24 @@ def delete_holding(user_id, h_id):
 _HOLDING_LOT_COLS = ["id", "holding_id", "lot_date", "quantity",
                      "cost_total", "cost_eur", "rate_at_buy", "created_at"]
 
+_PORTFOLIO_TX_COLS = [
+    "id", "user_id", "holding_id", "broker", "account_ref", "external_id",
+    "dedupe_key", "import_batch_id", "side", "trade_date", "settle_date",
+    "symbol", "name", "quantity", "price", "currency", "fx_rate",
+    "gross_eur", "fees_eur", "tax_eur", "net_cash_eur", "basis_eur",
+    "lot_allocations", "raw_data", "created_at",
+]
+
+
+def get_portfolio_transactions(user_id):
+    with get_session() as s:
+        rows = (s.query(PortfolioTransaction)
+                .filter(PortfolioTransaction.user_id == user_id)
+                .order_by(PortfolioTransaction.trade_date.asc(),
+                          PortfolioTransaction.created_at.asc()).all())
+    return _parse_dates(_to_df(rows, _PORTFOLIO_TX_COLS),
+                        ["trade_date", "settle_date", "created_at"])
+
 
 def get_holding_lots(user_id, holding_id):
     """Open (unconsumed) lots for one holding, oldest first."""
@@ -3286,6 +3350,8 @@ def delete_user_account(user_id):
             synchronize_session=False)
         s.query(HoldingLot).filter(HoldingLot.user_id == user_id).delete(
             synchronize_session=False)
+        s.query(PortfolioTransaction).filter(
+            PortfolioTransaction.user_id == user_id).delete(synchronize_session=False)
         s.query(Holding).filter(Holding.user_id == user_id).delete(
             synchronize_session=False)
         s.query(Device).filter(Device.user_id == user_id).delete(
@@ -3519,11 +3585,12 @@ def device_by_token(token):
                 "last_sync_at": _naive_utc(dev.last_sync_at)}
 
 
-def touch_device_sync(device_id):
+def touch_device_sync(device_id, synced_at=None):
     with get_session() as s:
         dev = s.query(Device).filter(Device.id == device_id).first()
         if dev:
-            dev.last_sync_at = _utcnow()
+            dev.last_sync_at = (_naive_utc(synced_at) if synced_at is not None
+                                else _utcnow())
             # Sliding window: an actively syncing device stays valid.
             dev.token_expires_at = _utcnow() + timedelta(days=TOKEN_LIFETIME_DAYS)
 
@@ -3703,32 +3770,89 @@ def apply_record_fields(user_id, table_name, record_id, fields) -> bool:
     and the sync API. Protected fields are ignored; ISO date/datetime strings
     from the JSON-serialised device value are coerced back to real date
     objects so they never land as strings in Date columns."""
+    with get_session() as s:
+        return _apply_record_fields_in_session(
+            s, user_id, table_name, record_id, fields)
+
+
+def _apply_record_fields_in_session(session, user_id, table_name, record_id,
+                                    fields) -> bool:
+    """Apply already-selected fields without opening a second transaction."""
     model = _SYNC_MODELS.get(table_name)
     if not model:
         return False
-    with get_session() as s:
-        obj = (s.query(model)
-               .filter(model.id == record_id, model.user_id == user_id).first())
-        if not obj:
-            return False
-        for k, v in fields.items():
-            if k in ("id", "user_id", "created_at", "updated_at"):
-                continue
-            if hasattr(obj, k):
-                col = obj.__table__.columns.get(k)
-                if isinstance(v, str) and col is not None:
-                    if isinstance(col.type, DateTime):
-                        try:
-                            v = datetime.fromisoformat(
-                                v.replace("Z", "+00:00")).replace(tzinfo=None)
-                        except ValueError:
-                            continue
-                    elif isinstance(col.type, Date):
-                        try:
-                            v = date.fromisoformat(v[:10])
-                        except ValueError:
-                            continue
-                setattr(obj, k, v)
-        log_audit(s, user_id, "UPDATE", table_name, record_id,
-                  {"fields": list(fields.keys()), "via": "sync"})
+    obj = (session.query(model)
+           .filter(model.id == record_id, model.user_id == user_id).first())
+    if not obj:
+        return False
+    for k, v in fields.items():
+        if k in ("id", "user_id", "created_at", "updated_at"):
+            continue
+        if hasattr(obj, k):
+            col = obj.__table__.columns.get(k)
+            if isinstance(v, str) and col is not None:
+                if isinstance(col.type, DateTime):
+                    try:
+                        v = datetime.fromisoformat(
+                            v.replace("Z", "+00:00")).replace(tzinfo=None)
+                    except ValueError:
+                        continue
+                elif isinstance(col.type, Date):
+                    try:
+                        v = date.fromisoformat(v[:10])
+                    except ValueError:
+                        continue
+            setattr(obj, k, v)
+    log_audit(session, user_id, "UPDATE", table_name, record_id,
+              {"fields": list(fields.keys()), "via": "sync"})
     return True
+
+
+def resolve_sync_conflict_atomic(user_id, conflict_id, choice):
+    """Claim and resolve one conflict, including an optional device write.
+
+    The unresolved conditional update is the claim. No record write occurs
+    unless that update wins, and validation errors roll the claim back.
+    Returns None for an unknown/cross-user conflict and a ``resolved=False``
+    result when another caller already claimed it.
+    """
+    with get_session() as s:
+        claimed = (s.query(SyncConflict)
+                   .filter(SyncConflict.id == conflict_id,
+                           SyncConflict.user_id == user_id,
+                           SyncConflict.resolved.is_(False))
+                   .update({SyncConflict.resolved: True},
+                           synchronize_session=False))
+        if claimed != 1:
+            existing = (s.query(SyncConflict)
+                        .filter(SyncConflict.id == conflict_id,
+                                SyncConflict.user_id == user_id).first())
+            if not existing:
+                return None
+            return {"resolved": False, "applied": False,
+                    "choice": choice}
+        existing = (s.query(SyncConflict)
+                    .filter(SyncConflict.id == conflict_id,
+                            SyncConflict.user_id == user_id).first())
+
+        applied = False
+        if choice == "device":
+            device_value = existing.device_value or {}
+            if isinstance(device_value, dict) and device_value and existing.record_id:
+                import sync_core
+                try:
+                    rates = sync_core._get_user_rates(user_id)
+                except Exception:
+                    from utils import get_rates
+                    rates = get_rates({})
+                clean, errors = sync_core.validate_fields(
+                    existing.table_name, device_value, rates=rates)
+                if errors:
+                    raise ValueError("; ".join(errors))
+                applied = _apply_record_fields_in_session(
+                    s, user_id, existing.table_name, existing.record_id, clean)
+                if applied:
+                    bump_data_revision(user_id, session=s)
+        log_audit(s, user_id, "UPDATE", "sync_conflicts", conflict_id,
+                  {"resolved": True, "choice": choice})
+        return {"resolved": True, "applied": applied, "choice": choice}

@@ -22,6 +22,14 @@ function firstOfNextMonth(y: number, m: number): string {
 }
 
 export type MonthPeriod = { start: string; end: string };
+export type Period = { start: string; endExclusive: string };
+
+function period(start: string, endExclusive: string): Period {
+  const parsedStart = parseDate(start);
+  const parsedEnd = parseDate(endExclusive);
+  if (parsedEnd <= parsedStart) throw new Error("period endExclusive must be after start");
+  return { start: parsedStart, endExclusive: parsedEnd };
+}
 
 /** Mirrors fq.month_bounds: 'current'/'last' or strict-ish YYYY-MM. */
 export function monthBounds(month: string | null | undefined): MonthPeriod {
@@ -48,6 +56,27 @@ export function monthBounds(month: string | null | undefined): MonthPeriod {
     throw new Error("month must be 'current', 'last', or 'YYYY-MM'");
   }
   return { start: iso(y, mo, 1), end: firstOfNextMonth(y, mo) };
+}
+
+export function monthPeriod(month: string | null | undefined): Period {
+  const value = monthBounds(month);
+  return period(value.start, value.end);
+}
+
+export function quarterPeriod(year: number, quarter: number): Period {
+  if (![1, 2, 3, 4].includes(quarter)) throw new Error("quarter must be 1, 2, 3, or 4");
+  const firstMonth = 1 + (quarter - 1) * 3;
+  const endYear = quarter === 4 ? year + 1 : year;
+  const endMonth = quarter === 4 ? 1 : firstMonth + 3;
+  return period(iso(year, firstMonth, 1), iso(endYear, endMonth, 1));
+}
+
+export function yearPeriod(year: number): Period {
+  return period(iso(year, 1, 1), iso(year + 1, 1, 1));
+}
+
+export function customPeriod(start: string, endExclusive: string): Period {
+  return period(start, endExclusive);
 }
 
 /** Mirrors fq.parse_date: 'today'/'yesterday'/'' or YYYY-MM-DD. */

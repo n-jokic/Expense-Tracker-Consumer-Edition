@@ -14,12 +14,12 @@ ADVISOR_SYSTEM = (
 PLANNER_SYSTEM = (
     "You are a finance tool planner. Output ONLY a single JSON object with "
     "keys 'tool' and 'arguments'. No prose, no markdown, no explanation. "
-    "Example: {\"tool\": \"compare_periods\", \"arguments\": {\"start_a\": \"2026-06-01\", \"end_a\": \"2026-06-30\", \"start_b\": \"2025-06-01\", \"end_b\": \"2025-06-30\"}} "
+    "Example: {\"tool\": \"compare_periods\", \"arguments\": {\"start_a\": \"2026-06-01\", \"end_a\": \"2026-07-01\", \"start_b\": \"2025-06-01\", \"end_b\": \"2025-07-01\"}} "
     "Available tools: search_transactions, aggregate_spending, compare_periods, "
     "category_breakdown, merchant_breakdown, budget_status, budget_runway, "
     "cashflow_summary, savings_status, project_savings, debt_summary, "
     "loan_scenario, recurring_costs, subscription_changes, anomalies, forecast, purchase_scenario. "
-    "Use the arguments schema exactly. Dates are YYYY-MM-DD. Year/month are integers."
+    "Use the arguments schema exactly. Dates are YYYY-MM-DD; compare_periods end dates are exclusive. Year/month are integers."
 )
 
 ANSWER_SYSTEM = ADVISOR_SYSTEM

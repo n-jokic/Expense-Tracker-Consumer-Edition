@@ -9,6 +9,7 @@ from pathlib import Path
 
 from ingestion.receipt.confidence import is_low_confidence, was_wrong_but_high_confidence
 from ingestion.receipt.models import FieldCandidate, OCRDocument, ReceiptResult
+from qa.bench_ocr import summarize
 
 
 FIXTURE_DIR = Path(__file__).parent / "fixtures" / "receipts"
@@ -140,3 +141,22 @@ def test_benchmark_uses_real_ocr_document_shape():
     assert benchmark_metrics([BenchmarkCase({"merchant": "Lidl", "total": 2340.5, "currency": "RSD"}, result)])[
         "all_critical_fields_accuracy"
     ] == 1.0
+
+
+def test_runnable_benchmark_reports_latency_identity_and_reconciliation():
+    result = ReceiptResult(
+        merchant=_candidate("Lidl", 0.96), total=_candidate(12.0, 0.97),
+        date=_candidate("2026-08-17", 0.93), currency=_candidate("EUR", 0.99),
+        document=OCRDocument(engine="RapidOCR", model_version="test-model"))
+    metrics = summarize([{
+        "expected": {"merchant": "Lidl", "total": 12.0,
+                     "date": "2026-08-17", "currency": "EUR",
+                     "reconciles": True},
+        "result": {"receipt_result": result, "document": result.document,
+                   "text": "Item 12,00\nTOTAL 12,00"},
+        "latency_ms": 9.5,
+    }])
+    assert metrics["all_critical_fields_accuracy"] == 1.0
+    assert metrics["latency_ms_p50"] == 9.5
+    assert metrics["engines"] == ["RapidOCR"]
+    assert metrics["models"] == ["test-model"]

@@ -13,6 +13,7 @@ from db import init_db, create_user, delete_user_account, username_exists, \
     get_user_by_username
 from auth import hash_password
 from ui.board import (
+    BoardAction,
     _validate_group_order,
     _validate_collapsed,
     apply_persisted_group_order,
@@ -34,6 +35,17 @@ def test_user():
 
 
 KNOWN = {"Housing", "Subscriptions", "Fun"}
+
+
+def test_board_action_supports_legacy_mapping_reads():
+    action = BoardAction(id="salary-1", action="log", value="EUR")
+
+    assert action["id"] == "salary-1"
+    assert action["action"] == "log"
+    assert action.get("value") == "EUR"
+    assert action.get("missing", "fallback") == "fallback"
+    with pytest.raises(KeyError):
+        _ = action["missing"]
 
 
 # ── Validation before persistence ────────────────────────────────────────────

@@ -1,12 +1,11 @@
 /**
  * Persistence seam for sync state (token, paired URL, outbox).
  *
- * The app ships with MemoryKV (session-only). A durable backend
- * (op-sqlite / expo-file-system) implements the same two-method KV and is
- * injected at the call site — no other code changes. Keys are namespaced
- * so a future multi-account store can add a prefix.
+ * Production injects SQLite for durable non-secret values and SecureStore for
+ * the pairing token. MemoryKV remains the dependency-free test double.
  */
-import { Outbox } from "../core/src/outbox";
+import { Outbox } from "../core/src/outbox.ts";
+import { parseBootstrap, type BootstrapJson } from "../core/src/sync.ts";
 
 export type KV = {
   get(key: string): Promise<string | null>;
@@ -54,14 +53,42 @@ export function makeRateCacheStore(kv: KV) {
   };
 }
 
-export type SyncState = { token: string | null; url: string | null; outbox: Outbox };
+export type SyncState = {
+  token: string | null;
+  url: string | null;
+  outbox: Outbox;
+  lastSuccessAt: string | null;
+};
+
+export const SYNC_TOKEN_KEY = "sync.v3.token";
+export const BOOTSTRAP_KEY = "sync.v3.bootstrap";
+
+export function makeBootstrapStore(kv: KV) {
+  return {
+    async load(): Promise<BootstrapJson | null> {
+      try {
+        const raw = await kv.get(BOOTSTRAP_KEY);
+        return raw ? parseBootstrap(JSON.parse(raw)) : null;
+      } catch {
+        return null;
+      }
+    },
+    async save(bootstrap: BootstrapJson): Promise<void> {
+      await kv.set(BOOTSTRAP_KEY, JSON.stringify(parseBootstrap(bootstrap)));
+    },
+    async clear(): Promise<void> {
+      await kv.set(BOOTSTRAP_KEY, "");
+    },
+  };
+}
 
 export function makeSyncStateStore(kv: KV) {
   const K = (n: string) => `sync.v3.${n}`;
   return {
     async load(): Promise<SyncState> {
-      const [token, url, outboxJson] = await Promise.all([
-        kv.get(K("token")), kv.get(K("url")), kv.get(K("outbox")),
+      const [token, url, outboxJson, lastSuccessAt] = await Promise.all([
+        kv.get(SYNC_TOKEN_KEY), kv.get(K("url")), kv.get(K("outbox")),
+        kv.get(K("last_success_at")),
       ]);
       let outbox = new Outbox();
       try {
@@ -69,19 +96,24 @@ export function makeSyncStateStore(kv: KV) {
       } catch {
         outbox = new Outbox(); // corrupted payload: start clean, never crash
       }
-      return { token, url, outbox };
+      return { token: token || null, url: url || null, outbox,
+               lastSuccessAt: lastSuccessAt || null };
     },
     async saveToken(url: string, token: string): Promise<void> {
       await kv.set(K("url"), url);
-      await kv.set(K("token"), token);
+      await kv.set(SYNC_TOKEN_KEY, token);
     },
     async saveOutbox(ob: Outbox): Promise<void> {
       await kv.set(K("outbox"), JSON.stringify(ob.toJSON()));
     },
+    async saveLastSuccess(at: string): Promise<void> {
+      await kv.set(K("last_success_at"), at);
+    },
     async clear(): Promise<void> {
-      await kv.set(K("token"), "");
+      await kv.set(SYNC_TOKEN_KEY, "");
       await kv.set(K("url"), "");
       await kv.set(K("outbox"), "[]");
+      await kv.set(K("last_success_at"), "");
     },
   };
 }

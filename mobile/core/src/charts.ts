@@ -43,11 +43,14 @@ export function validateChartSpec(
   if (typeof kindRaw !== "string") return null;
   const kind = kindRaw.toLowerCase();
   if (!ALLOWED_TYPES.has(kind)) return null;
-  const x = s.x, y = s.y;
+  const x = s.x as unknown;
+  const y = s.y as unknown;
   for (const field of [x, y]) {
     if (typeof field !== "string" || field.length === 0 || field.length > 60) return null;
     if (!/^[A-Za-z_][A-Za-z0-9_]{0,59}$/.test(field)) return null;
   }
+  const xf = x as string;
+  const yf = y as string;
   let title = typeof s.title === "string" ? cleanTitle(s.title) : "";
   if (title.length === 0) title = `${kind} chart`;
   if (!Array.isArray(rowsIn)) return null;
@@ -56,14 +59,14 @@ export function validateChartSpec(
   for (const r of rows) {
     if (r === null || typeof r !== "object" || Array.isArray(r)) return null;
     const row = r as ChartRow;
-    if (!(x in row) || !(y in row)) return null;
-    const v = row[y];
+    if (!(xf in row) || !(yf in row)) return null;
+    const v = row[yf];
     if (typeof v === "boolean" || typeof v !== "number") return null;
   }
   return {
     type: kind as ChartKind,
-    title, x, y,
-    data: rows.map((r) => ({ [x]: (r as ChartRow)[x], [y]: (r as ChartRow)[y] })),
+    title, x: xf, y: yf,
+    data: rows.map((r) => ({ [xf]: (r as ChartRow)[xf], [yf]: (r as ChartRow)[yf] })),
   };
 }
 

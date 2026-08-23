@@ -14,6 +14,7 @@ import streamlit as st
 
 import llm
 from ui.styles import CHART_COLORS
+from utils import help_expander
 
 user_id = st.session_state.user_id
 settings = st.session_state.settings
@@ -24,6 +25,10 @@ st.caption(
     "finance services (Streamlit + MCP + AI share the same code) and every "
     "number carries provenance — nothing is guessed."
 )
+help_expander("How Ask your data works",
+              "Common questions use the same deterministic finance services "
+              "as the dashboard. An AI provider is optional and never receives "
+              "your credentials.")
 
 provider = llm.resolve_provider(settings)
 
@@ -80,14 +85,14 @@ def _render_chart_from_result(result_dict):
     chart data is always the canonical tool rows — the model never supplies
     numbers. Invalid/missing specs render nothing extra (graceful degradation)."""
     if not isinstance(result_dict, dict):
-        return
+        return None
     raw_spec = result_dict.get("_chart")
     if not isinstance(raw_spec, dict):
-        return
+        return None
     try:
         from ai.charts import validate_chart_spec
-        spec = validate_chart_spec(
-            raw_spec, (result_dict.get("series") or []))
+        rows = result_dict.get("series") or raw_spec.get("data") or []
+        spec = validate_chart_spec(raw_spec, rows)
         if spec:
             import pandas as pd
             import plotly.express as px
@@ -106,8 +111,28 @@ def _render_chart_from_result(result_dict):
                 plot_bgcolor="rgba(0,0,0,0)",
                 paper_bgcolor="rgba(0,0,0,0)")
             st.plotly_chart(fig, width="stretch")
+            return spec
     except Exception:
         pass  # never let a bad spec break the page
+    return None
+
+
+def _save_panel_button(tool_call: dict, index: int) -> None:
+    """Offer an explicit save only for allowlisted, validated chart results."""
+    from services.dashboard_panels import panel_from_tool_call, save_dashboard_panel
+
+    preview = panel_from_tool_call(tool_call)
+    if preview is None:
+        return
+    if st.button("Save as dashboard panel", icon=":material/dashboard_customize:",
+                 key=f"ask_save_panel_{index}"):
+        try:
+            saved = save_dashboard_panel(user_id, preview)
+        except ValueError as exc:
+            st.warning(str(exc), icon=":material/warning:")
+        else:
+            st.toast(f"Saved “{saved['title']}” to the dashboard.",
+                     icon=":material/check_circle:")
 
 
 # ── Chat history ───────────────────────────────────────────────────────────
@@ -117,8 +142,9 @@ for i, msg in enumerate(st.session_state.ask_history):
         # AI-04: render the chart inline below the assistant answer when the
         # most recent tool-call results carry a validated _chart spec.
         if msg["role"] == "assistant" and i == len(st.session_state.ask_history) - 1:
-            for tc in st.session_state.get("_last_tool_calls", []):
-                _render_chart_from_result(tc.get("result") or {})
+            for tc_index, tc in enumerate(st.session_state.get("_last_tool_calls", [])):
+                if _render_chart_from_result(tc.get("result") or {}):
+                    _save_panel_button(tc, tc_index)
 
 # ── Provenance expander for last answer ────────────────────────────────────
 _last_calls = st.session_state.get("_last_tool_calls") or []
@@ -190,23 +216,18 @@ if _last_proposal:
                "audited command (single transaction, single audit record).")
 
 # ── Agent mutation confirm card (#26 E4) ───────────────────────────────────
+def _run_agent_command(command: str, args: dict):
+    from ai.tool_registry import execute_confirmed_mutation
+
+    return execute_confirmed_mutation(user_id, command, args)
+
+
 _mc = st.session_state.get("_last_mutation_confirm")
 if _mc:
     st.warning("The assistant wants to book a change — review before "
                "confirming.", icon=":material/warning:")
     st.code(json.dumps(_mc.get("preview") or {}, default=str),
             language="json")
-
-    def _run_agent_command(command: str, args: dict):
-        from services import commands as C
-        from services.commands import CommandError
-
-        fn = getattr(C, str(command), None)
-        if fn is None or str(command) not in getattr(
-                C, "UNDO_COMMANDS", {}) and not command.startswith((
-                    "add_", "update_", "delete_", "link_", "unlink_")):
-            raise CommandError(f"Unknown agent command {command!r}.")
-        return fn(user_id, **dict(args or {}))
 
     c_yes, c_no = st.columns(2)
     if c_yes.button("Confirm booking", type="primary",
@@ -218,10 +239,16 @@ if _mc:
         except Exception as exc:
             st.error(f"Rejected: {exc}", icon=":material/block:")
         else:
-            if getattr(_res, "changed", False):
+            if isinstance(_res, dict) and _res.get("changed"):
                 import queries as _q
 
                 _q.bump_db_version()
+                st.session_state["_undo_offers"] = [{
+                    "tool": _p.get("command"),
+                    "token_id": _res.get("undo_token"),
+                    "undo_description": _res.get("undo_description") or "",
+                    "stored": _res.get("stored") or {},
+                }]
                 st.toast("Booked.", icon=":material/check_circle:")
             st.rerun()
     if c_no.button("Dismiss", key="ask_dismiss_mutation"):
@@ -237,7 +264,7 @@ if _offers:
         _desc = _off.get("undo_description") or _off.get("tool") or "change"
         _box = st.container(border=True)
         with _box:
-            st.markdown(f"↩️ **{_desc}**")
+            st.markdown(f"**Undo: {_desc}**")
             if st.button("Undo", key=f"ask_undo_{_off.get('token_id')}",
                          icon=":material/undo:"):
                 _out = execute_undo(str(_off.get("token_id")))
@@ -273,10 +300,16 @@ if _undone:
                 _args = dict(_undone.get("args") or {})
                 _args.pop("undo_token", None)
                 _res2 = _run_agent_command(_cmd, _args)
-                if getattr(_res2, "changed", False):
+                if isinstance(_res2, dict) and _res2.get("changed"):
                     import queries as _q
 
                     _q.bump_db_version()
+                    st.session_state["_undo_offers"] = [{
+                        "tool": _cmd,
+                        "token_id": _res2.get("undo_token"),
+                        "undo_description": _res2.get("undo_description") or "",
+                        "stored": _res2.get("stored") or {},
+                    }]
                     st.toast("Re-applied.", icon=":material/redo:")
             except Exception as exc:
                 st.error(f"Redo failed: {exc}", icon=":material/block:")
@@ -304,7 +337,7 @@ if st.session_state.pop("ask_pending", None):
         st.session_state.ask_history.append(
             {
                 "role": "assistant",
-                "content": f"⚠️ {proposal.get('message', 'Proposed change requires confirmation.')}\n\n_The model never auto-executes mutations — use Confirm change to apply._",
+                "content": f"Proposed change: {proposal.get('message', 'Confirmation is required.')}\n\n_The model never auto-executes mutations — use Confirm change to apply._",
             }
         )
         st.rerun()
@@ -316,7 +349,7 @@ if st.session_state.pop("ask_pending", None):
         prev = mc.get("preview") or {}
         st.session_state.ask_history.append({
             "role": "assistant",
-            "content": ("⚠️ Ready to apply: " + str(prev) +
+            "content": ("Ready to apply: " + str(prev) +
                         "\n\n_Confirm below — nothing is booked silently._"),
         })
         st.rerun()
@@ -328,7 +361,7 @@ if st.session_state.pop("ask_pending", None):
             stored = m.get("stored") or {}
             st.session_state.ask_history.append({
                 "role": "assistant",
-                "content": ("✅ Stored: " + str(stored) +
+                "content": ("Stored: " + str(stored) +
                             "\n\n_Undo available below._"),
             })
         st.rerun()

@@ -456,12 +456,12 @@ def edit_savings_dialog(uid: int, row):
                 st.error(f"Couldn't save: {e}")
                 return
             q.bump_db_version()
-            st.toast("Savings entry updated.", icon="✏️")
+            st.toast("Savings entry updated.", icon=":material/edit:")
             st.rerun()
 
 
 # ── Entry form (first deposit creates the goal) ───────────────────────────────
-goal_options = ["➕ New goal..."] + [g for g in SAVINGS_GOALS if g not in goals] + goals
+goal_options = ["New goal..."] + [g for g in SAVINGS_GOALS if g not in goals] + goals
 
 # Goal selector + currency are OUTSIDE the form so changing them rebuilds the
 # form immediately (reactive invariant). Form key includes both so switching
@@ -471,13 +471,13 @@ cur = st.selectbox("Save in", list(SUPPORTED_CURRENCIES.keys()), key="sav_cur")
 sym = get_currency_symbol(cur)
 
 # Precompute the "existing goal" caption outside the form too.
-if gn_sel != "➕ New goal...":
+if gn_sel != "New goal...":
     _grows = goal_rows(dfs_all, gn_sel)
     _gt, _gr, _gc = goal_attrs(_grows)
     _existing_caption = (
         f"Target: {fmt(_gt, DC, rates) if _gt > 0 else '—'} · "
         f"Interest rate: {_gr:.2f}% · Currency: {_gc} "
-        "(edit via the goal's ✏️ Edit button)"
+        "(edit via the goal's Edit button)"
     )
 else:
     _existing_caption = None  # new-goal branch shows fields instead
@@ -487,7 +487,7 @@ with st.form(f"sav_form_{gn_sel}_{cur}", clear_on_submit=True):
     c1, c2 = st.columns(2)
     with c1:
         sd = st.date_input("Date", value=today)
-        if gn_sel == "➕ New goal...":
+        if gn_sel == "New goal...":
             new_goal = st.text_input("New goal name", placeholder="e.g. New laptop")
             tgt = st.number_input(f"Target ({SYM})", min_value=0.0,
                                    max_value=MAX_SAVINGS_TARGET, step=100.0,
@@ -507,13 +507,13 @@ with st.form(f"sav_form_{gn_sel}_{cur}", clear_on_submit=True):
                                    width="stretch", type="primary")
 
 if saved:
-    goal_name = (new_goal.strip() if gn_sel == "➕ New goal..." else gn_sel)
+    goal_name = (new_goal.strip() if gn_sel == "New goal..." else gn_sel)
     if not goal_name:
         st.error("Please name your new goal.")
     elif dep == 0:
         st.error("Amount is 0 — nothing to save.")
     else:
-        if gn_sel == "➕ New goal...":
+        if gn_sel == "New goal...":
             # Target label is in the DISPLAY currency (SYM above).
             te = to_eur(float(tgt), DC, rates)
             use_rate = float(ir)
@@ -650,7 +650,7 @@ if not dfs.empty:
         with st.container(border=True):
             m1, m2, m3, m4 = st.columns([2.4, 1, 1, 1])
             with m1:
-                st.markdown(f"🔒 **{row['name']}** · {status_txt}")
+                st.markdown(f"**{row['name']}** · {status_txt}")
                 maturity_txt = (row["maturity_date"].strftime("%d %b %Y")
                                 if has_dates else "—")
                 days_txt = (f" · {days_left} days left" if days_left is not None
@@ -726,7 +726,7 @@ if not dfs.empty:
                     proj = savings_projection(dfs, g)
                     proj_str = ""
                     if proj["months_to_goal"] and proj["months_to_goal"] > 0 and proj["projected_date"]:
-                        proj_str = f" · 🎯 Goal in ~{proj['months_to_goal']}mo ({proj['projected_date'].strftime('%b %Y')})"
+                        proj_str = f" · Goal in ~{proj['months_to_goal']}mo ({proj['projected_date'].strftime('%b %Y')})"
                     st.caption(
                         f"Balance: **{fmt(bal, DC, rates)}**"
                         + (f" + {fmt(g_locked, DC, rates)} locked" if g_locked > 0 else "")
@@ -888,29 +888,35 @@ if not dfs.empty:
         st.info("Set a target for a goal to see its projection (today → target date).")
 
     # ── Manage entries ───────────────────────────────────────────────────────
-    with st.expander("Manage savings entries", icon=":material/manage_accounts:"):
-        st.markdown("**Edit an entry** — balances recompute from that entry forward.")
-        edit_ids = dfs["id"].tolist()
-        edit_labels = [f"{r['date'].strftime('%d %b %Y') if pd.notna(r['date']) else '—'} — {r['goal_name']} {fmt(r['deposited_eur'], DC, rates)}"
-                       for _, r in dfs.iterrows()]
-        edit_idx = st.selectbox("Select entry", range(len(edit_labels)),
-                                format_func=lambda i: edit_labels[i], key="sav_edit_sel")
-        c1, c2 = st.columns(2)
-        with c1:
-            if st.button("Edit entry", icon=":material/edit:", key="sav_edit_btn",
-                         width="stretch"):
-                edit_savings_dialog(user_id, dfs.iloc[edit_idx])
-        with c2:
-            if st.button("Move to trash", icon=":material/delete:",
-                         key="sav_del_btn", width="stretch"):
-                try:
-                    soft_delete_savings(user_id, edit_ids[edit_idx])
-                except Exception as e:
-                    st.error(f"Couldn't save: {e}")
-                else:
-                    q.bump_db_version()
-                    st.toast("Savings entry moved to trash.", icon="🗑️")
-                    st.rerun()
+    _savings_manage_spec = PanelSpec(
+        id="savings_manage_entries", title="Manage savings entries",
+        icon=":material/manage_accounts:", default_expanded=True)
+    _savings_manage_expanded, _savings_manage_container = panel(
+        _savings_manage_spec, user_id=user_id, area="savings")
+    if _savings_manage_expanded:
+        with _savings_manage_container:
+            st.markdown("**Edit an entry** — balances recompute from that entry forward.")
+            edit_ids = dfs["id"].tolist()
+            edit_labels = [f"{r['date'].strftime('%d %b %Y') if pd.notna(r['date']) else '—'} — {r['goal_name']} {fmt(r['deposited_eur'], DC, rates)}"
+                           for _, r in dfs.iterrows()]
+            edit_idx = st.selectbox("Select entry", range(len(edit_labels)),
+                                    format_func=lambda i: edit_labels[i], key="sav_edit_sel")
+            c1, c2 = st.columns(2)
+            with c1:
+                if st.button("Edit entry", icon=":material/edit:", key="sav_edit_btn",
+                             width="stretch"):
+                    edit_savings_dialog(user_id, dfs.iloc[edit_idx])
+            with c2:
+                if st.button("Move to trash", icon=":material/delete:",
+                             key="sav_del_btn", width="stretch"):
+                    try:
+                        soft_delete_savings(user_id, edit_ids[edit_idx])
+                    except Exception as e:
+                        st.error(f"Couldn't save: {e}")
+                    else:
+                        q.bump_db_version()
+                        st.toast("Savings entry moved to trash.", icon=":material/delete:")
+                        st.rerun()
 
     df_deleted = q.savings(user_id, include_deleted=True)
     df_deleted = df_deleted[df_deleted["is_deleted"] == True]
@@ -931,11 +937,11 @@ if not dfs.empty:
                             st.error(f"Couldn't save: {e}")
                         else:
                             q.bump_db_version()
-                            st.toast("Savings entry restored!", icon="↩️")
+                            st.toast("Savings entry restored!", icon=":material/undo:")
                             st.rerun()
             for _, row in accs_deleted.iterrows():
                 rc1, rc2, rc3 = st.columns([3, 2, 1])
-                with rc1: st.write(f"🔒 {row['name']} — {row['goal_name']}")
+                with rc1: st.write(f"{row['name']} — {row['goal_name']}")
                 with rc2: st.write(fmt(row["amount_eur"], DC, rates))
                 with rc3:
                     if st.button("Restore", icon=":material/undo:", key=f"rst_acc_{row['id']}", width="stretch"):
@@ -945,7 +951,7 @@ if not dfs.empty:
                             st.error(f"Couldn't save: {e}")
                         else:
                             q.bump_db_version()
-                            st.toast("Term deposit restored!", icon="↩️")
+                            st.toast("Term deposit restored!", icon=":material/undo:")
                             st.rerun()
 
     with st.expander("Export", icon=":material/download:"):

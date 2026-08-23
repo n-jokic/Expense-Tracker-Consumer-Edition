@@ -11,16 +11,16 @@ import plotly.express as px
 import streamlit as st
 
 import queries as q
-from db import add_holding, update_holding, delete_holding
+from db import delete_holding, get_holding_lots, get_portfolio_transactions
 from services.portfolio_commands import (
-    TAX_PRESETS, book_unrealized_tax_accrual, get_tax_model,
-    save_tax_model, sell_holding_units, unrealized_accrual_eur,
+    record_portfolio_buy, sell_holding_units,
 )
+from services.portfolio_import import commit_portfolio_import, preview_portfolio_csv
 from finance import portfolio_metrics
-from market_data import refresh_prices_if_due, _fetch_cached
+from market_data import refresh_prices_if_due
 from utils import (
     SUPPORTED_CURRENCIES, MAX_SAVINGS_TARGET, CHART_COLORS,
-    fmt, to_display, to_eur, get_currency_symbol,
+    fmt, to_display, get_currency_symbol,
     help_expander,
 )
 from ui.panel import PanelSpec, panel
@@ -56,10 +56,72 @@ if not df_hold.empty:
                 n, ok = refresh_prices_if_due(user_id, force=True, cached=False)
             if ok:
                 q.bump_db_version()
-                st.success(f"✅ Updated {n} holding(s)")
+                st.success(f"Updated {n} holding(s)", icon=":material/check_circle:")
                 st.rerun()
             else:
-                st.error("😕 Couldn't fetch prices — keeping the last known values.")
+                st.error("Couldn't fetch prices — keeping the last known values.",
+                         icon=":material/error:")
+
+# ── File-first broker import ──────────────────────────────────────────────────
+with st.expander("Import broker CSV", icon=":material/upload_file:"):
+    st.caption("Preview locally, then commit all valid trades in one transaction. "
+               "IBKR imports currently support stock buys/sells from EUR-base exports.")
+    fmt_label = st.radio("Format", ["Generic CSV", "IBKR Activity CSV"],
+                         horizontal=True, key="portfolio_import_format")
+    account_ref = st.text_input("Account label (optional)", key="portfolio_import_account")
+    st.download_button(
+        "Download generic template",
+        data=("external_id,trade_date,side,symbol,name,quantity,price,currency,"
+              "fees,tax,fx_rate,account_ref,broker\n"),
+        file_name="portfolio-import-template.csv", mime="text/csv")
+    upload = st.file_uploader("CSV file", type=["csv"], key="portfolio_import_file")
+    if upload is not None:
+        preview = preview_portfolio_csv(
+            upload.getvalue(),
+            format="ibkr" if fmt_label.startswith("IBKR") else "generic",
+            account_ref=account_ref)
+        with st.container(horizontal=True):
+            for label, value in preview.counts.items():
+                st.metric(label.title(), value, border=True)
+        if preview.accepted:
+            accepted = pd.DataFrame([row.data for row in preview.accepted])
+            st.dataframe(accepted, hide_index=True)
+            cash_impact = sum(
+                ((-1 if row.data["side"] == "buy" else 1)
+                 * ((row.data["quantity"] * row.data["price"])
+                    + (row.data.get("fees") or 0)
+                    + (row.data.get("tax") or 0)) / row.data["fx_rate"])
+                if row.data["side"] == "buy"
+                else ((row.data["quantity"] * row.data["price"])
+                      - (row.data.get("fees") or 0)
+                      - (row.data.get("tax") or 0)) / row.data["fx_rate"]
+                for row in preview.accepted)
+            st.caption(f"Expected unallocated-cash change: {fmt(cash_impact, DC, rates)}")
+        if preview.rejected:
+            with st.expander(f"Rejected rows ({len(preview.rejected)})", expanded=True):
+                st.dataframe(pd.DataFrame([
+                    {"Row": row.row_number, "Issue": row.error}
+                    for row in preview.rejected]), hide_index=True)
+        if preview.unsupported:
+            with st.expander(f"Ignored unsupported rows ({len(preview.unsupported)})"):
+                st.caption("Non-trade IBKR sections are preserved in the preview count and not imported.")
+                st.dataframe(pd.DataFrame([
+                    {"Row": row.row_number, "Issue": row.error}
+                    for row in preview.unsupported]), hide_index=True)
+        if preview.duplicates:
+            st.info(f"{len(preview.duplicates)} duplicate row(s) in this file will be ignored.")
+        if st.button("Import accepted trades", type="primary",
+                     disabled=not preview.accepted or bool(preview.rejected),
+                     icon=":material/check_circle:", key="portfolio_import_commit"):
+            try:
+                result = commit_portfolio_import(user_id, preview)
+            except Exception as exc:
+                st.error(f"Import cancelled; no rows were changed: {exc}")
+            else:
+                st.session_state["pf_flash"] = (
+                    f"Imported {len(result.affected_ids)} trade record(s)."
+                    if result.changed else "This file was already imported; nothing changed.")
+                st.rerun()
 
 # ── Add / edit holdings ───────────────────────────────────────────────────────
 # Currency outside so Cost label matches immediately.
@@ -76,45 +138,39 @@ with st.form(f"hold_form_{h_cur}", clear_on_submit=True):
         h_cost   = st.number_input(f"Total invested ({_h_sym})",
                                    min_value=0.0, max_value=MAX_SAVINGS_TARGET,
                                    step=100.0, format="%.2f")
+        h_date = st.date_input("Trade / opening date", value=date.today())
         st.caption("Include fees — this is your cost basis.")
-    if st.form_submit_button("Save holding", type="primary", width="stretch", icon=":material/save:"):
-        if h_symbol.strip():
+    if st.form_submit_button("Record buy", type="primary", width="stretch", icon=":material/save:"):
+        if h_symbol.strip() and h_qty > 0 and h_cost > 0:
             sym = h_symbol.strip().upper()
-            cost_eur = to_eur(h_cost, h_cur, rates)
-            # try to fetch a starting price right away
             try:
-                price = _fetch_cached(sym)
-            except Exception:
-                price = None
-            _fresh_hold = q.holdings(user_id)
-            if not _fresh_hold.empty and ((_fresh_hold["symbol"] == sym).any()):
-                st.toast("Already saved — duplicate holding prevented.", icon=":material/check:")
-                st.rerun()
-            import datetime as _dt
-            try:
-                add_holding(user_id, {
-                    "symbol": sym, "name": h_name.strip(),
-                    "quantity": float(h_qty), "currency": h_cur,
-                    "cost_total": float(h_cost), "cost_eur": cost_eur,
-                    "last_price": price if price else 0.0,
-                    "last_price_date": _dt.datetime.now(_dt.timezone.utc) if price else None,
-                })
+                record_portfolio_buy(
+                    user_id, symbol=sym, name=h_name.strip(),
+                    quantity=float(h_qty), price=float(h_cost) / float(h_qty),
+                    currency=h_cur, fx_rate=float(rates.get(h_cur, 1.0) or 1.0),
+                    trade_date=h_date, broker="manual")
             except Exception as e:
                 st.error(f"Couldn't save: {e}")
             else:
-                q.bump_db_version()
-                st.session_state["pf_flash"] = (
-                    f"**{sym}** added"
-                    + (f" (price {price:,.2f})" if price else " (price will be fetched on refresh)")
-                )
+                st.session_state["pf_flash"] = f"**{sym}** buy recorded — refresh for a market quote"
                 st.rerun()
         else:
-            st.error("Please enter a symbol.")
+            st.error("Enter a symbol, quantity, and total invested amount.")
 
 # ── Portfolio view ────────────────────────────────────────────────────────────
 df_hold = q.holdings(user_id)
+transactions = get_portfolio_transactions(user_id)
+if not transactions.empty:
+    with st.expander("Transaction evidence", icon=":material/receipt_long:"):
+        evidence = transactions[[
+            "trade_date", "side", "symbol", "quantity", "price", "currency",
+            "fees_eur", "tax_eur", "net_cash_eur", "basis_eur", "broker",
+            "external_id",
+        ]].sort_values("trade_date", ascending=False)
+        st.dataframe(evidence, hide_index=True)
+        st.caption("Evidence and reconciliation only — not a jurisdiction-specific tax filing.")
 if df_hold.empty:
-    st.info("No holdings yet — add one above")
+    st.info("No open holdings — record a buy or import a broker CSV above.")
     st.stop()
 
 # Compute per-holding EUR values using current rates
@@ -150,12 +206,8 @@ if expanded:
             st.metric("Gain / loss", fmt(m["gain"], DC, rates), border=True)
             gain_pct_txt = (f"{m['gain_pct']:+.1f}%" if m["invested"] > 0 else "—")
             st.metric("Gain %", gain_pct_txt, border=True)
-        # #15: simplified projected accrual (not tax advice; opt-in booking below)
-        _tm = get_tax_model(user_id)
-        _acc = unrealized_accrual_eur(user_id)
-        st.caption(f"Projected annual unrealized-tax accrual at "
-                   f"{_tm['realized_default_rate'] * 100:.2f}% rate: "
-                   f"**{fmt(_acc, DC, rates)}** · simplified model — not tax advice.")
+        st.caption("Market values are estimates until prices refresh; transaction fees, "
+                   "withholding, and FIFO basis remain preserved as evidence.")
 
 # Allocation pie
 r1, r2 = st.columns(2)
@@ -256,12 +308,18 @@ if expanded:
             },
             hide_index=True,
         )
+        selected = st.selectbox("Open-lot detail", list(view["symbol"]),
+                                key="portfolio_lot_symbol")
+        holding_id = str(view.loc[view["symbol"] == selected, "id"].iloc[0])
+        lots = get_holding_lots(user_id, holding_id)
+        if not lots.empty:
+            st.dataframe(lots[["lot_date", "quantity", "cost_eur", "rate_at_buy"]],
+                         hide_index=True)
 
 
 @st.dialog("Sell units")
 def sell_holding_dialog(uid, holding_id, symbol, held_qty, last_price):
-    """#15 FIFO sell with live proceeds and withholding rate."""
-    tm = get_tax_model(uid)
+    """FIFO sell with an explicit broker-withholding evidence amount."""
     sc1, sc2 = st.columns(2)
     with sc1:
         s_qty = st.number_input("Quantity", min_value=0.0,
@@ -274,11 +332,10 @@ def sell_holding_dialog(uid, holding_id, symbol, held_qty, last_price):
                                   key=f"sell_p_{holding_id}")
     s_date = st.date_input("Sale date", value=date.today(),
                            key=f"sell_d_{holding_id}")
-    s_rate = st.number_input("Tax rate (withheld at source)", min_value=0.0,
-                             max_value=1.0,
-                             value=float(tm["realized_default_rate"]),
-                             format="%.4f", key=f"sell_r_{holding_id}",
-                             help="Losses clamp the tax to zero.")
+    withheld = st.number_input("Tax withheld (EUR)", min_value=0.0,
+                               value=0.0, format="%.2f",
+                               key=f"sell_tax_{holding_id}",
+                               help="Enter the amount shown by your broker; this app does not calculate tax filings.")
     if s_qty > 0 and s_price > 0:
         st.caption(f"Gross proceeds ≈ {s_qty * s_price:,.2f} "
                    "(holding currency; FX per your stored basis rate)")
@@ -293,11 +350,10 @@ def sell_holding_dialog(uid, holding_id, symbol, held_qty, last_price):
             try:
                 sell_holding_units(uid, holding_id, float(s_qty),
                                    float(s_price), sell_date=s_date,
-                                   tax_rate=float(s_rate))
+                                   withheld_tax_eur=float(withheld))
             except Exception as e:
                 st.error(f"Couldn't sell: {e}")
                 return
-            q.bump_db_version()
             st.toast(f"Sold {s_qty:,.4f} {symbol} — net proceeds moved to "
                      "unallocated.", icon=":material/check:")
             st.rerun()
@@ -326,80 +382,24 @@ def remove_holding_dialog(uid, holding_id, symbol, quantity):
 
 
 # Manage holdings
-with st.expander("Manage holdings", icon=":material/edit:"):
-    for _, r in view.iterrows():
-        mc1, mc2, mc3 = st.columns([3, 1.4, 1])
-        with mc1:
-            st.write(f"**{r['symbol']}** — {r['name'] or ''} · qty {r['quantity']:,.4f} "
-                     f"· invested {fmt(r['cost_eur'], DC, rates)}")
-        with mc2:
-            nq = st.number_input("Quantity", value=float(r["quantity"]), min_value=0.0,
-                                 step=0.01, format="%.4f",
-                                 key=f"hold_q_{r['id']}", label_visibility="collapsed")
-        with mc3:
-            if st.button("Save", icon=":material/save:", key=f"hold_s_{r['id']}", width="stretch"):
-                try:
-                    update_holding(user_id, r["id"], {"quantity": float(nq)})
-                except Exception as e:
-                    st.error(f"Couldn't save: {e}")
-                else:
-                    q.bump_db_version()
-                    st.rerun()
-        if st.button("Sell", icon=":material/currency_exchange:",
-                     key=f"sell_open_{r['id']}", type="secondary",
-                     width="stretch"):
-            sell_holding_dialog(user_id, r["id"], r["symbol"],
-                                float(r["quantity"]),
-                                float(r.get("last_price") or 0.0))
-        if st.button("Remove holding", icon=":material/delete:", key=f"hold_d_{r['id']}",
-                     type="secondary", width="stretch"):
-            remove_holding_dialog(user_id, r["id"], r["symbol"], float(r["quantity"]))
-
-    # ── Tax model & opt-in accrual booking (#15) ──
-    with st.expander("Tax model & accrual booking", icon=":material/account_balance:"):
-        st.caption("Presets for realized-gains withholding on sells "
-                   "(DE flat rate incl. soli / NL Box-3 deemed yield). "
-                   "Simplified model — not tax advice.")
-        tm = get_tax_model(user_id)
-        tc1, tc2 = st.columns(2)
-        with tc1:
-            country = st.selectbox(
-                "Preset", ["none", "DE", "NL", "custom"],
-                index=(["none", "DE", "NL", "custom"].index(tm["country"])
-                       if tm["country"] in ("none", "DE", "NL", "custom") else 3),
-                key="tax_preset")
-        with tc2:
-            t_rate = st.number_input("Default rate", min_value=0.0,
-                                     max_value=1.0,
-                                     value=float(tm["realized_default_rate"]),
-                                     format="%.4f", key="tax_rate_in")
-        preset_rate = TAX_PRESETS.get(country, {}).get(
-            "realized_default_rate", None)
-        if preset_rate is not None and country != "custom":
-            t_rate = float(preset_rate)
-        if (country != tm["country"]
-                or abs(float(t_rate) - float(tm["realized_default_rate"])) > 1e-9):
-            if st.button("Save tax model", icon=":material/save:",
-                         key="tax_save"):
-                save_tax_model(user_id, {"country": country,
-                                         "realized_default_rate": float(t_rate)})
-                q.bump_db_version()
-                st.toast("Tax model saved.", icon=":material/check:")
-                st.rerun()
-        ta1, _ta2 = st.columns([2, 3])
-        with ta1:
-            year = st.number_input("Accrual year", min_value=2000,
-                                   max_value=2100,
-                                   value=date.today().year, step=1,
-                                   key="accrual_year")
-        if st.button(f"Book {int(year)} accrual",
-                     help="Opt-in, once per holding per year; nudges cost basis"):
-            res = book_unrealized_tax_accrual(user_id, int(year))
-            if res.changed:
-                q.bump_db_version()
-                st.toast(f"Accrual booked for {len(res.affected_ids)} "
-                         "holding(s).", icon=":material/check:")
-                st.rerun()
-            else:
-                st.info("Nothing to book — already booked or no gains at "
-                        "the current rate.")
+_hold_spec = PanelSpec(id="portfolio_manage_holdings", title="Manage holdings",
+                       icon=":material/edit:", default_expanded=True)
+_hold_expanded, _hold_container = panel(_hold_spec, user_id=user_id, area="portfolio")
+if _hold_expanded:
+    with _hold_container:
+        st.caption("Quantities come from recorded buys and FIFO sells. Direct edits are disabled so lots cannot drift.")
+        for _, r in view.iterrows():
+            mc1, mc2 = st.columns([3, 1])
+            with mc1:
+                st.write(f"**{r['symbol']}** — {r['name'] or ''} · qty {r['quantity']:,.4f} "
+                         f"· invested {fmt(r['cost_eur'], DC, rates)}")
+            with mc2:
+                if st.button("Sell", icon=":material/currency_exchange:",
+                             key=f"sell_open_{r['id']}", type="secondary",
+                             width="stretch"):
+                    sell_holding_dialog(user_id, r["id"], r["symbol"],
+                                        float(r["quantity"]),
+                                        float(r.get("last_price") or 0.0))
+            if st.button("Remove holding", icon=":material/delete:", key=f"hold_d_{r['id']}",
+                         type="secondary", width="stretch"):
+                remove_holding_dialog(user_id, r["id"], r["symbol"], float(r["quantity"]))

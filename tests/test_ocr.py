@@ -9,6 +9,15 @@ import ocr
 from ocr import extract_amounts, guess_total_amount, guess_merchant, analyze_receipt
 
 
+def _image_bytes(color="white"):
+    from io import BytesIO
+    from PIL import Image
+
+    output = BytesIO()
+    Image.new("RGB", (100, 100), color).save(output, format="PNG")
+    return output.getvalue()
+
+
 def test_extract_amounts_european_format():
     assert extract_amounts("Kafa 1.234,56") == [1234.56]
     assert extract_amounts("Ukupno: 3.500,00 din") == [3500.0]
@@ -64,7 +73,7 @@ def test_analyze_receipt_without_tesseract(monkeypatch):
         return None, "ocr_not_installed"
 
     monkeypatch.setattr(ocr, "ocr_image", fake_ocr)
-    res = analyze_receipt(b"not-an-image")
+    res = analyze_receipt(_image_bytes())
     assert res["ok"] is False
     assert res["reason"] == "ocr_not_installed"
 
@@ -74,10 +83,29 @@ def test_analyze_receipt_keyword_fallback(monkeypatch):
         return "LIDL 1234\nBread 120,00\nTOTAL 120,00", None
 
     monkeypatch.setattr(ocr, "ocr_image", fake_ocr)
-    res = analyze_receipt(b"img", expenses_df=None)
+    res = analyze_receipt(_image_bytes("ivory"), expenses_df=None)
     assert res["ok"] is True
     assert res["amount"] == 120.0
     assert res["category"] == "Groceries"
     assert res["subcategory"] == "Groceries"
     assert res["subcategory_source"] == "keywords"
     assert res["subcategory_confidence"] is None
+
+
+def test_tesseract_uses_its_killable_subprocess_timeout(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+
+    seen = {}
+
+    def image_to_string(_image, *, timeout):
+        seen["timeout"] = timeout
+        raise RuntimeError("timeout")
+
+    fake = SimpleNamespace(
+        pytesseract=SimpleNamespace(tesseract_cmd=""),
+        image_to_string=image_to_string)
+    monkeypatch.setitem(sys.modules, "pytesseract", fake)
+    monkeypatch.setattr(ocr, "_find_tesseract", lambda: "tesseract")
+    assert ocr.ocr_image(_image_bytes()) == (None, "ocr_failed")
+    assert seen["timeout"] == ocr._OCR_TIMEOUT_S

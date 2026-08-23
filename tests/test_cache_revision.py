@@ -56,6 +56,22 @@ def test_revision_persists_and_increments(two_users):
     assert get_data_revision(uid) == r0 + 1
 
 
+def test_recreated_accounts_get_distinct_cache_namespaces():
+    name = "revision_recreated_user"
+    if username_exists(name):
+        delete_user_account(get_user_by_username(name)["id"])
+    first = create_user(name, "revision-recreated@example.com",
+                        hash_password("test1234"), name)
+    first_revision = get_data_revision(first)
+    delete_user_account(first)
+    second = create_user(name, "revision-recreated@example.com",
+                         hash_password("test1234"), name)
+    try:
+        assert get_data_revision(second) != first_revision
+    finally:
+        delete_user_account(second)
+
+
 def test_second_session_sees_bump_immediately(two_users, monkeypatch):
     """Session A bumps; session B (fresh st.session_state) reads the new
     revision from the DB instead of its own stale counter."""

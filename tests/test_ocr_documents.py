@@ -135,6 +135,201 @@ def test_to_compat_dict_merchant_fallback_sets_zero_conf_cand(monkeypatch):
     assert result.merchant is None
 
 
+def test_receipt_cache_does_not_reuse_user_category_or_mutable_raw_output(monkeypatch):
+    """Cached OCR fields are account-independent and isolated per caller."""
+    from ingestion.receipt import service
+    from ingestion.receipt.models import ReceiptResult
+
+    image = b"same-receipt"
+    key = service._image_cache_key(image)
+    service._CACHE.clear()
+    service._cache_put(key, {
+        "ok": True,
+        "text": "LIDL\nTOTAL 12,00",
+        "amount": 12.0,
+        "merchant": "Lidl",
+        "category": "Food",
+        "subcategory": "Groceries",
+        "confidence": 0.99,
+        "source": "classifier",
+        "model_version": "test",
+        "subcategory_confidence": 0.99,
+        "subcategory_source": "classifier",
+        "receipt_result": ReceiptResult(document=OCRDocument(engine="test")),
+    })
+
+    monkeypatch.setattr(
+        "forecasting.suggest_category_and_subcategory",
+        lambda *_args, **_kwargs: ("Other", "", 0.1, 0.1),
+    )
+
+    first = service.analyze_receipt(image, expenses_df=None, user_id="user-a")
+    first["text"] = "caller mutation"
+    first["receipt_result"].document.engine = "caller mutation"
+
+    second = service.analyze_receipt(image, expenses_df=None, user_id="user-b")
+
+    assert second["text"] == "LIDL\nTOTAL 12,00"
+    assert second["receipt_result"].document.engine == "test"
+    assert second["category"] is None
+    assert second["subcategory"] == ""
+
+
+def test_receipt_cache_evicts_oldest_entry_at_bound(monkeypatch):
+    from ingestion.receipt import service
+
+    service._CACHE.clear()
+    try:
+        for index in range(service._CACHE_MAXSIZE + 1):
+            service._cache_put(str(index), {"text": str(index)})
+
+        assert len(service._CACHE) == service._CACHE_MAXSIZE
+        assert str(0) not in service._CACHE
+        assert next(iter(service._CACHE)) == "1"
+    finally:
+        service._CACHE.clear()
+
+
+def test_receipt_cache_expires_raw_receipt_data(monkeypatch):
+    from ingestion.receipt import service
+
+    service._CACHE.clear()
+    monkeypatch.setattr(service, "monotonic", lambda: 10.0)
+    service._cache_put("receipt", {"text": "private"})
+    monkeypatch.setattr(
+        service, "monotonic",
+        lambda: 10.0 + service._CACHE_TTL_SECONDS + 1)
+    assert service._cache_get("receipt") is None
+    assert "receipt" not in service._CACHE
+
+
+def test_invalid_receipt_never_reaches_tesseract_fallback(monkeypatch):
+    from ingestion.receipt import service
+
+    service._CACHE.clear()
+    called = False
+
+    def fallback(*_args, **_kwargs):
+        nonlocal called
+        called = True
+        raise AssertionError("fallback must not run")
+
+    monkeypatch.setattr(service, "_tesseract_fallback", fallback)
+    result = service.analyze_receipt(b"not an image")
+    assert result["reason"] == "invalid_image"
+    assert result["document"].engine == "rejected"
+    assert called is False
+
+
+def test_rapidocr_singleton_initializes_once_across_threads(monkeypatch):
+    import sys
+    import time
+    from concurrent.futures import ThreadPoolExecutor
+    from types import SimpleNamespace
+    from ingestion.receipt import rapidocr_engine
+
+    calls = 0
+    engine = object()
+
+    def factory():
+        nonlocal calls
+        calls += 1
+        time.sleep(0.01)
+        return engine
+
+    monkeypatch.setitem(sys.modules, "rapidocr", SimpleNamespace(RapidOCR=factory))
+    monkeypatch.setattr(rapidocr_engine, "_RAPID_CACHE", None)
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        results = list(pool.map(lambda _index: rapidocr_engine._get_rapid_engine(), range(8)))
+    assert calls == 1
+    assert all(result is engine for result in results)
+    rapidocr_engine._RAPID_CACHE = None
+
+
+def test_receipt_backends_share_document_shape_and_separate_cache_identity():
+    from ingestion.receipt import service
+    from ingestion.receipt.models import OCRDocument, OCRToken
+    from pathlib import Path
+
+    image = (Path(__file__).parent / "fixtures" / "receipts" /
+             "clean-rsd-latin.jpg").read_bytes()
+
+    def runner(text):
+        def run(_image, stage):
+            return OCRDocument(
+                tokens=[OCRToken(text=text, confidence=.99,
+                                 polygon=((0, 0),) * 4, line_id=0),
+                        OCRToken(text="TOTAL 12,00", confidence=.99,
+                                 polygon=((0, 0),) * 4, line_id=1)],
+                mean_confidence=.99, engine="fake", model_version=text,
+                preprocessing=stage)
+        return run
+
+    service._CACHE.clear()
+    first = service.analyze_receipt(
+        image, ocr_runner=runner("LIDL"), ocr_engine_version="fake-lidl")
+    second = service.analyze_receipt(
+        image, ocr_runner=runner("TESCO"), ocr_engine_version="fake-tesco")
+    assert first["document"].model_version == "LIDL"
+    assert second["document"].model_version == "TESCO"
+    assert first["text"] != second["text"]
+
+
+def test_rapidocr_current_output_shape_preserves_boxes_and_real_lines(monkeypatch):
+    import sys
+    from types import SimpleNamespace
+    from PIL import Image
+    from ingestion.receipt import rapidocr_engine
+
+    output = SimpleNamespace(
+        boxes=[[(0, 0), (20, 0), (20, 10), (0, 10)],
+               [(30, 1), (50, 1), (50, 11), (30, 11)],
+               [(0, 30), (20, 30), (20, 40), (0, 40)]],
+        txts=("TOTAL", "12,00", "THANKS"), scores=(.9, .95, .8))
+    monkeypatch.setitem(sys.modules, "rapidocr", SimpleNamespace(
+        RapidOCR=lambda: lambda _array: output))
+    monkeypatch.setattr(rapidocr_engine, "_RAPID_CACHE", None)
+    document = rapidocr_engine.run_rapidocr(Image.new("RGB", (100, 100)))
+    assert [token.text for token in document.tokens] == ["TOTAL", "12,00", "THANKS"]
+    assert [token.line_id for token in document.tokens] == [0, 0, 1]
+    assert document.mean_confidence == pytest.approx(.883333, rel=1e-4)
+    rapidocr_engine._RAPID_CACHE = None
+
+
+def test_token_text_separates_iso_date_glued_to_time():
+    from ingestion.receipt.models import OCRDocument, OCRToken
+    from ingestion.receipt.service import _tokens_to_text
+
+    document = OCRDocument(tokens=[OCRToken(
+        text="2026-08-1714:32", confidence=.9,
+        polygon=((0, 0),) * 4, line_id=0)])
+    assert _tokens_to_text(document) == "2026-08-17 14:32"
+
+
+def test_ovis_adapter_is_loopback_only_and_returns_shared_shape(monkeypatch):
+    import json
+    from PIL import Image
+    from ingestion.receipt.ovisocr2_engine import run_ovisocr2
+
+    class Response:
+        def __enter__(self):
+            return self
+        def __exit__(self, *_args):
+            return False
+        def read(self):
+            return json.dumps({"choices": [{"message": {
+                "content": "Lidl\nTOTAL 12,00"}}]}).encode()
+
+    monkeypatch.setattr("ingestion.receipt.ovisocr2_engine.urlopen",
+                        lambda request, timeout: Response())
+    document = run_ovisocr2(Image.new("RGB", (100, 100)))
+    assert document.engine == "OvisOCR2"
+    assert [token.text for token in document.tokens] == ["Lidl", "TOTAL 12,00"]
+    with pytest.raises(ValueError, match="loopback"):
+        run_ovisocr2(Image.new("RGB", (100, 100)),
+                     endpoint="https://example.com/v1/chat/completions")
+
+
 @pytest.mark.parametrize(
     "raw_text, expected",
     [

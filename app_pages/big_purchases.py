@@ -255,9 +255,9 @@ if hourly_rate > 0 and not pending.empty:
     st.plotly_chart(fig, width="stretch")
 
     st.caption(
-        "**Quadrants:** 🟢 Quick wins (use a lot, cheap in work-hours) · "
-        "🔵 Plan & save (use a lot, expensive) · ⚪ Maybe later (little use, cheap) · "
-        "🔴 Reconsider (little use, expensive)."
+        "**Quadrants:** Quick wins (use a lot, cheap in work-hours) · "
+        "Plan & save (use a lot, expensive) · Maybe later (little use, cheap) · "
+        "Reconsider (little use, expensive)."
     )
 
 
@@ -393,7 +393,7 @@ def edit_purchase_dialog(uid: int, row):
                 st.error(f"Couldn't save: {e}")
                 return
             q.bump_db_version()
-            st.toast(f"**{e_name.strip()}** updated.", icon="✏️")
+            st.toast(f"**{e_name.strip()}** updated.", icon=":material/edit:")
             st.rerun()
 
 
@@ -439,17 +439,18 @@ def _render_purchase_card(row, archived=False):
     else:
         work_str = ""
 
-    status_icon = {"wishlist": "⭐", "saving": "🐷", "bought": "✅"}.get(row["status"], "⭐")
+    status_label = {"wishlist": "Wishlist", "saving": "Saving", "bought": "Bought"}.get(
+        row["status"], str(row["status"]))
 
     with st.container(border=True):
         l1, l2, l3 = st.columns([3.5, 1.6, 1.3])
         with l1:
-            st.markdown(f"{status_icon} **{row['name']}**")
+            st.markdown(f"**{status_label} · {row['name']}**")
             st.caption(f"{row['category']} · importance {int(row['importance'])}/5 · "
                        f"use {float(row['usage_hours']):,.1f} h/mo{work_str}")
             fund_line = _fund_caption(row)
             if fund_line:
-                st.caption(f"🎯 {fund_line}")
+                st.caption(f"Funding: {fund_line}")
         with l2:
             st.write(fmt_row(row["price_eur"], row["price"], row["currency"], DC, rates))
 
@@ -523,7 +524,7 @@ if not active.empty:
             details = (f"importance {int(row['importance'])}/5 · "
                        f"use {float(row['usage_hours']):,.1f} h/mo{work}")
             if fund_line:
-                details += f"\n🎯 {fund_line}"
+                details += f"\nFunding: {fund_line}"
             cards.append({"id": str(row["id"]), "title": str(row["name"]),
                 "details": details,
                 "amount": fmt_row(row["price_eur"], row["price"], row["currency"], DC, rates),

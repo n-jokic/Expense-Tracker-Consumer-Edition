@@ -7,23 +7,31 @@ Gracefully returns unavailable OCRDocument when rapidocr/onnxruntime not install
 
 from __future__ import annotations
 
+import threading
 from typing import Any
 
 OCR_ENGINE_VERSION = "rapidocr-3.9.2+pp-ocrv6-small"
 _RAPID_CACHE = None  # lazy singleton
+_RAPID_LOCK = threading.Lock()
 
 
 def _get_rapid_engine():
     global _RAPID_CACHE
+    if _RAPID_CACHE is False:
+        return None
     if _RAPID_CACHE is not None:
         return _RAPID_CACHE
-    try:
-        from rapidocr import RapidOCR  # type: ignore
-        _RAPID_CACHE = RapidOCR()
-        return _RAPID_CACHE
-    except Exception:
-        _RAPID_CACHE = None
-        return None
+    with _RAPID_LOCK:
+        if _RAPID_CACHE is False:
+            return None
+        if _RAPID_CACHE is not None:
+            return _RAPID_CACHE
+        try:
+            from rapidocr import RapidOCR  # type: ignore
+            _RAPID_CACHE = RapidOCR()
+        except Exception:
+            _RAPID_CACHE = False
+        return _RAPID_CACHE or None
 
 
 def run_rapidocr(image, stage: str = "pass1"):
@@ -40,17 +48,19 @@ def run_rapidocr(image, stage: str = "pass1"):
     try:
         import numpy as np
         arr = np.array(image.convert("RGB"))
-        # rapidocr returns list of [bbox, text, confidence] per line/box
         result = engine(arr)
         tokens: list[OCRToken] = []
         confs: list[float] = []
-        line_id = 0
-        # Handle different rapidocr return shapes: [boxes, texts, scores] or list of tuples
-        # rapidocr 3.x returns (rec_res, elapse) where rec_res is list of [box, text, score]
         rec = result
         if isinstance(result, tuple) and len(result) == 2:
             rec = result[0]
-        if rec:
+        if hasattr(result, "boxes") and hasattr(result, "txts"):
+            boxes = result.boxes if result.boxes is not None else ()
+            texts = result.txts if result.txts is not None else ()
+            scores = result.scores if result.scores is not None else ()
+            rec = zip(boxes, texts, scores)
+        parsed = []
+        if rec is not None:
             for item in rec:
                 try:
                     if isinstance(item, (list, tuple)) and len(item) >= 3:
@@ -68,13 +78,27 @@ def run_rapidocr(image, stage: str = "pass1"):
                     confs.append(conf)
                     # polygon
                     try:
-                        poly = tuple(tuple(float(c) for c in pt) for pt in box) if box else ((0,0),(0,0),(0,0),(0,0))
+                        poly = (tuple(tuple(float(c) for c in pt) for pt in box)
+                                if box is not None and len(box) else
+                                ((0, 0), (0, 0), (0, 0), (0, 0)))
                     except Exception:
                         poly = ((0,0),(0,0),(0,0),(0,0))
-                    tokens.append(OCRToken(text=text_s, confidence=conf, polygon=poly, line_id=line_id))
-                    line_id += 1
+                    ys = [point[1] for point in poly]
+                    center_y = sum(ys) / len(ys) if ys else 0.0
+                    height = max(ys) - min(ys) if ys else 0.0
+                    parsed.append((center_y, height, poly, text_s, conf))
                 except Exception:
                     continue
+        bands: list[tuple[float, float]] = []
+        for center_y, height, poly, text_s, conf in parsed:
+            line_id = next((index for index, (band_y, band_h) in enumerate(bands)
+                            if abs(center_y - band_y) <= max(height, band_h, 1.0) * .45),
+                           None)
+            if line_id is None:
+                line_id = len(bands)
+                bands.append((center_y, height))
+            tokens.append(OCRToken(text=text_s, confidence=conf,
+                                   polygon=poly, line_id=line_id))
         mean_conf = float(sum(confs) / len(confs)) if confs else 0.0
         return OCRDocument(tokens=tokens, width=int(w), height=int(h), mean_confidence=mean_conf,
                            engine="RapidOCR", model_version=OCR_ENGINE_VERSION, preprocessing=stage)

@@ -204,8 +204,8 @@ def compare_periods(user_id: int, start_a: str, end_a: str, start_b: str, end_b:
         "total_eur": comp.total_a_eur, "previous_eur": comp.total_b_eur,
         "difference_eur": comp.difference_eur, "change_pct": comp.change_pct,
         "transactions_a": comp.transactions_a, "transactions_b": comp.transactions_b,
-        "period_a": f"{comp.period_a.start.isoformat()}..{comp.period_a.end.isoformat()}",
-        "period_b": f"{comp.period_b.start.isoformat()}..{comp.period_b.end.isoformat()}",
+        "period_a": f"{comp.period_a.start.isoformat()}..{comp.period_a.end_exclusive.isoformat()} (exclusive)",
+        "period_b": f"{comp.period_b.start.isoformat()}..{comp.period_b.end_exclusive.isoformat()} (exclusive)",
         "_provenance": {
             "calculation": "compare_periods",
             "period": f"{start_a}..{end_a}",
@@ -383,6 +383,29 @@ MUTATION_TOOLS: set[str] = {
     "delete_recurring_template", "link_purchase_to_goal",
     "unlink_purchase_from_goal",
 }
+
+
+def execute_confirmed_mutation(user_id: int, command: str,
+                               args: dict | None = None) -> dict:
+    """Execute one explicitly confirmed mutation through its registered tool.
+
+    The UI must not resolve service functions by name: the registry and the
+    safety allowlist are the single dispatch boundary for agent mutations.
+    """
+    from ai.safety import is_allowed_tool
+    from services.commands import CommandError
+
+    name = str(command)
+    if name not in MUTATION_TOOLS or not is_allowed_tool(name):
+        raise CommandError(f"Unknown agent command {name!r}.")
+    fn = TOOLS.get(name)
+    if fn is None:  # Defensive: keep registry drift fail-closed.
+        raise CommandError(f"Unknown agent command {name!r}.")
+    call_args = dict(args or {})
+    call_args.pop("confirm", None)
+    call_args.pop("dry_run", None)
+    call_args["confirm"] = True
+    return fn(int(user_id), **call_args)
 
 
 def _mutation_guard(user_id: int, amount_eur: float | None) -> dict | None:

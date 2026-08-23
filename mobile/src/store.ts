@@ -1,10 +1,5 @@
 /**
- * Walking-skeleton persistence layer (Phase 0).
- *
- * The account and ledger live in a LOCAL encrypted store; nothing leaves the
- * device. SQLCipher-backed implementation arrives with the native dependency
- * install (op-sqlite); until then MemoryStore keeps the app runnable and the
- * interface frozen so screens do not churn.
+ * Local ledger contract and dependency-free test store.
  */
 
 export type Account = { id: string; name: string };
@@ -107,7 +102,7 @@ export interface LocalStore {
   deleteHolding(id: string): Promise<void>;
 }
 
-/** Phase-0 store: process-lifetime only. Replaced by op-sqlite + SQLCipher. */
+/** Process-lifetime test double. Production uses SQLiteStore. */
 export class MemoryStore implements LocalStore {
   private account: Account | null = null;
   private expenses: Expense[] = [];
@@ -246,9 +241,4 @@ export class MemoryStore implements LocalStore {
     this.holdingList = this.holdingList.filter((x) => x.id !== id);
     return Promise.resolve();
   }
-}
-
-/** Chosen once the native module lands; screens only ever see LocalStore. */
-export function openStore(): LocalStore {
-  return new MemoryStore();
 }

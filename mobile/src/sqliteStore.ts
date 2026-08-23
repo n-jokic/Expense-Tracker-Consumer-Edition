@@ -1,0 +1,102 @@
+import type { Account, Expense, Holding, Income, LocalStore, Loan, SavingsEntry, TermAccount } from "./store";
+import type { KV } from "./persist";
+
+type Value = string | number | null;
+export type SQLiteDatabase = {
+  execAsync(sql: string): Promise<unknown>;
+  runAsync(sql: string, ...params: Value[]): Promise<unknown>;
+  getFirstAsync<T>(sql: string, ...params: Value[]): Promise<T | null>;
+  getAllAsync<T>(sql: string, ...params: Value[]): Promise<T[]>;
+};
+
+const TABLES = ["expenses", "income", "savings", "savings_accounts", "loans", "holdings"] as const;
+type Table = typeof TABLES[number];
+const schema = `
+CREATE TABLE IF NOT EXISTS account (singleton INTEGER PRIMARY KEY CHECK(singleton = 1), id TEXT NOT NULL, name TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS expenses (id TEXT PRIMARY KEY, amount_eur REAL NOT NULL, currency TEXT NOT NULL, category TEXT NOT NULL, note TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS income (id TEXT PRIMARY KEY, source TEXT NOT NULL, amount_eur REAL NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS savings (id TEXT PRIMARY KEY, goal_name TEXT NOT NULL, amount_eur REAL NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS savings_accounts (id TEXT PRIMARY KEY, goal_name TEXT NOT NULL, amount_eur REAL NOT NULL, status TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS loans (id TEXT PRIMARY KEY, name TEXT NOT NULL, principal_eur REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS holdings (id TEXT PRIMARY KEY, symbol TEXT NOT NULL, cost_eur REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+PRAGMA user_version = 1;`;
+
+export async function initializeEncryptedDatabase(db: SQLiteDatabase, keyHex: string): Promise<void> {
+  if (!/^[0-9a-f]{64}$/.test(keyHex)) throw new Error("SQLCipher key must be exactly 64 lowercase hex characters");
+  await db.execAsync(`PRAGMA key = "x'${keyHex}'";`);
+  const cipher = await db.getFirstAsync<{ cipher_version?: string }>("PRAGMA cipher_version;");
+  if (!cipher?.cipher_version) throw new Error("SQLCipher is unavailable");
+  await db.execAsync(`PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; ${schema}`);
+}
+
+type Row = Record<string, unknown>;
+const map = <T>(table: string, r: Row): T => {
+  if (table === "expenses") return { id: r.id, amountEur: r.amount_eur, currency: r.currency, category: r.category, note: r.note, createdAt: r.created_at } as T;
+  if (table === "income") return { id: r.id, source: r.source, amountEur: r.amount_eur, createdAt: r.created_at } as T;
+  if (table === "savings") return { id: r.id, goalName: r.goal_name, amountEur: r.amount_eur, createdAt: r.created_at } as T;
+  if (table === "savings_accounts") return { id: r.id, goalName: r.goal_name, amountEur: r.amount_eur, status: r.status } as T;
+  if (table === "loans") return { id: r.id, name: r.name, principalEur: r.principal_eur } as T;
+  if (table === "holdings") return { id: r.id, symbol: r.symbol, costEur: r.cost_eur } as T;
+  return r as T;
+};
+
+export class SQLiteStore implements LocalStore {
+  private readonly db: SQLiteDatabase;
+  constructor(db: SQLiteDatabase) { this.db = db; }
+  async getAccount() { const r = await this.db.getFirstAsync<Account>("SELECT id,name FROM account WHERE singleton=1"); return r ? { id: r.id, name: r.name } : null; }
+  async putAccount(a: Account) { await this.db.runAsync("INSERT INTO account(singleton,id,name) VALUES(1,?,?) ON CONFLICT(singleton) DO UPDATE SET id=excluded.id,name=excluded.name", a.id, a.name); }
+
+  private async list<T>(table: string): Promise<T[]> { return (await this.db.getAllAsync<Row>(`SELECT * FROM ${table} ORDER BY rowid`)).map((r) => map<T>(table, r)); }
+  private async put(table: string, columns: string[], values: Value[]) {
+    const qs = columns.map(() => "?").join(",");
+    const updates = columns.slice(1).map((c) => `${c}=excluded.${c}`).join(",");
+    await this.db.runAsync(`INSERT INTO ${table}(${columns.join(",")}) VALUES(${qs}) ON CONFLICT(id) DO UPDATE SET ${updates}`, ...values);
+  }
+  private async remove(table: string, id: string) { await this.db.runAsync(`DELETE FROM ${table} WHERE id=?`, id); }
+
+  listExpenses() { return this.list<Expense>("expenses"); }
+  addExpense(e: Expense) { return this.put("expenses", ["id", "amount_eur", "currency", "category", "note", "created_at"], [e.id, e.amountEur, e.currency, e.category, e.note, e.createdAt]); }
+  updateExpense(e: Expense) { return this.addExpense(e); }
+  deleteExpense(id: string) { return this.remove("expenses", id); }
+  listIncomes() { return this.list<Income>("income"); }
+  addIncome(i: Income) { return this.put("income", ["id", "source", "amount_eur", "created_at"], [i.id, i.source, i.amountEur, i.createdAt]); }
+  updateIncome(i: Income) { return this.addIncome(i); }
+  deleteIncome(id: string) { return this.remove("income", id); }
+  listSavings() { return this.list<SavingsEntry>("savings"); }
+  addSavings(s: SavingsEntry) { return this.put("savings", ["id", "goal_name", "amount_eur", "created_at"], [s.id, s.goalName, s.amountEur, s.createdAt]); }
+  updateSavings(s: SavingsEntry) { return this.addSavings(s); }
+  deleteSavings(id: string) { return this.remove("savings", id); }
+  listAccounts() { return this.list<TermAccount>("savings_accounts"); }
+  addAccount(a: TermAccount) { return this.put("savings_accounts", ["id", "goal_name", "amount_eur", "status"], [a.id, a.goalName, a.amountEur, a.status]); }
+  updateAccount(a: TermAccount) { return this.addAccount(a); }
+  deleteAccount(id: string) { return this.remove("savings_accounts", id); }
+  listLoans() { return this.list<Loan>("loans"); }
+  addLoan(l: Loan) { return this.put("loans", ["id", "name", "principal_eur"], [l.id, l.name, l.principalEur]); }
+  updateLoan(l: Loan) { return this.addLoan(l); }
+  deleteLoan(id: string) { return this.remove("loans", id); }
+  listHoldings() { return this.list<Holding>("holdings"); }
+  addHolding(h: Holding) { return this.put("holdings", ["id", "symbol", "cost_eur"], [h.id, h.symbol, h.costEur]); }
+  updateHolding(h: Holding) { return this.addHolding(h); }
+  deleteHolding(id: string) { return this.remove("holdings", id); }
+
+  async upsertSynced(rows: { expenses?: Expense[]; incomes?: Income[]; savingsEntries?: SavingsEntry[]; accounts?: TermAccount[]; loans?: Loan[]; holdings?: Holding[] }) {
+    for (const e of rows.expenses ?? []) await this.addExpense(e);
+    for (const i of rows.incomes ?? []) await this.addIncome(i);
+    for (const s of rows.savingsEntries ?? []) await this.addSavings(s);
+    for (const a of rows.accounts ?? []) await this.addAccount(a);
+    for (const l of rows.loans ?? []) await this.addLoan(l);
+    for (const h of rows.holdings ?? []) await this.addHolding(h);
+  }
+  async remapSyncedId(table: Table, fromId: string, toId: string) {
+    if (!(TABLES as readonly string[]).includes(table)) throw new Error("invalid sync table");
+    await this.db.runAsync(`UPDATE ${table} SET id=? WHERE id=? AND NOT EXISTS (SELECT 1 FROM ${table} WHERE id=?)`, toId, fromId, toId);
+  }
+}
+
+export class SQLiteKV implements KV {
+  private readonly db: SQLiteDatabase;
+  constructor(db: SQLiteDatabase) { this.db = db; }
+  async get(key: string) { return (await this.db.getFirstAsync<{ value: string }>("SELECT value FROM kv WHERE key=?", key))?.value ?? null; }
+  async set(key: string, value: string) { await this.db.runAsync("INSERT INTO kv(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", key, value); }
+}

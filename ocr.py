@@ -7,11 +7,9 @@ Tesseract helpers (ocr_image, extract_amounts, guess_total_amount,
 guess_merchant) for tests and existing imports.
 """
 
-import io
 import os
 import re
 import shutil
-import threading
 
 # Amounts: decimal forms (12,50 / 1.234,56 / 1,234.56) AND pure thousands
 # groups (Serbian "1.234" = 1234). Bare integers (quantities, times) do not
@@ -68,31 +66,21 @@ _OCR_TIMEOUT_S = 30
 
 
 def ocr_image(image_bytes: bytes):
-    """Run Tesseract on an image (worker thread with timeout)."""
-    result: dict = {}
-
-    def _run():
-        try:
-            import pytesseract
-            tesseract = _find_tesseract()
-            if not tesseract:
-                result["text"], result["reason"] = None, "ocr_not_installed"
-                return
-            pytesseract.pytesseract.tesseract_cmd = tesseract
-            from PIL import Image
-            img = Image.open(io.BytesIO(image_bytes))
-            text = pytesseract.image_to_string(img)
-            result["text"] = text.strip() if text else None
-            result["reason"] = None
-        except Exception:
-            result["text"], result["reason"] = None, "ocr_failed"
-
-    worker = threading.Thread(target=_run, daemon=True)
-    worker.start()
-    worker.join(_OCR_TIMEOUT_S)
-    if worker.is_alive():
+    """Run Tesseract with the same upload limits and a killable child timeout."""
+    try:
+        import pytesseract
+        tesseract = _find_tesseract()
+        if not tesseract:
+            return None, "ocr_not_installed"
+        pytesseract.pytesseract.tesseract_cmd = tesseract
+        from ingestion.receipt.preprocess import preprocess_image
+        img = preprocess_image(image_bytes, stage="pass2")
+        text = pytesseract.image_to_string(img, timeout=_OCR_TIMEOUT_S)
+        return (text.strip() if text else None), None
+    except ValueError:
+        return None, "invalid_image"
+    except Exception:
         return None, "ocr_failed"
-    return result.get("text"), result.get("reason")
 
 
 def extract_amounts(text: str) -> list[float]:

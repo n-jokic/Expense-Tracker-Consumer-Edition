@@ -14,7 +14,7 @@ from streamlit.testing.v1 import AppTest
 
 from db import (
     create_user, delete_user_account, username_exists, get_user_by_username,
-    add_recurring, init_db, save_settings,
+    add_recurring, bump_data_revision, init_db, save_settings,
 )
 from auth import hash_password
 from datetime import datetime, timezone
@@ -42,6 +42,7 @@ def board_user():
                         "currency": "EUR", "amount_eur": 12.99,
                         "due_day": 5, "start_month": None,
                         "notes": "", "active": True})
+    bump_data_revision(uid)
     yield uid
     delete_user_account(uid)
 

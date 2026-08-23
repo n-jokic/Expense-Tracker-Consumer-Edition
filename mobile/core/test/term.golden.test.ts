@@ -7,6 +7,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const fx = JSON.parse(readFileSync(join(here, "../../..", "protocol/golden/terms.json"), "utf-8"));
 
 import { accruedValue, calculateTermPayout, compoundMonths, monthsBetween, maturityValue } from "../src/term.ts";
+import type { TermPayoutInput } from "../src/term.ts";
 
 let pass = 0;
 const failures: string[] = [];
@@ -31,7 +32,7 @@ for (const c of fx.compound_months) {
 }
 for (const p of fx.payouts) {
   // rebuild kwargs from label (same table as tools/term_fixtures.py):
-  let inp;
+  let inp: TermPayoutInput;
   if (p.label === "kind_matured_on_day") inp = { amountEur: 1000, annualRatePct: 3.65, startDate: "2026-01-10", endDate: "2027-01-10", maturityDate: "2027-01-10", withdrawalKind: "matured" };
   else if (p.label === "kind_matured_after_mat") inp = { amountEur: 1500, annualRatePct: 2.5, startDate: "2026-01-10", endDate: "2027-03-15", maturityDate: "2027-01-10", withdrawalKind: "matured" };
   else if (p.label === "matured") inp = { amountEur: 1000, annualRatePct: 3.65, startDate: "2026-01-10", endDate: "2027-01-10", maturityDate: "2027-01-10" };

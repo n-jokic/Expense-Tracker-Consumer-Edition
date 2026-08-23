@@ -19,5 +19,6 @@ pdfplumber>=0.11
 fastapi>=0.110
 uvicorn>=0.29
 sqlcipher3-wheels>=0.5.7
-mcp>=1.9
+mcp==2.0.0
+pywin32==312; sys_platform == "win32"
 requests>=2.31

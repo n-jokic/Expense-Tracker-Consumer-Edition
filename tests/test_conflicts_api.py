@@ -5,6 +5,7 @@ until now only the desktop Settings UI could touch sync_conflicts.
 """
 
 from datetime import date, timedelta
+from concurrent.futures import ThreadPoolExecutor
 
 import pytest
 from fastapi.testclient import TestClient
@@ -12,7 +13,8 @@ from fastapi.testclient import TestClient
 import api
 from db import (init_db, create_user, delete_user_account, add_expense,
                 get_expenses, update_expense, create_pairing_device,
-                complete_pairing, username_exists, get_user_by_username)
+                complete_pairing, username_exists, get_user_by_username,
+                get_session, SyncConflict)
 from auth import hash_password
 
 
@@ -85,6 +87,38 @@ def test_resolve_server_choice_keeps_pc_value(client, test_user, auth_token):
     assert rr.status_code == 200
     assert rr.json()["applied"] is False
     assert get_expenses(test_user).iloc[0]["notes"] == "server edit"
+
+
+def test_concurrent_resolution_has_one_winner_and_one_record_write(
+        client, test_user, auth_token):
+    cid = _make_conflict(test_user)
+    H = {"Authorization": f"Bearer {auth_token}"}
+    def resolve(choice):
+        return client.post(f"/api/v2/conflicts/{cid}/resolve",
+                            json={"choice": choice}, headers=H)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        responses = list(pool.map(resolve, ("server", "device")))
+    assert sorted(r.status_code for r in responses) == [200, 409]
+    winner = next(r.json() for r in responses if r.status_code == 200)
+    assert winner["resolved"] is True
+    assert winner["applied"] is (winner["choice"] == "device")
+    assert get_expenses(test_user).iloc[0]["notes"] in ("server edit", "phone edit")
+
+
+def test_invalid_device_value_rolls_back_claim_and_record(client, test_user,
+                                                          auth_token):
+    cid = _make_conflict(test_user)
+    with get_session() as s:
+        c = s.query(SyncConflict).filter(SyncConflict.id == cid).first()
+        c.device_value = {"amount": -1}
+    H = {"Authorization": f"Bearer {auth_token}"}
+    r = client.post(f"/api/v2/conflicts/{cid}/resolve",
+                    json={"choice": "device"}, headers=H)
+    assert r.status_code == 422
+    assert get_expenses(test_user).iloc[0]["notes"] == "server edit"
+    assert any(c["id"] == cid for c in __import__("db").get_sync_conflicts(
+        test_user, resolved=False))
 
 
 def test_resolve_unknown_id_404_and_bad_choice(client, auth_token):

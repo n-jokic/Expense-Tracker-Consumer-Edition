@@ -303,12 +303,10 @@ def infer_deterministic_args(tool: str, question: str, today: date | None = None
         # Default to this month vs last month
         first_this = today.replace(day=1)
         first_prev = (first_this - __import__("datetime").timedelta(days=1)).replace(day=1)
-        # End = first of next month - 1 day
-        def _end(d):
-            nxt = (d.replace(day=28) + __import__("datetime").timedelta(days=4)).replace(day=1)
-            return nxt - __import__("datetime").timedelta(days=1)
+        def _end_exclusive(d):
+            return (d.replace(day=28) + __import__("datetime").timedelta(days=4)).replace(day=1)
         return {
-            "start_a": first_this.isoformat(), "end_a": _end(first_this).isoformat(),
-            "start_b": first_prev.isoformat(), "end_b": _end(first_prev).isoformat(),
+            "start_a": first_this.isoformat(), "end_a": _end_exclusive(first_this).isoformat(),
+            "start_b": first_prev.isoformat(), "end_b": _end_exclusive(first_prev).isoformat(),
         }
     return {}

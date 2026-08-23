@@ -18,6 +18,7 @@ from db import (
     delete_income_template, sync_salary_income_template,
 )
 from services.commands import apply_auto_allocations
+from ui.panel import PanelSpec, page_kpi_band, panel
 from utils import (
     INCOME_SOURCES, INCOME_TYPES, SUPPORTED_CURRENCIES, MAX_AMOUNT,
     fmt, fmt_dual, to_eur, get_currency_symbol,
@@ -30,99 +31,107 @@ rates    = st.session_state.rates
 settings = st.session_state.settings
 today    = date.today()
 
+st.title(":material/payments: Log income")
+st.caption("Track salary, hourly work, bonuses, and recurring income in one place.")
+
 help_expander("Salary, hourly & bonus income",
               "Set up your fixed salary once, then log it each month with one tap. "
               "Hourly work is logged as hours × rate. When a salary entry is higher "
               "than your stored salary, we offer to record it as a raise.")
 
 # ── Fixed salary setup ────────────────────────────────────────────────────────
-with st.expander("My fixed salary", icon=":material/work:"):
-    with st.form("salary_setup"):
-        s1, s2, s3, s4 = st.columns([2, 1.5, 1, 1])
-        with s1:
-            _sal_raw = float(settings.get("salary_amount") or 0.0)
-            s_amt = st.number_input("Monthly salary amount",
-                                    value=_sal_raw if math.isfinite(_sal_raw) else 0.0,
-                                    min_value=0.0, max_value=MAX_AMOUNT,
-                                    step=10.0, format="%.2f")
-        with s2:
-            s_cur_default = settings.get("salary_currency", "EUR")
-            s_cur = st.selectbox("Currency", list(SUPPORTED_CURRENCIES.keys()),
-                                 index=list(SUPPORTED_CURRENCIES.keys()).index(s_cur_default)
-                                 if s_cur_default in SUPPORTED_CURRENCIES else 0)
-        with s3:
-            s_day = st.number_input("Payday (day of month)",
-                                    value=int(settings.get("salary_day") or 1),
-                                    min_value=1, max_value=31, step=1)
-        with s4:
-            s_active = st.toggle("Active", value=bool(settings.get("salary_active", False)))
-        if st.form_submit_button("Save salary", type="primary", width="stretch",
-                                 icon=":material/save:"):
-            try:
-                q.save_settings(user_id, {
-                    "salary_amount": float(s_amt), "salary_currency": s_cur,
-                    "salary_day": int(s_day), "salary_active": bool(s_active),
-                })
-            except Exception as e:
-                st.error(f"Couldn't save: {e}")
-            else:
-                st.success("Fixed salary saved!", icon=":material/check:")
-                st.rerun()
-
-    # ── Raise history + manual raise (C2, item 5) ───────────────────────────
-    _raises = get_salary_raises(user_id)
-    if _raises:
-        st.caption(f"Raise history ({len(_raises)}) — newest first:")
-        for _r in _raises:
-            _sym = get_currency_symbol(_r["currency"])
-            _eff = _r["effective_date"].strftime("%d %b %Y") if hasattr(_r["effective_date"], "strftime") else str(_r["effective_date"])
-            _note = f" — {_r['note']}" if _r["note"] else ""
-            st.markdown(
-                f"- **{_eff}**: {fmt_dual(_r['amount'], _r['currency'], _r['amount_eur'])}{_note}")
-
-    with st.expander("Record a raise…", icon=":material/trending_up:"):
-        with st.form("salary_raise_form", clear_on_submit=True):
-            _cur_sal = float(settings.get("salary_amount") or 0.0)
-            _cur_cur = settings.get("salary_currency", "EUR")
-            r1c, r2c, r3c = st.columns([2, 1.5, 2])
-            with r1c:
-                r_amt = st.number_input(
-                    "New monthly amount",
-                    value=_cur_sal if math.isfinite(_cur_sal) and _cur_sal > 0 else 0.0,
-                    min_value=0.0, max_value=MAX_AMOUNT, step=10.0, format="%.2f")
-            with r2c:
-                r_cur_default = settings.get("salary_currency", "EUR")
-                r_cur = st.selectbox(
-                    "Currency", list(SUPPORTED_CURRENCIES.keys()),
-                    index=list(SUPPORTED_CURRENCIES.keys()).index(r_cur_default)
-                    if r_cur_default in SUPPORTED_CURRENCIES else 0)
-            with r3c:
-                r_eff = st.date_input("Effective from", value=today)
-            r_note = st.text_input("Note (optional)",
-                                   placeholder="e.g. annual review, promotion")
-            if st.form_submit_button("Record raise", type="primary",
-                                     width="stretch",
-                                     icon=":material/trending_up:"):
-                if r_amt <= 0:
-                    st.error("Amount must be above zero.")
-                elif _cur_sal > 0 and float(r_amt) <= _cur_sal + 0.005 \
-                        and r_cur == _cur_cur:
-                    st.error("That is not a raise — the new amount must be "
-                             "higher than the current fixed salary.")
+_salary_spec = PanelSpec(id="income_fixed_salary", title="My fixed salary",
+                         icon=":material/work:", default_expanded=True)
+_salary_expanded, _salary_container = panel(
+    _salary_spec, user_id=user_id, area="income")
+if _salary_expanded:
+    with _salary_container:
+        with st.form("salary_setup"):
+            s1, s2, s3, s4 = st.columns([2, 1.5, 1, 1])
+            with s1:
+                _sal_raw = float(settings.get("salary_amount") or 0.0)
+                s_amt = st.number_input("Monthly salary amount",
+                                        value=_sal_raw if math.isfinite(_sal_raw) else 0.0,
+                                        min_value=0.0, max_value=MAX_AMOUNT,
+                                        step=10.0, format="%.2f")
+            with s2:
+                s_cur_default = settings.get("salary_currency", "EUR")
+                s_cur = st.selectbox("Currency", list(SUPPORTED_CURRENCIES.keys()),
+                                     index=list(SUPPORTED_CURRENCIES.keys()).index(s_cur_default)
+                                     if s_cur_default in SUPPORTED_CURRENCIES else 0)
+            with s3:
+                s_day = st.number_input("Payday (day of month)",
+                                        value=int(settings.get("salary_day") or 1),
+                                        min_value=1, max_value=31, step=1)
+            with s4:
+                s_active = st.toggle("Active", value=bool(settings.get("salary_active", False)))
+            if st.form_submit_button("Save salary", type="primary", width="stretch",
+                                     icon=":material/save:"):
+                try:
+                    q.save_settings(user_id, {
+                        "salary_amount": float(s_amt), "salary_currency": s_cur,
+                        "salary_day": int(s_day), "salary_active": bool(s_active),
+                    })
+                except Exception as e:
+                    st.error(f"Couldn't save: {e}")
                 else:
-                    try:
-                        record_salary_raise(
-                            user_id,
-                            amount=float(r_amt), currency=r_cur,
-                            amount_eur=to_eur(float(r_amt), r_cur, rates),
-                            effective_date=r_eff, note=r_note.strip(),
-                        )
-                    except Exception as e:
-                        st.error(f"Couldn't record the raise: {e}")
+                    st.success("Fixed salary saved!", icon=":material/check:")
+                    st.rerun()
+
+        # ── Raise history + manual raise (C2, item 5) ───────────────────────
+        _raises = get_salary_raises(user_id)
+        if _raises:
+            st.caption(f"Raise history ({len(_raises)}) — newest first:")
+            for _r in _raises:
+                _sym = get_currency_symbol(_r["currency"])
+                _eff = _r["effective_date"].strftime("%d %b %Y") if hasattr(_r["effective_date"], "strftime") else str(_r["effective_date"])
+                _note = f" — {_r['note']}" if _r["note"] else ""
+                st.markdown(
+                    f"- **{_eff}**: {fmt_dual(_r['amount'], _r['currency'], _r['amount_eur'])}{_note}")
+
+        with st.expander("Record a raise", icon=":material/trending_up:"):
+            with st.form("salary_raise_form", clear_on_submit=True):
+                _cur_sal = float(settings.get("salary_amount") or 0.0)
+                _cur_cur = settings.get("salary_currency", "EUR")
+                r1c, r2c, r3c = st.columns([2, 1.5, 2])
+                with r1c:
+                    r_amt = st.number_input(
+                        "New monthly amount",
+                        value=_cur_sal if math.isfinite(_cur_sal) and _cur_sal > 0 else 0.0,
+                        min_value=0.0, max_value=MAX_AMOUNT, step=10.0, format="%.2f")
+                with r2c:
+                    r_cur_default = settings.get("salary_currency", "EUR")
+                    r_cur = st.selectbox(
+                        "Currency", list(SUPPORTED_CURRENCIES.keys()),
+                        index=list(SUPPORTED_CURRENCIES.keys()).index(r_cur_default)
+                        if r_cur_default in SUPPORTED_CURRENCIES else 0)
+                with r3c:
+                    r_eff = st.date_input("Effective from", value=today)
+                r_note = st.text_input("Note (optional)",
+                                       placeholder="e.g. annual review, promotion")
+                if st.form_submit_button("Record raise", type="primary",
+                                         width="stretch",
+                                         icon=":material/trending_up:"):
+                    if r_amt <= 0:
+                        st.error("Amount must be above zero.")
+                    elif _cur_sal > 0 and float(r_amt) <= _cur_sal + 0.005 \
+                            and r_cur == _cur_cur:
+                        st.error("That is not a raise — the new amount must be "
+                                 "higher than the current fixed salary.")
                     else:
-                        q.bump_db_version()
-                        st.success("Raise recorded!", icon=":material/trending_up:")
-                        st.rerun()
+                        try:
+                            record_salary_raise(
+                                user_id,
+                                amount=float(r_amt), currency=r_cur,
+                                amount_eur=to_eur(float(r_amt), r_cur, rates),
+                                effective_date=r_eff, note=r_note.strip(),
+                            )
+                        except Exception as e:
+                            st.error(f"Couldn't record the raise: {e}")
+                        else:
+                            q.bump_db_version()
+                            st.success("Raise recorded!", icon=":material/trending_up:")
+                            st.rerun()
 
 salary_amount   = float(settings.get("salary_amount") or 0.0)
 salary_currency = settings.get("salary_currency", "EUR")
@@ -141,6 +150,17 @@ if not dfi.empty:
          (dfi["date"].dt.year == today.year) &
          (dfi["date"].dt.month == today.month)).any()
     )
+
+_month_income = (dfi[(dfi["date"].dt.year == today.year)
+                     & (dfi["date"].dt.month == today.month)]
+                 if not dfi.empty else dfi)
+page_kpi_band([
+    {"label": "Income this month",
+     "value": fmt(float(_month_income["actual_eur"].sum())
+                  if not _month_income.empty else 0.0, DC, rates)},
+    {"label": "Income entries", "value": str(len(dfi))},
+    {"label": "Fixed salary", "value": ("Active" if salary_active else "Off")},
+])
 
 # ── Recurring income board (#25) ─────────────────────────────────────────────
 
@@ -285,7 +305,7 @@ if not active_t.empty:
                 actions.append({"label": "Remove", "action": "remove"})
             cards_i.append({
                 "id": rid,
-                "title": f"{'✅' if done else '⏳'} {row['description']}",
+                "title": str(row["description"]),
                 "details": due,
                 "amount": fmt(float(row["amount_eur"] or 0.0), DC, rates),
                 "actions": actions})
@@ -329,37 +349,42 @@ if not active_t.empty:
             q.bump_db_version()
             st.rerun()
 
-with st.expander("Add an income card", icon=":material/add_chart:"):
-    with st.form("itpl_add_form", clear_on_submit=True):
-        n_desc = st.text_input("Description", placeholder="e.g. Rent income")
-        n_type = st.selectbox("Income type", INCOME_TYPES, key="itpl_ntype")
-        nc1, nc2 = st.columns(2)
-        with nc1:
-            n_cur = st.selectbox("Currency", list(SUPPORTED_CURRENCIES.keys()),
-                                 key="itpl_ncur")
-        with nc2:
-            n_amt = st.number_input(f"Amount ({get_currency_symbol(st.session_state.get('itpl_ncur', 'EUR'))})",
-                                    min_value=0.0, max_value=MAX_AMOUNT,
-                                    step=10.0, format="%.2f", key="itpl_namt")
-        n_day = st.number_input("Due day of month (0 = none)", min_value=0,
-                                max_value=31, value=0, key="itpl_nday")
-        if st.form_submit_button("Add card", type="primary"):
-            if not n_desc.strip():
-                st.error("Please give the card a description.")
-            else:
-                add_income_template(user_id, {
-                    "description": n_desc.strip(), "income_type": n_type,
-                    "amount": float(n_amt),
-                    "currency": st.session_state.get("itpl_ncur", "EUR"),
-                    "amount_eur": to_eur(float(n_amt),
-                                         st.session_state.get("itpl_ncur", "EUR"),
-                                         rates),
-                    "due_day": int(n_day) if int(n_day) > 0 else None,
-                    "sort_order": 0})
-                q.bump_db_version()
-                st.toast(f"Card **{n_desc.strip()}** added.",
-                         icon=":material/check:")
-                st.rerun()
+_income_add_spec = PanelSpec(id="income_add_template", title="Add an income card",
+                             icon=":material/add_chart:", default_expanded=True)
+_income_add_expanded, _income_add_container = panel(
+    _income_add_spec, user_id=user_id, area="income")
+if _income_add_expanded:
+    with _income_add_container:
+        with st.form("itpl_add_form", clear_on_submit=True):
+            n_desc = st.text_input("Description", placeholder="e.g. Rent income")
+            n_type = st.selectbox("Income type", INCOME_TYPES, key="itpl_ntype")
+            nc1, nc2 = st.columns(2)
+            with nc1:
+                n_cur = st.selectbox("Currency", list(SUPPORTED_CURRENCIES.keys()),
+                                     key="itpl_ncur")
+            with nc2:
+                n_amt = st.number_input(f"Amount ({get_currency_symbol(st.session_state.get('itpl_ncur', 'EUR'))})",
+                                        min_value=0.0, max_value=MAX_AMOUNT,
+                                        step=10.0, format="%.2f", key="itpl_namt")
+            n_day = st.number_input("Due day of month (0 = none)", min_value=0,
+                                    max_value=31, value=0, key="itpl_nday")
+            if st.form_submit_button("Add card", type="primary"):
+                if not n_desc.strip():
+                    st.error("Please give the card a description.")
+                else:
+                    add_income_template(user_id, {
+                        "description": n_desc.strip(), "income_type": n_type,
+                        "amount": float(n_amt),
+                        "currency": st.session_state.get("itpl_ncur", "EUR"),
+                        "amount_eur": to_eur(float(n_amt),
+                                             st.session_state.get("itpl_ncur", "EUR"),
+                                             rates),
+                        "due_day": int(n_day) if int(n_day) > 0 else None,
+                        "sort_order": 0})
+                    q.bump_db_version()
+                    st.toast(f"Card **{n_desc.strip()}** added.",
+                             icon=":material/check:")
+                    st.rerun()
 
 # ── Entry form ────────────────────────────────────────────────────────────────
 oc1, oc2 = st.columns([1, 1.5])

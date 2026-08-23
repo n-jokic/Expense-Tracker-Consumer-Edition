@@ -18,12 +18,21 @@
 |---|---|
 | Platform | React Native (Expo) + TypeScript domain core (runner-up: Flutter) |
 | Repo organization | Monorepo — mobile/, protocol/, tools/golden_gen.py live here |
-| Local storage | op-sqlite with SQLCipher (AES-256 parity with desktop); key in Keychain/Keystore |
+| Local storage | First-party expo-sqlite with SQLCipher; key in SecureStore/Keychain/Keystore; development builds required |
 | Conflict strategy | Whole-record conflict rows + manual resolution (matches Settings-Sync UX); field merge later; CRDTs rejected |
 | AI strategy | Tiered: T0 deterministic routes, T1 on-device model, T2 delegate-to-PC, T3 BYOK cloud |
 | Monetization | Free core + one-time Pro unlock (+ optional future relay). Never subscription-for-core, ads, or data sale |
 | Bank aggregation | None, ever (manual/import only — positioning pillar) |
 | Sync authority | PC remains authoritative whenever reachable; phone recomputes display values locally |
+
+## 2026-08-23 verified implementation checkpoint
+
+- Expo SDK 57 / React Native 0.86 remains the selected framework. The app now uses Home / Track / Plan / Insights / Data routes above one SQLCipher/SecureStore/biometric provider.
+- The six-table offline ledger, durable outbox, QR pairing, bootstrap cache, server-owned paged snapshots, id remaps, foreground/manual sync, and bounded Device-versus-PC conflict cards are implemented.
+- Bootstrap exposes only an explicit non-secret settings allowlist. Protected provider data and the sync token are not exposed before biometric/device-passcode unlock; biometric-enabled apps relock when backgrounded.
+- Current gates: mobile TypeScript and `38/38` Node suites pass; Expo Doctor `21/21`; Android Hermes export succeeds. The host-verifiable Python suite is `1027 passed`.
+- Two native-device release gates remain explicit: OS-scheduled background delivery and encrypted live-database import/recovery. Foreground/manual sync and Android `allowBackup=false` remain the safe behavior until those destructive/lifecycle paths can be tested on hardware.
+- Later store, monetization, widget, household, on-device LLM, and full feature-parity items below remain roadmap work; this checkpoint does not mark them complete by implication.
 
 ---
 
@@ -106,14 +115,19 @@ Expense-Tracker-Consumer-Edition/      <- existing Python layout untouched
 
 ## Workstream A — Mobile foundation
 
-- [ ] Expo app shell: navigation skeleton, theming (parity with ui/styles.py
-      palette, dark/light), safe-area/typography/touch-target base kit.
-- [ ] op-sqlite + SQLCipher local DB mirroring user-facing tables
+- [~] Expo Router shell now has Home / Track / Plan / Insights / Data tabs, a
+      single persistence/security gate, the desktop accent palette, dark/light
+      surfaces, and an accessibility baseline. Deeper parity screens and the
+      full device accessibility/touch-target pass remain incremental.
+- [x] expo-sqlite + SQLCipher local DB now mirrors the six current phone-ledger
+      tables plus the local account and durable KV; add tables only as their
+      phone screens land
       (server-only Device, SyncConflict, AuditLog, MlModel excluded; audit
       events ship as sync metadata).
-- [ ] Key management: SQLCipher key + device token in Keychain/Keystore;
-      biometric unlock gates app entry.
-- [ ] Local account/profile bootstrap (mirrors users + settings subset).
+- [x] Key management: SQLCipher key + device token are in Keychain/Keystore;
+      opt-in biometric/device-passcode app-entry gating is separate from the
+      database key so enrollment changes cannot make data unreadable.
+- [x] Local account/profile and the validated non-secret settings/taxonomy/rates bootstrap are persisted.
 - [ ] Encrypted backup file export/import; direct GitHub backup API when online.
 - [ ] Demo mode: seeded sample data so App Review evaluates without a PC.
 
@@ -139,7 +153,7 @@ Expense-Tracker-Consumer-Edition/      <- existing Python layout untouched
       income_templates, trips, user_milestones, custom_milestones —
       sync_core.py. user_taxonomy rides /api/v2/bootstrap instead of row-sync
       until phone-side category editing is scheduled (see open decisions).
-- [x] GET /api/v2/bootstrap: settings incl. rates JSON + effective per-user
+- [x] GET /api/v2/bootstrap: explicit non-secret settings allowlist, canonical rates JSON + effective per-user
       taxonomy (UserTaxonomy-backed effective_categories, not static constants)
       + household share_prefs snapshot.
       (r17: SHIPPED — settings, canonical get_rates JSON, effective taxonomy
@@ -223,19 +237,22 @@ Phone-side sync engine:
       automatically after a push reports conflicts. 5 API tests.
       r27: DURABILITY SEAM — outbox.toJSON/fromJSON round-trips (runner-
       pinned, malformed payloads skipped), src/persist.ts KV interface with
-      MemoryKV default; token/url/outbox restore on mount and save on
-      pair/queue/push. A durable backend (op-sqlite) only implements the
-      two-method KV and injects at one call site.
+      MemoryKV test double; token/url/outbox restore on mount and save on
+      pair/queue/push. Production now injects SQLiteKV at one call site and
+      routes the device token through SecureStore.
       r30: PROTOCOL CORRECTNESS — id-remap (new_id) surfaced by pushChanges
       and applied via store.remapSyncedId (fixture seeds a colliding id
       owned by another user; uuid-shaped ids scrubbed to <uuid> for byte-
       stability); snapshot truncation handled by pullAll paging (max 8).
 
-- [ ] Pairing flow (scan QR -> token stored in Keychain).
-- [ ] Outbox queue + foreground/background sync (WorkManager / BGTaskScheduler;
-      always sync-on-foreground + manual refresh).
-- [ ] Snapshot merge, id-remap handling (new_id), truncation handling.
-- [ ] Conflict cards UI (device vs server diff; keep-this / keep-that).
+- [x] Pairing flow: camera scans and validates the desktop QR, the user
+      confirms Pair, and the returned token is stored in SecureStore.
+- [~] Durable outbox + manual/foreground sync are complete and serialized;
+      WorkManager/BGTaskScheduler delivery remains native-device-gated.
+- [x] Snapshot merge, id-remap handling (`new_id`), bounded keyset pagination,
+      and fail-closed truncation handling.
+- [x] Conflict cards show bounded Device-versus-PC field differences and offer
+      accessible Keep mine / Keep PC resolution.
 
 ## Workstream C — Feature parity & intelligence tiers
 
@@ -460,7 +477,7 @@ staging (mail ingestion stays PC-side; results arrive as synced expenses).
 
 ## Workstream D — Mobile UX adaptation
 
-- [ ] IA: bottom tabs Home / Track / Plan / Insights / Data; secondary pages
+- [x] IA: bottom tabs Home / Track / Plan / Insights / Data; secondary pages
       as sheets/sub-screens.
 - [ ] Hero flow: global plus-FAB, expense logged in at most 3 taps (last
       category, amount-memory keypad, yesterday toggle).
@@ -476,8 +493,8 @@ staging (mail ingestion stays PC-side; results arrive as synced expenses).
       rule) + detect_bank_format revolut/n26/wise/generic via
       tools/bankimport_fixtures.py -> protocol/golden/bankimport.json;
       core/src/bankImport.ts replays 16/16. CSV/PDF parsing UI remains.)
-- [ ] Conflict-resolution cards replacing the two-pane JSON metaphor.
-- [ ] Empty states, error states, accessibility pass (labels, contrast,
+- [x] Conflict-resolution cards replacing the two-pane JSON metaphor.
+- [~] Empty states, error states, accessibility pass (labels, contrast,
       dynamic type).
 - [ ] Tablet posture (two-pane) — deliberate phone scope cut documented.
 
@@ -524,11 +541,11 @@ Home Assistant/Nabu Casa (~$65/yr convenience cloud), Buckets $64 one-time.
 | Phase | Scope | Size | Status |
 |---|---|---|---|
 | -1 (optional) | PWA stopgap polish of web UI | S | pending |
-| 0 | Repo scaffold + protocol extraction + RN walking skeleton (encrypted DB, local account, expense/income/savings CRUD offline) | M | pending |
-| 1 | Ledger parity on device + golden tests cent-exact | M-L | pending |
-| 2 | Sync v3 desktop (whitelists incl. trips/income_templates/holding_lots, bootstrap with taxonomy + share_prefs, version gate) + phone sync engine + conflict cards + Tailscale/LAN guides | L | pending |
-| 3 | Intelligence: T0 port, on-device OCR, categorizer, forecast-on-sync, ask delegation, T1 packs | M-L | pending |
-| 4 | UX depth: camera flow, widgets, notifications, share-sheet import, portfolio/insights/travel screens, tablet | L | pending |
+| 0 | Repo scaffold + protocol extraction + RN walking skeleton (encrypted DB, local account, expense/income/savings CRUD offline) | M | device smoke pending |
+| 1 | Ledger parity on device + golden tests cent-exact | M-L | core ledger complete; wider parity pending |
+| 2 | Sync v3 desktop (whitelists incl. trips/income_templates/holding_lots, bootstrap with taxonomy + share_prefs, version gate) + phone sync engine + conflict cards + Tailscale/LAN guides | L | core sync complete; wider table parity pending |
+| 3 | Intelligence: T0 port, on-device OCR, categorizer, forecast-on-sync, ask delegation, T1 packs | M-L | in progress |
+| 4 | UX depth: camera flow, widgets, notifications, share-sheet import, portfolio/insights/travel screens, tablet | L | in progress |
 | 5 | Stores: demo mode, labels, compliance, beta then release; Pro gates | M | pending |
 
 Phase checklists:
@@ -543,9 +560,10 @@ Phase checklists:
       fixtures passing cent-exact — GOLDEN PARITY OK: 47 checks match
       domain/money.py (incl. CPython-exact ties-to-even rounding via BigInt
       decimal decomposition).
-- [~] App runs airplane-mode; account create + expense logging implemented;
-      ENCRYPTED persistence across restarts still pending op-sqlite install
-      and a device/emulator run (store interface frozen in src/store.ts).
+- [~] App runs airplane-mode; account create + ledger logging and encrypted
+      SQLCipher restart persistence are implemented. Native config prebuild is
+      verified; a physical-device/emulator restart smoke remains blocked on
+      this host.
 - [~] CI green: workflows added; local gates green (scoped suite 41 passed;
       full suite 912 passed with only the documented pre-existing
       environmental 6F/11E set); cloud run lands on next push.
@@ -589,8 +607,8 @@ phone loss (revocation + encryption-at-rest + no cloud copy).
 
 ## Acceptance criteria (final gate)
 
-- [ ] Golden tests: TS core equals Python money math, cent-exact, CI-enforced.
-- [ ] Protocol suite green incl. tombstone/resurrection + cross-user
+- [x] Golden tests: TS core equals Python money math, cent-exact, CI-enforced.
+- [x] Protocol suite green incl. tombstone/resurrection + cross-user
       isolation (tests/test_sync.py + tests/test_sync_resurrection.py +
       tests/test_api.py).
 - [ ] Autonomy: 30-day simulated offline reconciles; cold start to logged
@@ -625,8 +643,8 @@ phone loss (revocation + encryption-at-rest + no cloud copy).
   store interface) + mobile/core/src/money.ts passing all 47 golden checks;
   .gitignore hardened; path-filtered workflows added. Gates: scoped suite
   41 passed; full pytest 912 passed / 6F+11E = documented pre-existing
-  environmental set only. Remaining for phase exit: op-sqlite encrypted
-  persistence + device smoke.
+  environmental set only. Encrypted expo-sqlite persistence is now landed;
+  remaining for phase exit: device smoke.
 - Open decision recorded: phone-side category management — read-only from
   /api/v2/bootstrap first (recommended) vs full CRUD with force-remap flows
   in a later phase.

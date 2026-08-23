@@ -310,6 +310,342 @@ def _session():
     return sessionmaker(bind=get_engine(), expire_on_commit=False)()
 
 
+def preview_opening_snapshot(payload: dict) -> dict:
+    """Validate and normalize one additive opening snapshot without writing."""
+    import json
+    import math
+    import re
+    from datetime import date as _date, datetime as _datetime
+    from hashlib import sha256
+    from domain.money import MAX_SAVINGS_TARGET
+
+    def _name(value, label):
+        if value is None or (isinstance(value, float) and not math.isfinite(value)):
+            raise CommandError(f"{label} must not be empty.")
+        result = str(value).strip()
+        if not result or len(result) > 120:
+            raise CommandError(f"{label} must be 1 to 120 characters.")
+        return result
+
+    def _date_value(value, label):
+        if isinstance(value, _datetime):
+            return value.date()
+        if isinstance(value, _date):
+            return value
+        try:
+            return _datetime.strptime(str(value), "%Y-%m-%d").date()
+        except (TypeError, ValueError):
+            raise CommandError(f"{label} must be a valid YYYY-MM-DD date.")
+
+    def _money(value, label, *, positive=False, signed=False):
+        amount = _q2(_finite_amount(value, label))
+        if abs(amount) > MAX_SAVINGS_TARGET:
+            raise CommandError(f"{label} exceeds the {MAX_SAVINGS_TARGET:,.0f} EUR limit.")
+        if positive and amount <= 0:
+            raise CommandError(f"{label} must be greater than 0.")
+        if not signed and amount < 0:
+            raise CommandError(f"{label} must not be negative.")
+        return amount
+
+    def _rate(value, label):
+        rate = _finite_amount(value, label)
+        if not 0 <= rate <= 100:
+            raise CommandError(f"{label} must be between 0 and 100.")
+        return round(rate, 6)
+
+    def _integer(value, label, low, high):
+        try:
+            numeric = float(value)
+        except (TypeError, ValueError):
+            raise CommandError(f"{label} must be a whole number.")
+        if not math.isfinite(numeric) or not numeric.is_integer() or not low <= numeric <= high:
+            raise CommandError(f"{label} must be a whole number from {low} to {high}.")
+        return int(numeric)
+
+    data = dict(payload or {})
+    key = str(data.get("idempotency_key") or "").strip()
+    if not re.fullmatch(r"[A-Za-z0-9_.:-]{1,64}", key):
+        raise CommandError("Opening snapshot idempotency key is invalid.")
+    as_of = _date_value(data.get("as_of") or _date.today(), "As-of date")
+    cash = _money(data.get("unallocated_cash_eur", 0), "Unallocated cash", signed=True)
+
+    def _rows(key):
+        value = data.get(key) or []
+        if not isinstance(value, list) or len(value) > 200:
+            raise CommandError(f"{key} must be a list with at most 200 rows.")
+        if any(not isinstance(row, dict) for row in value):
+            raise CommandError(f"Every {key} row must be an object.")
+        return value
+
+    goals = []
+    goal_names = set()
+    for raw in _rows("savings_goals"):
+        raw = dict(raw or {})
+        name = _name(raw.get("name"), "Savings goal name")
+        folded = name.casefold()
+        if folded in goal_names:
+            raise CommandError(f"Duplicate savings goal {name!r}.")
+        goal_names.add(folded)
+        goals.append({
+            "name": name,
+            "liquid_balance_eur": _money(raw.get("liquid_balance_eur", 0), f"{name} liquid balance"),
+            "target_eur": _money(raw.get("target_eur", 0), f"{name} target"),
+            "interest_rate_pct": _rate(raw.get("interest_rate_pct", 0), f"{name} interest rate"),
+        })
+
+    terms = []
+    term_names = set()
+    for raw in _rows("term_deposits"):
+        raw = dict(raw or {})
+        goal_name = _name(raw.get("goal_name"), "Term savings goal")
+        if goal_name.casefold() not in goal_names:
+            raise CommandError(f"Term deposit references unknown savings goal {goal_name!r}.")
+        name = _name(raw.get("name"), "Term deposit name")
+        duplicate_key = (goal_name.casefold(), name.casefold())
+        if duplicate_key in term_names:
+            raise CommandError(f"Duplicate term deposit {name!r} under {goal_name!r}.")
+        term_names.add(duplicate_key)
+        start = _date_value(raw.get("start_date") or as_of, f"{name} start date")
+        maturity = _date_value(raw.get("maturity_date"), f"{name} maturity date")
+        if maturity <= start:
+            raise CommandError(f"{name} maturity date must be after its start date.")
+        terms.append({
+            "goal_name": goal_name, "name": name,
+            "amount_eur": _money(raw.get("amount_eur"), f"{name} amount", positive=True),
+            "annual_rate_pct": _rate(raw.get("annual_rate_pct", 0), f"{name} annual rate"),
+            "start_date": start, "maturity_date": maturity,
+        })
+
+    loans = []
+    loan_names = set()
+    for raw in _rows("loans"):
+        raw = dict(raw or {})
+        name = _name(raw.get("name"), "Loan name")
+        if name.casefold() in loan_names:
+            raise CommandError(f"Duplicate loan {name!r}.")
+        loan_names.add(name.casefold())
+        loans.append({
+            "name": name,
+            "outstanding_eur": _money(raw.get("outstanding_eur"), f"{name} balance", positive=True),
+            "annual_rate_pct": _rate(raw.get("annual_rate_pct", 0), f"{name} annual rate"),
+            "remaining_months": _integer(raw.get("remaining_months"), f"{name} remaining months", 1, 600),
+            "payment_day": _integer(raw.get("payment_day", 1), f"{name} payment day", 1, 31),
+        })
+
+    holdings = []
+    symbols = set()
+    for raw in _rows("holdings"):
+        raw = dict(raw or {})
+        symbol = _name(raw.get("symbol"), "Holding symbol").upper()
+        if symbol in symbols:
+            raise CommandError(f"Duplicate holding symbol {symbol!r}.")
+        symbols.add(symbol)
+        quantity = _finite_amount(raw.get("quantity"), f"{symbol} quantity")
+        if quantity <= 0 or quantity > 1_000_000_000:
+            raise CommandError(f"{symbol} quantity must be within (0, 1000000000].")
+        current = raw.get("current_value_eur", 0)
+        if current is None or (isinstance(current, float) and math.isnan(current)):
+            current = 0
+        holdings.append({
+            "symbol": symbol, "name": str(raw.get("name") or "").strip()[:120],
+            "quantity": round(quantity, 8),
+            "cost_eur": _money(raw.get("cost_eur", 0), f"{symbol} cost basis"),
+            "current_value_eur": _money(current, f"{symbol} current value"),
+        })
+
+    goals.sort(key=lambda row: row["name"].casefold())
+    terms.sort(key=lambda row: (row["goal_name"].casefold(), row["name"].casefold()))
+    loans.sort(key=lambda row: row["name"].casefold())
+    holdings.sort(key=lambda row: row["symbol"])
+    liquid_total = _q2(sum(row["liquid_balance_eur"] for row in goals))
+    term_total = _q2(sum(row["amount_eur"] for row in terms))
+    loan_total = _q2(sum(row["outstanding_eur"] for row in loans))
+    holding_total = _q2(sum(row["cost_eur"] for row in holdings))
+    adjustment = _q2(cash + liquid_total + term_total + holding_total - loan_total)
+    normalized = {
+        "idempotency_key": key, "as_of": as_of,
+        "unallocated_cash_eur": cash, "savings_goals": goals,
+        "term_deposits": terms, "loans": loans, "holdings": holdings,
+        "opening_adjustment_eur": adjustment,
+        "totals": {"liquid_savings_eur": liquid_total, "term_deposits_eur": term_total,
+                   "loan_principal_eur": loan_total, "holding_cost_eur": holding_total},
+    }
+    serialized = json.dumps(normalized, sort_keys=True, separators=(",", ":"),
+                            default=lambda value: value.isoformat())
+    normalized["payload_hash"] = sha256(serialized.encode("utf-8")).hexdigest()
+    return normalized
+
+
+def create_opening_snapshot(user_id: int, payload: dict) -> CommandResult:
+    """Atomically add one retry-safe opening position and complete onboarding."""
+    import uuid
+    from datetime import datetime, time, timezone
+    from hashlib import sha256
+    from db import (Holding, HoldingLot, HoldingPrice, Income, Loan, Savings,
+                    PortfolioTransaction, SavingsAccount, User, log_audit)
+
+    preview = preview_opening_snapshot(payload)
+    marker_prefix = (f"opening-snapshot:{int(user_id)}:"
+                     f"{preview['idempotency_key']}:")
+    marker = marker_prefix + preview["payload_hash"]
+    s = _session()
+    affected = []
+    try:
+        existing = (s.query(Income).filter(
+            Income.user_id == user_id,
+            Income.settlement_ref.startswith(marker_prefix, autoescape=True)).first())
+        if existing is not None:
+            if existing.settlement_ref == marker:
+                s.rollback()
+                return CommandResult(changed=False, revision=None,
+                                     affected_ids=(str(existing.id),))
+            raise CommandError("This onboarding key already committed a different opening snapshot.")
+        user = s.query(User).filter(User.id == user_id).first()
+        if user is None:
+            raise CommandError("User not found.")
+
+        income_id = str(uuid.uuid4())
+        adjustment = preview["opening_adjustment_eur"]
+        s.add(Income(
+            id=income_id, user_id=user_id, date=preview["as_of"],
+            source="Opening balance adjustment", income_type="Other",
+            budgeted=adjustment, actual=adjustment, currency="EUR",
+            budgeted_eur=adjustment, actual_eur=adjustment,
+            notes="Created by the confirmed opening snapshot.",
+            settlement_ref=marker,
+        ))
+        log_audit(s, user_id, "CREATE", "income", income_id,
+                  {"opening_snapshot": True, "actual_eur": adjustment})
+        affected.append(income_id)
+
+        terms_by_goal = {}
+        for term in preview["term_deposits"]:
+            terms_by_goal.setdefault(term["goal_name"].casefold(), []).append(term)
+        for goal in preview["savings_goals"]:
+            goal_terms = terms_by_goal.get(goal["name"].casefold(), [])
+            running = _q2(goal["liquid_balance_eur"]
+                          + sum(term["amount_eur"] for term in goal_terms))
+            savings_id = str(uuid.uuid4())
+            s.add(Savings(
+                id=savings_id, user_id=user_id, date=preview["as_of"],
+                goal_name=goal["name"], target_eur=goal["target_eur"],
+                deposited=running, currency="EUR", deposited_eur=running,
+                interest_rate=goal["interest_rate_pct"], balance_eur=running,
+                notes="Opening savings position",
+            ))
+            log_audit(s, user_id, "CREATE", "savings", savings_id,
+                      {"opening_snapshot": True, "goal": goal["name"],
+                       "deposited_eur": running})
+            affected.append(savings_id)
+            for term in goal_terms:
+                running = _q2(running - term["amount_eur"])
+                debit_id = str(uuid.uuid4())
+                account_id = str(uuid.uuid4())
+                s.add(Savings(
+                    id=debit_id, user_id=user_id, date=preview["as_of"],
+                    goal_name=goal["name"], target_eur=goal["target_eur"],
+                    deposited=-term["amount_eur"], currency="EUR",
+                    deposited_eur=-term["amount_eur"],
+                    interest_rate=goal["interest_rate_pct"], balance_eur=running,
+                    notes=f"Opening term allocation: {term['name']}",
+                ))
+                s.add(SavingsAccount(
+                    id=account_id, user_id=user_id, goal_name=goal["name"],
+                    name=term["name"], amount=term["amount_eur"], currency="EUR",
+                    amount_eur=term["amount_eur"], annual_rate=term["annual_rate_pct"],
+                    start_date=term["start_date"], maturity_date=term["maturity_date"],
+                    status="active", notes="Opening term position",
+                ))
+                log_audit(s, user_id, "CREATE", "savings", debit_id,
+                          {"opening_snapshot": True, "term_account_id": account_id,
+                           "deposited_eur": -term["amount_eur"]})
+                log_audit(s, user_id, "CREATE", "savings_accounts", account_id,
+                          {"opening_snapshot": True, "amount_eur": term["amount_eur"]})
+                affected.extend((debit_id, account_id))
+
+        for loan in preview["loans"]:
+            loan_id = str(uuid.uuid4())
+            s.add(Loan(
+                id=loan_id, user_id=user_id, name=loan["name"],
+                principal=loan["outstanding_eur"], currency="EUR",
+                principal_eur=loan["outstanding_eur"],
+                annual_rate=loan["annual_rate_pct"], start_date=preview["as_of"],
+                term_months=loan["remaining_months"], payment_day=loan["payment_day"],
+                status="active", notes="Opening outstanding balance",
+            ))
+            log_audit(s, user_id, "CREATE", "loans", loan_id,
+                      {"opening_snapshot": True,
+                       "principal_eur": loan["outstanding_eur"]})
+            affected.append(loan_id)
+
+        price_timestamp = datetime.combine(preview["as_of"], time(), tzinfo=timezone.utc)
+        for holding in preview["holdings"]:
+            holding_id = str(uuid.uuid4())
+            lot_id = str(uuid.uuid4())
+            transaction_id = str(uuid.uuid4())
+            price = (holding["current_value_eur"] / holding["quantity"]
+                     if holding["current_value_eur"] > 0 else 0.0)
+            s.add(Holding(
+                id=holding_id, user_id=user_id, symbol=holding["symbol"],
+                name=holding["name"], quantity=holding["quantity"], currency="EUR",
+                cost_total=holding["cost_eur"], cost_eur=holding["cost_eur"],
+                last_price=price,
+                last_price_date=price_timestamp if price > 0 else None,
+            ))
+            s.add(HoldingLot(
+                id=lot_id, user_id=user_id, holding_id=holding_id,
+                lot_date=preview["as_of"], quantity=holding["quantity"],
+                cost_total=holding["cost_eur"], cost_eur=holding["cost_eur"],
+                rate_at_buy=1.0,
+            ))
+            transaction_key = sha256(
+                f"{marker}|holding|{holding['symbol']}".encode("utf-8")).hexdigest()
+            s.add(PortfolioTransaction(
+                id=transaction_id, user_id=user_id, holding_id=holding_id,
+                broker="opening_snapshot", account_ref="", dedupe_key=transaction_key,
+                import_batch_id=preview["payload_hash"], side="buy",
+                trade_date=preview["as_of"], symbol=holding["symbol"],
+                name=holding["name"], quantity=holding["quantity"],
+                price=(holding["cost_eur"] / holding["quantity"]), currency="EUR",
+                fx_rate=1.0, gross_eur=holding["cost_eur"], fees_eur=0.0,
+                tax_eur=0.0, net_cash_eur=-holding["cost_eur"],
+                basis_eur=holding["cost_eur"],
+                lot_allocations=[{"lot_id": lot_id,
+                                  "quantity": holding["quantity"],
+                                  "cost_eur": holding["cost_eur"]}],
+            ))
+            if price > 0:
+                s.add(HoldingPrice(
+                    holding_id=holding_id, date=preview["as_of"], price=price,
+                    quantity=holding["quantity"], rate=1.0,
+                    value_eur=holding["current_value_eur"],
+                ))
+            log_audit(s, user_id, "CREATE", "holdings", holding_id,
+                      {"opening_snapshot": True, "symbol": holding["symbol"],
+                       "cost_eur": holding["cost_eur"]})
+            log_audit(s, user_id, "CREATE", "holding_lots", lot_id,
+                      {"opening_snapshot": True, "holding_id": holding_id})
+            log_audit(s, user_id, "CREATE", "portfolio_transactions",
+                      transaction_id, {"opening_snapshot": True,
+                                       "side": "buy", "symbol": holding["symbol"]})
+            affected.extend((holding_id, lot_id, transaction_id))
+
+        user.onboarding_complete = True
+        user.data_revision = int(user.data_revision or 0) + 1
+        revision = int(user.data_revision)
+        log_audit(s, user_id, "UPDATE", "users", str(user_id),
+                  {"onboarding_complete": True, "opening_snapshot": True,
+                   "payload_hash": preview["payload_hash"]})
+        s.commit()
+    except Exception:
+        s.rollback()
+        raise
+    finally:
+        s.close()
+    return CommandResult(changed=True, revision=revision,
+                         affected_ids=tuple(affected))
+
+
 def deposit_to_goal(user_id: int, goal_name: str, amount_eur: float, *,
                     entry_date=None, target_eur: float = 0.0,
                     deposited: float | None = None, currency: str = "EUR",

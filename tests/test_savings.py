@@ -331,7 +331,8 @@ def test_sync_create_without_goal_name_fails_cleanly(test_user):
         "table": "savings_accounts", "id": "acc-no-goal",
         "fields": {"name": "CD", "amount": 100.0, "amount_eur": 100.0},
     }])
-    assert res["applied"][0]["status"] == "failed"
+    assert res["applied"] == []
+    assert res["failed"][0]["error"] == "create rejected"
     assert get_savings_accounts(test_user).empty
 
 

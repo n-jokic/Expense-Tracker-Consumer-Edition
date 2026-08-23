@@ -297,9 +297,11 @@ def _unlogged_income_templates(tpls_df: pd.DataFrame,
                           (income_df["date"].dt.month == today.month)]
         if "template_id" in m_inc.columns:
             template_ids = set(m_inc["template_id"].dropna().astype(str))
-        desc_amounts = set(
-            zip(m_inc["description"].str.strip().str.lower(),
-                m_inc["actual_eur"].round(2)))
+        label_col = "description" if "description" in m_inc.columns else "source"
+        if label_col in m_inc.columns and "actual_eur" in m_inc.columns:
+            labels = (m_inc[label_col].fillna("").astype(str)
+                      .str.strip().str.lower())
+            desc_amounts = set(zip(labels, m_inc["actual_eur"].fillna(0).round(2)))
     unlogged = []
     for _, row in active.iterrows():
         tid = str(row.get("id"))

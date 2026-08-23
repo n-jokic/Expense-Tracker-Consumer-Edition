@@ -11,7 +11,8 @@ import pandas as pd
 import streamlit as st
 
 from utils import (fmt, NEAR_LIMIT_THRESHOLD, DEFAULT_TRAVEL_CATEGORIES,
-                   DEFAULT_FUN_CATEGORIES, get_currency_symbol, to_display)
+                   DEFAULT_FUN_CATEGORIES, get_currency_symbol, to_display,
+                   help_expander)
 from gamification import detect_raise
 from forecasting import detect_anomalies, detect_subscriptions
 import queries as q
@@ -228,8 +229,12 @@ def render_insights(expenses_df: pd.DataFrame, income_df: pd.DataFrame,
                     user_id: int | None = None,
                     on_add_subscription=None):
     """Render the full insights page."""
-    st.title(":material/lightbulb: Spending Insights")
+    st.title(":material/lightbulb: Spending insights")
     st.caption("Auto-generated observations about your finances — updated every time you open this page.")
+    help_expander("How insights work",
+                  "Insights are generated from your logged expenses, income, "
+                  "savings, budgets, and recurring commitments. They are descriptive, "
+                  "not financial advice.")
 
     SYM     = get_currency_symbol(DC)
     AMT_FMT = f"%.0f {SYM}" if DC in ("RSD", "HUF", "HRK") else f"{SYM}%.2f"

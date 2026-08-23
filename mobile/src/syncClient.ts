@@ -87,6 +87,7 @@ export type PushOutcome = {
   /** Server-side id remaps (create collided with another user's id). */
   newIdMap: Array<{ table: string; from: string; to: string }>;
   truncated: boolean;
+  snapshotPage: number;
   snapshot: Record<string, unknown>;
 };
 
@@ -95,11 +96,13 @@ export async function pushChanges(
   token: string,
   changes: ChangeInput[],
   since: string | null,
+  snapshotPage = 0,
 ): Promise<PushOutcome> {
   const body = {
     since,
     schema_version: PROTOCOL_VERSION,
     changes: changes.map((c) => ({ table: c.table, id: c.id, fields: c.fields })),
+    snapshot_page: snapshotPage,
   };
   const res = await fetch(normalizeUrl(baseUrl) + "/api/v2/sync", {
     method: "POST",
@@ -125,6 +128,7 @@ export async function pushChanges(
     appliedEntries,
     newIdMap,
     truncated: json.truncated === true,
+    snapshotPage: Number(json.snapshot_page ?? snapshotPage),
     snapshot: (json.snapshot ?? {}) as Record<string, unknown>,
   };
 }
@@ -136,24 +140,33 @@ export type PullPageResult = {
 };
 
 /** Pull until the server says the snapshot is complete (truncation paging). */
-export async function pullAll(
+export async function completeSnapshotPages(
   baseUrl: string,
   token: string,
-  maxPages = 8,
+  first: PushOutcome,
+  maxPages = 100,
 ): Promise<PullPageResult> {
   let merged: Record<string, unknown> = {};
   let newIdMap: Array<{ table: string; from: string; to: string }> = [];
-  let pages = 0;
-  for (let i = 0; i < Math.max(1, maxPages); i++) {
-    const r = await pushChanges(baseUrl, token, [], null);
-    pages++;
+  let r = first;
+  for (let page = 0; page < Math.max(1, maxPages); page++) {
     for (const [t, rows] of Object.entries(r.snapshot)) {
       merged[t] = [...((merged[t] as unknown[]) ?? []), ...((rows as unknown[]) ?? [])];
     }
     newIdMap = [...newIdMap, ...r.newIdMap];
-    if (!r.truncated) return { snapshot: merged, pages, newIdMap };
+    if (!r.truncated) return { snapshot: merged, pages: page + 1, newIdMap };
+    r = await pushChanges(baseUrl, token, [], null, page + 1);
   }
-  return { snapshot: merged, pages, newIdMap };
+  throw new Error(`snapshot exceeds ${maxPages} pages; nothing was marked fully synced`);
+}
+
+export async function pullAll(
+  baseUrl: string,
+  token: string,
+  maxPages = 100,
+): Promise<PullPageResult> {
+  const first = await pushChanges(baseUrl, token, [], null, 0);
+  return completeSnapshotPages(baseUrl, token, first, maxPages);
 }
 
 export type AskProposalJson = {

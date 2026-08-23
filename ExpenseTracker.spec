@@ -1,12 +1,18 @@
 # -*- mode: python ; coding: utf-8 -*-
 from glob import glob
+import importlib.util
 from PyInstaller.utils.hooks import collect_all, collect_dynamic_libs
 
 datas, binaries, hiddenimports = [], [], []
 for package in ("streamlit", "llama_cpp", "sqlcipher3", "pandas", "plotly",
                 "bcrypt", "openpyxl", "yaml", "cryptography", "qrcode", "PIL",
                 "sklearn", "statsmodels", "pytesseract", "pdfplumber", "fastapi",
-                "uvicorn", "mcp", "requests"):
+                "uvicorn", "requests"):
+    # llama.cpp is an optional local-AI runtime and is intentionally absent
+    # from the base requirements. Include it when installed, but keep the
+    # standard desktop build reproducible without the optional wheel.
+    if package == "llama_cpp" and importlib.util.find_spec(package) is None:
+        continue
     collected_datas, collected_binaries, collected_hiddenimports = collect_all(package)
     datas += collected_datas
     binaries += collected_binaries + collect_dynamic_libs(package)

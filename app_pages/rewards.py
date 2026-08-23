@@ -17,7 +17,9 @@ from gamification import (MILESTONES, get_earned_milestones,
                           get_logging_streak, _next_milestone_hint,
                           CUSTOM_METRIC_LABELS, custom_metric_value)
 from utils import (CAT_LIST, DEFAULT_FUN_CATEGORIES,
-                   fmt, to_eur, to_display, fun_spent, progress_ratio)
+                   fmt, to_eur, to_display, fun_spent, progress_ratio,
+                   help_expander)
+from ui.panel import page_kpi_band
 
 user_id  = st.session_state.user_id
 # #16: the user's editable taxonomy drives every picker on this page
@@ -27,6 +29,10 @@ rates    = st.session_state.rates
 settings = st.session_state.settings
 
 st.title(":material/workspace_premium: Rewards & badges")
+st.caption("Turn consistent money habits into milestones, badges, and fun-money bonuses.")
+help_expander("How rewards work",
+              "Log expenses, income, budgets, and savings to unlock badges. "
+              "Custom milestones can add a fun-money bonus for the following month.")
 
 dfe   = q.expenses(user_id)
 dfi   = q.income(user_id)
@@ -64,6 +70,11 @@ elif settings.get("fun_bonus_month") == month_key:
 if not math.isfinite(bonus):
     bonus = 0.0
 allowance = fun_allowance + bonus
+page_kpi_band([
+    {"label": "Fun money spent", "value": fmt(fun_month, DC, rates)},
+    {"label": "Monthly allowance", "value": fmt(allowance, DC, rates)},
+    {"label": "Badges earned", "value": f"{len(earned_ids)}/{len(MILESTONES)}"},
+])
 if allowance > 0:
     pct = progress_ratio(fun_month, allowance)
     st.markdown(f"**{fmt(fun_month, DC, rates)}** of {fmt(allowance, DC, rates)} "
@@ -95,7 +106,7 @@ with st.form("fun_form"):
         except Exception as e:
             st.error(f"Couldn't save: {e}")
         else:
-            st.success("✅ Fun money saved!")
+            st.success("Fun money saved!", icon=":material/check_circle:")
             st.rerun()
 
 if bonuses_map:

@@ -368,7 +368,7 @@ else:
             if row["principal_eur"] > 0 else 0.0
         repaid_pct = min(max(repaid_pct, 0.0), 100.0)
 
-        status_icon = "✅" if row["status"] == "paid_off" else "🏦"
+        status_icon = ":material/check_circle:" if row["status"] == "paid_off" else ":material/account_balance:"
         spec = PanelSpec(
             id=f"loan_{loan_id}",
             title=str(row["name"]),
@@ -416,7 +416,7 @@ else:
                     f"Next split: {fmt(sched['next_payment_interest'], DC, rates)} interest + "
                     f"{fmt(sched['next_payment_principal'], DC, rates)} principal · "
                     f"Total cost: {fmt(sched['total_cost'], DC, rates)}"
-                    + (" · ⚠️ payment overdue" if overdue else "")
+                    + (" · payment overdue" if overdue else "")
                 )
             with h2:
                 st.metric("Remaining", fmt(sched["remaining_balance"], DC, rates))

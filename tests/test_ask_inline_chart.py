@@ -181,3 +181,18 @@ def test_render_chart_from_result_renders_valid_spec(ask_module, monkeypatch):
         ],
     })
     assert len(rendered) == 1
+
+
+def test_render_chart_from_result_renders_attached_breakdown_data(ask_module, monkeypatch):
+    """Breakdown charts carry canonical rows inside the validated chart spec."""
+    rendered = []
+    monkeypatch.setattr(ask_module.st, "plotly_chart",
+                        lambda fig, *a, **k: rendered.append(fig))
+
+    spec = {
+        "type": "pie", "title": "Spending by category",
+        "x": "category", "y": "amount_eur",
+        "data": [{"category": "Food", "amount_eur": 40.0}],
+    }
+    assert ask_module._render_chart_from_result({"_chart": spec}) is not None
+    assert len(rendered) == 1

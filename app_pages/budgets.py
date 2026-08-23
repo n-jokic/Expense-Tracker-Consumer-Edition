@@ -16,7 +16,7 @@ from db import add_budget, delete_budget
 from ui.panel import PanelSpec, panel
 from utils import (CATEGORIES, CAT_LIST, SUPPORTED_CURRENCIES, MAX_SAVINGS_TARGET,
                    fmt, to_eur, to_display, get_currency_symbol,
-                   effective_category_budgets, progress_ratio)
+                   effective_category_budgets, progress_ratio, help_expander)
 
 user_id  = st.session_state.user_id
 # #16: the user's editable taxonomy drives every picker on this page
@@ -26,6 +26,10 @@ rates    = st.session_state.rates
 settings = st.session_state.settings
 
 st.title(":material/savings: Budgets")
+st.caption("Set monthly limits and see how your spending is tracking against them.")
+help_expander("How budgets work",
+              "Set an overall monthly budget or category-specific limits. "
+              "Progress uses your logged expenses in the selected month.")
 
 
 @st.dialog("Delete budget row?")
@@ -88,7 +92,8 @@ if expanded:
                 except Exception as e:
                     st.error(f"Couldn't save: {e}")
                 else:
-                    st.success(f"✅ Budget set to {fmt(ob_eur, DC, rates)}")
+                    st.success(f"Budget set to {fmt(ob_eur, DC, rates)}",
+                               icon=":material/check_circle:")
                     st.rerun()
 
 # ── Category budgets ──────────────────────────────────────────────────────────
@@ -153,7 +158,7 @@ if expanded:
                     st.error(f"Couldn't save: {e}")
                 else:
                     q.bump_db_version()
-                    st.success("✅ Budget saved")
+                    st.success("Budget saved", icon=":material/check_circle:")
                     st.rerun()
 
 dfb = q.budgets(user_id)

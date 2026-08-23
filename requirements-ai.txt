@@ -6,6 +6,6 @@
 # shows an actionable "runtime missing" message in the UI.
 #
 # Install on Windows with:
-#   .venv-clean\Scripts\python.exe -m pip install -r requirements-ai.txt
+#   .venv\Scripts\python.exe -m pip install -r requirements-ai.txt
 --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/vulkan
 llama-cpp-python==0.3.34

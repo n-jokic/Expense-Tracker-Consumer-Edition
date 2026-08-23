@@ -15,7 +15,8 @@ import queries as q
 from db import (
     init_db, create_user, delete_user_account, username_exists,
     get_user_by_username, create_household, get_household_by_member,
-    add_expense, add_loan, bump_data_revision, save_settings,
+    add_expense, add_income, add_loan, add_trip, bump_data_revision,
+    save_settings,
 )
 from auth import hash_password
 
@@ -27,10 +28,7 @@ TEST_EMAIL = "ui_test@example.com"
 
 
 def _clear_cached_readers():
-    """st.cache_data persists across AppTest instances in one pytest process,
-    and re-creating a user resets its data_revision to 0 — so a later test
-    could otherwise hit a previous test's cache entry for the same
-    (user_id, revision) key."""
+    """Keep AppTest fixtures isolated even though st.cache_data is process-wide."""
     for fn in (q._expenses, q._income, q._savings, q._savings_accounts,
                q._budgets, q._recurring,
                q._big_purchases, q._loans, q._loan_payments, q._holdings,
@@ -108,6 +106,57 @@ def test_loans_page_renders_with_current_month_payment(ui_user):
     at.switch_page(os.path.join(APP_DIR, "app_pages", "loans.py"))
     at.run()
     assert not at.exception, f"loans page failed with payment: {at.exception}"
+
+
+def test_travel_page_renders_trip_with_spending(ui_user):
+    """A stored trip's Python dates must render without a second .date()."""
+    today = date.today()
+    trip_id = add_trip(ui_user, {
+        "name": "UI test trip", "destination": "Lisbon",
+        "start_date": today - timedelta(days=1),
+        "end_date": today + timedelta(days=5),
+        "envelope_eur": 500.0, "dest_currency": "EUR",
+        "participants_json": [],
+    })
+    add_expense(ui_user, {
+        "date": today, "category": "Travel", "subcategory": "",
+        "description": "Trip lunch", "amount": 25.0,
+        "currency": "EUR", "amount_eur": 25.0,
+        "recurring": False, "notes": "",
+    })
+    bump_data_revision(ui_user, include_household=False)
+    _clear_cached_readers()
+    at = _authenticated(ui_user)
+    # Regression: the old implementation reused this button key for the
+    # coordinate tuple and later attempted True[0].
+    at.session_state[f"trip_geo_{trip_id}"] = True
+    at.switch_page(os.path.join(APP_DIR, "app_pages", "travel.py"))
+    at.run()
+    assert not at.exception, f"travel page failed with trip: {at.exception}"
+    assert "UI test trip" in _main_text(at, "markdown")
+
+
+def test_income_page_renders_active_salary_with_live_income_schema(ui_user):
+    today = date.today()
+    save_settings(ui_user, {
+        "salary_active": True, "salary_amount": 3000.0,
+        "salary_currency": "EUR", "salary_day": 1,
+    })
+    add_income(ui_user, {
+        "date": today, "source": "Fixed salary",
+        "income_type": "Salary", "hours": None, "rate": None,
+        "budgeted": 3000.0, "actual": 3000.0,
+        "currency": "EUR", "budgeted_eur": 3000.0,
+        "actual_eur": 3000.0, "notes": "",
+    })
+    bump_data_revision(ui_user, include_household=False)
+    _clear_cached_readers()
+    at = _authenticated(ui_user)
+    at.switch_page(os.path.join(APP_DIR, "app_pages", "log_income.py"))
+    at.run()
+    assert not at.exception, f"salary page failed with live income row: {at.exception}"
+    text = _main_text(at, "markdown") + " " + _main_text(at, "caption")
+    assert "My fixed salary" in text or "Salary" in text
 
 
 def test_dashboard_task_hub_quick_actions(ui_user):

@@ -716,33 +716,47 @@ def apply_changes(user_id: int, changes: list, since=None) -> dict:
     return {"applied": applied, "conflicts": conflicts, "failed": failed}
 
 
+def snapshot_page(user_id: int, since=None, limit: int = SNAPSHOT_LIMIT,
+                  after=None, until=None):
+    """One stable keyset page plus the next per-table cursor.
+
+    ``until`` freezes timestamped membership. Rows changed after that instant
+    are intentionally delivered by the next sync because the device cursor is
+    advanced to ``until``, never to the end of a multi-request transfer.
+    """
+    out = {}
+    truncated = False
+    since = parse_since(since)
+    until = parse_since(until)
+    after = after or {}
+    next_after = dict(after)
+    for table, model in SYNC_MODELS.items():
+        stamp_col = getattr(model, "updated_at", None)
+        has_stamp = stamp_col is not None
+        id_col = model.id
+        with get_session() as s:
+            qq = (s.query(model).filter(model.user_id == user_id)
+                  .order_by(id_col.asc()))
+            if since is not None and has_stamp:
+                qq = qq.filter(stamp_col > since)
+            if until is not None and has_stamp:
+                qq = qq.filter(stamp_col <= until)
+            if after.get(table) is not None:
+                qq = qq.filter(id_col > after[table])
+            rows = qq.limit(limit + 1).all()
+        page = rows[:limit]
+        out[table] = [_serialize(r) for r in page]
+        if page:
+            next_after[table] = str(page[-1].id)
+        if len(rows) > limit:
+            truncated = True
+    return out, truncated, next_after
+
+
 def snapshot(user_id: int, since=None, limit: int = SNAPSHOT_LIMIT):
     """All syncable records changed since `since` (None = everything).
 
     Returns (out, truncated): truncated=True when any table hit the limit.
     """
-    out = {}
-    truncated = False
-    since = parse_since(since)
-    for table, model in SYNC_MODELS.items():
-        # v3 tables carry varying stamp coverage: loans/holdings have
-        # created_at only, budgets have NO timestamps at all. Ordering
-        # falls back progressively and the delta filter is SKIPPED when no
-        # updated_at exists, so incremental pulls stay complete (rows
-        # re-sent and deduped by id) instead of missing PC-side edits.
-        stamp_col = getattr(model, "updated_at", None)
-        has_stamp = stamp_col is not None
-        if not has_stamp:
-            stamp_col = getattr(model, "created_at", None)
-        if stamp_col is None:
-            stamp_col = model.id
-        with get_session() as s:
-            qq = (s.query(model).filter(model.user_id == user_id)
-                  .order_by(stamp_col.asc()))
-            if since is not None and has_stamp:
-                qq = qq.filter(stamp_col > since)
-            rows = qq.limit(limit).all()
-        out[table] = [_serialize(r) for r in rows]
-        if len(rows) >= limit:
-            truncated = True
+    out, truncated, _next = snapshot_page(user_id, since, limit)
     return out, truncated

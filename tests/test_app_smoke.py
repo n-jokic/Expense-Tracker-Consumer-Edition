@@ -260,13 +260,55 @@ def _open_dashboard(at):
     assert not at.exception, at.exception
 
 
+def test_dashboard_period_filter_renders_every_mode(smoke_user):
+    from datetime import date
+    from db import add_income, get_income
+
+    if get_income(smoke_user).empty:
+        add_income(smoke_user, {
+            "date": date.today(), "source": "Period smoke", "income_type": "Other",
+            "hours": None, "rate": None, "budgeted": 1.0, "actual": 1.0,
+            "currency": "EUR", "budgeted_eur": 1.0, "actual_eur": 1.0,
+            "notes": "",
+        })
+    at = _authenticated_at(smoke_user)
+    at.run()
+    _open_dashboard(at)
+
+    picker = [widget for widget in at.segmented_control if widget.label == "Period"]
+    assert picker
+    for mode in ("Quarter", "Year", "Custom", "Month"):
+        picker[0].select(mode)
+        at.run()
+        assert not at.exception, f"dashboard {mode} filter failed: {at.exception}"
+        picker = [widget for widget in at.segmented_control if widget.label == "Period"]
+
+
+def test_travel_period_filter_renders_every_mode(smoke_user):
+    at = _authenticated_at(smoke_user)
+    at.run()
+    at.switch_page(os.path.join(APP_DIR, "app_pages", "travel.py"))
+    at.run()
+    assert not at.exception, at.exception
+
+    picker = [widget for widget in at.segmented_control
+              if widget.label == "Travel period"]
+    assert picker
+    for mode in ("Month", "Quarter", "Custom", "Year"):
+        picker[0].select(mode)
+        at.run()
+        assert not at.exception, f"travel {mode} filter failed: {at.exception}"
+        picker = [widget for widget in at.segmented_control
+                  if widget.label == "Travel period"]
+
+
 def test_dashboard_quick_add_preset_editor_saves(smoke_user):
     """C1: the preset editor persists user-edited one-tap buttons."""
     from db import get_settings
     at = _authenticated_at(smoke_user)
     at.run()
     _open_dashboard(at)
-    edit_btn = [b for b in at.button if b.label == "✏️ Edit presets"]
+    edit_btn = [b for b in at.button if b.label == "Edit presets"]
     assert edit_btn, "Edit presets header action missing"
     edit_btn[0].click()
     at.run()
@@ -352,3 +394,23 @@ def test_onboarding_flow_submits_without_name_errors(smoke_user):
     at.run()
     assert not at.exception, f"onboarding submit failed: {at.exception}"
     assert at.session_state["onboarding_step"] == 2
+
+
+def test_onboarding_opening_snapshot_previews_then_confirms(smoke_user):
+    at = _authenticated_at(smoke_user)
+    at.session_state["onboarding_complete"] = False
+    at.session_state["onboarding_step"] = 2
+    at.run()
+    assert not at.exception, at.exception
+
+    preview = [button for button in at.button if button.label == "Preview opening position"]
+    assert preview
+    preview[0].click()
+    at.run()
+    assert not at.exception, at.exception
+    assert any(button.label == "Confirm & finish" for button in at.button)
+
+    [button for button in at.button if button.label == "Confirm & finish"][0].click()
+    at.run()
+    assert not at.exception, at.exception
+    assert at.session_state["onboarding_complete"] is True

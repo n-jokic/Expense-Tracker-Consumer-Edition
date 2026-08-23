@@ -56,5 +56,7 @@ mobile/.data/
 node_modules/
 data/_golden_tmp/
 mobile/.npm-cache/
+mobile/android/
+mobile/ios/
 # ── ephemeral test tmp leftovers ──────────────────────────────────────────────
 .tmp/

@@ -1,4 +1,4 @@
-# 💰 Expense Tracker — Consumer Edition (v1.0)
+# 💰 Expense Tracker — Consumer Edition (v1.1)
 
 A personal finance app with expense/income/savings logging, budgets, forecasting,
 auto-insights, gamification, bank-statement import, households, email alerts, a
@@ -8,6 +8,46 @@ self-hosted Python app.
 The app runs as a **server on one computer** (your PC). Any phone, tablet, or
 laptop **on the same Wi-Fi network** opens it in a browser — all devices share
 the same database, so there is nothing to sync and no conflicts.
+
+---
+
+## What's in v1.1
+
+v1.1 is a functional and packaging release. It improves the places where the
+app is used every day without claiming a complete visual reskin:
+
+- **Dashboard periods** — switch the dashboard between Month, Quarter, Year,
+  and a Custom date range. The selected half-open range drives the dashboard
+  KPIs, comparisons, charts, budgets, savings activity, and largest-expense
+  list. Validated charts from **Ask your data** can be saved as read-only,
+  period-aware dashboard panels.
+- **Easier first setup** — the onboarding wizard accepts opening unallocated
+  cash, savings goals/term deposits, current loan balances, and stock/ETF
+  holdings, then shows a reconciliation preview before committing the opening
+  position.
+- **Portfolio evidence** — the Portfolio page leads with local Generic/IBKR
+  CSV import, previews rejected or conflicting rows before writing, and keeps
+  immutable transaction, lot, fee, FX, and broker-evidence details alongside
+  the current holding projection.
+- **Travel periods** — travel reporting follows the same Month, Quarter, Year,
+  and Custom filters, with exact calendar-day budget proration and clearer
+  trip pacing/over-budget states.
+- **Local OCR posture** — RapidOCR with the small PP-OCRv6 model is the normal
+  CPU path, with Tesseract as fallback. OvisOCR2 is available as a loopback
+  benchmark adapter only; it is not silently enabled for production receipts
+  until it passes the accuracy, calibration, and latency gates.
+- **Mobile direction** — the companion remains Expo/React Native, now with
+  encrypted local storage, task-oriented navigation, offline editing, pairing,
+  and foreground sync. It is still a companion app, not a one-for-one copy of
+  every desktop page.
+
+### Source preview versus the installed desktop app
+
+The browser view started by `run_server.bat` reads the current checkout. An
+already-installed `ExpenseTracker.exe` reads the files bundled when that
+installer was built, so editing the repository—or restarting an old shortcut—
+does not update its UI. Use the source preview while developing; rebuild and
+reinstall the package when you need the desktop app to contain the new code.
 
 ---
 
@@ -86,18 +126,19 @@ shells, shared palette enforced by tests).
 ## Quick start (Windows)
 
 ```bat
-:: one-time setup
-python -m venv .venv-clean
-.venv-clean\Scripts\activate
-pip install -r requirements.txt
+:: one-time setup (Python 3.12; uv is also supported by the launch scripts)
+py -3.12 -m venv .venv
+.venv\Scripts\python.exe -m pip install --upgrade pip
+.venv\Scripts\python.exe -m pip install -r requirements.txt
 
 :: every time you want to use the app
 run_server.bat
 ```
 
-`run_server.bat` (or `run_server.ps1`) activates `.venv-clean` automatically
-(falling back to `.venv` when present), installs missing
-dependencies, and starts the server on `0.0.0.0:8501` over plain **HTTP**.
+`run_server.bat` (or `run_server.ps1`) validates `.venv` (then
+`.venv-managed`), can create `.venv` with `uv` when neither is usable, installs
+missing dependencies, and starts the server on `0.0.0.0:8501` over plain
+**HTTP**. It does not silently use an unrelated global Python interpreter.
 
 Open **http://localhost:8501** on the PC.
 
@@ -105,6 +146,30 @@ Open **http://localhost:8501** on the PC.
 > automatically (SQLCipher, AES-256). The key lives in `data/.secret_key` —
 > keep it safe (see [Security notes](#security-notes)): it is deliberately
 > never included in backups, and losing it means losing your data.
+
+> **Initial data:** a new account's setup wizard can enter opening cash,
+> savings, term deposits, loans, and stock/ETF holdings in one reviewable
+> snapshot. It preserves existing rows if onboarding is resumed or retried.
+
+### Repair a stale Windows checkout
+
+If a checkout was created with a Python installation that has since moved or
+been removed, do not keep using its old `.venv` launcher. Install Python 3.12
+(or `uv`) and recreate the canonical environment from the repository root.
+This replaces only the broken virtual environment, not your database:
+
+```bat
+py -3.12 --version
+py -3.12 -m venv .venv
+.venv\Scripts\python.exe -m pip install --upgrade pip
+.venv\Scripts\python.exe -m pip install -r requirements.txt
+```
+
+Then preview the current source with `run_server.bat` and open
+`http://localhost:8501`. If `py -3.12` is unavailable, install `uv` and let
+the launcher create `.venv` with `uv venv --clear --python 3.12 .venv`.
+If the launcher reports a missing interpreter or dependency, repair the
+environment first instead of falling back to an older packaged executable.
 
 ### 🖥️ Windows installer (optional — no terminal needed)
 
@@ -114,10 +179,26 @@ Build `dist\installer\ExpenseTracker-Setup.exe` once (Python 3.12 and Inno Setup
 build_exe.bat
 ```
 
-Run the installer — it bundles Python, Streamlit, SQLCipher, and the Vulkan
-llama.cpp runtime, installs under Program Files, and starts the app plus the
-phone-sync API without a system Python. User data is kept in
+Run the installer — it bundles the current checkout's Python/Streamlit app and
+SQLCipher, installs under Program Files, and starts the app plus the phone-sync
+API without a system Python. The optional local-AI runtime is bundled only when
+`requirements-ai.txt` was installed in the build environment before running
+`build_exe.bat`. User data is kept in
 `%LOCALAPPDATA%\ExpenseTracker` and survives uninstall.
+
+To make repository changes visible in the installed desktop app, close the old
+launcher, run `build_exe.bat` from this checkout, and run the newly generated
+`dist\installer\ExpenseTracker-Setup.exe`. The build performs its packaged
+smoke check before producing the installer; it requires Python 3.12 and Inno
+Setup 6. Reinstalling the package does not mean deleting
+`%LOCALAPPDATA%\ExpenseTracker`—that is where the user database and backups
+live.
+
+> **Windows Application Control:** locally built executables are unsigned.
+> Smart App Control or an organization policy may therefore block the packaged
+> smoke check or installer. Keep the policy enabled; use `run_server.bat` to
+> run the verified source build, or sign the release artifacts with a publisher
+> certificate trusted by that policy before distributing them.
 
 > The desktop launcher always serves **plain HTTP** on your home network.
 > Want HTTPS instead? Use `run_server.bat` / `run_server.ps1` with
@@ -179,7 +260,7 @@ small warning tells you it will reset on reload instead of failing silently.
 
 ### Overview — Dashboard
 
-- **KPI cards** for the selected period (month / 3 months / year): income,
+- **KPI cards** for the selected period (month / quarter / year / custom): income,
   expenses, saved, net balance, and savings rate — with period-over-period
   deltas.
 - **Task hub**: one-click links to log an expense, log income, and set budgets,
@@ -198,6 +279,8 @@ small warning tells you it will reset on reload instead of failing silently.
   milestone bonuses are added automatically in the month they're earned.
 - **Charts**: spending by category (pie), budget vs actual, top-10 largest
   expenses, monthly trends, and cumulative net cash flow.
+- **Custom panels** saved from validated Ask-your-data charts; panels are
+  read-only, owner-scoped, capped, and follow the selected dashboard period.
 - **Debt KPIs**: total debt across loans and the projected debt-free date.
 - **Personal vs Household view**: switch to the household view to see combined
   household spending (see *Household* below). In household mode, personal
@@ -412,12 +495,15 @@ require confirmation dialogs. Every change is written to the **audit log**.
 **Travel budget** (`app_pages/travel.py`)
 
 - A yearly allowance (custom amount per year) with a category pool for flights,
-  hotels, and vacation spending; tracks on-pace status against the year and
-  links to your vacation savings goal.
+  hotels, and vacation spending; Month/Quarter/Year/Custom filters prorate the
+  allowance by covered calendar days and report on-pace/over-budget status.
 
 **Portfolio** (`app_pages/portfolio.py`)
 
-- Track stocks/ETFs by symbol with quantity, currency, and cost basis.
+- Track stocks/ETFs by symbol with quantity, currency, and cost basis. The
+  page leads with Generic and IBKR CSV import: preview rows before commit,
+  resolve rejected/conflicting entries, and retain immutable transaction and
+  open-lot evidence instead of treating the holding total as the ledger.
 - **Free daily prices** from Yahoo Finance with a Stooq CSV fallback;
   refreshes automatically in the background once per day (never blocks the UI)
   or on demand.
@@ -646,7 +732,7 @@ templates — nothing else changes. Configure it in
    separately:
 
    ```bat
-   .venv-clean\Scripts\python.exe -m pip install -r requirements-ai.txt
+   .venv\Scripts\python.exe -m pip install -r requirements-ai.txt
    ```
 
    (`requirements-ai.txt` pins llama-cpp-python 0.3.34 with the Vulkan wheel
@@ -690,7 +776,9 @@ What the assistant can do today:
 - **Charts on request**: when a chart helps, the model proposes a spec that is
   **validated against a strict whitelist** (chart type, identifier-only
   fields, your actual rows as data) before anything renders — the model can
-  only visualize numbers the app itself computed.
+  only visualize numbers the app itself computed. Once visible, a chart can be
+  explicitly saved as a read-only dashboard panel; the saved recipe contains
+  no generated Python, SQL, or HTML.
 - **Transient API errors** (429/5xx) are retried with capped exponential
   backoff honoring Retry-After; permanent 4xx failures fall back to the
   built-in template immediately.
@@ -711,14 +799,14 @@ Notes:
   the built-in template, so email sending is never blocked or broken by the
   LLM.
 
-### Phone sync API (experimental — offline PWA groundwork)
+### Phone sync API (experimental — Expo/React Native companion)
 
 🧪 **Experimental.** The sync API (`python api.py`, port 8502) pairs a phone
 app with a one-time code (Settings → Sync) and accepts device changes with
 conflict detection: records edited on both sides since the last sync are
 parked in Settings → Sync for manual resolution (keep device / keep server).
 
-The v2 protocol is security-hardened:
+The Sync v3 protocol is security-hardened:
 
 - every change is validated against **per-table field schemas** (unknown
   fields, protected fields, wrong types, and oversized strings are rejected);
@@ -734,10 +822,14 @@ The v2 protocol is security-hardened:
   minutes, and are rate-limited (5 tries / 10 min / IP); device tokens are
   SHA-256-hashed, expire after 90 days, and are refreshed by use.
 
-The syncable tables are expenses, income, savings, and term-deposit accounts
-(`savings_accounts`). Every sync-originated create/update is written to the
-**audit log** (marked "via sync"). A standalone offline-first phone app
-(React Native, under `mobile/`) is in development against this contract.
+The syncable tables are expenses, income, savings, term-deposit accounts,
+loans, holdings, and recurring templates. Budgets remain server-owned because
+their integer identifiers are not safe for offline client creation. Every
+sync-originated create/update is written to the **audit log** (marked "via
+sync"). A standalone offline-first Expo/React Native phone app (under
+`mobile/`) uses this contract. It stores its local ledger encrypted, supports
+offline edits, and syncs in the foreground when paired and unlocked; it is not
+a second desktop database.
 
 ### Receipt OCR setup (optional)
 
@@ -750,6 +842,13 @@ Tesseract wherever winget installed it (PATH, `Program Files`, or the
 registry) — no PATH setup and no server restart needed; install once and the
 scan control starts working. Without Tesseract, the rest of the app works
 normally and the scan control explains exactly what's missing.
+
+For the normal local path, the app first tries RapidOCR with the small
+PP-OCRv6 model. OvisOCR2 is a local-only, loopback benchmark target rather
+than a production default. Run `qa/bench_ocr.py` against a local OvisOCR2/vLLM
+endpoint before considering it for receipt traffic; the gates and measured
+results are recorded in
+[`reports/ocr-model-evaluation.md`](./reports/ocr-model-evaluation.md).
 
 ### 🤖 AI assistant access (OpenClaw / MCP)
 
@@ -780,7 +879,7 @@ Connect it to OpenClaw (run once):
 
 ```bat
 openclaw mcp add expense-tracker ^
-  --command C:\path\to\Expense-Tracker-Consumer-Edition\.venv-clean\Scripts\python.exe ^
+  --command C:\path\to\Expense-Tracker-Consumer-Edition\.venv\Scripts\python.exe ^
   --arg C:\path\to\Expense-Tracker-Consumer-Edition\mcp_server.py ^
   --cwd C:\path\to\Expense-Tracker-Consumer-Edition
 openclaw mcp doctor expense-tracker --probe
@@ -1014,20 +1113,20 @@ make_cert.py            # one-shot self-signed certificate generator
 run_server.bat/.ps1     # HTTPS launchers (cert + app + API)
 compose.yaml/Caddyfile  # secure Docker deployment
 app_pages/*.py          # UI pages (Budgets, Rewards & badges, Ask your data, …)
-tests/                  # 700+ pytest regression/AppTest suites
+tests/                  # 1,000+ pytest regression/AppTest checks
 ```
 
 ## Running tests
 
 ```bat
-pip install -r requirements-dev.txt
-.venv-fin00\Scripts\python.exe -m pytest tests -q
+.venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+.venv\Scripts\python.exe -m pytest tests -q
 ```
 
 Run pytest scoped to the `tests` directory — a bare `pytest` from the repo
 root fails on sandbox/temp directories.
 
-The suite (700+ tests) covers the currency engine, the canonical savings/
+The suite (1,000+ checks) covers the currency engine, the canonical savings/
 loan/purchase money commands (posted balances, daily accrual with monthly
 posting, early-withdrawal policy, atomic multi-item receipt saves), loan
 amortization edge cases (including interest booked when payments are applied

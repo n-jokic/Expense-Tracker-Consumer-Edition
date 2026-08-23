@@ -275,7 +275,7 @@ def build_document() -> dict:
     portfolio_cases = []
 
     # Sale 1: partial cross-lot FIFO (consumes lot1 fully + part of lot2).
-    ref1 = "sell:" + str(hid) + ":2026-01-15:4.5"
+    ref1 = "sell:" + str(hid) + ":2026-01-15:4.5:250.0"
     sell_holding_units(pf_uid, hid, 4.5, 250.0, sell_date=date(2026, 1, 15))
     snap1 = _snapshot_portfolio(pf_uid, hid, ref1)
     portfolio_cases.append({
@@ -300,7 +300,7 @@ def build_document() -> dict:
 
     # Sale 2: explicit tax rate -> real tax leg (exercises _q2 ROUND_HALF_UP:
     # 108 * 0.26375 = 28.485 -> 28.49).
-    ref2 = "sell:" + str(hid) + ":2026-01-20:2.0"
+    ref2 = "sell:" + str(hid) + ":2026-01-20:2.0:260.0"
     sell_holding_units(pf_uid, hid, 2.0, 260.0, sell_date=date(2026, 1, 20),
                        tax_rate=0.26375)
     snap2 = _snapshot_portfolio(pf_uid, hid, ref2)

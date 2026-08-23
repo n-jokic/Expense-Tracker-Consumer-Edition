@@ -40,6 +40,18 @@ class BoardAction:
     action: str
     value: Any | None = None
 
+    def __getitem__(self, key: str) -> Any:
+        """Keep legacy board callers compatible with the dataclass result."""
+        if key not in {"id", "action", "value"}:
+            raise KeyError(key)
+        return getattr(self, key)
+
+    def get(self, key: str, default: Any = None) -> Any:
+        try:
+            return self[key]
+        except KeyError:
+            return default
+
 
 @dataclass
 class BoardResult:

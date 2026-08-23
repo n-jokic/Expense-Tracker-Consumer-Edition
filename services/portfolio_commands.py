@@ -83,9 +83,158 @@ def _holding_fx(h) -> float:
     return 1.0
 
 
+def _transaction_key(user_id: int, broker: str, account_ref: str,
+                     external_id: str | None, fallback: str) -> str:
+    from hashlib import sha256
+    identity = (external_id.strip().casefold()
+                if external_id else fallback)
+    raw = f"{int(user_id)}|{broker.casefold()}|{account_ref.casefold()}|{identity}"
+    return sha256(raw.encode("utf-8")).hexdigest()
+
+
+def _same_buy_identity(existing, *, symbol: str, quantity: float,
+                       price: float, trade_date, currency: str, fx_rate: float,
+                       fees_eur: float, tax_eur: float, broker: str,
+                       account_ref: str, external_id: str | None) -> bool:
+    """Only exact retries of a dedupe key are idempotent."""
+    def same_number(left, right) -> bool:
+        return abs(float(left or 0.0) - float(right or 0.0)) <= 1e-8
+
+    return (
+        str(existing.side or "").casefold() == "buy"
+        and str(existing.symbol or "").strip().upper() == symbol
+        and existing.trade_date == trade_date
+        and same_number(existing.quantity, quantity)
+        and same_number(existing.price, price)
+        and str(existing.currency or "").strip().upper() == currency
+        and same_number(existing.fx_rate, fx_rate)
+        and same_number(existing.fees_eur, fees_eur)
+        and same_number(existing.tax_eur, tax_eur)
+        and str(existing.broker or "").strip().casefold() == broker.casefold()
+        and str(existing.account_ref or "").strip().casefold() == account_ref.casefold()
+        and str(existing.external_id or "").strip().casefold() == str(external_id or "").strip().casefold()
+    )
+
+
+def record_portfolio_buy(user_id: int, *, symbol: str, quantity: float,
+                         price: float, trade_date, currency: str = "EUR",
+                         fx_rate: float = 1.0, fees: float = 0.0,
+                         tax: float = 0.0, name: str = "",
+                         broker: str = "manual", account_ref: str = "",
+                         external_id: str | None = None,
+                         import_batch_id: str | None = None,
+                         dedupe_key: str | None = None,
+                         raw_data: dict | None = None) -> CommandResult:
+    """Record one buy as immutable evidence, one FIFO lot, and one projection."""
+    import uuid
+    from datetime import datetime, time, timezone
+    from domain.money import SUPPORTED_CURRENCIES
+    from db import Holding, HoldingLot, PortfolioTransaction, log_audit
+
+    sym = str(symbol or "").strip().upper()
+    if not sym or len(sym) > 40:
+        raise CommandError("symbol must be 1 to 40 characters")
+    qty = round(_finite_amount(quantity, "Quantity"), 8)
+    unit_price = _finite_amount(price, "Price")
+    fx = _finite_amount(fx_rate, "FX rate")
+    fee = _finite_amount(fees, "Fees")
+    tax_amount = _finite_amount(tax, "Tax")
+    if qty <= 0 or unit_price <= 0 or fx <= 0:
+        raise CommandError("quantity, price, and FX rate must be greater than 0")
+    if fee < 0 or tax_amount < 0:
+        raise CommandError("fees and tax must not be negative")
+    cur = str(currency or "EUR").strip().upper()
+    if cur not in SUPPORTED_CURRENCIES:
+        raise CommandError(f"unsupported currency {cur!r}")
+    day = trade_date or _date.today()
+    broker_name = str(broker or "manual").strip()[:80] or "manual"
+    account = str(account_ref or "").strip()[:120]
+    ext = str(external_id).strip()[:160] if external_id not in (None, "") else None
+    key = dedupe_key or _transaction_key(
+        user_id, broker_name, account, ext, "manual:" + str(uuid.uuid4()))
+    gross_original = qty * unit_price
+    gross_eur = _q2(gross_original / fx)
+    fees_eur = _q2(fee / fx)
+    tax_eur = _q2(tax_amount / fx)
+    cost_original = round(gross_original + fee + tax_amount, 6)
+    cost_eur = _q2(gross_eur + fees_eur + tax_eur)
+
+    s = _session()
+    try:
+        existing = s.query(PortfolioTransaction).filter(
+            PortfolioTransaction.dedupe_key == key).first()
+        if existing is not None:
+            if int(existing.user_id) != int(user_id):
+                raise CommandError("portfolio transaction key collision")
+            if not _same_buy_identity(
+                    existing, symbol=sym, quantity=qty, price=unit_price,
+                    trade_date=day, currency=cur, fx_rate=fx,
+                    fees_eur=fees_eur, tax_eur=tax_eur,
+                    broker=broker_name, account_ref=account, external_id=ext):
+                raise CommandError("portfolio transaction key conflicts with existing transaction")
+            s.rollback()
+            return CommandResult(changed=False, revision=None,
+                                 affected_ids=(str(existing.id),))
+        holding = (s.query(Holding).filter(
+            Holding.user_id == user_id, Holding.symbol == sym).first())
+        if holding is not None and str(holding.currency or "EUR") != cur:
+            raise CommandError(f"{sym} already exists in {holding.currency}; split-currency symbols are not supported")
+        if holding is None:
+            holding = Holding(
+                id=str(uuid.uuid4()), user_id=user_id, symbol=sym,
+                name=str(name or "").strip()[:120], quantity=0.0,
+                currency=cur, cost_total=0.0, cost_eur=0.0,
+                last_price=0.0,
+            )
+            s.add(holding)
+        holding.quantity = round(float(holding.quantity or 0.0) + qty, 8)
+        holding.cost_total = round(float(holding.cost_total or 0.0) + cost_original, 6)
+        holding.cost_eur = round(float(holding.cost_eur or 0.0) + cost_eur, 6)
+        trade_timestamp = datetime.combine(day, time(), tzinfo=timezone.utc)
+        quote_day = (holding.last_price_date.date()
+                     if hasattr(holding.last_price_date, "date")
+                     else holding.last_price_date)
+        if quote_day is None or quote_day <= day:
+            holding.last_price = unit_price
+            holding.last_price_date = trade_timestamp
+        if name and not holding.name:
+            holding.name = str(name).strip()[:120]
+        lot_id = str(uuid.uuid4())
+        tx_id = str(uuid.uuid4())
+        s.add(HoldingLot(
+            id=lot_id, user_id=user_id, holding_id=holding.id, lot_date=day,
+            quantity=qty, cost_total=cost_original, cost_eur=cost_eur,
+            rate_at_buy=fx,
+        ))
+        s.add(PortfolioTransaction(
+            id=tx_id, user_id=user_id, holding_id=holding.id,
+            broker=broker_name, account_ref=account, external_id=ext,
+            dedupe_key=key, import_batch_id=import_batch_id,
+            side="buy", trade_date=day, symbol=sym,
+            name=str(name or holding.name or "")[:120], quantity=qty,
+            price=unit_price, currency=cur, fx_rate=fx,
+            gross_eur=gross_eur, fees_eur=fees_eur, tax_eur=tax_eur,
+            net_cash_eur=-cost_eur, basis_eur=cost_eur,
+            lot_allocations=[{"lot_id": lot_id, "quantity": qty,
+                              "cost_eur": cost_eur}], raw_data=raw_data,
+        ))
+        log_audit(s, user_id, "CREATE", "portfolio_transactions", tx_id,
+                  {"side": "buy", "symbol": sym, "quantity": qty,
+                   "cash_eur": -cost_eur, "lot_id": lot_id})
+        s.commit()
+        holding_id = str(holding.id)
+    except Exception:
+        s.rollback()
+        raise
+    finally:
+        s.close()
+    return CommandResult(changed=True, revision=_bump(user_id),
+                         affected_ids=(tx_id, holding_id, lot_id))
+
+
 def sell_holding_units(user_id: int, holding_id: str, qty: float,
                        price_per_unit: float, *, sell_date=None,
-                       tax_rate=None) -> CommandResult:
+                       tax_rate=None, withheld_tax_eur=None) -> CommandResult:
     """Sell qty units at price_per_unit (holding currency), FIFO oldest-first.
 
     Legs (one txn): consume lots, shrink/delete the holding, book ONE income
@@ -94,7 +243,8 @@ def sell_holding_units(user_id: int, holding_id: str, qty: float,
     price when one exists).
     """
     import db as _db
-    from db import Holding, HoldingLot, HoldingPrice, Income, log_audit
+    from db import (Holding, HoldingLot, HoldingPrice, Income,
+                    PortfolioTransaction, log_audit)
 
     qty = round(_finite_amount(qty, "Quantity"), 4)
     price = _finite_amount(price_per_unit, "Price")
@@ -103,14 +253,17 @@ def sell_holding_units(user_id: int, holding_id: str, qty: float,
     if price <= 0:
         raise CommandError("price must be greater than 0")
     day = sell_date or _date.today()
-    ref = "sell:" + str(holding_id) + ":" + str(day) + ":" + str(qty)
+    ref = ("sell:" + str(holding_id) + ":" + str(day) + ":" +
+           str(qty) + ":" + str(price))
+    transaction_key = _transaction_key(user_id, "manual", "", None, ref)
 
     s = _session()
     try:
-        existing = s.query(Income).filter(
-            Income.settlement_ref == ref,
-            Income.is_deleted.isnot(True)).first()
-        if existing is not None:
+        existing_tx = s.query(PortfolioTransaction).filter(
+            PortfolioTransaction.dedupe_key == transaction_key).first()
+        existing_income = s.query(Income).filter(
+            Income.settlement_ref == ref).first()
+        if existing_tx is not None or existing_income is not None:
             s.rollback()
             return CommandResult(changed=False, revision=None,
                                  affected_ids=(str(holding_id),))
@@ -142,6 +295,7 @@ def sell_holding_units(user_id: int, holding_id: str, qty: float,
         fx_sell = _holding_fx(h)
         remaining = qty
         c_eur = c_orig = 0.0
+        allocations = []
         for lot in lots:
             if remaining <= LOT_EPS:
                 break
@@ -149,6 +303,11 @@ def sell_holding_units(user_id: int, holding_id: str, qty: float,
             share = take / float(lot.quantity)
             c_orig += take * float(lot.cost_total) / float(lot.quantity)
             c_eur += take * float(lot.cost_eur) / float(lot.quantity)
+            allocations.append({
+                "lot_id": str(lot.id), "lot_date": str(lot.lot_date),
+                "quantity": round(take, 8),
+                "cost_eur": _q2(take * float(lot.cost_eur) / float(lot.quantity)),
+            })
             lot.quantity = round(float(lot.quantity) - take, 6)
             lot.cost_total = round(float(lot.cost_total) * (1 - share), 6)
             lot.cost_eur = round(float(lot.cost_eur) * (1 - share), 6)
@@ -158,10 +317,15 @@ def sell_holding_units(user_id: int, holding_id: str, qty: float,
         c_eur = _q2(c_eur)
 
         proceeds_eur = _q2(qty * price / (fx_sell or 1.0))
-        rate = (get_tax_model(user_id)["realized_default_rate"]
-                if tax_rate is None else max(0.0, min(float(tax_rate), 1.0)))
         gain_eur = proceeds_eur - c_eur
-        tax_eur = _q2(max(0.0, gain_eur) * rate)
+        if withheld_tax_eur is None:
+            rate = (get_tax_model(user_id)["realized_default_rate"]
+                    if tax_rate is None else max(0.0, min(float(tax_rate), 1.0)))
+            tax_eur = _q2(max(0.0, gain_eur) * rate)
+        else:
+            tax_eur = _q2(_finite_amount(withheld_tax_eur, "Withheld tax"))
+            if tax_eur < 0 or tax_eur > proceeds_eur:
+                raise CommandError("withheld tax must be between 0 and gross proceeds")
         leg_eur = _q2(proceeds_eur - tax_eur - c_eur)
 
         s.add(Income(
@@ -174,6 +338,21 @@ def sell_holding_units(user_id: int, holding_id: str, qty: float,
                    + format(tax_eur, ",.2f") + " - basis "
                    + format(c_eur, ",.2f")),
             settlement_ref=ref))
+
+        transaction_id = __import__("uuid").uuid4()
+        s.add(PortfolioTransaction(
+            id=str(transaction_id), user_id=user_id, holding_id=str(holding_id),
+            broker="manual", account_ref="", dedupe_key=transaction_key,
+            side="sell", trade_date=day, symbol=str(h.symbol),
+            name=str(h.name or ""), quantity=qty, price=price,
+            currency=str(h.currency or "EUR"), fx_rate=fx_sell,
+            gross_eur=proceeds_eur, fees_eur=0.0, tax_eur=tax_eur,
+            net_cash_eur=_q2(proceeds_eur - tax_eur), basis_eur=c_eur,
+            lot_allocations=allocations,
+        ))
+        log_audit(s, user_id, "CREATE", "portfolio_transactions",
+                  str(transaction_id), {"side": "sell", "symbol": str(h.symbol),
+                                        "quantity": qty, "cash_eur": proceeds_eur - tax_eur})
 
         new_qty = round(held - qty, 6)
         if new_qty <= LOT_EPS:

@@ -5,8 +5,8 @@
  * accepted (protocol/golden/sync.json). The server recomputes every *_eur;
  * we still send our best-known EUR value so offline math stays truthful.
  *
- * Deferred: holdings push (local model lacks quantity/cost_total) and
- * loan/holding deletes (no soft-delete column on those tables).
+ * Holding updates send only the symbol because the compact phone model does
+ * not retain desktop quantity, original currency, or original-currency basis.
  */
 
 export type ExpenseLike = { amountEur: number; category: string; note?: string | null; createdAt: string };
@@ -14,6 +14,7 @@ export type IncomeLike = { source: string; amountEur: number; createdAt: string 
 export type SavingsEntryLike = { goalName: string; amountEur: number; createdAt: string };
 export type TermAccountLike = { goalName: string; amountEur: number; annualRate?: number; status: string };
 export type LoanLike = { name: string; principalEur: number };
+export type HoldingLike = { symbol: string; costEur: number };
 
 export function expenseToFields(e: ExpenseLike): Record<string, unknown> {
   return {
@@ -73,6 +74,20 @@ export function loanToFields(l: LoanLike): Record<string, unknown> {
     currency: "EUR",
     principal_eur: l.principalEur,
   };
+}
+
+export function newHoldingFields(h: HoldingLike): Record<string, unknown> {
+  return {
+    symbol: h.symbol,
+    cost_total: h.costEur,
+    currency: "EUR",
+    cost_eur: h.costEur,
+  };
+}
+
+/** Symbol is required when a create is replaced by a pre-sync delete. */
+export function holdingDeletionFields(symbol: string): Record<string, unknown> {
+  return { symbol, quantity: 0, cost_total: 0, cost_eur: 0 };
 }
 
 /** Soft-delete marker for tombstone tables (expenses/income/savings/

@@ -23,13 +23,14 @@ from __future__ import annotations
 import calendar
 import math
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date
 from decimal import Decimal
 
 import pandas as pd
 
 import db
 import finance as fin
+from domain.periods import Period, month_bounds, month_weights, parse_date
 
 # Inlined from utils.effective_category_budgets to keep this module
 # Streamlit-free (utils imports streamlit at top; R6 will move this to domain).
@@ -47,6 +48,19 @@ def _effective_category_budgets(m_bud) -> dict:
         else:
             eff[cat] = float(g["budgeted_eur"].sum())
     return eff
+
+
+def effective_category_budgets_for_period(budgets: pd.DataFrame,
+                                          period: Period) -> dict[str, float]:
+    """Aggregate monthly budgets, prorating partial calendar months by day."""
+    totals: dict[str, float] = {}
+    if budgets is None or budgets.empty:
+        return totals
+    for year, month, weight in month_weights(period):
+        rows = budgets[(budgets["year"] == year) & (budgets["month"] == month)]
+        for category, value in _effective_category_budgets(rows).items():
+            totals[category] = totals.get(category, 0.0) + float(value) * weight
+    return totals
 
 
 # ── Canonical virtual unallocated-funds invariant (FIN-01) ───────────────────
@@ -159,12 +173,6 @@ def allocation_donut_slices(user_id: int) -> list[tuple[str, float]]:
 # ── Dataclasses ───────────────────────────────────────────────────────────────
 
 @dataclass(frozen=True)
-class Period:
-    start: date
-    end: date
-
-
-@dataclass(frozen=True)
 class SpendingComparison:
     period_a: Period
     period_b: Period
@@ -182,38 +190,6 @@ def _in_month(df: pd.DataFrame, start: date, end: date) -> pd.DataFrame:
     if df.empty or "date" not in df.columns:
         return df
     return df[(df["date"] >= pd.Timestamp(start)) & (df["date"] < pd.Timestamp(end))]
-
-
-def month_bounds(month: str) -> tuple[date, date]:
-    """'current', 'last', or 'YYYY-MM' → (first_day, first_day_of_next)."""
-    m = (month or "current").strip().lower()
-    today = date.today()
-    if m in ("current", "this", "now"):
-        first = today.replace(day=1)
-    elif m in ("last", "previous"):
-        prev = (today.replace(day=1) - timedelta(days=1))
-        first = prev.replace(day=1)
-    else:
-        try:
-            first = datetime.strptime(m, "%Y-%m").date().replace(day=1)
-        except ValueError:
-            raise ValueError("month must be 'current', 'last', or 'YYYY-MM'")
-    nxt = (first.replace(day=28) + timedelta(days=4)).replace(day=1)
-    return first, nxt
-
-
-def parse_date(d: str | None) -> date:
-    if not d:
-        return date.today()
-    d = d.strip().lower()
-    if d in ("today", "now"):
-        return date.today()
-    if d == "yesterday":
-        return date.today() - timedelta(days=1)
-    try:
-        return datetime.strptime(d, "%Y-%m-%d").date()
-    except ValueError:
-        raise ValueError("date must be 'YYYY-MM-DD', 'today', or 'yesterday'")
 
 
 # ── Re-homed pure analysis (from insights.py) ───────────────────────────────
@@ -697,7 +673,7 @@ def compare_spending_periods(
     merchant: str | None = None,
 ) -> SpendingComparison:
     def _sum_period(df: pd.DataFrame, p: Period) -> tuple[float, int]:
-        m = df[(df["date"].dt.date >= p.start) & (df["date"].dt.date <= p.end)]
+        m = df[(df["date"].dt.date >= p.start) & (df["date"].dt.date < p.end_exclusive)]
         if category:
             m = m[m["category"] == category]
         if merchant:

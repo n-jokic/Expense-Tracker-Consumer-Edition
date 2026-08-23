@@ -32,7 +32,7 @@ from app_pages.settings_ai import render_ai_settings
 from rates import refresh_rates_if_due
 from utils import (
     SUPPORTED_CURRENCIES, get_currency_symbol,
-    safe_error, to_excel,
+    safe_error, to_excel, help_expander,
 )
 
 user_id  = st.session_state.user_id
@@ -42,6 +42,11 @@ settings = st.session_state.settings
 display_name = st.session_state.display_name
 
 st.title(":material/settings: Settings")
+st.caption("Manage currencies, notifications, account data, sync, and app preferences.")
+help_expander("How settings work",
+              "Settings control display currency, notifications, account data, "
+              "sync, categories, and optional AI features. Changes apply to "
+              "your account immediately.")
 
 tab_cur, tab_notif, tab_acct, tab_data, tab_cats, tab_sync, tab_ml = st.tabs(
     [":material/currency_exchange: Currency",
@@ -137,7 +142,7 @@ with tab_cur:
                     # Let the sidebar selectbox re-initialise from the new default
                     # (its keyed widget state would otherwise keep the old value).
                     st.session_state.pop("dc_sidebar", None)
-                    st.success("✅ Saved — rates updated for every page.")
+                    st.success("Saved — rates updated for every page.", icon=":material/check_circle:")
                     st.rerun()
 
     last = settings.get("rates_updated_at")
@@ -155,11 +160,12 @@ with tab_cur:
         new_settings, ok = refresh_rates_if_due(user_id, st.session_state.settings, force=True)
         if ok:
             got = new_settings.get("currency_rates") or {}
-            st.success(f"✅ Rates refreshed! 1 EUR = {float(got.get('RSD', 0)):,.2f} din")
+            st.success(f"Rates refreshed! 1 EUR = {float(got.get('RSD', 0)):,.2f} din",
+                       icon=":material/check_circle:")
             st.rerun()
         else:
-            st.error("😕 Couldn't reach the rate service — keeping your last known rates. "
-                     "Check your internet connection and try again.")
+            st.error("Couldn't reach the rate service — keeping your last known rates. "
+                     "Check your internet connection and try again.", icon=":material/error:")
 
 # ── Notifications tab ─────────────────────────────────────────────────────────
 with tab_notif:
@@ -310,7 +316,7 @@ with tab_acct:
                     st.session_state.display_name = new_name.strip()
                     # Household member lists / combined views cache display names.
                     q.bump_db_version()
-                    st.success("✅ Name updated!")
+                    st.success("Name updated!", icon=":material/check_circle:")
                     st.rerun()
 
     st.subheader("Change password")
@@ -325,7 +331,7 @@ with tab_acct:
             else:
                 ok, msg = change_password(user_id, old_pw, new_pw)
                 if ok:
-                    st.success(f"✅ {msg}")
+                    st.success(msg, icon=":material/check_circle:")
                 else:
                     safe_error(msg)
 
@@ -384,7 +390,7 @@ with tab_cats:
         subs_summary = ", ".join(cats_dict_eff.get(cat) or []) or "—"
         row = st.columns([3, 4, 1, 1, 2])
         with row[0]:
-            st.markdown(f"**{cat}**" + (" 🔒" if reserved else ""))
+            st.markdown(f"**{cat}**" + (" (reserved)" if reserved else ""))
         with row[1]:
             st.caption(subs_summary)
         can_move = not reserved
@@ -545,7 +551,7 @@ with tab_data:
     if st.button("Back up database now", icon=":material/download:"):
         path = backup_db(force=True)
         if path:
-            st.success(f"✅ Backup saved to `{path}`")
+            st.success(f"Backup saved to `{path}`", icon=":material/check_circle:")
         else:
             st.info("Backups are only available with the local SQLite database.")
 
@@ -600,7 +606,7 @@ with tab_data:
     if gh_last:
         when = gh_last.strftime("%d %b %Y %H:%M") if hasattr(gh_last, "strftime") else str(gh_last)
         if settings.get("gh_last_status") == "ok":
-            st.caption(f"Last GitHub backup: **{when}** ✅")
+            st.caption(f"Last GitHub backup: **{when}**")
         elif settings.get("gh_last_status") == "error":
             st.error(f"Last GitHub backup failed ({when}): "
                      f"{settings.get('gh_last_error')}")
@@ -636,7 +642,7 @@ with tab_data:
 # ── Sync tab (phone pairing + conflicts) ─────────────────────────────────────
 with tab_sync:
     st.subheader(":material/sync: Sync & phone pairing")
-    st.caption("🧪 **Experimental.** Pair a phone app with this server using a "
+    st.caption("**Experimental.** Pair a phone app with this server using a "
                "one-time code. The sync API runs on port 8502 (`python api.py`).")
 
     st.markdown("**Paired devices**")
@@ -646,7 +652,7 @@ with tab_sync:
             d1, d2 = st.columns([3, 1])
             with d1:
                 last = dev["last_sync_at"].strftime("%d %b %Y %H:%M") if dev["last_sync_at"] else "never"
-                st.write(f"📱 **{dev['name']}** · last sync: {last}")
+                st.write(f"**{dev['name']}** · last sync: {last}")
             with d2:
                 if st.button(":material/block: Revoke", key=f"revoke_{dev['id']}",
                              width="stretch"):
@@ -702,10 +708,10 @@ with tab_sync:
                         f"{pd.Timestamp(c['created_at']).strftime('%d %b %H:%M')}")
             cc1, cc2 = st.columns(2)
             with cc1:
-                st.markdown("**📱 Device value**")
+                st.markdown("**Device value**")
                 st.json(c["device_value"] or {})
             with cc2:
-                st.markdown("**🖥️ Server value**")
+                st.markdown("**Server value**")
                 st.json(c["server_value"] or {})
             b1, b2 = st.columns(2)
             with b1:

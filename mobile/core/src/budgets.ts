@@ -24,6 +24,8 @@ export type BudgetBoardRow = { category: string; spentEur: number;
 /** Composed per-category rows for one month (category-ascending). */
 export function budgetBoardRows(expenses: ExpenseRowBud[], budgets: BudgetRow[], year: number, month: number): BudgetBoardRow[] {
   const norm = (budgets ?? []).map((b) => ({
+    year,
+    month,
     category: String(b.category ?? ""),
     subcategory: b.subcategory == null ? "" : String(b.subcategory),
     budgeted_eur: Number(b.budgeted_eur ?? 0) || 0,

@@ -5,7 +5,7 @@ Vacation / Travel savings goal.
 
 import calendar
 import math
-from datetime import date
+from datetime import date, timedelta
 
 import pandas as pd
 import plotly.express as px
@@ -15,10 +15,12 @@ import queries as q
 from db import add_trip, delete_trip, get_trips, update_trip
 from ui.panel import PanelSpec, page_kpi_band, panel
 from services.travel_apis import destination_forecast, geocode_destination
+from services.travel_queries import travel_rows, travel_spending, trip_pace_series, trip_spending
+from domain.periods import custom_period, month_period, quarter_period, year_period
 from utils import (
-    CATEGORIES, CAT_LIST, ALL_SUBCATS, DEFAULT_TRAVEL_CATEGORIES, CHART_COLORS,
+    CATEGORIES, CAT_LIST, DEFAULT_TRAVEL_CATEGORIES, CHART_COLORS,
     SUPPORTED_CURRENCIES, MAX_AMOUNT,
-    travel_spent, travel_spent_in_range, fmt,
+    fmt,
     get_currency_symbol, progress_ratio, to_eur,
     trip_badge, trip_days, trip_elapsed_days, trip_pace, trip_per_day,
     help_expander,
@@ -31,7 +33,6 @@ DC       = st.session_state.dc
 rates    = st.session_state.rates
 settings = st.session_state.settings
 today    = date.today()
-year     = today.year
 
 st.title(":material/flight: Travel budget")
 st.caption("A yearly allowance for trips — flights, hotels and everything vacation.")
@@ -90,32 +91,79 @@ pairs  = settings.get("travel_categories") or DEFAULT_TRAVEL_CATEGORIES
 
 # ── Status ────────────────────────────────────────────────────────────────────
 dfe = q.expenses(user_id)
-spent = travel_spent(dfe, pairs, year)
+years = sorted(set(
+    (list(dfe["date"].dropna().dt.year.unique()) if not dfe.empty else [])
+    + [today.year]
+), reverse=True)
+with st.sidebar:
+    period_kind = st.segmented_control(
+        "Travel period", ["Month", "Quarter", "Year", "Custom"],
+        default="Year", key="travel_period_kind")
+    if period_kind == "Custom":
+        custom_start = st.date_input("From", value=today.replace(month=1, day=1),
+                                     key="travel_custom_start")
+        custom_through = st.date_input("Through", value=today,
+                                       key="travel_custom_through")
+        if custom_through < custom_start:
+            st.error("Through must be on or after From.")
+            st.stop()
+        selected_period = custom_period(custom_start, custom_through + timedelta(days=1))
+        period_label = f"{custom_start:%d %b %Y} – {custom_through:%d %b %Y}"
+    else:
+        selected_year = st.selectbox("Travel year", years, key="travel_period_year")
+        if period_kind == "Month":
+            month_names = [calendar.month_name[m] for m in range(1, 13)]
+            month_name = st.selectbox(
+                "Travel month", month_names,
+                index=today.month - 1 if selected_year == today.year else 0,
+                key="travel_period_month")
+            selected_period = month_period(
+                f"{selected_year:04d}-{month_names.index(month_name) + 1:02d}")
+            period_label = f"{month_name} {selected_year}"
+        elif period_kind == "Quarter":
+            quarter = st.segmented_control(
+                "Travel quarter", [1, 2, 3, 4],
+                default=(today.month - 1) // 3 + 1,
+                format_func=lambda value: f"Q{value}", key="travel_period_quarter")
+            selected_period = quarter_period(selected_year, quarter)
+            period_label = f"Q{quarter} {selected_year}"
+        else:
+            selected_period = year_period(selected_year)
+            period_label = str(selected_year)
+    st.caption(f"Showing {period_label}.")
 
-days_in_year = 366 if calendar.isleap(year) else 365
-year_pct = today.timetuple().tm_yday / days_in_year * 100
-budget_pct = (spent / budget * 100) if budget > 0 else 0.0
+selected_travel = travel_rows(dfe, pairs, selected_period)
+spent = travel_spending(dfe, pairs, selected_period)
+
+# The configured budget is annual. Month/quarter/custom views receive the
+# exact calendar-day share, including leap years and cross-year custom ranges.
+period_budget = 0.0
+for selected_year in range(selected_period.start.year,
+                           selected_period.end_exclusive.year + 1):
+    year_start = date(selected_year, 1, 1)
+    year_end = date(selected_year + 1, 1, 1)
+    covered = (min(selected_period.end_exclusive, year_end)
+               - max(selected_period.start, year_start)).days
+    if covered > 0:
+        period_budget += budget * covered / (year_end - year_start).days
+budget_pct = (spent / period_budget * 100) if period_budget > 0 else 0.0
+remaining = period_budget - spent
 
 page_kpi_band([
-    {"label": f"Spent in {year}", "value": fmt(spent, DC, rates)},
-    {"label": "Budget", "value": fmt(budget, DC, rates)},
-    {"label": "Remaining", "value": fmt(max(budget - spent, 0.0), DC, rates)},
+    {"label": f"Spent · {period_label}", "value": fmt(spent, DC, rates)},
+    {"label": "Budget for period", "value": fmt(period_budget, DC, rates)},
+    {"label": "Balance vs budget", "value": fmt(remaining, DC, rates)},
 ])
 
-if budget > 0:
-    st.markdown(f"**{budget_pct:.0f}%** of the travel budget used — "
-                f"**{year_pct:.0f}%** of the year has passed.")
+if period_budget > 0:
+    st.markdown(f"**{budget_pct:.0f}%** of the prorated travel budget used for {period_label}.")
     st.progress(progress_ratio(budget_pct, 100), text=f"{budget_pct:.0f}% used")
 
-    if spent > budget:
-        st.error(f"Travel budget exceeded by {fmt(spent - budget, DC, rates)} this year.",
+    if remaining < 0:
+        st.error(f"Travel budget exceeded by {fmt(abs(remaining), DC, rates)} for {period_label}.",
                  icon=":material/error:")
-    elif budget_pct > year_pct:
-        st.warning("You're spending on travel faster than the year is passing — "
-                   "consider slowing down or raising the budget.",
-                   icon=":material/warning:")
     else:
-        st.success(f"On pace! {fmt(budget - spent, DC, rates)} left for the rest of the year.",
+        st.success(f"{fmt(remaining, DC, rates)} remains for {period_label}.",
                    icon=":material/check_circle:")
 else:
     st.info("Set a yearly travel budget in the settings above")
@@ -123,45 +171,19 @@ else:
 # ── Breakdown + savings goal ──────────────────────────────────────────────────
 c1, c2 = st.columns(2)
 with c1:
-    st.subheader(f"Travel spending by month ({year})")
-    if not dfe.empty:
-        def _is_travel(row):
-            # Mirror travel_spent's semantics: a bare SUBCATEGORY name in the
-            # pool matches that subcategory across categories.
-            for p in pairs:
-                if " › " in p:
-                    cat, sub = p.split(" › ", 1)
-                    cat, sub = cat.strip(), sub.strip()
-                else:
-                    cat, sub = p.strip(), ""
-                if sub and cat in CAT_LIST:
-                    if row["category"] != cat or row["subcategory"] != sub:
-                        continue
-                    return True
-                if not sub and cat in CAT_LIST:
-                    if row["category"] == cat:
-                        return True
-                elif not sub and cat in ALL_SUBCATS:
-                    if row["subcategory"] == cat:
-                        return True
-            return False
-
-        ydf = dfe[dfe["date"].dt.year == year].copy()
-        mt = ydf[ydf.apply(_is_travel, axis=1)].copy()
-        if not mt.empty:
-            mt["month"] = mt["date"].dt.to_period("M").astype(str)
-            monthly = mt.groupby("month")["amount_eur"].sum().reset_index()
-            monthly["d"] = monthly["amount_eur"].apply(lambda x: x * (rates.get(DC, 1.0) or 1.0) if DC != "EUR" else x)
-            fig = px.bar(monthly, x="month", y="d",
-                         labels={"d": f"Spent ({get_currency_symbol(DC)})", "month": "Month"},
-                         color_discrete_sequence=[CHART_COLORS[3]])
-            fig.update_layout(plot_bgcolor="rgba(0,0,0,0)",
-                              paper_bgcolor="rgba(0,0,0,0)", showlegend=False)
-            st.plotly_chart(fig, width="stretch")
-        else:
-            st.caption("No travel spending logged this year yet.")
+    st.subheader(f"Travel spending · {period_label}")
+    if not selected_travel.empty:
+        selected_travel["month"] = selected_travel["date"].dt.to_period("M").astype(str)
+        monthly = selected_travel.groupby("month")["amount_eur"].sum().reset_index()
+        monthly["d"] = monthly["amount_eur"].apply(lambda x: x * (rates.get(DC, 1.0) or 1.0) if DC != "EUR" else x)
+        fig = px.bar(monthly, x="month", y="d",
+                     labels={"d": f"Spent ({get_currency_symbol(DC)})", "month": "Month"},
+                     color_discrete_sequence=[CHART_COLORS[3]])
+        fig.update_layout(plot_bgcolor="rgba(0,0,0,0)",
+                          paper_bgcolor="rgba(0,0,0,0)", showlegend=False)
+        st.plotly_chart(fig, width="stretch")
     else:
-        st.caption("No expenses yet.")
+        st.caption(f"No travel spending logged for {period_label}.")
 
 with c2:
     st.subheader("Vacation savings goal")
@@ -256,13 +278,15 @@ else:
                               if t["participants_json"] else ""))
             with h2c:
                 env = float(t["envelope_eur"] or 0.0)
-                spent_t = travel_spent_in_range(dfe, pairs,
-                                                t_start, t_end)
+                spend_through = t_end if today >= t_end else today
+                spent_t = trip_spending(dfe, pairs, t_start, spend_through)
                 left = env - spent_t
                 st.metric("Envelope", fmt(env, DC, rates),
                           border=True)
-                st.metric("Spent so far", fmt(spent_t, DC, rates),
-                          delta=(fmt(left, DC, rates) + " left"),
+                st.metric("Total spent" if today > t_end else "Spent to date",
+                          fmt(spent_t, DC, rates),
+                          delta=((fmt(left, DC, rates) + " left") if left >= 0
+                                 else (fmt(abs(left), DC, rates) + " over")),
                           border=True)
             with h3c:
                 if st.button("Delete", key=f"trip_del_{t['id']}",
@@ -285,17 +309,12 @@ else:
                            icon=":material/check_circle:")
 
             # cumulative spend vs ideal line for the window
-            if not dfe.empty:
-                win = dfe[(dfe["date"].dt.date >= t_start)
-                          & (dfe["date"].dt.date <= min(today, t_end))]
-                if not win.empty:
-                    daily = (win.groupby(win["date"].dt.date)["amount_eur"]
-                             .sum().sort_index().cumsum().reset_index())
-                    daily.columns = ["d", "spent"]
-                    ideal = [(per_day * i) for i in range(len(daily))]
-                    daily["ideal pace"] = ideal
-                    chart_df = daily.rename(columns={"d": "Day"}).set_index("Day")
-                    st.line_chart(chart_df, height=220)
+            pace_through = min(today, t_end)
+            if pace_through >= t_start:
+                chart_df = trip_pace_series(
+                    dfe, pairs, t_start, pace_through, env,
+                    planned_end_inclusive=t_end)
+                st.line_chart(chart_df, height=220)
 
             with st.expander("Packing checklist", icon=":material/checklist:"):
                 items = list(t["checklist_json"] or [])

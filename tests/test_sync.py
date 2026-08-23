@@ -12,7 +12,7 @@ import pytest
 from db import (
     init_db, create_user, delete_user_account, username_exists,
     get_user_by_username, add_expense, get_expenses, get_sync_conflicts,
-    update_expense,
+    update_expense, Expense, get_session,
 )
 from auth import hash_password
 from utils import INCOME_TYPES
@@ -344,6 +344,41 @@ def test_snapshot_truncation_flag(two_users):
     snap, truncated = snapshot(uid_a, limit=3)
     assert truncated is True
     assert len(snap["expenses"]) == 3
+
+    from sync_core import snapshot_page
+    page1, truncated, cursor = snapshot_page(uid_a, limit=3)
+    page2, truncated2, _cursor = snapshot_page(uid_a, limit=3, after=cursor)
+    snap = page1
+    assert truncated2 is False
+    assert len(page2["expenses"]) == 2
+    assert ({row["id"] for row in snap["expenses"]}
+            .isdisjoint({row["id"] for row in page2["expenses"]}))
+
+
+def test_keyset_snapshot_defers_concurrent_edit_without_skipping(two_users):
+    uid_a, _ = two_users
+    for rid in ("a", "b", "c", "d"):
+        assert apply_changes(uid_a, [_expense_change(rid)])["applied"]
+    cutoff = datetime.now(timezone.utc).replace(tzinfo=None)
+    first, truncated, cursor = sync_core.snapshot_page(
+        uid_a, limit=2, until=cutoff)
+    assert truncated is True
+    assert [row["id"] for row in first["expenses"]] == ["a", "b"]
+
+    # A row not yet fetched changes after the frozen cutoff. It must not
+    # shift another row out of this snapshot, and must arrive next sync.
+    with get_session() as session:
+        row = session.query(Expense).filter(Expense.user_id == uid_a,
+                                            Expense.id == "c").one()
+        row.notes = "changed during paging"
+        row.updated_at = cutoff + timedelta(seconds=1)
+    second, truncated, _ = sync_core.snapshot_page(
+        uid_a, limit=2, after=cursor, until=cutoff)
+    assert truncated is False
+    assert [row["id"] for row in second["expenses"]] == ["d"]
+
+    following, _truncated, _ = sync_core.snapshot_page(uid_a, since=cutoff)
+    assert [row["id"] for row in following["expenses"]] == ["c"]
 
 
 # ── income_type enum (v2) ──────────────────────────────────────────────────────

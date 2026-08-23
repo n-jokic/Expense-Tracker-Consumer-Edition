@@ -7,7 +7,7 @@ import pytest
 
 import db
 from ai.safety import sanitize_tool_result
-from ai.tool_registry import TOOLS
+from ai.tool_registry import TOOLS, execute_confirmed_mutation
 from auth import hash_password
 from db import (create_user, delete_user_account,
                 get_expenses, get_income_templates, get_recurring,
@@ -127,6 +127,14 @@ def test_threshold_confirmation_gate(user):
                                 confirm=True)
     assert out2.get("changed") is True
     assert C.mutations_last_24h(user) == n_before + 1
+
+
+def test_confirmed_dispatch_rejects_unallowlisted_service_command(user):
+    """A service name with an allowed-looking prefix is not an AI command."""
+    with pytest.raises(C.CommandError, match="Unknown agent command"):
+        execute_confirmed_mutation(user, "delete_income", {
+            "income_id": "missing",
+        })
 
 
 def test_dry_run_books_nothing(user):

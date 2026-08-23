@@ -1,47 +1,29 @@
 /**
  * Phase-0 walking skeleton, ledger increment: month-navigable summary header
  * (parity math from mobile/core) + offline expense logging + filtered list.
- * Fully autonomous (no network, no PC). Encrypted persistence is the next
- * increment (mobile/plan.md Workstream A).
+ * Fully autonomous (no network or PC required) with encrypted local storage.
  */
-import React, { useEffect, useRef, useState } from "react";
+import React, { useState } from "react";
 import {
-  Button, KeyboardAvoidingView, Modal, Platform, SafeAreaView, ScrollView,
+  Alert, Button, KeyboardAvoidingView, Modal, Platform, ScrollView,
   StyleSheet, Text, TextInput, View,
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
 
-import {
-  Account,
-  Expense,
-  Holding,
-  Income,
-  Loan,
-  SavingsEntry,
-  TermAccount,
-  openStore,
-} from "./src/store";
+import { useApp } from "./src/AppProvider";
 import { unallocatedBreakdown } from "./core/src/invariant";
-import { getBootstrap, listConflicts, pair, pullAll, pushChanges, resolveConflict,
-  type ConflictJson } from "./src/syncClient";
-import { planSnapshotMerge } from "./core/src/sync";
-import { rowToExpense, rowToHolding, rowToIncome, rowToLoan, rowToSavingsEntry,
-  rowToTermAccount } from "./core/src/merge";
-import { deletionFields, expenseToFields, incomeToFields, loanToFields,
-  savingsEntryToFields, termAccountToFields } from "./core/src/pushmap";
-import { Outbox } from "./core/src/outbox";
-import { makeSyncStateStore, MemoryKV } from "./src/persist";
+import { deletionFields, expenseToFields, holdingDeletionFields,
+  incomeToFields, loanToFields, newHoldingFields, savingsEntryToFields,
+  termAccountToFields } from "./core/src/pushmap";
 import { monthBounds } from "./core/src/periods";
 import { expenseSummary } from "./core/src/summary";
 import { pyRound } from "./core/src/money";
-
-const store = openStore();
+import { useThemeColors } from "./src/theme";
 
 const MONTH_NAMES = [
   "January", "February", "March", "April", "May", "June", "July",
   "August", "September", "October", "November", "December",
 ];
-
 function shiftMonth(iso: string, delta: number): string {
   let [y, m] = iso.split("-").map(Number);
   m += delta;
@@ -51,14 +33,8 @@ function shiftMonth(iso: string, delta: number): string {
 }
 
 export default function App() {
-  const [account, setAccount] = useState<Account | null>(null);
-  const [name, setName] = useState("");
-  const [expenses, setExpenses] = useState<Expense[]>([]);
-  const [incomes, setIncomes] = useState<Income[]>([]);
-  const [savings, setSavings] = useState<SavingsEntry[]>([]);
-  const [accounts, setAccounts] = useState<TermAccount[]>([]);
-  const [loans, setLoans] = useState<Loan[]>([]);
-  const [holdings, setHoldings] = useState<Holding[]>([]);
+  const colors = useThemeColors();
+  const { store, account, error, expenses, incomes, savings, accounts, loans, holdings, refreshLedger, queue } = useApp();
   const [mode, setMode] = useState<
     "expense" | "income" | "savings" | "account" | "loan" | "holding"
   >("expense");
@@ -72,69 +48,7 @@ export default function App() {
   const [editAmount, setEditAmount] = useState("");
   const [editLabel, setEditLabel] = useState(""); // category / source / goal
   const [editNote, setEditNote] = useState("");
-  const [syncUrl, setSyncUrl] = useState("");
-  const [syncCode, setSyncCode] = useState("");
-  const [syncInfo, setSyncInfo] = useState<string | null>(null);
-  const [syncError, setSyncError] = useState<string | null>(null);
-  const [syncToken, setSyncToken] = useState<string | null>(null);
-  const [pullInfo, setPullInfo] = useState<string | null>(null);
-  const outboxRef = useRef(new Outbox());
-  const syncStoreRef = useRef(makeSyncStateStore(new MemoryKV()));
-  const [pendingCount, setPendingCount] = useState(0);
-  const [conflictsList, setConflictsList] = useState<ConflictJson[]>([]);
-
-  useEffect(() => {
-    store.getAccount().then(setAccount);
-  }, []);
-  // Restore sync state once on mount: token/url rehydrate the panel,
-  // a persisted outbox resumes pending pushes after a reload.
-  useEffect(() => {
-    syncStoreRef.current.load().then(({ token, url, outbox }) => {
-      if (outbox.size > 0) {
-        outboxRef.current = outbox;
-        setPendingCount(outbox.size);
-      }
-      if (token && url) {
-        setSyncToken(token);
-        setSyncUrl(url);
-      }
-    });
-  }, []);
-
-  const refreshLedger = () => {
-    store.listExpenses().then(setExpenses);
-    store.listIncomes().then(setIncomes);
-    store.listSavings().then(setSavings);
-    store.listAccounts().then(setAccounts);
-    store.listLoans().then(setLoans);
-    store.listHoldings().then(setHoldings);
-  };
-  useEffect(refreshLedger, [account]);
-
-  if (!account) {
-    return (
-      <SafeAreaView style={st.center}>
-        <Text style={st.h1}>Expense Tracker</Text>
-        <Text style={st.muted}>Local account (stays on this phone)</Text>
-        <TextInput
-          style={st.input}
-          placeholder="Your name"
-          value={name}
-          onChangeText={setName}
-          autoCapitalize="words"
-        />
-        <Button
-          title="Create local account"
-          disabled={name.trim().length === 0}
-          onPress={() => store
-            .putAccount({ id: String(Date.now()), name: name.trim() })
-            .then(() => store.getAccount())
-            .then(setAccount)}
-        />
-        <StatusBar style="auto" />
-      </SafeAreaView>
-    );
-  }
+  if (!store || !account) return null;
 
   const bounds = monthBounds(monthCursor ?? "current");
   const summary = expenseSummary(
@@ -222,7 +136,7 @@ export default function App() {
   const saveEdit = () => {
     if (!editing) return;
     const eur = Number(editAmount.replace(",", "."));
-    if (!Number.isFinite(eur)) return;
+    if (!Number.isFinite(eur) || (editing.kind === "savings" ? eur === 0 : eur <= 0)) return;
     if (editing.kind === "expense") {
       const e = expenses.find((x) => x.id === editing.id);
       if (!e) return;
@@ -256,15 +170,20 @@ export default function App() {
     } else if (editing.kind === "holding") {
       const h = holdings.find((x) => x.id === editing.id);
       if (!h) return;
-      void store.updateHolding({ ...h, costEur: pyRound(eur, 2), symbol: editLabel.trim().toUpperCase() }).then(refreshLedger);
+      const updated = {
+        ...h,
+        symbol: editLabel.trim().toUpperCase() || "ASSET",
+      };
+      queue("holdings", h.id, { symbol: updated.symbol });
+      void store.updateHolding(updated).then(refreshLedger);
     }
     setEditing(null);
   };
 
   const deleteRow = () => {
     if (!editing) return;
-    // Tombstone tables queue a soft-delete push; loans/holdings have no
-    // soft-delete column server-side, so their deletes stay local-only.
+    // Tombstone tables queue a soft-delete push. Holdings have no tombstone
+    // column, so sync a zero-position mutation before removing the local row.
     if (editing.kind === "expense" || editing.kind === "income" ||
         editing.kind === "savings" || editing.kind === "account") {
       const table = editing.kind === "expense" ? "expenses"
@@ -276,9 +195,24 @@ export default function App() {
     else if (editing.kind === "income") void store.deleteIncome(editing.id).then(refreshLedger);
     else if (editing.kind === "savings") void store.deleteSavings(editing.id).then(refreshLedger);
     else if (editing.kind === "loan") void store.deleteLoan(editing.id).then(refreshLedger);
-    else if (editing.kind === "holding") void store.deleteHolding(editing.id).then(refreshLedger);
+    else if (editing.kind === "holding") {
+      const h = holdings.find((x) => x.id === editing.id);
+      if (h) queue("holdings", h.id, holdingDeletionFields(h.symbol));
+      void store.deleteHolding(editing.id).then(refreshLedger);
+    }
     else void store.deleteAccount(editing.id).then(refreshLedger);
     setEditing(null);
+  };
+  const confirmDelete = () => {
+    if (!editing) return;
+    Alert.alert(
+      "Delete this record?",
+      "The local record will be removed. Synced transaction types will also queue a deletion for the PC.",
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: "Delete", style: "destructive", onPress: deleteRow },
+      ],
+    );
   };
   const inMonth = expenses.filter((e) => {
     const d = e.createdAt.slice(0, 10);
@@ -286,12 +220,6 @@ export default function App() {
   });
   const monthLabel = MONTH_NAMES[Number(bounds.start.slice(5, 7)) - 1] +
     " " + bounds.start.slice(0, 4);
-
-  const queue = (table: string, id: string, fields: Record<string, unknown>) => {
-    outboxRef.current.push(table, id, fields);
-    setPendingCount(outboxRef.current.size);
-    void syncStoreRef.current.saveOutbox(outboxRef.current);
-  };
 
   const submitLedger = () => {
     if (mode === "loan") {
@@ -316,12 +244,14 @@ export default function App() {
     if (mode === "holding") {
       const eur = Number(amount.replace(",", "."));
       if (!Number.isFinite(eur) || eur <= 0) return;
-      store
-        .addHolding({
-          id: String(Date.now()),
-          symbol: note.trim().toUpperCase() || "ASSET",
-          costEur: pyRound(eur, 2),
-        })
+      const holdingId = String(Date.now());
+      const holding = {
+        id: holdingId,
+        symbol: note.trim().toUpperCase() || "ASSET",
+        costEur: pyRound(eur, 2),
+      };
+      queue("holdings", holdingId, { ...newHoldingFields(holding), quantity: 1 });
+      store.addHolding(holding)
         .then(() => {
           setAmount("");
           setNote("");
@@ -415,34 +345,37 @@ export default function App() {
       style={{ flex: 1 }}
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
-      <SafeAreaView style={st.wrap}>
-        <Text style={st.h1}>Hi, {account.name}</Text>
-        <Text style={st.muted}>Offline-first ledger · PC sync ready</Text>
+      <View style={[st.wrap, { backgroundColor: colors.background }]}>
+        <Text accessibilityRole="header" style={[st.h1, { color: colors.text }]}>Hi, {account.name}</Text>
+        <Text style={[st.muted, { color: colors.muted }]}>Offline-first ledger · PC sync ready</Text>
+        {error && <Text style={{ color: colors.danger }}>{error}</Text>}
 
         <View style={st.monthNav}>
-          <Button title="‹" onPress={() => setMonthCursor(shiftMonth(bounds.start.slice(0, 7), -1))} />
-          <Text style={st.month}>{monthLabel}</Text>
-          <Button title="›" onPress={() => setMonthCursor(shiftMonth(bounds.start.slice(0, 7), 1))} />
+          <Button title="‹" accessibilityLabel="Previous month" onPress={() => setMonthCursor(shiftMonth(bounds.start.slice(0, 7), -1))} />
+          <Text style={[st.month, { color: colors.text }]}>{monthLabel}</Text>
+          <Button title="›" accessibilityLabel="Next month" onPress={() => setMonthCursor(shiftMonth(bounds.start.slice(0, 7), 1))} />
         </View>
-        <View style={st.summary}>
-          <Text style={st.summaryLine}>Spent €{summary.spent_eur.toFixed(2)}</Text>
-          <Text style={st.summaryLine}>Net −€{(-summary.net_eur).toFixed(2)}</Text>
-          <Text style={st.muted}>Unallocated €{unallocated.unallocated_eur.toFixed(2)}</Text>
+        <View style={[st.summary, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+          <Text style={[st.summaryLine, { color: colors.text }]}>Spent €{summary.spent_eur.toFixed(2)}</Text>
+          <Text style={[st.summaryLine, { color: summary.net_eur >= 0 ? colors.success : colors.danger }]}>
+            Net {summary.net_eur >= 0 ? "+" : "−"}€{Math.abs(summary.net_eur).toFixed(2)}
+          </Text>
+          <Text style={[st.muted, { color: colors.muted }]}>Unallocated €{unallocated.unallocated_eur.toFixed(2)}</Text>
           {goalBalances.length > 0 && (
-            <Text style={st.muted}>
+            <Text style={[st.muted, { color: colors.muted }]}>
               Goals: {goalBalances.map((g) => `${g.goal} €${g.balance.toFixed(2)}`).join(" · ")}
             </Text>
           )}
           {summary.top_category && (
-            <Text style={st.muted}>Top: {summary.top_category.category} 
+            <Text style={[st.muted, { color: colors.muted }]}>Top: {summary.top_category.category}{" "}
               €{summary.top_category.amount_eur.toFixed(2)}</Text>
           )}
           {(monthCursor !== null) && (
-            <Text style={st.muted} onPress={() => setMonthCursor(null)}>Back to current month</Text>
+            <Text accessibilityRole="button" accessibilityLabel="Back to current month" style={[st.muted, { color: colors.blue }]} onPress={() => setMonthCursor(null)}>Back to current month</Text>
           )}
         </View>
 
-        <View style={st.modeRow}>
+        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={st.modeRow}>
           <Button
             title={mode === "expense" ? "● Expense" : "Expense"}
             onPress={() => setMode("expense")}
@@ -467,10 +400,11 @@ export default function App() {
             title={mode === "holding" ? "● Asset" : "Asset"}
             onPress={() => setMode("holding")}
           />
-        </View>
-        <View style={st.form}>
+        </ScrollView>
+        <View style={[st.form, { backgroundColor: colors.surface, borderColor: colors.border }]}>
           <TextInput
-            style={[st.input, st.grow]}
+            accessibilityLabel="Amount in euros"
+            style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.background }]}
             placeholder={
               mode === "expense" ? "Amount (EUR)" :
               mode === "income" ? "Amount received (EUR)" :
@@ -482,17 +416,24 @@ export default function App() {
             keyboardType="decimal-pad"
             value={amount}
             onChangeText={setAmount}
+            placeholderTextColor={colors.muted}
           />
+          {mode === "expense" && (
+            <TextInput
+              accessibilityLabel="Expense category"
+              style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.background }]}
+              placeholder="Category"
+              placeholderTextColor={colors.muted}
+              value={category}
+              onChangeText={setCategory}
+              autoCapitalize="words"
+            />
+          )}
           <TextInput
-            style={[st.input, st.grow]}
-            placeholder="Category"
-            value={category}
-            onChangeText={setCategory}
-            autoCapitalize="words"
-          />
-          <TextInput
-            style={[st.input, st.grow]}
+            accessibilityLabel={mode === "expense" ? "Expense note" : mode === "income" ? "Income source" : mode === "holding" ? "Asset symbol" : mode === "loan" ? "Loan name" : "Goal or account name"}
+            style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.background }]}
             placeholder="Note (optional)"
+            placeholderTextColor={colors.muted}
             value={note}
             onChangeText={setNote}
           />
@@ -500,240 +441,127 @@ export default function App() {
         </View>
         <ScrollView style={st.list}>
           {inMonth.length === 0 && (
-            <Text style={st.muted}>Nothing logged this month.</Text>
+            <Text style={[st.muted, { color: colors.muted }]}>Nothing logged this month.</Text>
           )}
           {[...inMonth].reverse().map((e) => (
-            <Text key={e.id} style={st.row} onPress={() => openEditor("expense", e.id)}>
+            <Text key={e.id} accessibilityRole="button" style={[st.row, { color: colors.text, borderBottomColor: colors.border }]} onPress={() => openEditor("expense", e.id)}>
               €{e.amountEur.toFixed(2)}{e.category ? ` · ${e.category}` : ""}
               {e.note ? ` — ${e.note}` : ""}
             </Text>
           ))}
           {inMonthIncomes.length > 0 && (
-            <Text style={st.section}>Income</Text>
+            <Text style={[st.section, { color: colors.muted }]}>Income</Text>
           )}
           {[...inMonthIncomes].reverse().map((i) => (
-            <Text key={i.id} style={[st.row, st.income]} onPress={() => openEditor("income", i.id)}>
+            <Text key={i.id} accessibilityRole="button" style={[st.row, { color: colors.success, borderBottomColor: colors.border }]} onPress={() => openEditor("income", i.id)}>
               +€{i.amountEur.toFixed(2)} · {i.source}
             </Text>
           ))}
           {accounts.length > 0 && (
-            <Text style={st.section}>Term accounts</Text>
+            <Text style={[st.section, { color: colors.muted }]}>Term accounts</Text>
           )}
           {[...accounts].reverse().map((a) => (
-            <Text key={a.id} style={[st.row, a.status === "closed" && st.closed]} onPress={() => openEditor("account", a.id)}>
+            <Text key={a.id} accessibilityRole="button" style={[st.row, { color: colors.text, borderBottomColor: colors.border }, a.status === "closed" && st.closed]} onPress={() => openEditor("account", a.id)}>
               €{a.amountEur.toFixed(2)} → {a.goalName}{a.status === "closed" ? " (closed)" : ""}
             </Text>
           ))}
           {loans.length > 0 && (
-            <Text style={st.section}>Loans</Text>
+            <Text style={[st.section, { color: colors.muted }]}>Loans</Text>
           )}
           {loans.map((l) => (
-            <Text key={l.id} style={[st.row, st.liability]} onPress={() => openEditor("loan", l.id)}>
+            <Text key={l.id} accessibilityRole="button" style={[st.row, { color: colors.danger, borderBottomColor: colors.border }]} onPress={() => openEditor("loan", l.id)}>
               −€{l.principalEur.toFixed(2)} · {l.name}
             </Text>
           ))}
           {holdings.length > 0 && (
-            <Text style={st.section}>Assets (cost basis)</Text>
+            <Text style={[st.section, { color: colors.muted }]}>Assets (cost basis)</Text>
           )}
           {holdings.map((h) => (
-            <Text key={h.id} style={st.row} onPress={() => openEditor("holding", h.id)}>
+            <Text key={h.id} accessibilityRole="button" style={[st.row, { color: colors.text, borderBottomColor: colors.border }]} onPress={() => openEditor("holding", h.id)}>
               {h.symbol} · €{h.costEur.toFixed(2)}
             </Text>
           ))}
           {inMonthSavings.length > 0 && (
-            <Text style={st.section}>Savings moves</Text>
+            <Text style={[st.section, { color: colors.muted }]}>Savings moves</Text>
           )}
           {[...inMonthSavings].reverse().map((s) => (
-            <Text key={s.id} style={st.row} onPress={() => openEditor("savings", s.id)}>
+            <Text key={s.id} accessibilityRole="button" style={[st.row, { color: colors.text, borderBottomColor: colors.border }]} onPress={() => openEditor("savings", s.id)}>
               {s.amountEur >= 0 ? "+" : "−"}€{Math.abs(s.amountEur).toFixed(2)} → {s.goalName}
             </Text>
           ))}
         </ScrollView>
 
-        <View style={st.section}>
-          <Text style={st.h2}>PC sync (experimental)</Text>
-          <TextInput
-            style={st.input}
-            placeholder="Sync API URL (e.g. http://192.168.1.10:8502)"
-            value={syncUrl}
-            onChangeText={setSyncUrl}
-            autoCapitalize="none"
-            autoCorrect={false}
-          />
-          <TextInput
-            style={st.input}
-            placeholder="Pairing code (see PC Settings -> Sync)"
-            value={syncCode}
-            onChangeText={setSyncCode}
-            autoCapitalize="characters"
-          />
-          <Button
-            title="Pair"
-            disabled={!syncUrl.trim() || syncCode.trim().length < 4}
-            onPress={() => {
-              setSyncError(null);
-              const pairedUrl = syncUrl.trim();
-              pair(pairedUrl, syncCode)
-                .then(({ token }) => {
-                  setSyncToken(token);
-                  void syncStoreRef.current.saveToken(pairedUrl, token);
-                  return getBootstrap(pairedUrl, token);
-                })
-                .then((b) => setSyncInfo(`Paired as user ${b.user_id} - protocol v${b.protocol_version} - revision ${b.revision} - ${b.taxonomy.categories.length} categories`))
-                .catch((e) => setSyncError(e instanceof Error ? e.message : String(e)));
-            }}
-          />
-          {syncInfo && <Text style={st.muted}>{syncInfo}</Text>}
-          {syncToken && (
-            <Button title="Pull server data" onPress={() => {
-              setSyncError(null);
-              pullAll(syncUrl, syncToken)
-                .then(({ snapshot, newIdMap }) => {
-                  for (const m of newIdMap) {
-                    void store.remapSyncedId(
-                      m.table as Parameters<typeof store.remapSyncedId>[0],
-                      m.from, m.to);
-                  }
-                  const plan = planSnapshotMerge(snapshot as never);
-                  const by: Record<string, Record<string, unknown>[]> = {};
-                  for (const p of plan) {
-                    (by[p.table] ??= []).push(p.row);
-                  }
-                  const mapped = {
-                    expenses: (by.expenses ?? []).map(rowToExpense),
-                    incomes: (by.income ?? []).map(rowToIncome),
-                    savingsEntries: (by.savings ?? []).map(rowToSavingsEntry),
-                    accounts: (by.savings_accounts ?? []).map(rowToTermAccount),
-                    loans: (by.loans ?? []).map(rowToLoan),
-                    holdings: (by.holdings ?? []).map(rowToHolding),
-                  };
-                  return store.upsertSynced(mapped).then(() => {
-                    refreshLedger();
-                    const n = mapped.expenses.length + mapped.incomes.length +
-                      mapped.savingsEntries.length + mapped.accounts.length +
-                      mapped.loans.length + mapped.holdings.length;
-                    setPullInfo(`Merged ${n} records across 6 tables`);
-                  });
-                })
-                .catch((e) => setSyncError(e instanceof Error ? e.message : String(e)));
-            }} />
-          )}
-          <Button
-            title={`Push ${pendingCount} pending change${pendingCount === 1 ? "" : "s"}`}
-            disabled={!syncToken || !syncUrl.trim() || pendingCount === 0}
-            onPress={() => {
-              if (!syncToken || !syncUrl.trim()) return;
-              setSyncError(null);
-              const batch = outboxRef.current.drain(500);
-              pushChanges(syncUrl, syncToken, batch, null)
-                .then(({ applied, conflicts, failed, appliedEntries }) => {
-                  outboxRef.current.ack(appliedEntries);
-                  setPendingCount(outboxRef.current.size);
-                  void syncStoreRef.current.saveOutbox(outboxRef.current);
-                  setPullInfo(`Pushed ${applied}, ${conflicts} conflict(s), ${failed} failed`);
-                  if (conflicts > 0) {
-                    listConflicts(syncUrl, syncToken).then(setConflictsList).catch(() => {});
-                  }
-                })
-                .catch((e) => setSyncError(e instanceof Error ? e.message : String(e)));
-            }}
-          />
-          {pullInfo && <Text style={st.muted}>{pullInfo}</Text>}
-          {conflictsList.length > 0 && (
-            <View style={{ width: "100%" }}>
-              {conflictsList.map((c) => (
-                <View key={String(c.id)} style={st.section}>
-                  <Text style={st.muted}>
-                    Conflict on {c.table_name} · {c.record_id}
-                  </Text>
-                  <View style={st.form}>
-                    <Button title="Keep mine" onPress={() => {
-                      if (!syncToken || !syncUrl.trim()) return;
-                      resolveConflict(syncUrl, syncToken, c.id, "device")
-                        .then(() => listConflicts(syncUrl, syncToken))
-                        .then(setConflictsList)
-                        .then(refreshLedger)
-                        .catch((e) => setSyncError(e instanceof Error ? e.message : String(e)));
-                    }} />
-                    <Button title="Keep PC" onPress={() => {
-                      if (!syncToken || !syncUrl.trim()) return;
-                      resolveConflict(syncUrl, syncToken, c.id, "server")
-                        .then(() => listConflicts(syncUrl, syncToken))
-                        .then((next) => { setConflictsList(next); refreshLedger(); })
-                        .catch((e) => setSyncError(e instanceof Error ? e.message : String(e)));
-                    }} />
-                  </View>
-                </View>
-              ))}
-            </View>
-          )}
-          {syncError && <Text style={[st.muted, st.closed]}>{syncError}</Text>}
-        </View>
         <Modal visible={editing !== null} transparent animationType="slide">
           <View style={st.sheetWrap}>
-            <View style={st.sheet}>
-              <Text style={st.h1}>
-                Edit {editing?.kind === "expense" ? "expense" : editing?.kind === "income" ? "income" : editing?.kind === "savings" ? "savings move" : "term account"}
+            <View accessibilityViewIsModal style={[st.sheet, { backgroundColor: colors.surface }]}>
+              <Text accessibilityRole="header" style={[st.h1, { color: colors.text }]}>
+                Edit {editing?.kind === "expense" ? "expense" : editing?.kind === "income" ? "income" : editing?.kind === "savings" ? "savings move" : editing?.kind === "account" ? "term account" : editing?.kind}
               </Text>
+              {editing?.kind === "holding" ? (
+                <Text style={[st.muted, { color: colors.muted }]}>Edit quantity and cost basis on desktop to preserve the original position and currency.</Text>
+              ) : (
+                <TextInput
+                  accessibilityLabel="Edit amount in euros"
+                  style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.background }]}
+                  placeholder="Amount (EUR)"
+                  placeholderTextColor={colors.muted}
+                  keyboardType="decimal-pad"
+                  value={editAmount}
+                  onChangeText={setEditAmount}
+                />
+              )}
               <TextInput
-                style={st.input}
-                placeholder="Amount (EUR)"
-                keyboardType="decimal-pad"
-                value={editAmount}
-                onChangeText={setEditAmount}
-              />
-              <TextInput
-                style={st.input}
-                placeholder={editing?.kind === "expense" ? "Category" : editing?.kind === "income" ? "Source" : editing?.kind === "savings" ? "Goal" : "Goal / deposit name"}
+                accessibilityLabel="Edit record label"
+                style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.background }]}
+                placeholder={editing?.kind === "expense" ? "Category" : editing?.kind === "income" ? "Source" : editing?.kind === "savings" ? "Goal" : editing?.kind === "holding" ? "Symbol" : editing?.kind === "loan" ? "Loan name" : "Goal / deposit name"}
+                placeholderTextColor={colors.muted}
                 value={editLabel}
                 onChangeText={setEditLabel}
                 autoCapitalize="words"
               />
               {editing?.kind === "expense" && (
                 <TextInput
-                  style={st.input}
+                  accessibilityLabel="Edit expense note"
+                  style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.background }]}
                   placeholder="Note"
+                  placeholderTextColor={colors.muted}
                   value={editNote}
                   onChangeText={setEditNote}
                 />
               )}
-              <View style={st.form}>
+              <View style={st.actions}>
                 <Button title="Save" onPress={saveEdit} />
-                <Button title="Delete" onPress={deleteRow} />
+                <Button title="Delete" color={colors.danger} onPress={confirmDelete} />
                 <Button title="Cancel" onPress={() => setEditing(null)} />
               </View>
             </View>
           </View>
         </Modal>
-        <StatusBar style="auto" />
-      </SafeAreaView>
+        <StatusBar style={colors.dark ? "light" : "dark"} />
+      </View>
     </KeyboardAvoidingView>
   );
 }
 
 const st = StyleSheet.create({
   wrap: { flex: 1, padding: 16, gap: 8 },
-  center: { flex: 1, justifyContent: "center", padding: 24, gap: 12 },
   h1: { fontSize: 22, fontWeight: "700" },
-  h2: { fontSize: 17, fontWeight: "600" },
   muted: { opacity: 0.6 },
   input: {
-    borderWidth: 1, borderColor: "#bbb", borderRadius: 8,
+    width: "100%", borderWidth: 1, borderRadius: 8,
     paddingHorizontal: 10, paddingVertical: 8,
   },
-  form: { flexDirection: "row", alignItems: "center", gap: 8 },
-  grow: { flexGrow: 1 },
+  form: { borderWidth: 1, borderRadius: 14, padding: 12, gap: 8 },
+  actions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   list: { marginTop: 8 },
-  row: { paddingVertical: 4, fontSize: 16 },
+  row: { paddingVertical: 9, fontSize: 16, borderBottomWidth: StyleSheet.hairlineWidth },
   monthNav: { flexDirection: "row", alignItems: "center", gap: 12 },
   month: { fontSize: 17, fontWeight: "600", flexGrow: 1, textAlign: "center" },
-  summary: { flexDirection: "column", gap: 2 },
+  summary: { flexDirection: "column", gap: 4, borderWidth: 1, borderRadius: 14, padding: 12 },
   summaryLine: { fontSize: 16, fontWeight: "500" },
-  modeRow: { flexDirection: "row", gap: 8 },
+  modeRow: { flexDirection: "row", gap: 8, paddingRight: 16 },
   section: { fontWeight: "700", marginTop: 8, opacity: 0.7 },
-  income: { color: "#1a7f37" },
   closed: { opacity: 0.45 },
-  liability: { color: "#b3261e" },
   sheetWrap: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.4)" },
   sheet: { backgroundColor: "white", padding: 20, gap: 10, borderTopLeftRadius: 16, borderTopRightRadius: 16 },
 });

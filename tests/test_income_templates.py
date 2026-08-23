@@ -101,6 +101,20 @@ def test_unlogged_detection_month_scoped(user):
         tpls, stale, TODAY)) == 1
 
 
+def test_unlogged_detection_accepts_live_income_schema(user):
+    """Live income rows use ``source`` rather than expense-style description."""
+    tid = add_income_template(user, {"description": "Salary",
+                                     "income_type": "Salary",
+                                     "amount": 3000.0, "currency": "EUR",
+                                     "amount_eur": 3000.0, "due_day": 1})
+    tpls = get_income_templates(user)
+    logged = pd.DataFrame([{
+        "date": pd.Timestamp(TODAY), "source": "Salary",
+        "actual_eur": 3000.0, "template_id": tid}])
+    assert notifications._unlogged_income_templates(
+        tpls, logged, TODAY) == []
+
+
 def test_add_income_maps_template_fields(user):
     add_income_template(user, {"description": "Rent income",
                                "income_type": "Rental", "amount": 800.0,
