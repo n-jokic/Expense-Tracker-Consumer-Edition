@@ -4,7 +4,7 @@
  * Fully autonomous (no network, no PC). Encrypted persistence is the next
  * increment (mobile/plan.md Workstream A).
  */
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
   Button, KeyboardAvoidingView, Modal, Platform, SafeAreaView, ScrollView,
   StyleSheet, Text, TextInput, View,
@@ -26,6 +26,9 @@ import { getBootstrap, pair, pushChanges } from "./src/syncClient";
 import { planSnapshotMerge } from "./core/src/sync";
 import { rowToExpense, rowToHolding, rowToIncome, rowToLoan, rowToSavingsEntry,
   rowToTermAccount } from "./core/src/merge";
+import { deletionFields, expenseToFields, incomeToFields, loanToFields,
+  savingsEntryToFields, termAccountToFields } from "./core/src/pushmap";
+import { Outbox } from "./core/src/outbox";
 import { monthBounds } from "./core/src/periods";
 import { expenseSummary } from "./core/src/summary";
 import { pyRound } from "./core/src/money";
@@ -73,6 +76,8 @@ export default function App() {
   const [syncError, setSyncError] = useState<string | null>(null);
   const [syncToken, setSyncToken] = useState<string | null>(null);
   const [pullInfo, setPullInfo] = useState<string | null>(null);
+  const outboxRef = useRef(new Outbox());
+  const [pendingCount, setPendingCount] = useState(0);
 
   useEffect(() => {
     store.getAccount().then(setAccount);
@@ -203,23 +208,33 @@ export default function App() {
     if (editing.kind === "expense") {
       const e = expenses.find((x) => x.id === editing.id);
       if (!e) return;
-      void store.updateExpense({ ...e, amountEur: pyRound(eur, 2), category: editLabel.trim(), note: editNote.trim() }).then(refreshLedger);
+      const ue = { ...e, amountEur: pyRound(eur, 2), category: editLabel.trim(), note: editNote.trim() };
+      queue("expenses", e.id, expenseToFields(ue));
+      void store.updateExpense(ue).then(refreshLedger);
     } else if (editing.kind === "income") {
       const i = incomes.find((x) => x.id === editing.id);
       if (!i) return;
-      void store.updateIncome({ ...i, amountEur: pyRound(eur, 2), source: editLabel.trim() || "Income" }).then(refreshLedger);
+      const ui = { ...i, amountEur: pyRound(eur, 2), source: editLabel.trim() || "Income" };
+      queue("income", i.id, incomeToFields(ui));
+      void store.updateIncome(ui).then(refreshLedger);
     } else if (editing.kind === "savings") {
       const s = savings.find((x) => x.id === editing.id);
       if (!s) return;
-      void store.updateSavings({ ...s, amountEur: pyRound(eur, 2), goalName: editLabel.trim() || "Goal" }).then(refreshLedger);
+      const us = { ...s, amountEur: pyRound(eur, 2), goalName: editLabel.trim() || "Goal" };
+      queue("savings", s.id, savingsEntryToFields(us));
+      void store.updateSavings(us).then(refreshLedger);
     } else if (editing.kind === "account") {
       const a = accounts.find((x) => x.id === editing.id);
       if (!a) return;
-      void store.updateAccount({ ...a, amountEur: pyRound(eur, 2), goalName: editLabel.trim() || "Deposit" }).then(refreshLedger);
+      const ua = { ...a, amountEur: pyRound(eur, 2), goalName: editLabel.trim() || "Deposit" };
+      queue("savings_accounts", a.id, termAccountToFields(ua));
+      void store.updateAccount(ua).then(refreshLedger);
     } else if (editing.kind === "loan") {
       const l = loans.find((x) => x.id === editing.id);
       if (!l) return;
-      void store.updateLoan({ ...l, principalEur: pyRound(eur, 2), name: editLabel.trim() || "Loan" }).then(refreshLedger);
+      const ul = { ...l, principalEur: pyRound(eur, 2), name: editLabel.trim() || "Loan" };
+      queue("loans", l.id, loanToFields(ul));
+      void store.updateLoan(ul).then(refreshLedger);
     } else if (editing.kind === "holding") {
       const h = holdings.find((x) => x.id === editing.id);
       if (!h) return;
@@ -230,6 +245,15 @@ export default function App() {
 
   const deleteRow = () => {
     if (!editing) return;
+    // Tombstone tables queue a soft-delete push; loans/holdings have no
+    // soft-delete column server-side, so their deletes stay local-only.
+    if (editing.kind === "expense" || editing.kind === "income" ||
+        editing.kind === "savings" || editing.kind === "account") {
+      const table = editing.kind === "expense" ? "expenses"
+        : editing.kind === "income" ? "income"
+        : editing.kind === "savings" ? "savings" : "savings_accounts";
+      queue(table, editing.id, deletionFields(new Date().toISOString()));
+    }
     if (editing.kind === "expense") void store.deleteExpense(editing.id).then(refreshLedger);
     else if (editing.kind === "income") void store.deleteIncome(editing.id).then(refreshLedger);
     else if (editing.kind === "savings") void store.deleteSavings(editing.id).then(refreshLedger);
@@ -245,13 +269,21 @@ export default function App() {
   const monthLabel = MONTH_NAMES[Number(bounds.start.slice(5, 7)) - 1] +
     " " + bounds.start.slice(0, 4);
 
+  const queue = (table: string, id: string, fields: Record<string, unknown>) => {
+    outboxRef.current.push(table, id, fields);
+    setPendingCount(outboxRef.current.size);
+  };
+
   const submitLedger = () => {
     if (mode === "loan") {
       const eur = Number(amount.replace(",", "."));
       if (!Number.isFinite(eur) || eur <= 0) return;
+      const loanId = String(Date.now());
+      queue("loans", loanId,
+        loanToFields({ name: note.trim() || "Loan", principalEur: pyRound(eur, 2) }));
       store
         .addLoan({
-          id: String(Date.now()),
+          id: loanId,
           name: note.trim() || "Loan",
           principalEur: pyRound(eur, 2),
         })
@@ -281,9 +313,12 @@ export default function App() {
     if (mode === "account") {
       const eur = Number(amount.replace(",", "."));
       if (!Number.isFinite(eur) || eur <= 0) return;
+      const acctId = String(Date.now());
+      queue("savings_accounts", acctId,
+        termAccountToFields({ goalName: note.trim() || "Deposit", amountEur: pyRound(eur, 2), status: "active" }));
       store
         .addAccount({
-          id: String(Date.now()),
+          id: acctId,
           goalName: note.trim() || "Deposit",
           amountEur: pyRound(eur, 2),
           status: "active",
@@ -298,9 +333,12 @@ export default function App() {
     if (mode === "savings") {
       const eur = Number(amount.replace(",", "."));
       if (!Number.isFinite(eur) || eur === 0) return;
+      const savId = String(Date.now());
+      queue("savings", savId,
+        savingsEntryToFields({ goalName: note.trim() || "Goal", amountEur: pyRound(eur, 2), createdAt: new Date().toISOString().slice(0, 10) }));
       store
         .addSavings({
-          id: String(Date.now()),
+          id: savId,
           goalName: note.trim() || "Goal",
           amountEur: pyRound(eur, 2),
           createdAt: new Date().toISOString(),
@@ -315,9 +353,12 @@ export default function App() {
     if (mode === "income") {
       const eur = Number(amount.replace(",", "."));
       if (!Number.isFinite(eur) || eur <= 0) return;
+      const incId = String(Date.now());
+      queue("income", incId,
+        incomeToFields({ source: note.trim() || "Income", amountEur: pyRound(eur, 2), createdAt: new Date().toISOString().slice(0, 10) }));
       store
         .addIncome({
-          id: String(Date.now()),
+          id: incId,
           source: note.trim() || "Income",
           amountEur: pyRound(eur, 2),
           createdAt: new Date().toISOString(),
@@ -331,9 +372,12 @@ export default function App() {
     }
     const eur = Number(amount.replace(",", "."));
     if (!Number.isFinite(eur) || eur <= 0) return;
+    const expId = String(Date.now());
+    queue("expenses", expId,
+      expenseToFields({ amountEur: pyRound(eur, 2), category: category.trim(), note: note.trim(), createdAt: new Date().toISOString().slice(0, 10) }));
     store
       .addExpense({
-        id: String(Date.now()),
+        id: expId,
         amountEur: pyRound(eur, 2),
         currency: "EUR",
         category: category.trim(),
@@ -545,6 +589,22 @@ export default function App() {
                 .catch((e) => setSyncError(e instanceof Error ? e.message : String(e)));
             }} />
           )}
+          <Button
+            title={`Push ${pendingCount} pending change${pendingCount === 1 ? "" : "s"}`}
+            disabled={!syncToken || !syncUrl.trim() || pendingCount === 0}
+            onPress={() => {
+              if (!syncToken || !syncUrl.trim()) return;
+              setSyncError(null);
+              const batch = outboxRef.current.drain(500);
+              pushChanges(syncUrl, syncToken, batch, null)
+                .then(({ applied, conflicts, failed, appliedEntries }) => {
+                  outboxRef.current.ack(appliedEntries);
+                  setPendingCount(outboxRef.current.size);
+                  setPullInfo(`Pushed ${applied}, ${conflicts} conflict(s), ${failed} failed`);
+                })
+                .catch((e) => setSyncError(e instanceof Error ? e.message : String(e)));
+            }}
+          />
           {pullInfo && <Text style={st.muted}>{pullInfo}</Text>}
           {syncError && <Text style={[st.muted, st.closed]}>{syncError}</Text>}
         </View>

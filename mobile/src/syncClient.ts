@@ -38,12 +38,22 @@ export async function getBootstrap(
   return parseBootstrap(await res.json());
 }
 
+export type PushOutcome = {
+  applied: number;
+  conflicts: number;
+  failed: number;
+  failedIds: string[];
+  /** Raw applied entries for precise outbox acks. */
+  appliedEntries: Array<{ table: string; id: string }>;
+  snapshot: Record<string, unknown>;
+};
+
 export async function pushChanges(
   baseUrl: string,
   token: string,
   changes: ChangeInput[],
   since: string | null,
-): Promise<ReturnType<typeof summarizeSyncResult> & { snapshot: Record<string, unknown> }> {
+): Promise<PushOutcome> {
   const body = {
     since,
     schema_version: PROTOCOL_VERSION,
@@ -59,5 +69,14 @@ export async function pushChanges(
   }
   if (!res.ok) throw new Error(`sync failed (${res.status})`);
   const json = (await res.json()) as Record<string, unknown>;
-  return { ...summarizeSyncResult(json), snapshot: (json.snapshot ?? {}) as Record<string, unknown> };
+  const rawApplied = Array.isArray(json.applied) ? json.applied : [];
+  const appliedEntries = rawApplied
+    .map((a) => a as Record<string, unknown>)
+    .filter((a) => typeof a.table === "string" && typeof a.id === "string")
+    .map((a) => ({ table: a.table as string, id: a.id as string }));
+  return {
+    ...summarizeSyncResult(json),
+    appliedEntries,
+    snapshot: (json.snapshot ?? {}) as Record<string, unknown>,
+  };
 }

@@ -14,6 +14,8 @@ const fx = JSON.parse(readFileSync(fixturePath, "utf-8"));
 import { buildSyncRequest, parseBootstrap, planSnapshotMerge, summarizeSyncResult,
   type SyncSnapshot } from "../src/sync.ts";
 import { Outbox } from "../src/outbox.ts";
+import { deletionFields, expenseToFields, incomeToFields, loanToFields,
+  savingsEntryToFields, termAccountToFields } from "../src/pushmap.ts";
 import { rowToExpense, rowToHolding, rowToIncome, rowToLoan, rowToSavingsEntry,
   rowToTermAccount } from "../src/merge.ts";
 
@@ -113,6 +115,28 @@ if (fx.holding_row) {
   const h = rowToHolding(fx.holding_row);
   check("mapper: holding carries recomputed cost from fixture",
     Math.abs(h.costEur - 1851.8519) < 1e-9 && h.symbol === "VWCE");
+}
+
+// -- push mappers: key sets match fields the REAL API accepted -----------------
+{
+  const sorted = (o: Record<string, unknown>) => Object.keys(o).sort();
+  const e = expenseToFields({ amountEur: 12.5, category: "Groceries", note: "x", createdAt: "2026-01-10" });
+  check("push: expense keys subset of accepted", sorted(e).join(",") ===
+    "amount,amount_eur,category,currency,date,description,is_deleted,subcategory");
+  const i = incomeToFields({ source: "Salary", amountEur: 9, createdAt: "2026-01-25" });
+  check("push: income keys subset of accepted", sorted(i).join(",") ===
+    "actual,actual_eur,currency,date,income_type,is_deleted,source");
+  const s = savingsEntryToFields({ goalName: "Emergency", amountEur: 400, createdAt: "2026-01-05" });
+  check("push: savings keys subset of accepted", sorted(s).join(",") ===
+    "currency,date,deposited,deposited_eur,goal_name,is_deleted");
+  const a = termAccountToFields({ goalName: "Emergency", amountEur: 1000, annualRate: 2.5, status: "active" });
+  check("push: term-account keys subset of accepted", sorted(a).join(",") ===
+    "amount,amount_eur,annual_rate,currency,goal_name,is_deleted,name,status");
+  const l = loanToFields({ name: "Car loan", principalEur: 5000 });
+  check("push: loan carries only faithful fields", sorted(l).join(",") ===
+    "currency,name,principal,principal_eur");
+  const d = deletionFields("2026-01-01T00:00:00Z");
+  check("push: delete marker shape", d.is_deleted === true && typeof d.deleted_at === "string");
 }
 
 // delta contract pinned by the capture itself

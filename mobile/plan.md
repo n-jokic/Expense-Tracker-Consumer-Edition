@@ -196,7 +196,15 @@ Phone-side sync engine:
       (rejected creates were laundered into 'applied') and forced an honest
       scope call: budgets are NOT syncable — Budget's PK is a server-owned
       integer autoincrement, incompatible with client-minted string ids;
-      removed from the whitelist before any client shipped.)
+      removed from the whitelist before any client shipped.
+      r25: PUSH PATH LIVE — core/pushmap.ts maps local records to server
+      fields (key-sets pinned in the runner; loans carry only faithful
+      fields — no fabricated rate/term), every create/update/delete in the
+      ledger enqueues into the outbox (tombstone soft-deletes; loan/holding
+      deletes stay local-only pending a server soft-delete column),
+      pushChanges surfaces applied entries for precise acks, and a Push N
+      pending button drains up to 500 through /api/v2/sync. Holdings push
+      deferred until the local model grows quantity/cost_total.)
 
 - [ ] Pairing flow (scan QR -> token stored in Keychain).
 - [ ] Outbox queue + foreground/background sync (WorkManager / BGTaskScheduler;
