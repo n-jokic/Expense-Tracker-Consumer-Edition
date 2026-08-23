@@ -235,3 +235,11 @@
 **Alternatives considered:** Ignore server tombstones; keep holding mutations local-only; add a second mobile-only deletion protocol; migrate the desktop holding schema immediately.
 
 **Reason:** Upserting a deletion marker recreates data the user deleted, while local-only holding edits silently diverge across devices. Reusing the server's validated holding fields closes both paths without a new protocol or schema migration; pending local mutations still win until their existing conflict flow resolves them.
+
+## ADR-029 — Packaged server modes own their runtime-only defaults
+
+**Decision:** The packaged Streamlit child explicitly disables `global.developmentMode` while retaining the fixed local server port. When `sys.stdout` or `sys.stderr` is absent, the packaged API child replaces Uvicorn's console-dependent default with one bounded rotating log file under the existing local application-data directory; normal console launches keep Uvicorn's standard logging.
+
+**Alternatives considered:** Remove the fixed Streamlit port; edit the user's global Streamlit configuration; patch Streamlit's bundled source path; attach a console to the desktop executable; disable Uvicorn logging for every launch.
+
+**Reason:** PyInstaller moves Streamlit outside a path containing `site-packages`, which makes Streamlit 1.61.1 infer development mode even though the application is a production bundle. A windowed PyInstaller executable also legitimately has no console streams. Setting both runtime-only defaults at the shared launcher boundary fixes every shortcut child without changing user configuration, losing packaged API diagnostics, or weakening source-mode diagnostics.

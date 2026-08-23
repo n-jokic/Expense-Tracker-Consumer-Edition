@@ -1,4 +1,4 @@
-# 💰 Expense Tracker — Consumer Edition (v1.1)
+# 💰 Expense Tracker — Consumer Edition (v1.1.1)
 
 A personal finance app with expense/income/savings logging, budgets, forecasting,
 auto-insights, gamification, bank-statement import, households, email alerts, a
@@ -8,6 +8,21 @@ self-hosted Python app.
 The app runs as a **server on one computer** (your PC). Any phone, tablet, or
 laptop **on the same Wi-Fi network** opens it in a browser — all devices share
 the same database, so there is nothing to sync and no conflicts.
+
+---
+
+## Fixed in v1.1.1
+
+- The installed desktop shortcut now starts Streamlit in production mode, so
+  its fixed port no longer conflicts with the development-mode default inferred
+  inside a PyInstaller bundle.
+- The phone-sync API now starts correctly from the windowed executable when
+  Windows provides no console output streams. Windowed API diagnostics are
+  retained in `%LOCALAPPDATA%\ExpenseTracker\api.log` with bounded rotation.
+
+If you installed v1.1.0, close its remaining `ExpenseTracker.exe` processes and
+run the v1.1.1 installer over the existing installation. User data under
+`%LOCALAPPDATA%\ExpenseTracker` is preserved.
 
 ---
 

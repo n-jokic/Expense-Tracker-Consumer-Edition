@@ -147,14 +147,40 @@ def _run_streamlit() -> None:
     from streamlit.web.cli import main as streamlit_main
     sys.argv = [sys.argv[0], "run", os.path.join(_project_dir(), "app.py"),
                 "--server.address", "0.0.0.0", "--server.port", str(APP_PORT),
-                "--server.headless", "true"]
+                "--server.headless", "true", "--global.developmentMode", "false"]
     streamlit_main()
+
+
+def _windowed_api_log_config() -> dict:
+    log_file = os.path.join(_state_dir(), "api.log")
+    os.makedirs(os.path.dirname(log_file), exist_ok=True)
+    handler = {
+        "class": "logging.handlers.RotatingFileHandler",
+        "formatter": "default",
+        "filename": log_file,
+        "maxBytes": 5 * 1024 * 1024,
+        "backupCount": 2,
+        "encoding": "utf-8",
+    }
+    return {
+        "version": 1,
+        "disable_existing_loggers": False,
+        "formatters": {"default": {"format": "%(asctime)s %(levelname)s %(message)s"}},
+        "handlers": {"file": handler},
+        "loggers": {
+            "uvicorn": {"handlers": ["file"], "level": "INFO", "propagate": False},
+            "uvicorn.error": {"level": "INFO"},
+            "uvicorn.access": {"handlers": ["file"], "level": "INFO", "propagate": False},
+        },
+    }
 
 
 def _run_api() -> None:
     import uvicorn
     from api import app
     kwargs = {"host": "0.0.0.0", "port": API_PORT}
+    if sys.stdout is None or sys.stderr is None:
+        kwargs["log_config"] = _windowed_api_log_config()
     if os.environ.get("EXPENSE_TRACKER_TLS") == "1":
         from make_cert import ensure_cert
         cert, key = ensure_cert()

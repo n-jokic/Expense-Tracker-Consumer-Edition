@@ -6,7 +6,7 @@ Implement the approved local-first application plan across desktop, mobile, fina
 
 ## Current phase
 
-Complete — release 1.1 source, desktop build/runtime repair, installer, documentation, automated gates, isolated browser verification, and final mobile sync repairs are complete; the release is committed and tagged `1.1`.
+Complete — release 1.1.1 fixes both packaging-only startup failures at the shared launcher boundary; review, tests, packaged health checks, executable build, installer build, release commit, and annotated tag are complete.
 
 ## What has already been completed
 
@@ -184,12 +184,14 @@ Complete — release 1.1 source, desktop build/runtime repair, installer, docume
 - `tools/golden_gen.py` — aligns deterministic portfolio-sale fixture lookup with the price-bearing production idempotency reference.
 - `build_exe.bat`, `run_server.bat`, and `run_server.ps1` — validate/recreate repo-local Python and invoke runtime/build tools through it.
 - `ExpenseTracker.spec` — keeps optional local-AI packaging optional without weakening required dependency collection.
-- `installer.iss` — sets the desktop installer version to 1.1.0.
+- `launcher.py` — forces packaged Streamlit production mode and gives windowed Uvicorn a bounded local rotating log.
+- `tests/test_launcher_runtime.py` — covers real Streamlit flag parsing and real Uvicorn logging configuration with absent console streams.
+- `installer.iss` — sets the desktop installer version to 1.1.1.
 - `tests/test_windows_launchers.py` — prevents fallback to broken historical/global interpreter paths.
-- `README.md` — documents 1.1 behavior, environment repair, rebuilding/reinstalling, and Application Control signing requirements.
+- `README.md` — documents 1.1 behavior, the 1.1.1 startup repair, local API diagnostics, environment repair, and rebuilding/reinstalling.
 - `requirements-ai.txt` — uses the canonical repaired `.venv` in optional local-AI setup guidance.
 - `mobile/App.tsx`, `mobile/core/src/merge.ts`, `mobile/core/src/pushmap.ts`, `mobile/src/AppProvider.tsx`, `mobile/core/test/holdingOutbox.test.ts`, and `mobile/core/test/appProvider.tombstone.test.ts` — synchronize holding CRUD without guessing desktop quantity and apply server deletion markers without resurrecting local rows.
-- `DECISIONS.md` — records the validated local-interpreter, host-policy, and mobile snapshot-deletion decisions.
+- `DECISIONS.md` — records the validated local-interpreter, host-policy, mobile snapshot-deletion, and packaged-runtime decisions.
 
 Release source and documentation are staged as one reviewed commit; generated environments and build outputs remain ignored.
 
@@ -256,13 +258,19 @@ Release source and documentation are staged as one reviewed commit; generated en
 - Release packaging gate: PyInstaller completed; Inno Setup 6.7.3 emitted `dist/installer/ExpenseTracker-Setup.exe` with product version 1.1.0 and SHA-256 `FF70E3B951CBC8ED7826D3836DADD6DE3426E8F128F3AB6F8AF13552AEC8476D`.
 - Release browser gate: isolated login, dashboard periods, portfolio import, travel periods, and Ask chart save action verified; no console errors.
 - Final staged review found and repaired mobile sync blockers: pulled tombstones now delete local rows, zero-position holdings remain deleted after pull, holding create/update/delete mutations enter the durable outbox, mobile edits do not overwrite unknown desktop position fields, and create-then-delete retains the server-required symbol. Executable regressions, the full mobile suite, and TypeScript checks pass.
+- Post-install hotfix on 2026-08-24: PyInstaller relocates Streamlit outside a `site-packages` path (making its hidden `global.developmentMode` default true), so the packaged child now explicitly disables that mode before applying its fixed port. When a windowed executable exposes no console streams, only the packaged API child swaps Uvicorn's console logging for a bounded rotating file. The two focused tests were observed RED before the fix and the launcher gate is now `7 passed`; source `--smoke` exits zero.
+- Hotfix full Python gate: `1059 passed`, zero failures, and 234 warnings before packaging.
+- Hotfix review gate: revised launcher/runtime tests were approved with no P0-P2 findings after bounded file diagnostics, real Uvicorn configuration coverage, and complete global/logger-state restoration were added.
+- Hotfix packaged gate: PyInstaller completed; the v1.1.1 executable passes `--smoke`, packaged Streamlit returns HTTP 200 from `/_stcore/health`, and the windowed packaged API returns HTTP 200 from `/health`.
+- Hotfix final full Python gate: `1059 passed`, zero failures, and 234 warnings after the reviewed runtime logging adjustment.
+- Hotfix installer gate: Inno Setup 6.7.3 emitted `dist/installer/ExpenseTracker-Setup.exe` with product version 1.1.1, size 165,217,109 bytes, and SHA-256 `C344A58C16261D876F109654F015806303AF43BE421671F1F60420F31492C3EB`.
 
 ## Blockers
 
-- Windows Application Control blocks executing the newly generated unsigned executable on this host. Source smoke, all suites, PyInstaller, installer compilation, and real-browser verification are green; distribution to policy-enforced machines requires signing by a trusted publisher rather than disabling the policy.
+- The installer and executable remain unsigned; distribution to policy-enforced machines may require signing by a trusted publisher rather than disabling host security policy.
 - No Java/Android SDK, emulator, or device is available on this host, so an APK/native runtime restart test cannot be completed locally. Prebuild, Doctor, TypeScript, Node parity, and Hermes bundling are green.
 - Encrypted mobile import is intentionally not implemented against an untestable live-database replacement path. Export/import must prove wrong-passphrase rejection, atomic replacement, and recovery on a native device before automatic Android backup can be enabled.
 
 ## Exact next action
 
-Run the repaired source app with `run_server.bat`. Before distributing the packaged installer to Windows Application Control-enforced machines, sign the executable and installer with a trusted publisher certificate; then run the remaining native-device mobile gates.
+Install the v1.1.1 patch over v1.1.0, then launch the existing desktop shortcut and confirm the user's machine reaches the app without either prior traceback.
