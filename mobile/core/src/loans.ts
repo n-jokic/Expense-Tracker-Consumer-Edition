@@ -145,3 +145,77 @@ export function loanSchedule(
     totalCost: pyRound(principal + totalInterest + (interestRemaining === null ? 0 : Math.max(interestRemaining, 0)), 2),
   };
 }
+
+export type PaymentSplit = {
+  balanceBefore: number; availableEur: number; principalEur: number;
+  interestEur: number; surchargeEur: number; paysOff: boolean;
+};
+
+/**
+ * Schedule-derived split for ONE new payment (parity twin of
+ * finance.loan_payment_split). principal+interest+surcharge == amount,
+ * cent-exact by construction.
+ */
+export function loanPaymentSplit(
+  principal: number,
+  annualRatePct: number,
+  termMonths: number,
+  startDate: string,
+  paymentDay: number,
+  payments: LoanPaymentRow[],
+  paymentDateISO: string,
+  amountEur: number,
+  surchargeEur = 0,
+): PaymentSplit {
+  const total = pyRound(Number(amountEur ?? 0) || 0, 2);
+  const surcharge = pyRound(Math.min(Math.max(Number(surchargeEur ?? 0) || 0, 0), total), 2);
+  const available = pyRound(total - surcharge, 2);
+  const sched = loanSchedule(principal, annualRatePct, termMonths, startDate, paymentDay, payments, paymentDateISO);
+  const balBefore = sched.remainingBalance;
+  const r = (annualRatePct / 100.0) / 12.0;
+  let interest = Math.min(Math.max(balBefore, 0) * r, Math.max(available, 0));
+  interest = Math.min(Math.max(pyRound(interest, 2), 0), Math.max(available, 0));
+  return {
+    balanceBefore: balBefore,
+    availableEur: available,
+    principalEur: pyRound(available - interest, 2),
+    interestEur: interest,
+    surchargeEur: surcharge,
+    // Locked payoff invariant: |remaining| within EUR 0.01 counts as paid off.
+    paysOff: available >= balBefore - 0.01,
+  };
+}
+
+/** Non-negative early-repayment surcharge (percent of amount, or fixed). */
+export function calculateEarlyRepaymentSurcharge(amount: number, mode: string, value: number): number {
+  const amt = Math.max(Number(amount ?? 0) || 0, 0);
+  const val = Math.max(Number(value ?? 0) || 0, 0);
+  if (mode === "percent") return amt * val / 100;
+  return val;
+}
+
+/**
+ * Weighted hourly income rate (parity twin of finance.derive_hourly_rate):
+ * only Hourly rows with positive hours and finite EUR actuals contribute;
+ * salary fallback divides by 160.
+ */
+export function deriveHourlyRate(
+  incomeRows: Array<{ income_type?: string | null; hours?: unknown; actual_eur?: unknown }>,
+  salaryEur = 0,
+): { rate: number; source: "income" | "salary" | "none" } {
+  let totalHours = 0;
+  let totalActual = 0;
+  for (const row of incomeRows ?? []) {
+    if (String(row.income_type ?? "") !== "Hourly") continue;
+    if (row.hours == null || row.actual_eur == null) continue;
+    const hours = Number(row.hours);
+    const actual = Number(row.actual_eur);
+    if (!(hours > 0) || !Number.isFinite(hours) || !Number.isFinite(actual)) continue;
+    totalHours += hours;
+    totalActual += actual;
+  }
+  if (totalHours > 0) return { rate: totalActual / totalHours, source: "income" };
+  const sal = Number(salaryEur ?? 0) || 0;
+  if (sal > 0 && Number.isFinite(sal)) return { rate: sal / 160, source: "salary" };
+  return { rate: 0, source: "none" };
+}

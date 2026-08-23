@@ -36,6 +36,7 @@ jobs:
       - run: node --experimental-strip-types mobile/core/test/wishlist.golden.test.ts
       - run: node --experimental-strip-types mobile/core/test/term.golden.test.ts
       - run: node --experimental-strip-types mobile/core/test/loan.golden.test.ts
+      - run: node --experimental-strip-types mobile/core/test/loansplit.golden.test.ts
       # Regeneration must be a no-op whenever fixtures are committed.
       - run: python tools/golden_gen.py --check
       - run: python tools/sync_fixtures.py --check
@@ -53,4 +54,5 @@ jobs:
       - run: python tools/wishlist_fixtures.py --check
       - run: python tools/term_fixtures.py --check
       - run: python tools/loan_fixtures.py --check
+      - run: python tools/split_fixtures.py --check
         if: runner.os != 'Windows'

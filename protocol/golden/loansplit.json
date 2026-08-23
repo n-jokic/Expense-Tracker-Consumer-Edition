@@ -1,0 +1,69 @@
+{
+  "hourly": {
+    "rate_income": 23.333333333333332,
+    "rate_none": 0.0,
+    "rate_salary": 10.0,
+    "source_income": "income",
+    "source_none": "none",
+    "source_salary": "salary"
+  },
+  "meta": {
+    "source": "finance loan_payment_split + helpers"
+  },
+  "splits": [
+    {
+      "available_eur": 438.71,
+      "balance_before": 9362.33,
+      "interest_eur": 39.01,
+      "label": "regular",
+      "pays_off": false,
+      "principal_eur": 399.7,
+      "surcharge_eur": 0.0
+    },
+    {
+      "available_eur": 250.0,
+      "balance_before": 5200.78,
+      "interest_eur": 34.24,
+      "label": "with_surcharge",
+      "pays_off": false,
+      "principal_eur": 215.76,
+      "surcharge_eur": 50.0
+    },
+    {
+      "available_eur": 1100.0,
+      "balance_before": 1025.26,
+      "interest_eur": 4.27,
+      "label": "payoff_shot",
+      "pays_off": true,
+      "principal_eur": 1095.73,
+      "surcharge_eur": 0.0
+    },
+    {
+      "available_eur": 10.0,
+      "balance_before": 8337.07,
+      "interest_eur": 10.0,
+      "label": "partial_tiny",
+      "pays_off": false,
+      "principal_eur": 0.0,
+      "surcharge_eur": 0.0
+    }
+  ],
+  "surcharges": [
+    {
+      "label": "percent",
+      "surcharge": 3.0
+    },
+    {
+      "label": "fixed",
+      "surcharge": 7.0
+    },
+    {
+      "label": "negative_clamp_amount",
+      "surcharge": 0.0
+    },
+    {
+      "label": "negative_clamp_value",
+      "surcharge": 0.0
+    }
+  ]
+}

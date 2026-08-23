@@ -47,6 +47,8 @@ TERM_GEN = ROOT / "tools" / "term_fixtures.py"
 TERM = ROOT / "protocol" / "golden" / "terms.json"
 LN_GEN = ROOT / "tools" / "loan_fixtures.py"
 LN = ROOT / "protocol" / "golden" / "loans.json"
+SP_GEN = ROOT / "tools" / "split_fixtures.py"
+SP = ROOT / "protocol" / "golden" / "loansplit.json"
 
 
 def test_golden_fixtures_match_current_engine() -> None:
@@ -307,6 +309,21 @@ def test_loan_schedule_golden_matches_current_engine() -> None:
     assert res.returncode == 0, (
         "loan goldens drifted from finance.py; regenerate with: "
         f"python tools/loan_fixtures.py\n{res.stdout}{res.stderr}"
+    )
+
+
+def test_loan_split_golden_matches_current_engine() -> None:
+    """Payment-split drift gate (mobile log-payment preview parity)."""
+    res = subprocess.run(
+        [sys.executable, str(SP_GEN), "--check"],
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+        timeout=120,
+    )
+    assert res.returncode == 0, (
+        "split goldens drifted from finance.py; regenerate with: "
+        f"python tools/split_fixtures.py\n{res.stdout}{res.stderr}"
     )
 
 

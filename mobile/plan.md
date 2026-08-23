@@ -296,6 +296,13 @@ staging (mail ingestion stays PC-side; results arrive as synced expenses).
       unamortizable => unbounded) + _first_due/_next_due clamping pinned
       via tools/loan_fixtures.py -> protocol/golden/loans.json;
       core/src/loans.ts replays 12/12.)
+      (r47: PAYMENT SPLIT + helpers ported — loan_payment_split
+      (schedule-derived balance_before, interest capped at available,
+      cent-exact principal+interest+surcharge == amount, pays_off
+      EUR-0.01 invariant), calculate_early_repayment_surcharge and
+      derive_hourly_rate (weighted Hourly rows, /160 salary fallback)
+      pinned via tools/split_fixtures.py ->
+      protocol/golden/loansplit.json; core/src/loans.ts replays 11/11.)
       deposits, budgets, recurring, loans, wishlist, milestones/rewards,
       recurring income templates board (IncomeTemplate Log-now + dedup).
       (r38: MILESTONE/STREAK EVALUATORS ported — get_logging_streak
