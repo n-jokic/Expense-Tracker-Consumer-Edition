@@ -29,6 +29,8 @@ INS_GEN = ROOT / "tools" / "insights_fixtures.py"
 INS = ROOT / "protocol" / "golden" / "insights.json"
 TV_GEN = ROOT / "tools" / "travel_fixtures.py"
 TV = ROOT / "protocol" / "golden" / "travel.json"
+INC_GEN = ROOT / "tools" / "income_fixtures.py"
+INC = ROOT / "protocol" / "golden" / "income.json"
 
 
 def test_golden_fixtures_match_current_engine() -> None:
@@ -154,6 +156,21 @@ def test_travel_golden_matches_current_primitives() -> None:
     assert res.returncode == 0, (
         "travel goldens drifted from utils.py; regenerate with: "
         f"python tools/travel_fixtures.py\n{res.stdout}{res.stderr}"
+    )
+
+
+def test_income_golden_matches_current_dedup() -> None:
+    """IncomeTemplate Log-now dedup drift gate (#25 mobile parity)."""
+    res = subprocess.run(
+        [sys.executable, str(INC_GEN), "--check"],
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+        timeout=120,
+    )
+    assert res.returncode == 0, (
+        "income goldens drifted from notifications.py; regenerate with: "
+        f"python tools/income_fixtures.py\n{res.stdout}{res.stderr}"
     )
 
 

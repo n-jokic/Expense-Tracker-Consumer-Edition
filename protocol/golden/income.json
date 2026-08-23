@@ -1,0 +1,62 @@
+{
+  "income_rows": [
+    {
+      "actual_eur": 3000.0,
+      "date": "2026-06-01",
+      "description": "Salary ACME",
+      "template_id": "t1"
+    },
+    {
+      "actual_eur": 451.0,
+      "date": "2026-06-03",
+      "description": "  freelance gig ",
+      "template_id": null
+    },
+    {
+      "actual_eur": 99.0,
+      "date": "2026-06-05",
+      "description": "Round Case",
+      "template_id": "t4"
+    },
+    {
+      "actual_eur": 450.0,
+      "date": "2025-06-07",
+      "description": "Freelance Gig",
+      "template_id": null
+    }
+  ],
+  "meta": {
+    "source": "notifications._unlogged_income_templates"
+  },
+  "ref_example": "tpl:t1:2026:6",
+  "templates": [
+    {
+      "active": true,
+      "amount_eur": 3000.0,
+      "description": "Salary ACME",
+      "id": "t1"
+    },
+    {
+      "active": true,
+      "amount_eur": 450.0,
+      "description": "Freelance Gig",
+      "id": "t2"
+    },
+    {
+      "active": false,
+      "amount_eur": 800.0,
+      "description": "Old Rent",
+      "id": "t3"
+    },
+    {
+      "active": true,
+      "amount_eur": 100.0,
+      "description": "Round Case",
+      "id": "t4"
+    }
+  ],
+  "today": "2026-06-15",
+  "unlogged_ids": [
+    "t2"
+  ]
+}

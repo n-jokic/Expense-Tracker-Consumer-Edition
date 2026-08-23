@@ -273,6 +273,11 @@ staging (mail ingestion stays PC-side; results arrive as synced expenses).
       feeding the parity-math summary header and the live invariant)
       deposits, budgets, recurring, loans, wishlist, milestones/rewards,
       recurring income templates board (IncomeTemplate Log-now + dedup).
+      (r36: DEDUP MATH ported — settlement_ref 'tpl:{id}:{y}:{m}' guard and
+      _unlogged_income_templates matching (template_id hit OR exact
+      desc+amount fallback; inactive/other-month excluded) pinned via
+      tools/income_fixtures.py -> protocol/golden/income.json;
+      core/src/income.ts replays 5/5. Board UI remains.)
 - [ ] Household screen: owner column + admin kick, per-area share_prefs
       (hidden/visible/editable), ownership transfer (parity with #21b).
 - [~] Travel: trip CRUD + envelopes + pacing (cumulative-vs-ideal), packing
