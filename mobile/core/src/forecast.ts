@@ -60,3 +60,53 @@ export function projectionBand(projectedTotal: number): { lower: number; upper: 
   const p = Math.max(Number(projectedTotal ?? 0) || 0.0, 0.0);
   return { lower: p * 0.85, upper: p * 1.15 };
 }
+
+export type ProjectionBreakdown = {
+  fixed: number;
+  discretionary: number;
+  underFixed: boolean;
+};
+
+/** Fixed bills vs discretionary split; clamps and flags under-consumption. */
+export function projectionBreakdown(
+  projectedTotal: number | null,
+  recurringTotal: number | null,
+): ProjectionBreakdown {
+  const proj = Math.max(Number(projectedTotal ?? 0) || 0.0, 0.0);
+  const fixed = Math.max(Number(recurringTotal ?? 0) || 0.0, 0.0);
+  const discretionary = Math.max(proj - fixed, 0.0);
+  return { fixed, discretionary, underFixed: proj < fixed };
+}
+
+export type SavingsScenario = {
+  projectedSpend: number;
+  fixed: number;
+  discretionary: number;
+  monthlySavings: number;
+  savingsRate: number | null;
+};
+
+/** What-if % change on fixed bills; salary<=0 yields rate null. */
+export function savingsScenario(
+  monthlySalary: number | null,
+  fixedSpend: number | null,
+  discretionarySpend: number | null,
+  recurringDeltaPct = 0.0,
+): SavingsScenario {
+  const salary = Math.max(Number(monthlySalary ?? 0) || 0.0, 0.0);
+  // Clamp AFTER the multiplier so an extreme cut (-150%) can't flip the
+  // fixed slice negative — bills can shrink to zero, not below.
+  const fixed = Math.max(
+    (Number(fixedSpend ?? 0) || 0.0) * (1 + (Number(recurringDeltaPct ?? 0) || 0.0) / 100.0),
+    0.0,
+  );
+  const disc = Math.max(Number(discretionarySpend ?? 0) || 0.0, 0.0);
+  const spend = fixed + disc;
+  return {
+    projectedSpend: spend,
+    fixed,
+    discretionary: disc,
+    monthlySavings: salary - spend,
+    savingsRate: salary > 0 ? (salary - spend) / salary : null,
+  };
+}

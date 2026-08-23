@@ -10,6 +10,7 @@ const here = dirname(fileURLToPath(import.meta.url));
 const fx = JSON.parse(readFileSync(join(here, "../../..", "protocol/golden/forecast.json"), "utf-8"));
 
 import { budgetStatus, periodAverageProjection, periodDays, projectionBand,
+  projectionBreakdown, savingsScenario,
   sevenDayProjection } from "../src/forecast.ts";
 
 let pass = 0;
@@ -53,6 +54,27 @@ for (const c of fx.projection_cases) {
 for (const c of fx.band_cases) {
   const b = projectionBand(c.x);
   check(`band x=${c.x}`, approx(b.lower, c.lower) && approx(b.upper, c.upper));
+}
+
+for (const c of fx.breakdown_cases ?? []) {
+  const b = projectionBreakdown(c.projected as number | null,
+    c.recurring as number | null);
+  check(`breakdown p=${c.projected} r=${c.recurring}`,
+    b.fixed === c.fixed && b.discretionary === c.discretionary &&
+    b.underFixed === c.under_fixed, JSON.stringify(b));
+}
+
+for (const c of fx.scenario_cases ?? []) {
+  const s = savingsScenario(c.salary as number | null, c.fixed as number | null,
+    c.disc as number | null, c.delta_pct);
+  const rateOk = (s.savingsRate === null && c.savings_rate === null) ||
+    (s.savingsRate !== null && c.savings_rate !== null &&
+      Math.abs(s.savingsRate - c.savings_rate) < 1e-9);
+  check(`scenario s=${c.salary} d=${c.delta_pct}`,
+    Math.abs(s.projectedSpend - c.projected_spend) < 1e-9 &&
+    Math.abs(s.fixed - c.fixed_out) < 1e-9 &&
+    Math.abs(s.monthlySavings - c.monthly_savings) < 1e-9 && rateOk,
+    JSON.stringify(s));
 }
 
 for (const c of fx.budget_cases) {

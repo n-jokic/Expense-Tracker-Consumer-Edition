@@ -16,6 +16,43 @@
       "x": 1234.56
     }
   ],
+  "breakdown_cases": [
+    {
+      "discretionary": 700.0,
+      "fixed": 300.0,
+      "projected": 1000.0,
+      "recurring": 300.0,
+      "under_fixed": false
+    },
+    {
+      "discretionary": 0.0,
+      "fixed": 400.0,
+      "projected": 250.0,
+      "recurring": 400.0,
+      "under_fixed": true
+    },
+    {
+      "discretionary": 0.0,
+      "fixed": 0.0,
+      "projected": 0.0,
+      "recurring": 0.0,
+      "under_fixed": false
+    },
+    {
+      "discretionary": 500.0,
+      "fixed": 0.0,
+      "projected": 500.0,
+      "recurring": null,
+      "under_fixed": false
+    },
+    {
+      "discretionary": 0.0,
+      "fixed": 200.0,
+      "projected": null,
+      "recurring": 200.0,
+      "under_fixed": true
+    }
+  ],
   "budget_cases": [
     {
       "budget": 1200.0,
@@ -215,6 +252,63 @@
       "seven_daily_avg": 100.0,
       "seven_projected": 3100.0,
       "total_spent": 1500.0
+    }
+  ],
+  "scenario_cases": [
+    {
+      "delta_pct": -10.0,
+      "disc": 600.0,
+      "disc_out": 600.0,
+      "fixed": 900.0,
+      "fixed_out": 810.0,
+      "monthly_savings": 1590.0,
+      "projected_spend": 1410.0,
+      "salary": 3000.0,
+      "savings_rate": 0.53
+    },
+    {
+      "delta_pct": 25.0,
+      "disc": 600.0,
+      "disc_out": 600.0,
+      "fixed": 900.0,
+      "fixed_out": 1125.0,
+      "monthly_savings": 1275.0,
+      "projected_spend": 1725.0,
+      "salary": 3000.0,
+      "savings_rate": 0.425
+    },
+    {
+      "delta_pct": -150.0,
+      "disc": 0.0,
+      "disc_out": 0.0,
+      "fixed": 1200.0,
+      "fixed_out": 0.0,
+      "monthly_savings": 3000.0,
+      "projected_spend": 0.0,
+      "salary": 3000.0,
+      "savings_rate": 1.0
+    },
+    {
+      "delta_pct": 0.0,
+      "disc": 200.0,
+      "disc_out": 200.0,
+      "fixed": 500.0,
+      "fixed_out": 500.0,
+      "monthly_savings": -700.0,
+      "projected_spend": 700.0,
+      "salary": 0.0,
+      "savings_rate": null
+    },
+    {
+      "delta_pct": 10.0,
+      "disc": 200.0,
+      "disc_out": 200.0,
+      "fixed": 500.0,
+      "fixed_out": 550.0,
+      "monthly_savings": -750.0,
+      "projected_spend": 750.0,
+      "salary": null,
+      "savings_rate": null
     }
   ]
 }

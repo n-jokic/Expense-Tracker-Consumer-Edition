@@ -22,6 +22,7 @@ os.environ.setdefault('EXPENSE_TRACKER_DATA_DIR',
 
 from forecasting import (budget_status, period_average_projection,
                          period_days, projection_band,
+                         projection_breakdown, savings_scenario,
                          seven_day_projection)
 
 OUT = ROOT / 'protocol' / 'golden' / 'forecast.json'
@@ -85,8 +86,36 @@ def build_document() -> dict:
                            "spent": spent, "days_remaining": dr,
                            **{k: round(v, 10) if isinstance(v, float) else v
                               for k, v in st_.items()}})
+    # #17 fixed-vs-discretionary split + what-if savings scenarios
+    breakdown_cases = []
+    for proj, rec in ((1000.0, 300.0), (250.0, 400.0), (0.0, 0.0),
+                      (500.0, None), (None, 200.0)):
+        b_ = projection_breakdown(proj, rec)
+        breakdown_cases.append({
+            "projected": proj, "recurring": rec,
+            "fixed": b_["fixed"], "discretionary": b_["discretionary"],
+            "under_fixed": b_["under_fixed"],
+        })
+    scenario_cases = []
+    for salary, fixed, disc, delta in (
+        (3000.0, 900.0, 600.0, -10.0),
+        (3000.0, 900.0, 600.0, 25.0),
+        (3000.0, 1200.0, 0.0, -150.0),   # clamp-after-multiplier edge
+        (0.0, 500.0, 200.0, 0.0),        # rate=None hint path
+        (None, 500.0, 200.0, 10.0),
+    ):
+        s_ = savings_scenario(salary, fixed, disc, delta)
+        scenario_cases.append({
+            "salary": salary, "fixed": fixed, "disc": disc, "delta_pct": delta,
+            "projected_spend": s_["projected_spend"],
+            "fixed_out": s_["fixed"], "disc_out": s_["discretionary"],
+            "monthly_savings": s_["monthly_savings"],
+            "savings_rate": s_["savings_rate"],
+        })
     return {
         "meta": {"source": "forecasting.py burn-rate primitives"},
+        "breakdown_cases": breakdown_cases,
+        "scenario_cases": scenario_cases,
         "days_cases": days_cases,
         "projection_cases": proj_cases,
         "band_cases": band_cases,
