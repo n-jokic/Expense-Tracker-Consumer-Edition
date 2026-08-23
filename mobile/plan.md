@@ -303,6 +303,12 @@ staging (mail ingestion stays PC-side; results arrive as synced expenses).
       derive_hourly_rate (weighted Hourly rows, /160 salary fallback)
       pinned via tools/split_fixtures.py ->
       protocol/golden/loansplit.json; core/src/loans.ts replays 11/11.)
+      (r48: BUDGET BOARD MATH ported — utils.progress_ratio clamp edges
+      (overdrawn->1, negative/garbage value or non-positive target ->0)
+      + composed per-category rows (month spend, effective sub-replace
+      budget, remaining floor 0, pct, banker-rounded display %) pinned
+      via tools/budgets_fixtures.py -> protocol/golden/budgets.json;
+      core/src/budgets.ts replays 13/13.)
       deposits, budgets, recurring, loans, wishlist, milestones/rewards,
       recurring income templates board (IncomeTemplate Log-now + dedup).
       (r38: MILESTONE/STREAK EVALUATORS ported — get_logging_streak

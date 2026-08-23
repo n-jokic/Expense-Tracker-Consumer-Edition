@@ -1,0 +1,81 @@
+{
+  "board_rows": [
+    {
+      "budget_eur": 200.0,
+      "category": "Dining",
+      "pct": 0.6759999999999999,
+      "pct_display": 68,
+      "remaining_eur": 64.80000000000001,
+      "spent_eur": 135.2
+    },
+    {
+      "budget_eur": 400.0,
+      "category": "Groceries",
+      "pct": 0.52625,
+      "pct_display": 53,
+      "remaining_eur": 189.5,
+      "spent_eur": 210.5
+    },
+    {
+      "budget_eur": 90.0,
+      "category": "Transport",
+      "pct": 1.0,
+      "pct_display": 100,
+      "remaining_eur": 0.0,
+      "spent_eur": 95.0
+    }
+  ],
+  "effective_budgets": [
+    {
+      "category": "Dining",
+      "effective": 200.0
+    },
+    {
+      "category": "Groceries",
+      "effective": 400.0
+    },
+    {
+      "category": "Transport",
+      "effective": 90.0
+    }
+  ],
+  "meta": {
+    "source": "utils.progress_ratio + effective_category_budgets"
+  },
+  "overall": {
+    "monthly_budget": 800.0,
+    "pct": 0.550875,
+    "remaining": 359.3,
+    "spent_eur": 440.7
+  },
+  "ratios": [
+    {
+      "label": "normal",
+      "ratio": 0.25
+    },
+    {
+      "label": "overdrawn_clamps_to_one",
+      "ratio": 1.0
+    },
+    {
+      "label": "negative_value_clamps_to_zero",
+      "ratio": 0.0
+    },
+    {
+      "label": "zero_target",
+      "ratio": 0.0
+    },
+    {
+      "label": "negative_target",
+      "ratio": 0.0
+    },
+    {
+      "label": "garbage_value",
+      "ratio": 0.0
+    },
+    {
+      "label": "exact_target",
+      "ratio": 1.0
+    }
+  ]
+}
