@@ -37,4 +37,23 @@ export class Outbox {
       (e) => !done.has(`${e.table}:${e.id}`),
     );
   }
+
+  /** Durability seam: serialize for storage, restore on app start. */
+  toJSON(): ChangeInput[] {
+    return this.entries.map((e) => ({ table: e.table, id: e.id, fields: { ...e.fields } }));
+  }
+
+  static fromJSON(raw: unknown): Outbox {
+    const ob = new Outbox();
+    if (Array.isArray(raw)) {
+      for (const e of raw) {
+        const rec = (e ?? {}) as Record<string, unknown>;
+        if (typeof rec.table === "string" && typeof rec.id === "string"
+            && rec.fields && typeof rec.fields === "object") {
+          ob.push(rec.table, rec.id, rec.fields as Record<string, unknown>);
+        }
+      }
+    }
+    return ob;
+  }
 }

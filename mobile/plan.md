@@ -148,6 +148,9 @@ Expense-Tracker-Consumer-Edition/      <- existing Python layout untouched
       household slice — noted on that item.)
 - [ ] Optional POST /api/v2/ask: orchestrator for paired devices
       (token-gated, sanitized via ai.safety, audited).
+      (r27 ordering note: AFTER the deterministic Ask port T0 + desktop
+      proposal-flow #26 exist — the endpoint should wrap the same guarded
+      command layer, not invent a parallel one.)
 - [x] Schema-version negotiation: client sends schema_version; mismatch ->
       upgrade-required response; local mode unaffected.
       (r18: PROTOCOL_VERSION=3 in sync_core; absent field = legacy client
@@ -210,7 +213,12 @@ Phone-side sync engine:
       apply_record_fields; choice=server keeps PC; cross-user ids 404;
       conflict ids are INTEGER pks). Phone: listConflicts/resolveConflict
       client fns + on-device cards (Keep mine / Keep PC) that appear
-      automatically after a push reports conflicts. 5 API tests.)
+      automatically after a push reports conflicts. 5 API tests.
+      r27: DURABILITY SEAM — outbox.toJSON/fromJSON round-trips (runner-
+      pinned, malformed payloads skipped), src/persist.ts KV interface with
+      MemoryKV default; token/url/outbox restore on mount and save on
+      pair/queue/push. A durable backend (op-sqlite) only implements the
+      two-method KV and injects at one call site.)
 
 - [ ] Pairing flow (scan QR -> token stored in Keychain).
 - [ ] Outbox queue + foreground/background sync (WorkManager / BGTaskScheduler;

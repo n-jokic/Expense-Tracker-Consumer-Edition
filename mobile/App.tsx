@@ -30,6 +30,7 @@ import { rowToExpense, rowToHolding, rowToIncome, rowToLoan, rowToSavingsEntry,
 import { deletionFields, expenseToFields, incomeToFields, loanToFields,
   savingsEntryToFields, termAccountToFields } from "./core/src/pushmap";
 import { Outbox } from "./core/src/outbox";
+import { makeSyncStateStore, MemoryKV } from "./src/persist";
 import { monthBounds } from "./core/src/periods";
 import { expenseSummary } from "./core/src/summary";
 import { pyRound } from "./core/src/money";
@@ -78,11 +79,26 @@ export default function App() {
   const [syncToken, setSyncToken] = useState<string | null>(null);
   const [pullInfo, setPullInfo] = useState<string | null>(null);
   const outboxRef = useRef(new Outbox());
+  const syncStoreRef = useRef(makeSyncStateStore(new MemoryKV()));
   const [pendingCount, setPendingCount] = useState(0);
   const [conflictsList, setConflictsList] = useState<ConflictJson[]>([]);
 
   useEffect(() => {
     store.getAccount().then(setAccount);
+  }, []);
+  // Restore sync state once on mount: token/url rehydrate the panel,
+  // a persisted outbox resumes pending pushes after a reload.
+  useEffect(() => {
+    syncStoreRef.current.load().then(({ token, url, outbox }) => {
+      if (outbox.size > 0) {
+        outboxRef.current = outbox;
+        setPendingCount(outbox.size);
+      }
+      if (token && url) {
+        setSyncToken(token);
+        setSyncUrl(url);
+      }
+    });
   }, []);
 
   const refreshLedger = () => {
@@ -274,6 +290,7 @@ export default function App() {
   const queue = (table: string, id: string, fields: Record<string, unknown>) => {
     outboxRef.current.push(table, id, fields);
     setPendingCount(outboxRef.current.size);
+    void syncStoreRef.current.saveOutbox(outboxRef.current);
   };
 
   const submitLedger = () => {
@@ -555,8 +572,13 @@ export default function App() {
             disabled={!syncUrl.trim() || syncCode.trim().length < 4}
             onPress={() => {
               setSyncError(null);
-              pair(syncUrl, syncCode)
-                .then(({ token }) => { setSyncToken(token); return getBootstrap(syncUrl, token); })
+              const pairedUrl = syncUrl.trim();
+              pair(pairedUrl, syncCode)
+                .then(({ token }) => {
+                  setSyncToken(token);
+                  void syncStoreRef.current.saveToken(pairedUrl, token);
+                  return getBootstrap(pairedUrl, token);
+                })
                 .then((b) => setSyncInfo(`Paired as user ${b.user_id} - protocol v${b.protocol_version} - revision ${b.revision} - ${b.taxonomy.categories.length} categories`))
                 .catch((e) => setSyncError(e instanceof Error ? e.message : String(e)));
             }}
@@ -602,6 +624,7 @@ export default function App() {
                 .then(({ applied, conflicts, failed, appliedEntries }) => {
                   outboxRef.current.ack(appliedEntries);
                   setPendingCount(outboxRef.current.size);
+                  void syncStoreRef.current.saveOutbox(outboxRef.current);
                   setPullInfo(`Pushed ${applied}, ${conflicts} conflict(s), ${failed} failed`);
                   if (conflicts > 0) {
                     listConflicts(syncUrl, syncToken).then(setConflictsList).catch(() => {});

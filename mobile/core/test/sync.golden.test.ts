@@ -87,6 +87,14 @@ try {
   let threw = false;
   try { ob.push("", "x", {}); } catch { threw = true; }
   check("outbox: rejects empty table/id", threw);
+  // durability round-trip
+  const restored = Outbox.fromJSON(JSON.parse(JSON.stringify(ob.toJSON())));
+  check("outbox: survives serialize/restore", restored.size === 1);
+  const again = restored.drain();
+  check("outbox: restored entries identical",
+    again[0].table === "income" && again[0].id === "i1" && again[0].fields.actual_eur === 9);
+  check("outbox: fromJSON skips malformed",
+    Outbox.fromJSON([{ table: "x" }, null, { table: "t", id: "i", fields: {} }]).size === 1);
 }
 
 // -- server-row mappers against the REAL captured rows ------------------------
