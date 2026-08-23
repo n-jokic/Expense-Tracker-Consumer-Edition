@@ -336,9 +336,16 @@ staging (mail ingestion stays PC-side; results arrive as synced expenses).
       threshold_eur when unconfirmed); syncClient.askQuestion/applyProposal
       transport with injectable fetch, 11 stubbed-fetch checks. REMAINING
       under this line: undo/redo cards UI + card visuals.)
-- [ ] OCR: ONNX Runtime Mobile running existing RapidOCR models; fallback
+- [~] OCR: ONNX Runtime Mobile running existing RapidOCR models; fallback
       ML Kit / Apple Vision; reconciliation logic golden-tested; row-level
       review sheet; offline capture queue.
+      (r42 SIDE NOTE — auto-allocation SPLIT PREVIEW ported instead of OCR
+      this round: services/commands.plan_auto_allocation extracted as the
+      pure twin of apply_auto_allocations (executor now uses it too — one
+      source of truth for scale/skip math); pinned via
+      tools/autoalloc_fixtures.py -> protocol/golden/autoalloc.json incl.
+      epsilon-boundary and zero-pool scaling edges;
+      core/src/autoAlloc.ts replays 16/16. Execution stays PC-side.)
 - [x] Categorizer inference port (TF-IDF vocab + IDF + coefficients to JSON).
       (r30: tools/categorizer_fixtures.py trains the REAL _CategorizerModel
       on a deterministic 28-row corpus sized below the calibration threshold
