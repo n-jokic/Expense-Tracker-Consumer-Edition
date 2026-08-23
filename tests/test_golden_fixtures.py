@@ -31,6 +31,8 @@ TV_GEN = ROOT / "tools" / "travel_fixtures.py"
 TV = ROOT / "protocol" / "golden" / "travel.json"
 INC_GEN = ROOT / "tools" / "income_fixtures.py"
 INC = ROOT / "protocol" / "golden" / "income.json"
+GAM_GEN = ROOT / "tools" / "gamification_fixtures.py"
+GAM = ROOT / "protocol" / "golden" / "gamification.json"
 
 
 def test_golden_fixtures_match_current_engine() -> None:
