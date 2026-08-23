@@ -33,6 +33,8 @@ INC_GEN = ROOT / "tools" / "income_fixtures.py"
 INC = ROOT / "protocol" / "golden" / "income.json"
 GAM_GEN = ROOT / "tools" / "gamification_fixtures.py"
 GAM = ROOT / "protocol" / "golden" / "gamification.json"
+REC_GEN = ROOT / "tools" / "recurring_fixtures.py"
+REC = ROOT / "protocol" / "golden" / "recurring.json"
 
 
 def test_golden_fixtures_match_current_engine() -> None:
@@ -188,6 +190,21 @@ def test_gamification_golden_matches_current_evaluators() -> None:
     assert res.returncode == 0, (
         "gamification goldens drifted from gamification.py; regenerate with: "
         f"python tools/gamification_fixtures.py\n{res.stdout}{res.stderr}"
+    )
+
+
+def test_recurring_golden_matches_current_board() -> None:
+    """Recurring dedup/due-status drift gate (mobile board parity)."""
+    res = subprocess.run(
+        [sys.executable, str(REC_GEN), "--check"],
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+        timeout=120,
+    )
+    assert res.returncode == 0, (
+        "recurring goldens drifted; regenerate with: "
+        f"python tools/recurring_fixtures.py\n{res.stdout}{res.stderr}"
     )
 
 

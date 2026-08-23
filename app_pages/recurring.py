@@ -11,11 +11,13 @@ import streamlit as st
 
 import queries as q
 from db import add_expense, add_recurring, update_recurring
+from domain.periods import due_date_for
 from utils import (
     CATEGORIES, CAT_LIST, SUPPORTED_CURRENCIES, MAX_AMOUNT,
     fmt, to_eur, get_currency_symbol, filter_started_templates,
     help_expander, draggable_card_board,
 )
+from ui.panel import PanelSpec, panel
 
 user_id = st.session_state.user_id
 # #16: the user's editable taxonomy drives every picker on this page
@@ -98,7 +100,7 @@ def edit_template_dialog(uid: int, row):
                 st.error(f"Couldn't save: {e}")
                 return
             q.bump_db_version()
-            st.toast("Template updated — past logs are untouched.", icon="✏️")
+            st.toast("Template updated — past logs are untouched.", icon=":material/edit:")
             st.rerun()
 
 
@@ -150,61 +152,65 @@ def log_template_dialog(row):
         st.rerun()
 
 
-with st.expander("Add new template", icon=":material/add:"):
-    oc, _ = st.columns([1, 3])
-    with oc:
-        rc = st.selectbox("Currency", list(SUPPORTED_CURRENCIES.keys()), key="rec_cur")
-    rcat = st.selectbox("Category", CAT_LIST, key="rec_cat")
-    st.caption("Currency and category apply immediately.")
-    with st.form("rec_form", clear_on_submit=True):
-        rsym = get_currency_symbol(rc)
-        ra1, ra2 = st.columns(2)
-        with ra1:
-            rsub  = st.selectbox("Subcategory", ["—"] + CATEGORIES[rcat])
-            rdesc = st.text_input("Description", placeholder="e.g. Monthly gym membership")
-        with ra2:
-            ramt   = st.number_input(f"Typical amount ({rsym})", min_value=0.0,
-                                     max_value=MAX_AMOUNT, step=0.50, format="%.2f",
-                                     value=0.0)
-            rdue   = st.number_input("Due day (0 = none)", min_value=0, max_value=31,
-                                     value=0, step=1,
-                                     help="Day of the month the bill is due, e.g. 15. "
-                                          "Used to sort the checklist and send email reminders.")
-        rnotes = st.text_input("Notes")
-        rstart = st.date_input("Starts in (month)", value=today, format="YYYY/MM/DD",
-                               help="The template only appears in the monthly checklist "
-                                    "and reminders from this month onward (the day is ignored).")
-        if st.form_submit_button("Save template", type="primary", width="stretch", icon=":material/save:"):
-            if not rdesc.strip():
-                st.error("Please add a description.")
-            elif ramt <= 0:
-                st.error("Typical amount must be greater than 0.")
-            else:
-                _fresh_rec = q.recurring(user_id)
-                if not _fresh_rec.empty and (
-                    (_fresh_rec["description"] == rdesc)
-                    & (_fresh_rec["amount_eur"].round(2) == round(to_eur(ramt, rc, rates), 2))
-                    & (_fresh_rec["category"] == rcat)
-                ).any():
-                    st.toast("Already saved — duplicate template prevented.", icon=":material/check:")
-                    st.rerun()
-                re_eur = to_eur(ramt, rc, rates)
-                try:
-                    add_recurring(user_id, {
-                        "category": rcat,
-                        "subcategory": rsub if rsub != "—" else "",
-                        "description": rdesc, "amount": ramt,
-                        "currency": rc, "amount_eur": re_eur,
-                        "due_day": int(rdue) if rdue and int(rdue) > 0 else None,
-                        "start_month": f"{rstart.year:04d}-{rstart.month:02d}",
-                        "notes": rnotes, "active": True,
-                    })
-                except Exception as e:
-                    st.error(f"Couldn't save: {e}")
+_rec_spec = PanelSpec(id="recurring_add_template", title="Add new template",
+                      icon=":material/add:", default_expanded=True)
+_rec_expanded, _rec_container = panel(_rec_spec, user_id=user_id, area="recurring")
+if _rec_expanded:
+    with _rec_container:
+        oc, _ = st.columns([1, 3])
+        with oc:
+            rc = st.selectbox("Currency", list(SUPPORTED_CURRENCIES.keys()), key="rec_cur")
+        rcat = st.selectbox("Category", CAT_LIST, key="rec_cat")
+        st.caption("Currency and category apply immediately.")
+        with st.form("rec_form", clear_on_submit=True):
+            rsym = get_currency_symbol(rc)
+            ra1, ra2 = st.columns(2)
+            with ra1:
+                rsub  = st.selectbox("Subcategory", ["—"] + CATEGORIES[rcat])
+                rdesc = st.text_input("Description", placeholder="e.g. Monthly gym membership")
+            with ra2:
+                ramt   = st.number_input(f"Typical amount ({rsym})", min_value=0.0,
+                                         max_value=MAX_AMOUNT, step=0.50, format="%.2f",
+                                         value=0.0)
+                rdue   = st.number_input("Due day (0 = none)", min_value=0, max_value=31,
+                                         value=0, step=1,
+                                         help="Day of the month the bill is due, e.g. 15. "
+                                              "Used to sort the checklist and send email reminders.")
+            rnotes = st.text_input("Notes")
+            rstart = st.date_input("Starts in (month)", value=today, format="YYYY/MM/DD",
+                                   help="The template only appears in the monthly checklist "
+                                        "and reminders from this month onward (the day is ignored).")
+            if st.form_submit_button("Save template", type="primary", width="stretch", icon=":material/save:"):
+                if not rdesc.strip():
+                    st.error("Please add a description.")
+                elif ramt <= 0:
+                    st.error("Typical amount must be greater than 0.")
                 else:
-                    q.bump_db_version()
-                    st.session_state["rec_flash"] = f"**{rdesc}** saved as a template."
-                    st.rerun()
+                    _fresh_rec = q.recurring(user_id)
+                    if not _fresh_rec.empty and (
+                        (_fresh_rec["description"] == rdesc)
+                        & (_fresh_rec["amount_eur"].round(2) == round(to_eur(ramt, rc, rates), 2))
+                        & (_fresh_rec["category"] == rcat)
+                    ).any():
+                        st.toast("Already saved — duplicate template prevented.", icon=":material/check:")
+                        st.rerun()
+                    re_eur = to_eur(ramt, rc, rates)
+                    try:
+                        add_recurring(user_id, {
+                            "category": rcat,
+                            "subcategory": rsub if rsub != "—" else "",
+                            "description": rdesc, "amount": ramt,
+                            "currency": rc, "amount_eur": re_eur,
+                            "due_day": int(rdue) if rdue and int(rdue) > 0 else None,
+                            "start_month": f"{rstart.year:04d}-{rstart.month:02d}",
+                            "notes": rnotes, "active": True,
+                        })
+                    except Exception as e:
+                        st.error(f"Couldn't save: {e}")
+                    else:
+                        q.bump_db_version()
+                        st.session_state["rec_flash"] = f"**{rdesc}** saved as a template."
+                        st.rerun()
 
 dfr    = q.recurring(user_id)
 active = dfr[dfr["active"] == True] if not dfr.empty else pd.DataFrame()
@@ -284,10 +290,10 @@ else:
             due = "paid this month" if done else "no due day"
             dd = row.get("due_day")
             if not done and dd is not None and not pd.isna(dd) and int(dd) > 0:
-                due_date = date(today.year, today.month, min(int(dd), month_len))
+                due_date = due_date_for(int(dd), today.year, today.month)
                 days_left = (due_date - today).days
                 due = "overdue" if days_left < 0 else ("due today" if not days_left else f"due in {days_left}d")
-            cards.append({"id": rid, "title": f"{'✅' if done else '⏳'} {row['description']}",
+            cards.append({"id": rid, "title": str(row["description"]),
                 "details": f"{row['subcategory'] or 'No subcategory'} · {due}",
                 "amount": fmt(float(row["amount_eur"]), DC, rates),
                 "actions": ([] if done else [{"label": "Log now", "action": "log"}]) + [

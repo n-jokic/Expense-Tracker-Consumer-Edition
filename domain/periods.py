@@ -46,6 +46,12 @@ def parse_date(d: str | None) -> _date:
         raise ValueError("date must be 'YYYY-MM-DD', 'today', or 'yesterday'")
 
 
+def due_date_for(due_day: int, year: int, month: int) -> _date:
+    """Clamp a template's due day into the month (31 -> Feb 28/29 etc.)."""
+    last = calendar.monthrange(year, month)[1]
+    return _date(year, month, min(int(due_day), last))
+
+
 def filter_started_templates(df, year: int, month: int):
     """Recurring templates whose start_month ("YYYY-MM") is on or before the
     given month. None/blank start_month = always active (legacy templates),

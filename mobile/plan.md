@@ -285,6 +285,13 @@ staging (mail ingestion stays PC-side; results arrive as synced expenses).
       desc+amount fallback; inactive/other-month excluded) pinned via
       tools/income_fixtures.py -> protocol/golden/income.json;
       core/src/income.ts replays 5/5. Board UI remains.)
+      (r40: RECURRING BOARD MATH ported — _unlogged_templates (rec_template_id
+      hit, recurring-FLAGGED-only legacy fallback so a random manual expense
+      cannot hide the reminder, start_month gating) + due-status labels with
+      month-length clamping (due_day=31 -> June 30); due_date_for extracted
+      into domain/periods.py and the page now calls it; pinned via
+      tools/recurring_fixtures.py -> protocol/golden/recurring.json;
+      core/src/recurring.ts replays 12/12. Board drag/reorder UI remains.)
 - [ ] Household screen: owner column + admin kick, per-area share_prefs
       (hidden/visible/editable), ownership transfer (parity with #21b).
 - [~] Travel: trip CRUD + envelopes + pacing (cumulative-vs-ideal), packing

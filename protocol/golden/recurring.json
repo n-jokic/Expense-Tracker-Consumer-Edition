@@ -1,0 +1,43 @@
+{
+  "due_cases": [
+    {
+      "clamped_iso": "2026-06-01",
+      "due_day": 1,
+      "status": "overdue"
+    },
+    {
+      "clamped_iso": "2026-06-15",
+      "due_day": 15,
+      "status": "due today"
+    },
+    {
+      "clamped_iso": "2026-06-30",
+      "due_day": 31,
+      "status": "due in 15d"
+    },
+    {
+      "clamped_iso": null,
+      "due_day": 0,
+      "status": "paid this month"
+    },
+    {
+      "clamped_iso": null,
+      "due_day": null,
+      "status": "no due day"
+    }
+  ],
+  "meta": {
+    "source": "notifications._unlogged_templates + periods"
+  },
+  "started_ids": [
+    "r1",
+    "r2",
+    "r3",
+    "r6"
+  ],
+  "today": "2026-06-15",
+  "unlogged_ids": [
+    "r3",
+    "r6"
+  ]
+}
