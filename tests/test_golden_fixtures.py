@@ -23,6 +23,8 @@ ASK_GEN = ROOT / "tools" / "ask_fixtures.py"
 ASK = ROOT / "protocol" / "golden" / "ask.json"
 CAT_GEN = ROOT / "tools" / "categorizer_fixtures.py"
 CAT = ROOT / "protocol" / "golden" / "categorizer.json"
+FC_GEN = ROOT / "tools" / "forecast_fixtures.py"
+FC = ROOT / "protocol" / "golden" / "forecast.json"
 
 
 def test_golden_fixtures_match_current_engine() -> None:
@@ -103,6 +105,21 @@ def test_categorizer_golden_matches_current_model() -> None:
     assert res.returncode == 0, (
         "categorizer goldens drifted from forecasting.py; regenerate with: "
         f"python tools/categorizer_fixtures.py\n{res.stdout}{res.stderr}"
+    )
+
+
+def test_forecast_golden_matches_current_primitives() -> None:
+    """Burn-rate projection drift gate (mobile offline forecast parity)."""
+    res = subprocess.run(
+        [sys.executable, str(FC_GEN), "--check"],
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+        timeout=120,
+    )
+    assert res.returncode == 0, (
+        "forecast goldens drifted from forecasting.py; regenerate with: "
+        f"python tools/forecast_fixtures.py\n{res.stdout}{res.stderr}"
     )
 
 

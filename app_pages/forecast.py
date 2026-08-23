@@ -10,11 +10,14 @@ import pandas as pd
 import streamlit as st
 
 import queries as q
-from forecasting import (forecast_next_month, projection_band,
-                         projection_breakdown, savings_scenario)
+from forecasting import (budget_status, forecast_next_month,
+                         period_average_projection, period_days,
+                         projection_band, projection_breakdown,
+                         savings_scenario, seven_day_projection)
+from ui.panel import page_kpi_band
 from utils import (
     compute_salary_cycle, fmt, safe_warning, get_currency_symbol, to_display,
-    progress_ratio,
+    progress_ratio, help_expander,
 )
 
 user_id = st.session_state.user_id
@@ -27,6 +30,10 @@ AMT_FMT = f"%.0f {SYM}" if DC in ("RSD", "HUF", "HRK") else f"{SYM}%.2f"
 
 st.title(":material/query_stats: Spending forecast")
 st.caption("Based on your salary cycle: detected from your last income entry.")
+help_expander("How the forecast works",
+              "The page compares the current salary cycle with your spending "
+              "pace, recurring bills, and available budget. Model results are "
+              "shown with a visible uncertainty range.")
 
 today   = date.today()
 dfi_all = q.income(user_id)
@@ -53,9 +60,8 @@ else:
     st.success(f"Cycle start: **{period_start.strftime('%d %b %Y')}**",
                icon=":material/check_circle:")
 
-days_in_period = (period_end - period_start).days + 1
-days_elapsed   = max((today - period_start).days + 1, 1)
-days_remaining = max((period_end - today).days, 0)
+days_in_period, days_elapsed, days_remaining = period_days(
+    period_start, period_end, today)
 
 st.caption(f":material/calendar_month: **{period_start.strftime('%d %b')} → {period_end.strftime('%d %b %Y')}** "
            f"({days_in_period} days · {days_elapsed} in · {days_remaining} left)")
@@ -94,8 +100,8 @@ if method == "ML model":
             or not math.isfinite(float(ml_result["total"]))):
         st.caption("Not enough history for the model yet (needs 6+ months) — "
                    "showing the period-average projection instead.")
-        daily_avg = total_spent / days_elapsed if days_elapsed > 0 else 0.0
-        projected = daily_avg * days_in_period
+        daily_avg, projected = period_average_projection(
+            total_spent, days_elapsed, days_in_period)
     else:
         projected = float(ml_result["total"])
         daily_avg = projected / days_in_period if days_in_period > 0 else 0.0
@@ -120,17 +126,12 @@ if method == "ML model":
                        f"selection: {ml_result.get('selection_reason', 'n/a')}")
 elif method == "7-day average":
     recent = period_exp[period_exp["date"] >= pd.Timestamp(today) - pd.Timedelta(days=6)]
-    n_days = min(max(days_elapsed, 1), 7)
-    if recent.empty:
-        # An empty recent window must fall back to the period average —
-        # a 0 daily average would project a 0 total.
-        daily_avg = total_spent / days_elapsed if days_elapsed > 0 else 0.0
-    else:
-        daily_avg = float(recent["amount_eur"].sum()) / n_days
-    projected = daily_avg * days_in_period
+    recent_sum = float(recent["amount_eur"].sum()) if not recent.empty else 0.0
+    daily_avg, projected = seven_day_projection(
+        recent_sum, len(recent), total_spent, days_elapsed, days_in_period)
 else:
-    daily_avg = total_spent / days_elapsed if days_elapsed > 0 else 0.0
-    projected = daily_avg * days_in_period
+    daily_avg, projected = period_average_projection(
+        total_spent, days_elapsed, days_in_period)
 
 # #17: uncertainty on the non-ML methods too — same caption shape as ML.
 if method != "ML model":
@@ -157,20 +158,21 @@ elif not dfb.empty:
                 (dfb["month"] == period_start.month)]
     total_budget = float(sum(effective_category_budgets(bud_m).values()))
 
-over_under = projected - total_budget
-on_track   = total_budget == 0 or projected <= total_budget
+_status = budget_status(projected, total_spent, total_budget, days_remaining)
+over_under = _status["over_under"]
+on_track   = _status["on_track"]
 
 alt_ccy = "EUR" if DC != "EUR" else "RSD"
-with st.container(horizontal=True):
-    # The alt-currency value is a conversion, not a change — no delta arrows.
-    st.metric("Spent so far", fmt(total_spent, DC, rates),
-              delta=fmt(total_spent, alt_ccy, rates), delta_color="off", border=True)
-    st.metric("Daily average", fmt(daily_avg, DC, rates),
-              delta=fmt(daily_avg, alt_ccy, rates), delta_color="off", border=True)
-    st.metric("Projected total", fmt(projected, DC, rates),
-              delta=fmt(projected, alt_ccy, rates), delta_color="off", border=True)
-    st.metric("Monthly budget", fmt(total_budget, DC, rates),
-              delta=fmt(total_budget, alt_ccy, rates), delta_color="off", border=True)
+page_kpi_band([
+    {"label": "Spent so far", "value": fmt(total_spent, DC, rates),
+     "delta": fmt(total_spent, alt_ccy, rates)},
+    {"label": "Daily average", "value": fmt(daily_avg, DC, rates),
+     "delta": fmt(daily_avg, alt_ccy, rates)},
+    {"label": "Projected total", "value": fmt(projected, DC, rates),
+     "delta": fmt(projected, alt_ccy, rates)},
+    {"label": "Monthly budget", "value": fmt(total_budget, DC, rates),
+     "delta": fmt(total_budget, alt_ccy, rates)},
+])
 
 if total_budget == 0:
     st.warning("No budget set. Go to Settings → Budget to set one.",
@@ -182,7 +184,7 @@ elif on_track:
 else:
     st.error(f"Overspend risk. Projected: **{fmt(projected, DC, rates)}** — "
              f"**{fmt(over_under, DC, rates)} over budget**. "
-             f"Target: **{fmt((total_budget - total_spent) / max(days_remaining, 1), DC, rates)}/day**.",
+             f"Target: **{fmt(_status['target_per_day'], DC, rates)}/day**.",
              icon=":material/error:")
 
 if total_budget > 0:

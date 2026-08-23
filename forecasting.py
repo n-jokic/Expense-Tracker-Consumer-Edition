@@ -230,6 +230,51 @@ def forecast_next_month(expenses_df: pd.DataFrame, recurring_templates=None) -> 
 NAIVE_BAND_PCT = 0.15
 
 
+# ── 1b-2. Burn-rate projection primitives (mobile Phase 3 parity surface) ────
+# Extracted verbatim from app_pages/forecast.py so desktop and phone share
+# ONE implementation; tools/forecast_fixtures.py pins these for the TS port.
+
+def period_days(period_start, period_end, today):
+    """(days_in_period, days_elapsed, days_remaining) for a salary cycle."""
+    days_in_period = (period_end - period_start).days + 1
+    days_elapsed = max((today - period_start).days + 1, 1)
+    days_remaining = max((period_end - today).days, 0)
+    return days_in_period, days_elapsed, days_remaining
+
+
+def period_average_projection(total_spent: float, days_elapsed: int,
+                              days_in_period: int) -> tuple[float, float]:
+    """(daily_avg, projected_total): whole-period burn rate."""
+    daily_avg = total_spent / days_elapsed if days_elapsed > 0 else 0.0
+    return daily_avg, daily_avg * days_in_period
+
+
+def seven_day_projection(recent_sum: float, recent_count: int,
+                         total_spent: float, days_elapsed: int,
+                         days_in_period: int,
+                         *, window: int = 7) -> tuple[float, float]:
+    """(daily_avg, projected_total): last-N-day burn rate.
+
+    An EMPTY recent window falls back to the period average — a zero daily
+    average would project a zero total."""
+    n_days = min(max(days_elapsed, 1), window)
+    if recent_count == 0:
+        return period_average_projection(total_spent, days_elapsed,
+                                         days_in_period)
+    daily_avg = recent_sum / n_days
+    return daily_avg, daily_avg * days_in_period
+
+
+def budget_status(projected: float, spent: float, budget: float,
+                  days_remaining: int) -> dict:
+    """On-track flag / over-under amount / required daily target."""
+    over_under = projected - budget
+    on_track = budget == 0 or projected <= budget
+    target_per_day = ((budget - spent) / max(days_remaining, 1)) if budget > 0 else 0.0
+    return {"over_under": over_under, "on_track": on_track,
+            "target_per_day": target_per_day}
+
+
 def projection_band(projected_total: float) -> tuple[float, float]:
     """Naive 80%-style band for period-average / 7-day projections."""
     p = max(float(projected_total or 0.0), 0.0)

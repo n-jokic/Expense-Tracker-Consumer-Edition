@@ -1,0 +1,220 @@
+{
+  "band_cases": [
+    {
+      "lower": 0.0,
+      "upper": 0.0,
+      "x": 0.0
+    },
+    {
+      "lower": 340.0,
+      "upper": 460.0,
+      "x": 400.0
+    },
+    {
+      "lower": 1049.376,
+      "upper": 1419.744,
+      "x": 1234.56
+    }
+  ],
+  "budget_cases": [
+    {
+      "budget": 1200.0,
+      "days_remaining": 15,
+      "on_track": true,
+      "over_under": -200.0,
+      "projected": 1000.0,
+      "spent": 500.0,
+      "target_per_day": 46.6666666667
+    },
+    {
+      "budget": 1200.0,
+      "days_remaining": 2,
+      "on_track": false,
+      "over_under": 100.0,
+      "projected": 1300.0,
+      "spent": 900.0,
+      "target_per_day": 150.0
+    },
+    {
+      "budget": 0.0,
+      "days_remaining": 10,
+      "on_track": true,
+      "over_under": 800.0,
+      "projected": 800.0,
+      "spent": 300.0,
+      "target_per_day": 0.0
+    },
+    {
+      "budget": 800.0,
+      "days_remaining": 0,
+      "on_track": true,
+      "over_under": 0.0,
+      "projected": 800.0,
+      "spent": 800.0,
+      "target_per_day": 0.0
+    }
+  ],
+  "days_cases": [
+    {
+      "days_elapsed": 15,
+      "days_in_period": 30,
+      "days_remaining": 15,
+      "label": "2025-06-01|2025-06-15"
+    },
+    {
+      "days_elapsed": 1,
+      "days_in_period": 30,
+      "days_remaining": 29,
+      "label": "2025-06-01|2025-06-01"
+    },
+    {
+      "days_elapsed": 30,
+      "days_in_period": 30,
+      "days_remaining": 0,
+      "label": "2025-06-01|2025-06-30"
+    },
+    {
+      "days_elapsed": 9,
+      "days_in_period": 31,
+      "days_remaining": 22,
+      "label": "2024-12-25|2025-01-02"
+    }
+  ],
+  "meta": {
+    "source": "forecasting.py burn-rate primitives"
+  },
+  "projection_cases": [
+    {
+      "days_elapsed": 15,
+      "days_in_period": 30,
+      "period_daily_avg": 40.0,
+      "period_projected": 1200.0,
+      "recent_count": 3,
+      "recent_sum": 210.0,
+      "seven_daily_avg": 30.0,
+      "seven_projected": 900.0,
+      "total_spent": 600.0
+    },
+    {
+      "days_elapsed": 15,
+      "days_in_period": 30,
+      "period_daily_avg": 0.0,
+      "period_projected": 0.0,
+      "recent_count": 0,
+      "recent_sum": 0.0,
+      "seven_daily_avg": 0.0,
+      "seven_projected": 0.0,
+      "total_spent": 0.0
+    },
+    {
+      "days_elapsed": 15,
+      "days_in_period": 30,
+      "period_daily_avg": 100.0,
+      "period_projected": 3000.0,
+      "recent_count": 7,
+      "recent_sum": 700.0,
+      "seven_daily_avg": 100.0,
+      "seven_projected": 3000.0,
+      "total_spent": 1500.0
+    },
+    {
+      "days_elapsed": 1,
+      "days_in_period": 30,
+      "period_daily_avg": 600.0,
+      "period_projected": 18000.0,
+      "recent_count": 3,
+      "recent_sum": 210.0,
+      "seven_daily_avg": 210.0,
+      "seven_projected": 6300.0,
+      "total_spent": 600.0
+    },
+    {
+      "days_elapsed": 1,
+      "days_in_period": 30,
+      "period_daily_avg": 0.0,
+      "period_projected": 0.0,
+      "recent_count": 0,
+      "recent_sum": 0.0,
+      "seven_daily_avg": 0.0,
+      "seven_projected": 0.0,
+      "total_spent": 0.0
+    },
+    {
+      "days_elapsed": 1,
+      "days_in_period": 30,
+      "period_daily_avg": 1500.0,
+      "period_projected": 45000.0,
+      "recent_count": 7,
+      "recent_sum": 700.0,
+      "seven_daily_avg": 700.0,
+      "seven_projected": 21000.0,
+      "total_spent": 1500.0
+    },
+    {
+      "days_elapsed": 30,
+      "days_in_period": 30,
+      "period_daily_avg": 20.0,
+      "period_projected": 600.0,
+      "recent_count": 3,
+      "recent_sum": 210.0,
+      "seven_daily_avg": 30.0,
+      "seven_projected": 900.0,
+      "total_spent": 600.0
+    },
+    {
+      "days_elapsed": 30,
+      "days_in_period": 30,
+      "period_daily_avg": 0.0,
+      "period_projected": 0.0,
+      "recent_count": 0,
+      "recent_sum": 0.0,
+      "seven_daily_avg": 0.0,
+      "seven_projected": 0.0,
+      "total_spent": 0.0
+    },
+    {
+      "days_elapsed": 30,
+      "days_in_period": 30,
+      "period_daily_avg": 50.0,
+      "period_projected": 1500.0,
+      "recent_count": 7,
+      "recent_sum": 700.0,
+      "seven_daily_avg": 100.0,
+      "seven_projected": 3000.0,
+      "total_spent": 1500.0
+    },
+    {
+      "days_elapsed": 9,
+      "days_in_period": 31,
+      "period_daily_avg": 66.6666666667,
+      "period_projected": 2066.6666666667,
+      "recent_count": 3,
+      "recent_sum": 210.0,
+      "seven_daily_avg": 30.0,
+      "seven_projected": 930.0,
+      "total_spent": 600.0
+    },
+    {
+      "days_elapsed": 9,
+      "days_in_period": 31,
+      "period_daily_avg": 0.0,
+      "period_projected": 0.0,
+      "recent_count": 0,
+      "recent_sum": 0.0,
+      "seven_daily_avg": 0.0,
+      "seven_projected": 0.0,
+      "total_spent": 0.0
+    },
+    {
+      "days_elapsed": 9,
+      "days_in_period": 31,
+      "period_daily_avg": 166.6666666667,
+      "period_projected": 5166.6666666667,
+      "recent_count": 7,
+      "recent_sum": 700.0,
+      "seven_daily_avg": 100.0,
+      "seven_projected": 3100.0,
+      "total_spent": 1500.0
+    }
+  ]
+}
