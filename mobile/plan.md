@@ -204,7 +204,13 @@ Phone-side sync engine:
       deletes stay local-only pending a server soft-delete column),
       pushChanges surfaces applied entries for precise acks, and a Push N
       pending button drains up to 500 through /api/v2/sync. Holdings push
-      deferred until the local model grows quantity/cost_total.)
+      deferred until the local model grows quantity/cost_total.
+      r26: CONFLICT LOOP CLOSED — additive GET /api/v2/conflicts +
+      POST .../{id}/resolve (choice=device applies device value via
+      apply_record_fields; choice=server keeps PC; cross-user ids 404;
+      conflict ids are INTEGER pks). Phone: listConflicts/resolveConflict
+      client fns + on-device cards (Keep mine / Keep PC) that appear
+      automatically after a push reports conflicts. 5 API tests.)
 
 - [ ] Pairing flow (scan QR -> token stored in Keychain).
 - [ ] Outbox queue + foreground/background sync (WorkManager / BGTaskScheduler;

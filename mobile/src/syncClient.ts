@@ -38,6 +38,45 @@ export async function getBootstrap(
   return parseBootstrap(await res.json());
 }
 
+export type ConflictJson = {
+  id: number;
+  table_name: string;
+  record_id: string;
+  device_value: Record<string, unknown> | null;
+  server_value: Record<string, unknown> | null;
+  created_at: string;
+};
+
+export async function listConflicts(
+  baseUrl: string,
+  token: string,
+): Promise<ConflictJson[]> {
+  const res = await fetch(normalizeUrl(baseUrl) + "/api/v2/conflicts?resolved=false", {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) throw new Error(`conflict list failed (${res.status})`);
+  const json = (await res.json()) as { conflicts?: ConflictJson[] };
+  return Array.isArray(json.conflicts) ? json.conflicts : [];
+}
+
+export async function resolveConflict(
+  baseUrl: string,
+  token: string,
+  conflictId: number,
+  choice: "device" | "server",
+): Promise<{ resolved: boolean; applied: boolean }> {
+  const res = await fetch(
+    normalizeUrl(baseUrl) + `/api/v2/conflicts/${conflictId}/resolve`,
+    {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({ choice }),
+    },
+  );
+  if (!res.ok) throw new Error(`resolve failed (${res.status})`);
+  return (await res.json()) as { resolved: boolean; applied: boolean };
+}
+
 export type PushOutcome = {
   applied: number;
   conflicts: number;

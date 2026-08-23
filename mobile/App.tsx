@@ -22,7 +22,8 @@ import {
   openStore,
 } from "./src/store";
 import { unallocatedBreakdown } from "./core/src/invariant";
-import { getBootstrap, pair, pushChanges } from "./src/syncClient";
+import { getBootstrap, listConflicts, pair, pushChanges, resolveConflict,
+  type ConflictJson } from "./src/syncClient";
 import { planSnapshotMerge } from "./core/src/sync";
 import { rowToExpense, rowToHolding, rowToIncome, rowToLoan, rowToSavingsEntry,
   rowToTermAccount } from "./core/src/merge";
@@ -78,6 +79,7 @@ export default function App() {
   const [pullInfo, setPullInfo] = useState<string | null>(null);
   const outboxRef = useRef(new Outbox());
   const [pendingCount, setPendingCount] = useState(0);
+  const [conflictsList, setConflictsList] = useState<ConflictJson[]>([]);
 
   useEffect(() => {
     store.getAccount().then(setAccount);
@@ -398,7 +400,7 @@ export default function App() {
     >
       <SafeAreaView style={st.wrap}>
         <Text style={st.h1}>Hi, {account.name}</Text>
-        <Text style={st.muted}>Offline-first ledger — sync arrives later</Text>
+        <Text style={st.muted}>Offline-first ledger · PC sync ready</Text>
 
         <View style={st.monthNav}>
           <Button title="‹" onPress={() => setMonthCursor(shiftMonth(bounds.start.slice(0, 7), -1))} />
@@ -601,11 +603,42 @@ export default function App() {
                   outboxRef.current.ack(appliedEntries);
                   setPendingCount(outboxRef.current.size);
                   setPullInfo(`Pushed ${applied}, ${conflicts} conflict(s), ${failed} failed`);
+                  if (conflicts > 0) {
+                    listConflicts(syncUrl, syncToken).then(setConflictsList).catch(() => {});
+                  }
                 })
                 .catch((e) => setSyncError(e instanceof Error ? e.message : String(e)));
             }}
           />
           {pullInfo && <Text style={st.muted}>{pullInfo}</Text>}
+          {conflictsList.length > 0 && (
+            <View style={{ width: "100%" }}>
+              {conflictsList.map((c) => (
+                <View key={String(c.id)} style={st.section}>
+                  <Text style={st.muted}>
+                    Conflict on {c.table_name} · {c.record_id}
+                  </Text>
+                  <View style={st.form}>
+                    <Button title="Keep mine" onPress={() => {
+                      if (!syncToken || !syncUrl.trim()) return;
+                      resolveConflict(syncUrl, syncToken, c.id, "device")
+                        .then(() => listConflicts(syncUrl, syncToken))
+                        .then(setConflictsList)
+                        .then(refreshLedger)
+                        .catch((e) => setSyncError(e instanceof Error ? e.message : String(e)));
+                    }} />
+                    <Button title="Keep PC" onPress={() => {
+                      if (!syncToken || !syncUrl.trim()) return;
+                      resolveConflict(syncUrl, syncToken, c.id, "server")
+                        .then(() => listConflicts(syncUrl, syncToken))
+                        .then((next) => { setConflictsList(next); refreshLedger(); })
+                        .catch((e) => setSyncError(e instanceof Error ? e.message : String(e)));
+                    }} />
+                  </View>
+                </View>
+              ))}
+            </View>
+          )}
           {syncError && <Text style={[st.muted, st.closed]}>{syncError}</Text>}
         </View>
         <Modal visible={editing !== null} transparent animationType="slide">
