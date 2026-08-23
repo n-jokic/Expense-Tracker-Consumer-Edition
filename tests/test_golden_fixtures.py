@@ -59,6 +59,8 @@ PL_GEN = ROOT / "tools" / "pools_fixtures.py"
 PL = ROOT / "protocol" / "golden" / "pools.json"
 TX_GEN = ROOT / "tools" / "taxonomy_fixtures.py"
 TXX = ROOT / "protocol" / "golden" / "taxonomymigration.json"
+MS_GEN = ROOT / "tools" / "milestones_fixtures.py"
+MS = ROOT / "protocol" / "golden" / "milestones.json"
 
 
 def test_golden_fixtures_match_current_engine() -> None:
@@ -409,6 +411,21 @@ def test_taxonomy_migration_golden_matches_current_remaps() -> None:
     assert res.returncode == 0, (
         "taxonomy goldens drifted from domain/taxonomy.py; regenerate with: "
         f"python tools/taxonomy_fixtures.py\n{res.stdout}{res.stderr}"
+    )
+
+
+def test_milestones_golden_matches_current_catalog() -> None:
+    """Milestone-catalog + earned-evaluation drift gate (mobile parity)."""
+    res = subprocess.run(
+        [sys.executable, str(MS_GEN), "--check"],
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+        timeout=120,
+    )
+    assert res.returncode == 0, (
+        "milestone goldens drifted from gamification.py; regenerate with: "
+        f"python tools/milestones_fixtures.py\n{res.stdout}{res.stderr}"
     )
 
 

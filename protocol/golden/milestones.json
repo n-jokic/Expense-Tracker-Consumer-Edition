@@ -1,0 +1,323 @@
+{
+  "catalog": [
+    {
+      "desc": "Logged your first expense",
+      "icon": "🎯",
+      "id": "first_expense",
+      "title": "First Step"
+    },
+    {
+      "desc": "Logged your first income entry",
+      "icon": "💵",
+      "id": "first_income",
+      "title": "Income Aware"
+    },
+    {
+      "desc": "7-day logging streak",
+      "icon": "🔥",
+      "id": "week_streak",
+      "title": "Week Warrior"
+    },
+    {
+      "desc": "30-day logging streak",
+      "icon": "🏆",
+      "id": "month_streak",
+      "title": "Month Master"
+    },
+    {
+      "desc": "Stayed under budget for a full month",
+      "icon": "💚",
+      "id": "budget_keeper",
+      "title": "Budget Keeper"
+    },
+    {
+      "desc": "Saved your first €100",
+      "icon": "💰",
+      "id": "saver_100",
+      "title": "First Hundred"
+    },
+    {
+      "desc": "Saved €1,000 total",
+      "icon": "🏦",
+      "id": "saver_1000",
+      "title": "Four Figures"
+    },
+    {
+      "desc": "Saved €10,000 total",
+      "icon": "🚀",
+      "id": "saver_10000",
+      "title": "Ten Grand"
+    },
+    {
+      "desc": "Logged 50 expenses",
+      "icon": "📊",
+      "id": "expenses_50",
+      "title": "Data Driven"
+    },
+    {
+      "desc": "Logged 200 expenses",
+      "icon": "📈",
+      "id": "expenses_200",
+      "title": "Power Tracker"
+    },
+    {
+      "desc": "Reached a savings goal",
+      "icon": "🎉",
+      "id": "goal_reached",
+      "title": "Goal Crusher"
+    },
+    {
+      "desc": "A full month with zero Entertainment spend",
+      "icon": "🧘",
+      "id": "no_luxury_month",
+      "title": "Mindful Month"
+    },
+    {
+      "desc": "Set your first category budget",
+      "icon": "📋",
+      "id": "first_budget",
+      "title": "Budget Setter"
+    },
+    {
+      "desc": "Logged your first salary",
+      "icon": "💼",
+      "id": "first_salary",
+      "title": "Salary Sorted"
+    },
+    {
+      "desc": "Got a raise",
+      "icon": "📈",
+      "id": "raise_earned",
+      "reward": 20.0,
+      "title": "Level Up"
+    },
+    {
+      "desc": "Logged a bonus",
+      "icon": "🎁",
+      "id": "first_bonus",
+      "title": "Bonus Time"
+    },
+    {
+      "desc": "Logged hourly income",
+      "icon": "⏱️",
+      "id": "first_hourly",
+      "title": "Side Hustle"
+    },
+    {
+      "desc": "Stayed within your fun money for a full month",
+      "icon": "🎈",
+      "id": "fun_keeper",
+      "reward": 10.0,
+      "title": "Fun Master"
+    },
+    {
+      "desc": "Stayed under budget 3 months in a row",
+      "icon": "🏅",
+      "id": "budget_keeper_3",
+      "reward": 25.0,
+      "title": "Budget Champion"
+    },
+    {
+      "desc": "Paid off all your loans",
+      "icon": "🕊️",
+      "id": "debt_free",
+      "reward": 50.0,
+      "title": "Debt Free"
+    },
+    {
+      "desc": "10+ coffee & snack runs in one month",
+      "icon": "☕",
+      "id": "coffee_connoisseur",
+      "title": "Caffeine Addict"
+    },
+    {
+      "desc": "8+ gym visits in one month",
+      "icon": "🏋️",
+      "id": "gym_rat",
+      "title": "Gym Rat"
+    },
+    {
+      "desc": "15+ public-transit rides in one month",
+      "icon": "🚌",
+      "id": "transit_pro",
+      "title": "City Slicker"
+    },
+    {
+      "desc": "8+ grocery trips in one month",
+      "icon": "🥕",
+      "id": "grocery_guru",
+      "title": "Grocery Guru"
+    },
+    {
+      "desc": "10+ work lunches in one month",
+      "icon": "🥪",
+      "id": "lunch_legend",
+      "title": "Lunch Legend"
+    },
+    {
+      "desc": "Logged 5 expenses before 9:00",
+      "icon": "🌅",
+      "id": "early_bird",
+      "title": "Early Bird"
+    },
+    {
+      "desc": "Logged 5 expenses after 23:00",
+      "icon": "🦉",
+      "id": "night_owl",
+      "title": "Night Owl"
+    },
+    {
+      "desc": "10+ weekend expenses in one month",
+      "icon": "🛍️",
+      "id": "weekend_spender",
+      "title": "Weekend Warrior"
+    },
+    {
+      "desc": "20+ expenses under €5 in one month",
+      "icon": "🪙",
+      "id": "micro_spender",
+      "title": "Micro Spender"
+    },
+    {
+      "desc": "Logged a single expense over €500",
+      "icon": "💎",
+      "id": "big_ticket",
+      "title": "Big Spender"
+    },
+    {
+      "desc": "A full month at least 30% below your average",
+      "icon": "📉",
+      "id": "penny_pincher",
+      "reward": 5.0,
+      "title": "Penny Pincher"
+    },
+    {
+      "desc": "Spent in at least 10 distinct categories",
+      "icon": "🌈",
+      "id": "category_explorer",
+      "reward": 5.0,
+      "title": "Category Explorer"
+    },
+    {
+      "desc": "Made a charity donation",
+      "icon": "❤️",
+      "id": "charity_champion",
+      "title": "Kind Heart"
+    },
+    {
+      "desc": "3+ gifts in one month",
+      "icon": "🎁",
+      "id": "gift_giver",
+      "title": "Santa's Helper"
+    },
+    {
+      "desc": "Booked flights or a hotel",
+      "icon": "✈️",
+      "id": "travel_bug",
+      "title": "Jet Setter"
+    },
+    {
+      "desc": "Spent in 3+ different currencies",
+      "icon": "🌍",
+      "id": "currency_hopper",
+      "title": "Globe Trotter"
+    },
+    {
+      "desc": "Housing costs in 12 different months",
+      "icon": "🏠",
+      "id": "home_steady",
+      "title": "Home Steady"
+    },
+    {
+      "desc": "Income from 3+ sources in one month",
+      "icon": "🎭",
+      "id": "hustler",
+      "title": "Hustler"
+    },
+    {
+      "desc": "3 months in a row of net-positive savings",
+      "icon": "🐿️",
+      "id": "squirrel_mode",
+      "reward": 10.0,
+      "title": "Squirrel Mode"
+    },
+    {
+      "desc": "Spotted 3+ recurring subscriptions",
+      "icon": "🔁",
+      "id": "sub_detective",
+      "reward": 5.0,
+      "title": "Sub Detective"
+    },
+    {
+      "desc": "Earned 10 different badges",
+      "icon": "🧭",
+      "id": "achievement_hunter",
+      "reward": 15.0,
+      "title": "Achievement Hunter"
+    }
+  ],
+  "meta": {
+    "source": "gamification.MILESTONES + get_earned_milestones"
+  },
+  "scenarios": [
+    {
+      "earned_ids": [],
+      "label": "empty"
+    },
+    {
+      "earned_ids": [
+        "first_expense",
+        "first_income",
+        "first_salary",
+        "big_ticket"
+      ],
+      "label": "firsts_and_counts"
+    },
+    {
+      "earned_ids": [
+        "first_expense",
+        "first_income",
+        "first_hourly",
+        "first_bonus",
+        "no_luxury_month"
+      ],
+      "label": "bonus_and_hourly"
+    },
+    {
+      "earned_ids": [
+        "first_expense",
+        "fun_keeper"
+      ],
+      "label": "fun_keeper_ok"
+    },
+    {
+      "earned_ids": [
+        "debt_free"
+      ],
+      "label": "debt_free_all_paid"
+    },
+    {
+      "earned_ids": [
+        "saver_100",
+        "saver_1000",
+        "goal_reached"
+      ],
+      "label": "savings_tiers_goal_reached"
+    },
+    {
+      "earned_ids": [
+        "first_expense",
+        "no_luxury_month"
+      ],
+      "label": "no_luxury_prev_month"
+    },
+    {
+      "earned_ids": [
+        "first_expense",
+        "charity_champion"
+      ],
+      "label": "micro_weekend_charity"
+    }
+  ],
+  "today": "2026-06-15"
+}

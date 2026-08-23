@@ -331,6 +331,18 @@ staging (mail ingestion stays PC-side; results arrive as synced expenses).
       -> protocol/golden/taxonomymigration.json;
       core/src/taxonomyMigration.ts replays 21/21. Legacy rows synced to
       the phone now classify identically.)
+      (r53: MILESTONE CATALOG + EARNED EVALUATION ported — all 41 badge
+      definitions byte-exact (icons included) and get_earned_milestones:
+      income-type branches, raise, counts, logging/budget streaks,
+      fun-keeper (prev full month vs allowance), debt-free, saver tiers,
+      latest-state goal_reached, no-luxury month, sub-count achievements,
+      weekend/micro/big-ticket/early-bird/night-owl, currency/category
+      spread, hustler, squirrel_mode walk, achievement_hunter at 10 —
+      pinned via tools/milestones_fixtures.py (internal date frozen to
+      2026-06-15; scenarios stay under the detect_subscriptions 12-row
+      guard) -> protocol/golden/milestones.json; core/src/milestones.ts
+      replays 50/50. REMAINING under this line: sub_detective needs the
+      M6 detect_subscriptions port.)
       deposits, budgets, recurring, loans, wishlist, milestones/rewards,
       recurring income templates board (IncomeTemplate Log-now + dedup).
       (r38: MILESTONE/STREAK EVALUATORS ported — get_logging_streak
