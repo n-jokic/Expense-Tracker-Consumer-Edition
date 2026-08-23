@@ -19,6 +19,8 @@ GEN = ROOT / "tools" / "golden_gen.py"
 MONEY = ROOT / "protocol" / "golden" / "money.json"
 SYNC_GEN = ROOT / "tools" / "sync_fixtures.py"
 SYNC = ROOT / "protocol" / "golden" / "sync.json"
+ASK_GEN = ROOT / "tools" / "ask_fixtures.py"
+ASK = ROOT / "protocol" / "golden" / "ask.json"
 
 
 def test_golden_fixtures_match_current_engine() -> None:
@@ -58,6 +60,32 @@ def test_sync_golden_fixtures_match_current_api() -> None:
         "sync golden fixtures drifted from api.py/sync_core; "
         f"regenerate with: python tools/sync_fixtures.py\n{res.stdout}{res.stderr}"
     )
+
+
+def test_ask_golden_fixtures_match_current_router() -> None:
+    """T0 port drift gate: the TS ask engine must replay what ai/router.py
+    produces TODAY; a routing-table or repair change fails here first."""
+    res = subprocess.run(
+        [sys.executable, str(ASK_GEN), "--check"],
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+        timeout=120,
+    )
+    assert res.returncode == 0, (
+        "ask golden fixtures drifted from ai/router.py; regenerate with: "
+        f"python tools/ask_fixtures.py\n{res.stdout}{res.stderr}"
+    )
+
+
+def test_ask_golden_document_shape() -> None:
+    doc = json.loads(ASK.read_text(encoding="utf-8"))
+    assert len(doc["cases"]) >= 10
+    tools_routed = {c["tool"] for c in doc["cases"] if c["tool"]}
+    assert "aggregate_spending" in tools_routed
+    assert "__series__" in tools_routed
+    cashflow = next(c for c in doc["cases"] if c.get("january_args"))
+    assert cashflow["args"]["month"] != cashflow["january_args"]["month"]
 
 
 def test_sync_golden_document_shape() -> None:

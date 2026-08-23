@@ -1,0 +1,112 @@
+/**
+ * Deterministic Ask port (T0): ai/router.py's fast_route +
+ * repair_missing_dates, pinned against protocol/golden/ask.json.
+ * The routing table ORDER is semantic — first match wins — so the array
+ * below must stay a literal transcription of DETERMINISTIC_PATTERNS.
+ * Known quirks pinned on purpose: '50,00' parses as 5000 (Python strips
+ * commas before floats); relative periods wrap years at January.
+ */
+
+export type Args = Record<string, number | string | boolean | null>;
+
+const PATTERNS: Array<[RegExp, string]> = [
+    [/improve.*financ|financial.*improve|doing financially|help.*financ/, "__coach__"],
+    [/search my|find my|show my .*(?:purchases?|transactions?|expenses?)/, "search_transactions"],
+    [/can i afford|afford.*(?:€|eur|euro)|purchase/, "purchase_scenario"],
+    [/compare|higher.*than|more expensive|spending.*vs|vs.*spending/, "compare_periods"],
+    [/top.*merchant|merchant.*breakdown|where.*shop/, "merchant_breakdown"],
+    [/category.*breakdown|biggest expense category|top spending categor/, "category_breakdown"],
+    [/search.*(?:purchase|transaction)|spend at|spent at|how much at/, "search_transactions"],
+    [/how much.*spen/, "aggregate_spending"],
+    [/spen.*this month|this month.*spen/, "aggregate_spending"],
+    [/spending.*this month/, "aggregate_spending"],
+    [/budget.*left|budget.*remaining|remaining budget/, "budget_status"],
+    [/how much budget/, "budget_status"],
+    [/budget runway|days.*budget|budget.*days/, "budget_runway"],
+    [/subscriptions?.*(?:chang|increase|recently|went up)|changed price|price increases?|(?:that|this) period/, "subscription_changes"],
+    [/recurring.*bill|recurring cost|recurring/, "recurring_costs"],
+    [/income.*this month|this month.*income/, "cashflow_summary"],
+    [/cashflow|cash flow/, "cashflow_summary"],
+    [/months to goal|savings progress|goal progress|when will i reach/, "project_savings"],
+    [/savings.*status|savings goal|how.*savings/, "savings_status"],
+    [/debt|loan.*summary|how much.*owe/, "debt_summary"],
+    [/anomal|unusual.*spending|unusual.*expense/, "anomalies"],
+    [/forecast|next month.*spend|predict.*spending/, "forecast"],
+    [/chart|plot|graph|visuali[sz]e|over time|trend/, "__series__"],
+];
+
+export function fastRoute(question: string): string | null {
+  const q = question.toLowerCase();
+  for (const [re, tool] of PATTERNS) {
+    if (re.test(q)) return tool;
+  }
+  return null;
+}
+
+const MONTHS: Array<[string, number]> = [
+  ["january", 1], ["february", 2], ["march", 3], ["april", 4],
+  ["may", 5], ["june", 6], ["july", 7], ["august", 8],
+  ["september", 9], ["october", 10], ["november", 11], ["december", 12],
+];
+
+export type YearMonth = { year: number; month: number };
+
+export function extractMonth(question: string, today: Date): YearMonth {
+  const q = question.toLowerCase();
+  const explicit = q.match(/\b(january|february|march|april|may|june|july|august|september|october|november|december)\s+(20\d{2})\b/);
+  if (explicit) return { year: Number(explicit[2]), month: MONTHS.find(([n]) => n === explicit[1])![1] };
+  for (const [name, month] of MONTHS) {
+    if (new RegExp(`\\b${name}\\b`).test(q)) return { year: today.getFullYear(), month };
+  }
+  if (q.includes("last month") || q.includes("previous month")) {
+    return today.getMonth() === 0
+      ? { year: today.getFullYear() - 1, month: 12 }
+      : { year: today.getFullYear(), month: today.getMonth() };
+  }
+  return { year: today.getFullYear(), month: today.getMonth() + 1 };
+}
+
+const YEAR_MONTH_TOOLS = new Set([
+  "aggregate_spending", "category_breakdown", "merchant_breakdown",
+  "cashflow_summary", "budget_status", "purchase_scenario",
+]);
+
+const INT_FIELDS = ["year", "month", "n", "limit", "term_months"] as const;
+const FLOAT_FIELDS = ["total_budget_eur", "principal_eur", "annual_rate_pct",
+  "extra_monthly_eur", "purchase_eur", "multiplier"] as const;
+
+export type RepairResult = { args: Args; ambiguous: boolean };
+
+export function repairMissingDates(
+  tool: string,
+  argumentsIn: Args | null,
+  question: string,
+  today: Date,
+): RepairResult {
+  const args: Args = { ...(argumentsIn ?? {}) };
+  for (const k of INT_FIELDS) {
+    const v = args[k];
+    if (typeof v === "string") {
+      const n = parseInt(v.trim(), 10);
+      if (!Number.isNaN(n)) { args[k] = n; continue; }
+      const m = v.match(/^\s*(\d+)/);
+      if (m) args[k] = Number(m[1]);
+    }
+  }
+  for (const k of FLOAT_FIELDS) {
+    const v = args[k];
+    if (typeof v === "string") {
+      const f = parseFloat(v.replace(/,/g, "").trim());
+      if (!Number.isNaN(f)) args[k] = f;
+    }
+  }
+  const ql = question.toLowerCase();
+  const namedMonths = new Set(MONTHS.filter(([name]) => new RegExp(`\\b${name}\\b`).test(ql)).map(([, m]) => m));
+  const ambiguous = namedMonths.size > 1;
+  if (YEAR_MONTH_TOOLS.has(tool)) {
+    const ym = extractMonth(question, today);
+    if (!("year" in args)) args.year = ym.year;
+    if (!("month" in args)) args.month = ym.month;
+  }
+  return { args, ambiguous };
+}

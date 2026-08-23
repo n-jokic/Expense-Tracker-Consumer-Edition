@@ -268,7 +268,13 @@ staging (mail ingestion stays PC-side; results arrive as synced expenses).
       presets (coffee/lunch/transit).
 - [ ] Insights: rule-based scans offline; ML/anomaly results shown from
       last-sync cache.
-- [ ] Deterministic Ask port (T0): fast-routes + validated chart answers.
+- [x] Deterministic Ask port (T0): fast-routes + validated chart answers.
+      (r28: core/src/ask.ts transcribes DETERMINISTIC_PATTERNS order-
+      faithfully + extractMonth/repairMissingDates incl. numeric coercion
+      and ambiguity flag; pinned by tools/ask_fixtures.py ->
+      protocol/golden/ask.json (12 cases, quirks on purpose: '50,00'->5000
+      comma-strip, january year wrap) replayed 37/37; drift gate in pytest +
+      CI now runs all three golden runners.)
 - [ ] Ask proposal-flow parity: confirm / undo / redo cards honoring the
       desktop command layer's threshold + rate caps (#26 reversible
       mutations); proposals re-validated before apply.

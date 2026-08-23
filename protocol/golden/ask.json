@@ -1,0 +1,101 @@
+{
+  "cases": [
+    {
+      "ambiguous": false,
+      "args": {
+        "month": 3,
+        "year": 2025
+      },
+      "q": "how much did I spend on groceries in march 2025",
+      "tool": "aggregate_spending"
+    },
+    {
+      "ambiguous": false,
+      "args": {
+        "month": 3,
+        "year": 2025
+      },
+      "q": "how much do I spend on coffee",
+      "tool": "aggregate_spending"
+    },
+    {
+      "ambiguous": false,
+      "args": {
+        "month": 6,
+        "year": 2025
+      },
+      "q": "top merchants where do I shop most",
+      "tool": "merchant_breakdown"
+    },
+    {
+      "ambiguous": false,
+      "args": {
+        "month": 6,
+        "purchase_eur": 5000.0,
+        "year": 2025
+      },
+      "q": "can i afford a 50 euro purchase tomorrow",
+      "tool": "purchase_scenario"
+    },
+    {
+      "ambiguous": false,
+      "args": {
+        "month": 6,
+        "year": 2025
+      },
+      "q": "what is my budget left this month",
+      "tool": "budget_status"
+    },
+    {
+      "ambiguous": false,
+      "args": {
+        "month": 5,
+        "year": 2025
+      },
+      "january_ambiguous": false,
+      "january_args": {
+        "month": 12,
+        "year": 2024
+      },
+      "q": "cash flow last month",
+      "tool": "cashflow_summary"
+    },
+    {
+      "ambiguous": false,
+      "args": {},
+      "q": "show me a chart of spending over time",
+      "tool": "__series__"
+    },
+    {
+      "ambiguous": false,
+      "args": {},
+      "q": "any unusual spending lately",
+      "tool": "anomalies"
+    },
+    {
+      "ambiguous": false,
+      "args": {},
+      "q": "how are my savings goals progressing",
+      "tool": "savings_status"
+    },
+    {
+      "ambiguous": false,
+      "args": {},
+      "q": "debt summary how much do I owe",
+      "tool": "debt_summary"
+    },
+    {
+      "ambiguous": false,
+      "args": {},
+      "q": "compare food vs dining spending",
+      "tool": "compare_periods"
+    },
+    {
+      "q": "what did I spend in january or february",
+      "tool": null
+    }
+  ],
+  "meta": {
+    "source": "ai/router.py fast_route + repair_missing_dates"
+  }
+}

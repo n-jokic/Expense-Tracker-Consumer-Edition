@@ -19,6 +19,10 @@ jobs:
           node-version: "22"
       # Zero-dependency core: no npm install required for the parity gate.
       - run: node --experimental-strip-types mobile/core/test/money.golden.test.ts
+      - run: node --experimental-strip-types mobile/core/test/sync.golden.test.ts
+      - run: node --experimental-strip-types mobile/core/test/ask.golden.test.ts
       # Regeneration must be a no-op whenever fixtures are committed.
       - run: python tools/golden_gen.py --check
+      - run: python tools/sync_fixtures.py --check
+      - run: python tools/ask_fixtures.py --check
         if: runner.os != 'Windows'
