@@ -1,0 +1,105 @@
+{
+  "categorize": [
+    {
+      "category": "Groceries",
+      "description": "LIDL SRBIJA DOO",
+      "subcategory": "Groceries"
+    },
+    {
+      "category": "Groceries",
+      "description": "Kaufland #0183",
+      "subcategory": "Groceries"
+    },
+    {
+      "category": "Dining Out",
+      "description": "BURGER KING NOVI SAD",
+      "subcategory": "Restaurants & Takeaway"
+    },
+    {
+      "category": "Transport",
+      "description": "bp petrol station",
+      "subcategory": "Fuel"
+    },
+    {
+      "category": "Other",
+      "description": "bp",
+      "subcategory": "Miscellaneous"
+    },
+    {
+      "category": "Other",
+      "description": "Visegrad castle ticket",
+      "subcategory": "Miscellaneous"
+    },
+    {
+      "category": "Dining Out",
+      "description": "coffee to go",
+      "subcategory": "Coffee & Snacks"
+    },
+    {
+      "category": "Entertainment",
+      "description": "Netflix subscription",
+      "subcategory": "Streaming Services"
+    },
+    {
+      "category": "Other",
+      "description": "random text here",
+      "subcategory": "Miscellaneous"
+    },
+    {
+      "category": "Other",
+      "description": "",
+      "subcategory": "Miscellaneous"
+    },
+    {
+      "category": "Dining Out",
+      "description": "Wolt delivery",
+      "subcategory": "Food Delivery"
+    },
+    {
+      "category": "Health",
+      "description": "world class fitness",
+      "subcategory": "Gym & Fitness"
+    }
+  ],
+  "formats": [
+    {
+      "columns": [
+        "Started Date",
+        "Description",
+        "Amount"
+      ],
+      "detected": "revolut",
+      "label": "revolut"
+    },
+    {
+      "columns": [
+        "Payee",
+        "Amount (EUR)",
+        "Date"
+      ],
+      "detected": "n26",
+      "label": "n26"
+    },
+    {
+      "columns": [
+        "Source Amount",
+        "Source Currency",
+        "Target Amount"
+      ],
+      "detected": "wise",
+      "label": "wise"
+    },
+    {
+      "columns": [
+        "Date",
+        "Details",
+        "Value"
+      ],
+      "detected": "generic",
+      "label": "generic"
+    }
+  ],
+  "meta": {
+    "source": "bank_import.categorize_expense + detect_bank_format"
+  }
+}

@@ -443,7 +443,13 @@ staging (mail ingestion stays PC-side; results arrive as synced expenses).
 - [ ] Home-screen widget (today spend + quick-add) on both platforms.
 - [ ] Local notifications: budgets/bills/loan reminders (replaces email on
       phone; email stays PC-side).
-- [ ] Share-sheet import of PDF/CSV bank statements.
+- [~] Share-sheet import of PDF/CSV bank statements.
+      (r50 SIDE NOTE — the deterministic import BRAIN is ported and
+      pinned ahead of the UI: bank_import.categorize_expense full
+      KEYWORD_MAP (first-hit-wins order incl. the 'bp ' trailing-space
+      rule) + detect_bank_format revolut/n26/wise/generic via
+      tools/bankimport_fixtures.py -> protocol/golden/bankimport.json;
+      core/src/bankImport.ts replays 16/16. CSV/PDF parsing UI remains.)
 - [ ] Conflict-resolution cards replacing the two-pane JSON metaphor.
 - [ ] Empty states, error states, accessibility pass (labels, contrast,
       dynamic type).

@@ -9,7 +9,8 @@ import pandas as pd
 import streamlit as st
 
 import queries as q
-from utils import CAT_LIST, ALL_SUBCATS, MAX_AMOUNT, SUPPORTED_CURRENCIES
+from utils import (CAT_LIST, ALL_SUBCATS, MAX_AMOUNT, SUPPORTED_CURRENCIES,
+                   help_expander)
 from db import add_expense
 
 # ── Keyword-based auto-categorisation ────────────────────────────────────────
@@ -468,8 +469,11 @@ def _save_edited_row(user_id: int, row, rates: dict, existing_keys: set) -> str:
 
 
 def render_bank_import_page(user_id: int, rates: dict):
-    st.title("Bank import")
+    st.title(":material/account_balance_wallet: Bank import")
     st.caption("Import expenses directly from your bank's CSV export — we'll auto-categorise them for you.")
+    help_expander("How bank import works",
+                  "Upload a CSV or PDF statement, review the detected rows, "
+                  "correct categories if needed, and import only the rows you approve.")
 
     with st.expander("Supported formats & how to export", icon=":material/info:"):
         st.markdown("""

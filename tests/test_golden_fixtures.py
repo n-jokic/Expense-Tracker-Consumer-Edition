@@ -53,6 +53,8 @@ BUD_GEN = ROOT / "tools" / "budgets_fixtures.py"
 BUD = ROOT / "protocol" / "golden" / "budgets.json"
 MC_GEN = ROOT / "tools" / "merchant_fixtures.py"
 MC = ROOT / "protocol" / "golden" / "merchants.json"
+BI_GEN = ROOT / "tools" / "bankimport_fixtures.py"
+BI = ROOT / "protocol" / "golden" / "bankimport.json"
 
 
 def test_golden_fixtures_match_current_engine() -> None:
@@ -358,6 +360,21 @@ def test_merchant_golden_matches_current_normalizer() -> None:
     assert res.returncode == 0, (
         "merchant goldens drifted from domain/merchant.py; regenerate with: "
         f"python tools/merchant_fixtures.py\n{res.stdout}{res.stderr}"
+    )
+
+
+def test_bankimport_golden_matches_current_rules() -> None:
+    """Keyword-categorizer + format-detection drift gate (mobile parity)."""
+    res = subprocess.run(
+        [sys.executable, str(BI_GEN), "--check"],
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+        timeout=120,
+    )
+    assert res.returncode == 0, (
+        "bankimport goldens drifted from bank_import.py; regenerate with: "
+        f"python tools/bankimport_fixtures.py\n{res.stdout}{res.stderr}"
     )
 
 
