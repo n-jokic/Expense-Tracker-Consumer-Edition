@@ -290,7 +290,16 @@ staging (mail ingestion stays PC-side; results arrive as synced expenses).
 - [ ] OCR: ONNX Runtime Mobile running existing RapidOCR models; fallback
       ML Kit / Apple Vision; reconciliation logic golden-tested; row-level
       review sheet; offline capture queue.
-- [ ] Categorizer inference port (TF-IDF vocab + IDF + coefficients to JSON).
+- [x] Categorizer inference port (TF-IDF vocab + IDF + coefficients to JSON).
+      (r30: tools/categorizer_fixtures.py trains the REAL _CategorizerModel
+      on a deterministic 28-row corpus sized below the calibration threshold
+      (plain LogisticRegression asserted) and exports word+char_wb vocabs,
+      idf, coef, intercepts, class order -> protocol/golden/categorizer.json.
+      core/src/categorizer.ts reproduces sklearn tokenization/char_wb
+      windows EXACTLY (incl. short-window emission) and FeatureUnion column
+      offset; 5/5 eval labels replay byte-identically. Merchant
+      normalization stays PC-side by contract (prepared texts exported).
+      Drift gate pytest + CI.)
 - [ ] Forecast: compute-on-sync; offline band method; pacing marker.
 - [ ] FX/market refresh: cached rates with "rates as of DATE" captions; stale
       rates never block logging.

@@ -21,6 +21,8 @@ SYNC_GEN = ROOT / "tools" / "sync_fixtures.py"
 SYNC = ROOT / "protocol" / "golden" / "sync.json"
 ASK_GEN = ROOT / "tools" / "ask_fixtures.py"
 ASK = ROOT / "protocol" / "golden" / "ask.json"
+CAT_GEN = ROOT / "tools" / "categorizer_fixtures.py"
+CAT = ROOT / "protocol" / "golden" / "categorizer.json"
 
 
 def test_golden_fixtures_match_current_engine() -> None:
@@ -86,6 +88,22 @@ def test_ask_golden_document_shape() -> None:
     assert "__series__" in tools_routed
     cashflow = next(c for c in doc["cases"] if c.get("january_args"))
     assert cashflow["args"]["month"] != cashflow["january_args"]["month"]
+
+
+def test_categorizer_golden_matches_current_model() -> None:
+    """Inference-port drift gate: exported weights must match what the
+    CURRENT training pipeline produces (deterministic corpus)."""
+    res = subprocess.run(
+        [sys.executable, str(CAT_GEN), "--check"],
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+        timeout=180,
+    )
+    assert res.returncode == 0, (
+        "categorizer goldens drifted from forecasting.py; regenerate with: "
+        f"python tools/categorizer_fixtures.py\n{res.stdout}{res.stderr}"
+    )
 
 
 def test_sync_golden_document_shape() -> None:
