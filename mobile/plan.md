@@ -274,7 +274,12 @@ staging (mail ingestion stays PC-side; results arrive as synced expenses).
       and ambiguity flag; pinned by tools/ask_fixtures.py ->
       protocol/golden/ask.json (12 cases, quirks on purpose: '50,00'->5000
       comma-strip, january year wrap) replayed 37/37; drift gate in pytest +
-      CI now runs all three golden runners.)
+      CI now runs all three golden runners.
+      r29: T0 SECOND HALF — core/src/charts.ts ports validate_chart_spec +
+      breakdown/merchants builders (tags/braces/control-chars stripped,
+      identifier-only field names, bool-y rejected, 60-row cap, title
+      fallback); case matrix mirrors tests/test_ai_charts.py; runner now
+      60 checks. T0 COMPLETE.)
 - [ ] Ask proposal-flow parity: confirm / undo / redo cards honoring the
       desktop command layer's threshold + rate caps (#26 reversible
       mutations); proposals re-validated before apply.
