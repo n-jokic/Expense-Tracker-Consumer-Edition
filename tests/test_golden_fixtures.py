@@ -27,6 +27,8 @@ FC_GEN = ROOT / "tools" / "forecast_fixtures.py"
 FC = ROOT / "protocol" / "golden" / "forecast.json"
 INS_GEN = ROOT / "tools" / "insights_fixtures.py"
 INS = ROOT / "protocol" / "golden" / "insights.json"
+TV_GEN = ROOT / "tools" / "travel_fixtures.py"
+TV = ROOT / "protocol" / "golden" / "travel.json"
 
 
 def test_golden_fixtures_match_current_engine() -> None:
@@ -137,6 +139,21 @@ def test_insights_golden_matches_current_scans() -> None:
     assert res.returncode == 0, (
         "insights goldens drifted from finance_queries.py; regenerate with: "
         f"python tools/insights_fixtures.py\n{res.stdout}{res.stderr}"
+    )
+
+
+def test_travel_golden_matches_current_primitives() -> None:
+    """Trip pacing / windowed-spend drift gate (#14 mobile parity)."""
+    res = subprocess.run(
+        [sys.executable, str(TV_GEN), "--check"],
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+        timeout=120,
+    )
+    assert res.returncode == 0, (
+        "travel goldens drifted from utils.py; regenerate with: "
+        f"python tools/travel_fixtures.py\n{res.stdout}{res.stderr}"
     )
 
 

@@ -13,13 +13,14 @@ import streamlit as st
 
 import queries as q
 from db import add_trip, delete_trip, get_trips, update_trip
-from ui.panel import page_kpi_band
+from ui.panel import PanelSpec, page_kpi_band, panel
 from services.travel_apis import destination_forecast, geocode_destination
 from utils import (
     CATEGORIES, CAT_LIST, ALL_SUBCATS, DEFAULT_TRAVEL_CATEGORIES, CHART_COLORS,
     SUPPORTED_CURRENCIES, MAX_AMOUNT,
-    travel_spent, travel_spent_in_range, fmt, fmt_dual,
+    travel_spent, travel_spent_in_range, fmt,
     get_currency_symbol, progress_ratio, to_eur,
+    trip_badge, trip_days, trip_elapsed_days, trip_pace, trip_per_day,
     help_expander,
 )
 
@@ -43,41 +44,46 @@ if (msg := st.session_state.pop("travel_flash", None)):
     st.success(msg, icon=":material/check_circle:")
 
 # ── Setup ─────────────────────────────────────────────────────────────────────
-with st.expander("Travel budget settings", icon=":material/settings:"):
-    with st.form("travel_setup", clear_on_submit=True):
-        _tb = float(settings.get("travel_budget") or 0.0)
-        t_amt = st.number_input(f"Yearly travel budget ({get_currency_symbol('EUR')})", min_value=0.0,
-                                step=100.0, format="%.2f",
-                                value=_tb if math.isfinite(_tb) else 0.0)
-        all_pairs = ([f"{c} › (all)" for c in CAT_LIST] +
-                     [f"{c} › {s}" for c in CAT_LIST for s in CATEGORIES[c]])
-        current = settings.get("travel_categories") or DEFAULT_TRAVEL_CATEGORIES
-        # Map stored forms back to the display forms: "Category › " (whole
-        # category) -> "Category › (all)" and BARE category names (the
-        # default ["Travel"]) -> "Category › (all)" too, so a fresh user's
-        # defaults stay selected instead of being silently wiped on save.
-        def _to_display(p: str) -> str:
-            p = str(p or "")
-            if p.endswith(" › "):
-                return p + "(all)"
-            if p in CAT_LIST:
-                return p + " › (all)"
-            return p
-        current_display = [_to_display(p) for p in current]
-        t_cats = st.multiselect("Categories that count as travel",
-                                all_pairs,
-                                default=[p for p in current_display if p in all_pairs])
-        if st.form_submit_button("Save", type="primary", width="stretch", icon=":material/save:"):
-            try:
-                q.save_settings(user_id, {
-                    "travel_budget": float(t_amt),
-                    "travel_categories": [p.replace(" › (all)", " › ") for p in t_cats],
-                })
-            except Exception as e:
-                st.error(f"Couldn't save: {e}")
-            else:
-                st.session_state["travel_flash"] = "Travel budget saved."
-                st.rerun()
+_travel_spec = PanelSpec(id="travel_budget_settings", title="Travel budget settings",
+                         icon=":material/settings:", default_expanded=True)
+_travel_expanded, _travel_container = panel(
+    _travel_spec, user_id=user_id, area="travel")
+if _travel_expanded:
+    with _travel_container:
+        with st.form("travel_setup", clear_on_submit=True):
+            _tb = float(settings.get("travel_budget") or 0.0)
+            t_amt = st.number_input(f"Yearly travel budget ({get_currency_symbol('EUR')})", min_value=0.0,
+                                    step=100.0, format="%.2f",
+                                    value=_tb if math.isfinite(_tb) else 0.0)
+            all_pairs = ([f"{c} › (all)" for c in CAT_LIST] +
+                         [f"{c} › {s}" for c in CAT_LIST for s in CATEGORIES[c]])
+            current = settings.get("travel_categories") or DEFAULT_TRAVEL_CATEGORIES
+            # Map stored forms back to the display forms: "Category › " (whole
+            # category) -> "Category › (all)" and BARE category names (the
+            # default ["Travel"]) -> "Category › (all)" too, so a fresh user's
+            # defaults stay selected instead of being silently wiped on save.
+            def _to_display(p: str) -> str:
+                p = str(p or "")
+                if p.endswith(" › "):
+                    return p + "(all)"
+                if p in CAT_LIST:
+                    return p + " › (all)"
+                return p
+            current_display = [_to_display(p) for p in current]
+            t_cats = st.multiselect("Categories that count as travel",
+                                    all_pairs,
+                                    default=[p for p in current_display if p in all_pairs])
+            if st.form_submit_button("Save", type="primary", width="stretch", icon=":material/save:"):
+                try:
+                    q.save_settings(user_id, {
+                        "travel_budget": float(t_amt),
+                        "travel_categories": [p.replace(" › (all)", " › ") for p in t_cats],
+                    })
+                except Exception as e:
+                    st.error(f"Couldn't save: {e}")
+                else:
+                    st.session_state["travel_flash"] = "Travel budget saved."
+                    st.rerun()
 
 budget = float(settings.get("travel_budget") or 0.0)
 pairs  = settings.get("travel_categories") or DEFAULT_TRAVEL_CATEGORIES
@@ -102,12 +108,15 @@ if budget > 0:
     st.progress(progress_ratio(budget_pct, 100), text=f"{budget_pct:.0f}% used")
 
     if spent > budget:
-        st.error(f"✈️ Travel budget exceeded by {fmt(spent - budget, DC, rates)} this year.")
+        st.error(f"Travel budget exceeded by {fmt(spent - budget, DC, rates)} this year.",
+                 icon=":material/error:")
     elif budget_pct > year_pct:
-        st.warning("⏳ You're spending on travel faster than the year is passing — "
-                   "consider slowing down or raising the budget.")
+        st.warning("You're spending on travel faster than the year is passing — "
+                   "consider slowing down or raising the budget.",
+                   icon=":material/warning:")
     else:
-        st.success(f"✅ On pace! {fmt(budget - spent, DC, rates)} left for the rest of the year.")
+        st.success(f"On pace! {fmt(budget - spent, DC, rates)} left for the rest of the year.",
+                   icon=":material/check_circle:")
 else:
     st.info("Set a yearly travel budget in the settings above")
 
@@ -229,12 +238,11 @@ else:
         # ORM Date columns arrive as python dates; normalize defensively
         t_start = pd.Timestamp(t["start_date"]).date()
         t_end = pd.Timestamp(t["end_date"]).date()
-        days = max((t_end - t_start).days + 1, 1)
+        days = trip_days(t_start, t_end)
         is_active = t_start <= today <= t_end
         is_upcoming = t_start > today
         title = str(t["name"])
-        badge = ("🟢 ongoing" if is_active
-                 else ("⏳ upcoming" if is_upcoming else "📁 past"))
+        badge = trip_badge(t_start, t_end, today)
         with st.container(border=True):
             h1c, h2c, h3c = st.columns([3, 2, 1])
             with h1c:
@@ -249,11 +257,11 @@ else:
             with h2c:
                 env = float(t["envelope_eur"] or 0.0)
                 spent_t = travel_spent_in_range(dfe, pairs,
-                                                t_start.date(), t_end.date())
+                                                t_start, t_end)
                 left = env - spent_t
-                st.metric("Envelope", fmt_dual(env, DC, rates),
+                st.metric("Envelope", fmt(env, DC, rates),
                           border=True)
-                st.metric("Spent so far", fmt_dual(spent_t, DC, rates),
+                st.metric("Spent so far", fmt(spent_t, DC, rates),
                           delta=(fmt(left, DC, rates) + " left"),
                           border=True)
             with h3c:
@@ -264,21 +272,22 @@ else:
                     st.rerun()
 
             # pacing: per-day budget vs actual, only meaningful mid/past-trip
-            elapsed = min(max((today - t_start).days + 1, 0), days)
-            per_day = env / days if env > 0 else 0.0
-            if is_active and spent_t > per_day * elapsed and env > 0:
+            elapsed = trip_elapsed_days(t_start, today, days)
+            per_day = trip_per_day(env, days)
+            _pace = trip_pace(is_active, spent_t, per_day, elapsed, env)
+            if _pace == "fast":
                 st.warning(f"Burning faster than planned: "
                            f"{fmt(per_day * elapsed, DC, rates)} was the "
                            f"day-{elapsed} mark.", icon=":material/speed:")
-            elif is_active and env > 0:
+            elif _pace == "on":
                 st.success(f"On pace — day {elapsed}/{days}, daily budget "
                            f"{fmt(per_day, DC, rates)}.",
                            icon=":material/check_circle:")
 
             # cumulative spend vs ideal line for the window
             if not dfe.empty:
-                win = dfe[(dfe["date"].dt.date >= t_start.date())
-                          & (dfe["date"].dt.date <= min(today, t_end).date())]
+                win = dfe[(dfe["date"].dt.date >= t_start)
+                          & (dfe["date"].dt.date <= min(today, t_end))]
                 if not win.empty:
                     daily = (win.groupby(win["date"].dt.date)["amount_eur"]
                              .sum().sort_index().cumsum().reset_index())
@@ -334,7 +343,7 @@ else:
                 dest_q = st.text_input("Search destination",
                                        value=str(t.get("destination") or ""),
                                        key=f"trip_dest_{t['id']}")
-                if st.button("Look up", key=f"trip_geo_{t['id']}") and dest_q.strip():
+                if st.button("Look up", key=f"trip_geo_lookup_{t['id']}") and dest_q.strip():
                     hits = geocode_destination(dest_q.strip())
                     if hits:
                         pick = st.radio("Match", [h["name"] for h in hits],
@@ -347,12 +356,25 @@ else:
                                          "participants_json":
                                              list(t["participants_json"] or [])})
                             q.bump_db_version()
-                            st.session_state[f"trip_geo_{t['id']}"] = (
+                            st.session_state[f"trip_geo_coords_{t['id']}"] = (
                                 sel["lat"], sel["lon"])
                             st.rerun()
                     else:
                         st.caption("No match found (or offline).")
-                geo = st.session_state.get(f"trip_geo_{t['id']}")
+                geo = st.session_state.get(f"trip_geo_coords_{t['id']}")
+                if geo is None:
+                    # Keep coordinates from a session created by the previous
+                    # release, while rejecting its old boolean button state.
+                    geo = st.session_state.get(f"trip_geo_{t['id']}")
+                if isinstance(geo, (tuple, list)) and len(geo) == 2:
+                    try:
+                        geo = (float(geo[0]), float(geo[1]))
+                        if not all(math.isfinite(value) for value in geo):
+                            geo = None
+                    except (TypeError, ValueError):
+                        geo = None
+                else:
+                    geo = None
                 if geo:
                     fc = destination_forecast(geo[0], geo[1],
                                               str(t_start), str(t_end))

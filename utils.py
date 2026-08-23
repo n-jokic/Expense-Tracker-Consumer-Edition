@@ -138,6 +138,42 @@ def travel_spent(expenses_df, pairs, year: int) -> float:
     return float(y[mask]["amount_eur"].sum())
 
 
+# ── #14 trip pacing primitives (mobile parity surface; extracted verbatim
+# from app_pages/travel.py so desktop and phone share ONE implementation).
+# tools/travel_fixtures.py pins these for the TS port.
+
+def trip_days(t_start, t_end) -> int:
+    """Inclusive trip length in days, minimum 1."""
+    return max((t_end - t_start).days + 1, 1)
+
+
+def trip_badge(t_start, t_end, today) -> str:
+    """ongoing / upcoming / past relative to today."""
+    if t_start <= today <= t_end:
+        return "ongoing"
+    return "upcoming" if t_start > today else "past"
+
+
+def trip_elapsed_days(t_start, today, days) -> int:
+    """Day-of-trip counter clamped to [0, days]."""
+    return min(max((today - t_start).days + 1, 0), days)
+
+
+def trip_per_day(envelope_eur: float, days: int) -> float:
+    """Daily budget; zero envelope stays zero."""
+    return envelope_eur / days if envelope_eur > 0 else 0.0
+
+
+def trip_pace(is_active: bool, spent: float, per_day: float,
+              elapsed: int, envelope_eur: float) -> str:
+    """fast / on / none — only meaningful mid-trip."""
+    if is_active and envelope_eur > 0 and spent > per_day * elapsed:
+        return "fast"
+    if is_active and envelope_eur > 0:
+        return "on"
+    return "none"
+
+
 def travel_spent_in_range(expenses_df, pairs, start, end) -> float:
     """#14 windowed twin of travel_spent: sum over [start, end] inclusive."""
     if expenses_df is None or expenses_df.empty or not pairs:
@@ -251,8 +287,18 @@ def safe_warning(msg: str):
     st.warning(msg, icon=":material/warning:")
 
 def help_expander(title: str, content: str):
-    with st.expander(title, icon=":material/help:"):
-        st.markdown(content)
+    # Help panels use the same chrome as dashboard panels while remaining
+    # session-local when no authenticated user is available.
+    from ui.panel import PanelSpec, panel
+
+    safe_id = "".join(ch if ch.isalnum() else "_" for ch in title.lower())
+    spec = PanelSpec(id=f"help_{safe_id}", title=title,
+                     icon=":material/help:", default_expanded=False)
+    expanded, container = panel(
+        spec, user_id=st.session_state.get("user_id"), area="help")
+    if expanded:
+        with container:
+            st.markdown(content)
 
 def inject_mobile_css():
     # research.md U1c/U6: dead .kpi*/.pw/.pb rules removed; full-width mobile
@@ -270,6 +316,8 @@ def inject_mobile_css():
         h1 { font-size: 1.6rem !important; } h2 { font-size: 1.3rem !important; }
     }
     div[data-testid="stForm"] { border: 1px solid rgba(128,128,128,0.15); border-radius: 12px; padding: 16px; }
+    div[data-testid="stExpander"] { border: 1px solid rgba(128,128,128,0.15); border-radius: 8px; }
+    div[data-testid="stExpander"] summary { padding: 10px 12px; }
     section[data-testid="stSidebar"] { min-width: 240px; }
     </style>
     """, unsafe_allow_html=True)

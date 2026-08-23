@@ -265,9 +265,16 @@ staging (mail ingestion stays PC-side; results arrive as synced expenses).
       recurring income templates board (IncomeTemplate Log-now + dedup).
 - [ ] Household screen: owner column + admin kick, per-area share_prefs
       (hidden/visible/editable), ownership transfer (parity with #21b).
-- [ ] Travel: trip CRUD + envelopes + pacing (cumulative-vs-ideal), packing
+- [~] Travel: trip CRUD + envelopes + pacing (cumulative-vs-ideal), packing
       checklist, savings-gap top-up card; weather/destination via cached
       adapters with offline fallback (desktop parity with #14).
+      (r33: PACING/ENVELOPE MATH ported — trip_days/badge/elapsed_days/
+      per_day/pace extracted verbatim into utils.py, page now calls them;
+      travel_spent_in_range pair semantics ('Cat › Sub', '(all)', bare
+      cat/subcat, fillna("") rows) + cumulative-vs-ideal pinned via
+      tools/travel_fixtures.py -> protocol/golden/travel.json;
+      core/src/travel.ts replays 22/22. REMAINING under this line: trip
+      CRUD UI, checklist UI, savings-gap card, weather cache.)
 - [ ] Dashboard: KPIs, budget bars, sparklines, net-worth strip, one-tap
       presets (coffee/lunch/transit).
 - [~] Insights: rule-based scans offline; ML/anomaly results shown from

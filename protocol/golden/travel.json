@@ -1,0 +1,193 @@
+{
+  "all_subcats": [
+    "Bank & ATM Fees",
+    "Beauty & Skincare",
+    "Books & Courses",
+    "Building Maintenance",
+    "Car Insurance",
+    "Car Maintenance",
+    "Charity & Donations",
+    "Cinema & Theater",
+    "Clothing & Accessories",
+    "Coffee & Snacks",
+    "Concerts & Events",
+    "Credit Card",
+    "Dental",
+    "Doctor / Specialist",
+    "Electricity",
+    "Flights & Trains",
+    "Food Delivery",
+    "Fuel",
+    "Furniture & Appliances",
+    "Gas & Heating",
+    "Gifts",
+    "Going Out",
+    "Groceries",
+    "Gym & Fitness",
+    "Haircut & Grooming",
+    "Hobbies",
+    "Home Insurance",
+    "Hotels & Lodging",
+    "Interest",
+    "Internet & Phone",
+    "Loan Repayment",
+    "Mental Health",
+    "Miscellaneous",
+    "Other Debt",
+    "Parking",
+    "Pharmacy",
+    "Public Transit",
+    "Rent / Mortgage",
+    "Restaurants & Takeaway",
+    "Streaming Services",
+    "Subscriptions & Software",
+    "Supplements",
+    "Taxes & Fees",
+    "Taxi / Uber",
+    "Tolls",
+    "Tours & Activities",
+    "Water",
+    "Work Lunch"
+  ],
+  "categories": [
+    "Housing & Utilities",
+    "Groceries",
+    "Dining Out",
+    "Transport",
+    "Travel",
+    "Health",
+    "Entertainment",
+    "Shopping",
+    "Subscriptions & Software",
+    "Fees & Taxes",
+    "Loans & Debt",
+    "Other"
+  ],
+  "daily_series": [
+    {
+      "day": "2026-03-11",
+      "ideal": 0.0,
+      "spent": 60.0
+    },
+    {
+      "day": "2026-03-12",
+      "ideal": 90.0,
+      "spent": 72.5
+    },
+    {
+      "day": "2026-03-13",
+      "ideal": 180.0,
+      "spent": 117.5
+    },
+    {
+      "day": "2026-03-14",
+      "ideal": 270.0,
+      "spent": 437.5
+    }
+  ],
+  "meta": {
+    "source": "utils.py trip primitives + travel page"
+  },
+  "pace_cases": [
+    {
+      "mark": 500.0,
+      "pace": "on"
+    },
+    {
+      "mark": 500.0,
+      "pace": "fast"
+    },
+    {
+      "mark": 0.0,
+      "pace": "none"
+    },
+    {
+      "mark": 500.0,
+      "pace": "none"
+    },
+    {
+      "mark": 800.0,
+      "pace": "on"
+    }
+  ],
+  "spend_cases": [
+    {
+      "pairs": [
+        "Travel"
+      ],
+      "spent": 320.0
+    },
+    {
+      "pairs": [
+        "Travel \u203a Flights"
+      ],
+      "spent": 320.0
+    },
+    {
+      "pairs": [
+        "Groceries"
+      ],
+      "spent": 60.0
+    },
+    {
+      "pairs": [
+        "Groceries \u203a Supermarket",
+        "Dining Out"
+      ],
+      "spent": 105.0
+    },
+    {
+      "pairs": [
+        "Transport \u203a (all)"
+      ],
+      "spent": 12.5
+    },
+    {
+      "pairs": [
+        "Nonexistent"
+      ],
+      "spent": 0.0
+    },
+    {
+      "pairs": [],
+      "spent": 0.0
+    }
+  ],
+  "trip_cases": [
+    {
+      "badge": "ongoing",
+      "days": 10,
+      "elapsed": 6,
+      "label": "mid",
+      "per_day": 90.0
+    },
+    {
+      "badge": "ongoing",
+      "days": 10,
+      "elapsed": 1,
+      "label": "first_day",
+      "per_day": 90.0
+    },
+    {
+      "badge": "past",
+      "days": 10,
+      "elapsed": 10,
+      "label": "after",
+      "per_day": 90.0
+    },
+    {
+      "badge": "upcoming",
+      "days": 10,
+      "elapsed": 0,
+      "label": "before",
+      "per_day": 90.0
+    },
+    {
+      "badge": "ongoing",
+      "days": 8,
+      "elapsed": 5,
+      "label": "wrap_year",
+      "per_day": 112.5
+    }
+  ]
+}
