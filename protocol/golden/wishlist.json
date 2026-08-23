@@ -1,0 +1,36 @@
+{
+  "cases": [
+    {
+      "label": "goal_with_target",
+      "summary": "Funding: Laptop — €1,500.00 of €2,500.00 saved"
+    },
+    {
+      "label": "goal_no_target",
+      "summary": "Funding: Open — €75.50 saved"
+    },
+    {
+      "label": "unallocated",
+      "summary": "Funding: unallocated funds"
+    },
+    {
+      "label": "vanished",
+      "summary": "⚠️ Linked savings goal no longer exists"
+    },
+    {
+      "label": "unknown_source",
+      "summary": ""
+    }
+  ],
+  "debit_refs": [
+    "wishlist-buy:p1",
+    "wishlist-buy:p42"
+  ],
+  "meta": {
+    "source": "services/purchase_commands.funding_summary"
+  },
+  "selectable": {
+    "bought": false,
+    "saving": true,
+    "wishlist": true
+  }
+}

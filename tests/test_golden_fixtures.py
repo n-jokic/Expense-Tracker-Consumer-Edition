@@ -41,6 +41,8 @@ AA_GEN = ROOT / "tools" / "autoalloc_fixtures.py"
 AA = ROOT / "protocol" / "golden" / "autoalloc.json"
 SAV_GEN = ROOT / "tools" / "savings_fixtures.py"
 SAV = ROOT / "protocol" / "golden" / "savings.json"
+WL_GEN = ROOT / "tools" / "wishlist_fixtures.py"
+WL = ROOT / "protocol" / "golden" / "wishlist.json"
 
 
 def test_golden_fixtures_match_current_engine() -> None:
@@ -256,6 +258,21 @@ def test_savings_timeline_golden_matches_current_engine() -> None:
     assert res.returncode == 0, (
         "savings goldens drifted from finance.py; regenerate with: "
         f"python tools/savings_fixtures.py\n{res.stdout}{res.stderr}"
+    )
+
+
+def test_wishlist_golden_matches_current_labels() -> None:
+    """Funding-summary label drift gate (mobile wishlist parity)."""
+    res = subprocess.run(
+        [sys.executable, str(WL_GEN), "--check"],
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+        timeout=120,
+    )
+    assert res.returncode == 0, (
+        "wishlist goldens drifted from purchase_commands.py; regenerate: "
+        f"python tools/wishlist_fixtures.py\n{res.stdout}{res.stderr}"
     )
 
 

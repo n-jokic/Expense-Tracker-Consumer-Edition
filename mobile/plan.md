@@ -276,6 +276,12 @@ staging (mail ingestion stays PC-side; results arrive as synced expenses).
       sort, rate set by DEPOSIT rows only, final segment INCLUDES asof)
       pinned via tools/savings_fixtures.py ->
       protocol/golden/savings.json; core/src/savingsGoal.ts replays 7/7.)
+      (r44: WISHLIST FUNDING LINE ported — funding_summary byte-exact
+      labels (euro sign, em dash, warning glyph, Python thousands
+      grouping) + FIN-07 buy_debit_ref and SELECTABLE_STATUSES guard,
+      built on the r43 timeline math; pinned via tools/wishlist_fixtures.py
+      -> protocol/golden/wishlist.json; core/src/wishlist.ts replays 7/7.
+      Buy/refund EXECUTION stays PC-side.)
       deposits, budgets, recurring, loans, wishlist, milestones/rewards,
       recurring income templates board (IncomeTemplate Log-now + dedup).
       (r38: MILESTONE/STREAK EVALUATORS ported — get_logging_streak
