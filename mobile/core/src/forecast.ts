@@ -110,3 +110,57 @@ export function savingsScenario(
     savingsRate: salary > 0 ? (salary - spend) / salary : null,
   };
 }
+
+export type ScanRowLite = { date: string; amount_eur?: number | null };
+export type MonthlyTotal = { ym: string; totalEur: number };
+
+/** Group expenses by calendar month (YYYY-MM), sum, sort ascending. */
+export function monthlyTotals(rows: ScanRowLite[]): MonthlyTotal[] {
+  if (!Array.isArray(rows) || rows.length === 0) return [];
+  const sums = new Map<string, number>();
+  for (const r of rows) {
+    const d = String(r.date ?? "");
+    if (!/^\d{4}-\d{2}/.test(d)) continue;
+    const v = Number(r.amount_eur);
+    if (!Number.isFinite(v)) continue;
+    const ym = d.slice(0, 7);
+    sums.set(ym, (sums.get(ym) ?? 0) + v);
+  }
+  return [...sums.keys()].sort().map((ym) => ({ ym, totalEur: sums.get(ym) ?? 0 }));
+}
+
+/** Inclusive calendar months spanned (max - min period + 1). */
+export function elapsedMonths(totals: MonthlyTotal[]): number {
+  if (!totals.length) return 0;
+  const toIdx = (ym: string): number => {
+    const [y, m] = ym.split("-").map(Number);
+    return y * 12 + (m - 1);
+  };
+  let min = Infinity, max = -Infinity;
+  for (const t of totals) {
+    const idx = toIdx(t.ym);
+    if (idx < min) min = idx;
+    if (idx > max) max = idx;
+  }
+  return max - min + 1;
+}
+
+/**
+ * Would the desktop ETS model produce a point for this history?
+ * Mirrors _ets_forecast preconditions: >= MIN_HISTORY_MONTHS (6) span,
+ * NO missing month inside the span (sparse histories fall back instead of
+ * interpolating spending that never happened), positive sum.
+ */
+export const MIN_HISTORY_MONTHS = 6;
+
+export function mlForecastEligible(totals: MonthlyTotal[]): boolean {
+  if (elapsedMonths(totals) < MIN_HISTORY_MONTHS) return false;
+  if (totals.length === 0) return false;
+  let sum = 0;
+  for (const t of totals) {
+    sum += t.totalEur;
+    if (!Number.isFinite(t.totalEur)) return false;
+  }
+  // every month in the span must be present:
+  return totals.length === elapsedMonths(totals) && sum > 0;
+}

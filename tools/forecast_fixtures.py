@@ -12,6 +12,8 @@ import json
 import os  # noqa: E402
 import sys  # noqa: E402
 from datetime import date  # noqa: E402
+
+import pandas as pd  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -20,7 +22,8 @@ os.environ.setdefault('EXPENSE_TRACKER_DATA_DIR',
                       str(ROOT / 'data' / '_golden_tmp' / 'fc_probe'))
 (ROOT / 'data' / '_golden_tmp' / 'fc_probe').mkdir(parents=True, exist_ok=True)
 
-from forecasting import (budget_status, period_average_projection,
+from forecasting import (_elapsed_months, _ets_forecast, _monthly_totals,
+                         budget_status, period_average_projection,
                          period_days, projection_band,
                          projection_breakdown, savings_scenario,
                          seven_day_projection)
@@ -112,8 +115,61 @@ def build_document() -> dict:
             "monthly_savings": s_["monthly_savings"],
             "savings_rate": s_["savings_rate"],
         })
+    # ── monthly aggregation semantics (phone-side history reasoning) ──
+    # Each case: expense rows -> month totals, inclusive month span, and
+    # whether the ETS model would produce a point at all (the phone uses
+    # this to decide between synced ML numbers and the offline band).
+    def _rows_to_df(rows):
+        d2 = pd.DataFrame(rows, columns=["date", "amount_eur"])
+        d2["date"] = pd.to_datetime(d2["date"])
+        return d2
+
+    MONTH_SCENARIOS = {
+        # label: rows (unordered on purpose; duplicates same-day)
+        "six_contiguous": [
+            ("2025-01-03", 100.0), ("2025-01-20", 50.0),
+            ("2025-02-11", 80.0), ("2025-03-02", 90.0),
+            ("2025-04-15", 70.0), ("2025-05-05", 110.0),
+            ("2025-06-21", 95.0),
+        ],
+        "gap_month": [
+            ("2025-01-03", 100.0), ("2025-02-11", 80.0),
+            ("2025-04-15", 70.0),
+        ],
+        "three_years_six_rows": [
+            ("2023-01-01", 10.0), ("2023-12-25", 20.0),
+            ("2024-06-01", 30.0), ("2024-07-04", 40.0),
+            ("2025-03-03", 50.0), ("2025-11-30", 60.0),
+        ],
+        "zero_sum": [
+            ("2025-01-01", 0.0), ("2025-02-01", 0.0),
+            ("2025-03-01", 0.0), ("2025-04-01", 0.0),
+            ("2025-05-01", 0.0), ("2025-06-01", 0.0),
+        ],
+        "single_row": [("2025-05-09", 42.0)],
+        "empty": [],
+    }
+    monthly_out = []
+    for label, rows_ in MONTH_SCENARIOS.items():
+        dfm = _rows_to_df(rows_)
+        t = _monthly_totals(dfm) if rows_ else _monthly_totals(pd.DataFrame())
+        months = []
+        if not t.empty:
+            for _, row in t.iterrows():
+                months.append({"ym": str(row["ym"]),
+                               "total_eur": round(float(row["amount_eur"]), 6)})
+        point, _, _ = _ets_forecast(dfm) if rows_ else (None, None, None)
+        monthly_out.append({
+            "label": label,
+            "rows": [[d, float(a)] for d, a in rows_],
+            "months": months,
+            "elapsed_months": int(_elapsed_months(
+                _monthly_totals(dfm))) if rows_ else 0,
+            "ets_has_point": point is not None,
+        })
     return {
         "meta": {"source": "forecasting.py burn-rate primitives"},
+        "monthly_cases": monthly_out,
         "breakdown_cases": breakdown_cases,
         "scenario_cases": scenario_cases,
         "days_cases": days_cases,

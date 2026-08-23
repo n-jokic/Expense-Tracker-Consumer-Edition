@@ -257,8 +257,11 @@ staging (mail ingestion stays PC-side; results arrive as synced expenses).
       domain/validation.py), canonical loan math (finance.annuity_payment +
       finance_queries.loan_scenario — first Phase-1 slice; 61 checks green);
       canonical unallocated-funds invariant (FIN-01) ported + verified
-      against seeded real-DB fixtures; still to port with goldens: FIFO lot
-      consumption + sell-tax math (#15), monthly aggregation semantics;
+      against seeded real-DB fixtures; FIFO lot consumption + sell-tax math
+      (#15) already in core/portfolio.ts (r5); monthly aggregation
+      semantics ported r35 (monthlyTotals/elapsedMonths/mlForecastEligible
+      — incl. the sparse-history fallback rule — 40 checks in
+      forecast.golden replay, total 85). ALL items on this line done;
       cent-exact against protocol/golden fixtures.
 - [~] Ledger pages: log expense/income, history editor, savings goals + term
       (r10-r12: month-navigable expense log, income logging, savings

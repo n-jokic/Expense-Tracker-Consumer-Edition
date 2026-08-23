@@ -9,8 +9,9 @@ import { dirname, join } from "node:path";
 const here = dirname(fileURLToPath(import.meta.url));
 const fx = JSON.parse(readFileSync(join(here, "../../..", "protocol/golden/forecast.json"), "utf-8"));
 
-import { budgetStatus, periodAverageProjection, periodDays, projectionBand,
-  projectionBreakdown, savingsScenario,
+import { budgetStatus, mlForecastEligible, monthlyTotals,
+  periodAverageProjection, periodDays, projectionBand,
+  projectionBreakdown, savingsScenario, elapsedMonths,
   sevenDayProjection } from "../src/forecast.ts";
 
 let pass = 0;
@@ -75,6 +76,26 @@ for (const c of fx.scenario_cases ?? []) {
     Math.abs(s.fixed - c.fixed_out) < 1e-9 &&
     Math.abs(s.monthlySavings - c.monthly_savings) < 1e-9 && rateOk,
     JSON.stringify(s));
+}
+
+for (const c of fx.monthly_cases ?? []) {
+  const rows = (c.rows as Array<[string, number]>).map(([date, amount]) => ({
+    date,
+    amount_eur: amount,
+  }));
+  const totals = monthlyTotals(rows);
+  const wantMonths = c.months as Array<{ ym: string; total_eur: number }>;
+  check(`monthly ${c.label}: count`, totals.length === wantMonths.length,
+    JSON.stringify(totals));
+  totals.forEach((t, i) => {
+    check(`monthly ${c.label}[${i}]`, t.ym === wantMonths[i]?.ym &&
+      Math.abs(t.totalEur - (wantMonths[i]?.total_eur ?? NaN)) < 1e-6);
+  });
+  check(`monthly ${c.label}: elapsed`, elapsedMonths(totals) === c.elapsed_months,
+    String(elapsedMonths(totals)));
+  check(`monthly ${c.label}: eligibility`,
+    mlForecastEligible(totals) === c.ets_has_point,
+    String(mlForecastEligible(totals)));
 }
 
 for (const c of fx.budget_cases) {
