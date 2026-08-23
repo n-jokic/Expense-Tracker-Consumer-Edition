@@ -1,0 +1,79 @@
+{
+  "fun": [
+    {
+      "label": "dining_only",
+      "spent": 30.0
+    },
+    {
+      "label": "fun_pool",
+      "spent": 42.5
+    },
+    {
+      "label": "subcat_member",
+      "spent": 30.0
+    },
+    {
+      "label": "mixed_cat_sub",
+      "spent": 42.5
+    },
+    {
+      "label": "empty_pool",
+      "spent": 0.0
+    },
+    {
+      "label": "other_month",
+      "spent": 45.0
+    }
+  ],
+  "meta": {
+    "source": "utils.fun_spent + utils.travel_spent"
+  },
+  "taxonomy_shape": {
+    "cat_count": 12,
+    "cat_list": [
+      "Housing & Utilities",
+      "Groceries",
+      "Dining Out",
+      "Transport",
+      "Travel",
+      "Health",
+      "Entertainment",
+      "Shopping",
+      "Subscriptions & Software",
+      "Fees & Taxes",
+      "Loans & Debt",
+      "Other"
+    ],
+    "subcat_count": 48
+  },
+  "travel": [
+    {
+      "label": "pair_exact",
+      "spent": 30.0
+    },
+    {
+      "label": "pair_blank_sub",
+      "spent": 75.0
+    },
+    {
+      "label": "bare_category",
+      "spent": 12.5
+    },
+    {
+      "label": "bare_subcat",
+      "spent": 80.0
+    },
+    {
+      "label": "multi_pairs",
+      "spent": 92.5
+    },
+    {
+      "label": "unknown_pair",
+      "spent": 0.0
+    },
+    {
+      "label": "wrong_year",
+      "spent": 99.0
+    }
+  ]
+}

@@ -55,6 +55,8 @@ MC_GEN = ROOT / "tools" / "merchant_fixtures.py"
 MC = ROOT / "protocol" / "golden" / "merchants.json"
 BI_GEN = ROOT / "tools" / "bankimport_fixtures.py"
 BI = ROOT / "protocol" / "golden" / "bankimport.json"
+PL_GEN = ROOT / "tools" / "pools_fixtures.py"
+PL = ROOT / "protocol" / "golden" / "pools.json"
 
 
 def test_golden_fixtures_match_current_engine() -> None:
@@ -375,6 +377,21 @@ def test_bankimport_golden_matches_current_rules() -> None:
     assert res.returncode == 0, (
         "bankimport goldens drifted from bank_import.py; regenerate with: "
         f"python tools/bankimport_fixtures.py\n{res.stdout}{res.stderr}"
+    )
+
+
+def test_pools_golden_matches_current_sums() -> None:
+    """Fun/travel pool-sum drift gate (mobile rewards/travel parity)."""
+    res = subprocess.run(
+        [sys.executable, str(PL_GEN), "--check"],
+        capture_output=True,
+        text=True,
+        cwd=ROOT,
+        timeout=120,
+    )
+    assert res.returncode == 0, (
+        "pools goldens drifted from utils.py; regenerate with: "
+        f"python tools/pools_fixtures.py\n{res.stdout}{res.stderr}"
     )
 
 
