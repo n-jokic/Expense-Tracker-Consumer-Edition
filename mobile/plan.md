@@ -320,9 +320,11 @@ staging (mail ingestion stays PC-side; results arrive as synced expenses).
       seven_day_projection/budget_status — page now calls them; behavior
       identical, 38 forecast tests green) and pinned via
       tools/forecast_fixtures.py -> protocol/golden/forecast.json;
-      core/src/forecast.ts replays 35 checks incl. month-wrap and
-      empty-window fallback edges. ML forecasts stay PC-side compute-on-
-      sync by design; phone falls back to these offline primitives.)
+      core/src/forecast.ts replays 45 checks incl. month-wrap and
+      empty-window fallback edges (r32 adds #17 projection_breakdown +
+      savings_scenario with the clamp-after-multiplier and salary<=0
+      rate=None edges). ML forecasts stay PC-side compute-on-sync by
+      design; phone falls back to these offline primitives.)
 - [ ] FX/market refresh: cached rates with "rates as of DATE" captions; stale
       rates never block logging.
 - [ ] AI T1 packs: llama.rn GGUF download (user-initiated, Pro-gated);
