@@ -31,6 +31,7 @@ from db import (init_db, complete_pairing, device_by_token, touch_device_sync,
                 get_sync_conflicts, resolve_sync_conflict,
                 apply_record_fields)
 from utils import get_rates
+from ai.orchestrator import try_deterministic
 import sync_core
 
 app = FastAPI(title="Expense Tracker Sync API")
@@ -212,6 +213,32 @@ def bootstrap(authorization: Optional[str] = Header(default=None)):
         "taxonomy": {"categories": cats, "subcategories": cats_dict},
         "server_time": datetime.now(timezone.utc).isoformat(),
     }
+
+class AskIn(BaseModel):
+    """One Ask question from the phone. Deterministic surface only —
+    see ai.orchestrator.try_deterministic."""
+    question: str
+
+
+@app.post("/api/v2/ask")
+def ask_question(req: AskIn,
+                 authorization: Optional[str] = Header(default=None)):
+    """Deterministic Ask over Sync v3: mutation proposals (A7, never
+    executed server-side) and fast-route tool answers computed against
+    THIS user's data. Questions needing the local LLM return
+    requires_local_model=true so the phone can say so honestly."""
+    init_db()
+    dev = _auth(authorization)
+    result = try_deterministic(dev["user_id"], req.question, settings={})
+    if result is None:
+        return {"answer": None, "tool_calls": [], "proposal": None,
+                "error": None, "requires_local_model": True,
+                "protocol_version": sync_core.PROTOCOL_VERSION}
+    result.setdefault("proposal", None)
+    result["requires_local_model"] = False
+    result["protocol_version"] = sync_core.PROTOCOL_VERSION
+    return result
+
 
 class ResolveRequest(BaseModel):
     """Phone-side conflict resolution (Sync v3). "device" applies the

@@ -269,6 +269,40 @@ def _compose_answer(
     return "\n".join(parts) if parts else None, "deterministic fallback"
 
 
+def try_deterministic(user_id: int, question: str,
+                      settings: dict | None = None) -> dict | None:
+    """Deterministic-only advisor surface for API/mobile callers (Phase 3).
+
+    Runs exactly what runs without the local LLM: sanitization, the A7
+    mutation-proposal gate, and fast-route tool execution. Returns None
+    when the question would need the planner so remote callers get a clean
+    "ask on desktop / configure a provider" signal instead of a slow model
+    round-trip.
+    """
+    from ai.safety import sanitize_question, check_mutation_proposal
+
+    q = sanitize_question(question or "")
+    if not q or not q.strip():
+        return {"answer": None, "error": "Empty question.", "tool_calls": []}
+
+    proposal = check_mutation_proposal(q)
+    if proposal is not None:
+        return {
+            "answer": proposal.get(
+                "message", "Proposed change requires confirmation."),
+            "tool_calls": [],
+            "proposal": proposal,
+            "error": None,
+        }
+
+    if fast_route(q) is not None:
+        # The fast branch inside orchestrate never reaches the planner;
+        # empty settings keep any provider lookup inert.
+        return orchestrate(user_id, q, settings or {})
+
+    return None
+
+
 def orchestrate(
     user_id: int,
     question: str,

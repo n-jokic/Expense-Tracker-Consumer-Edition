@@ -146,7 +146,14 @@ Expense-Tracker-Consumer-Edition/      <- existing Python layout untouched
       incl. reserved Uncategorized, data revision + server_time; token-authed
       read-only; tests/test_bootstrap.py. share_prefs snapshot deferred to the
       household slice — noted on that item.)
-- [ ] Optional POST /api/v2/ask: orchestrator for paired devices
+- [x] Optional POST /api/v2/ask: orchestrator for paired devices
+      (r33: ai/orchestrator.try_deterministic — sanitize + A7 proposal +
+      fast-route ONLY, None when the planner would be needed — exposed as
+      POST /api/v2/ask with Bearer auth; proposals carry
+      requires_confirmation and are NEVER executed server-side; LLM-
+      needing questions get requires_local_model=true. 5 API tests +
+      AI-eval/conflicts/sync regressions green. Line 333's T2 delegate
+      mode rides this same endpoint.)
       (token-gated, sanitized via ai.safety, audited).
       (r27 ordering note: AFTER the deterministic Ask port T0 + desktop
       proposal-flow #26 exist — the endpoint should wrap the same guarded
