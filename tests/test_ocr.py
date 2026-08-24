@@ -92,6 +92,29 @@ def test_analyze_receipt_keyword_fallback(monkeypatch):
     assert res["subcategory_confidence"] is None
 
 
+def test_analyze_receipt_forwards_injected_local_runner():
+    from ingestion.receipt.models import OCRDocument, OCRToken
+
+    seen = []
+
+    def runner(_image, stage="pass1"):
+        seen.append(stage)
+        return OCRDocument(
+            tokens=[OCRToken("LOCAL SHOP", 0.99, ((0, 0),) * 4, 0),
+                    OCRToken("TOTAL 12,00", 0.99, ((0, 0),) * 4, 1)],
+            width=100, height=100, mean_confidence=0.99,
+            engine="InjectedLocal", model_version="local-test-v1",
+            preprocessing=stage,
+        )
+
+    res = analyze_receipt(_image_bytes("lavender"), ocr_runner=runner,
+                          ocr_engine_version="local-test-v1")
+    assert res["ok"] is True
+    assert res["amount"] == 12.0
+    assert res["document"].engine == "InjectedLocal"
+    assert seen == ["pass1"]
+
+
 def test_tesseract_uses_its_killable_subprocess_timeout(monkeypatch):
     import sys
     from types import SimpleNamespace

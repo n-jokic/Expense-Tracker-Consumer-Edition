@@ -11,7 +11,6 @@ from utils import help_expander
 
 user_id = st.session_state.user_id
 
-st.title(":material/history: Audit log")
 st.caption("Review every change made to your financial data, with filters for agent activity.")
 help_expander("What is the audit log?",
               "Every change you make — adding expenses, editing, deleting, "

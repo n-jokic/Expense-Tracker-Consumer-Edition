@@ -108,6 +108,7 @@ def test_main_app_renders_and_navigates(smoke_user):
         at.switch_page(os.path.join(APP_DIR, "app_pages", page))
         at.run()
         assert not at.exception, f"page {page} failed: {at.exception}"
+        assert len(at.title) == 1, f"page {page} rendered duplicate page H1s"
 
 
 def test_all_pages_with_rich_data(smoke_user):

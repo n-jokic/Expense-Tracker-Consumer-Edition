@@ -28,7 +28,6 @@ settings = st.session_state.settings
 SYM     = get_currency_symbol(DC)
 AMT_FMT = f"%.0f {SYM}" if DC in ("RSD", "HUF", "HRK") else f"{SYM}%.2f"
 
-st.title(":material/query_stats: Spending forecast")
 st.caption("Based on your salary cycle: detected from your last income entry.")
 help_expander("How the forecast works",
               "The page compares the current salary cycle with your spending "

@@ -25,7 +25,6 @@ DC       = st.session_state.dc
 rates    = st.session_state.rates
 settings = st.session_state.settings
 
-st.title(":material/savings: Budgets")
 st.caption("Set monthly limits and see how your spending is tracking against them.")
 help_expander("How budgets work",
               "Set an overall monthly budget or category-specific limits. "

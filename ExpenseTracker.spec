@@ -7,7 +7,7 @@ datas, binaries, hiddenimports = [], [], []
 for package in ("streamlit", "llama_cpp", "sqlcipher3", "pandas", "plotly",
                 "bcrypt", "openpyxl", "yaml", "cryptography", "qrcode", "PIL",
                 "sklearn", "statsmodels", "pytesseract", "pdfplumber", "fastapi",
-                "uvicorn", "requests"):
+                "uvicorn", "requests", "rapidocr", "onnxruntime"):
     # llama.cpp is an optional local-AI runtime and is intentionally absent
     # from the base requirements. Include it when installed, but keep the
     # standard desktop build reproducible without the optional wheel.

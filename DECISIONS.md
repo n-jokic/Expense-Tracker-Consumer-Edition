@@ -243,3 +243,19 @@
 **Alternatives considered:** Remove the fixed Streamlit port; edit the user's global Streamlit configuration; patch Streamlit's bundled source path; attach a console to the desktop executable; disable Uvicorn logging for every launch.
 
 **Reason:** PyInstaller moves Streamlit outside a path containing `site-packages`, which makes Streamlit 1.61.1 infer development mode even though the application is a production bundle. A windowed PyInstaller executable also legitimately has no console streams. Setting both runtime-only defaults at the shared launcher boundary fixes every shortcut child without changing user configuration, losing packaged API diagnostics, or weakening source-mode diagnostics.
+
+## ADR-030 — A release claim requires a visible entry point and packaged proof
+
+**Decision:** Keep Streamlit for the current desktop release, but treat a capability as shipped only when it has a discoverable user-facing entry point, an honest empty/error state, focused behavior coverage, and—when it depends on an optional runtime—a diagnostic executed against the packaged application. Dashboard, Ask, OCR, local ML, Travel, and Portfolio improvements must be visible from their primary pages rather than hidden behind unrelated expanders or benchmark scripts.
+
+**Alternatives considered:** Rewrite the desktop in React/Tauri before improving it; count backend services, dormant controls, or benchmark adapters as completed product features; continue describing source-only behavior as installed behavior.
+
+**Reason:** Streamlit already connects the tested Python finance, OCR, ML, and AI services with no translation layer or duplicate desktop domain model. The reported failure was not a demonstrated framework limit: the release retained the old hierarchy and omitted RapidOCR from the bundle. A framework rewrite would delay the repair. If a future design requires offline browser state, fine-grained client routing, complex drag-and-drop composition, or native-window behavior that Streamlit cannot deliver cleanly, revisit the desktop framework with measured requirements.
+
+## ADR-031 — OvisOCR2 is an explicit advanced local runner, not the default
+
+**Decision:** Bundle RapidOCR 3.9.2, ONNX Runtime, and PP-OCRv6-small as the default receipt path. Allow an advanced user to select a separately hosted OvisOCR2-compatible server, but restrict it to unauthenticated HTTP loopback URLs, refuse redirects, retain the existing upload limits/timeouts, and show the engine/model actually used. The app does not download or bundle OvisOCR2.
+
+**Alternatives considered:** Keep OvisOCR2 benchmark-only and invisible; bundle the 0.8B model/runtime; accept LAN/cloud endpoints; replace RapidOCR as the default before measurement.
+
+**Reason:** The user explicitly wants a local-ML upgrade path, while ordinary PCs need a small dependable CPU baseline. A visible advanced loopback option makes the existing adapter usable without increasing the base install by a document VLM or allowing receipt images to leave the PC. OvisOCR2 remains benchmark-gated before it can become the default; selection is not an accuracy endorsement.

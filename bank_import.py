@@ -469,7 +469,6 @@ def _save_edited_row(user_id: int, row, rates: dict, existing_keys: set) -> str:
 
 
 def render_bank_import_page(user_id: int, rates: dict):
-    st.title(":material/account_balance_wallet: Bank import")
     st.caption("Import expenses directly from your bank's CSV export — we'll auto-categorise them for you.")
     help_expander("How bank import works",
                   "Upload a CSV or PDF statement, review the detected rows, "

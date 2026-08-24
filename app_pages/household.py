@@ -18,7 +18,6 @@ rates   = st.session_state.rates
 SYM     = get_currency_symbol(DC)
 AMT_FMT = f"%.0f {SYM}" if DC in ("RSD", "HUF", "HRK") else f"{SYM}%.2f"
 
-st.title(":material/group: Shared household")
 st.caption("Share your budget view with family or a partner.")
 help_expander("How households work",
               "Create a household and share the invite code with your partner or family. "

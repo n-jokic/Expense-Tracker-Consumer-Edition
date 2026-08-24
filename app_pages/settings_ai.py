@@ -19,11 +19,98 @@ from llm import (
 
 log = logging.getLogger("llm.settings_ai")
 
+LOCAL_OCR_DEFAULT = "rapidocr"
+LOCAL_OCR_CHOICES = {
+    "rapidocr": "RapidOCR / PP-OCRv6-small (packaged default)",
+    "ovisocr2": "OvisOCR2 local server (advanced)",
+}
+LOCAL_OCR_DEFAULT_MODEL = "PP-OCRv6-small"
+LOCAL_OCR_DEFAULT_URL = "http://127.0.0.1:8000/v1/chat/completions"
+
+
+def get_local_ocr_config(settings: dict | None) -> dict:
+    """Read the receipt OCR choice from the existing settings JSON blob."""
+    layout = (settings or {}).get("ui_layout") or {}
+    raw = layout.get("receipt_ocr") if isinstance(layout, dict) else {}
+    raw = raw if isinstance(raw, dict) else {}
+    engine = str(raw.get("engine") or LOCAL_OCR_DEFAULT).strip().lower()
+    if engine not in LOCAL_OCR_CHOICES:
+        engine = LOCAL_OCR_DEFAULT
+    if engine == "ovisocr2":
+        return {
+            "engine": engine,
+            "model": str(raw.get("model") or "ATH-MaaS/OvisOCR2").strip(),
+            "endpoint": str(raw.get("endpoint") or LOCAL_OCR_DEFAULT_URL).strip(),
+        }
+    return {"engine": engine, "model": LOCAL_OCR_DEFAULT_MODEL,
+            "endpoint": ""}
+
+
+def _save_local_ocr_config(user_id: int, settings: dict, config: dict) -> None:
+    # The page snapshot may be stale after another settings panel saved.
+    fresh_settings = q.get_settings(user_id) or settings or {}
+    raw_layout = fresh_settings.get("ui_layout")
+    layout = dict(raw_layout) if isinstance(raw_layout, dict) else {}
+    layout["receipt_ocr"] = dict(config)
+    q.save_settings(user_id, {"ui_layout": layout})
+
+
+def render_local_ocr_settings(user_id: int, settings: dict) -> None:
+    """Render local receipt OCR controls separately from cloud AI settings."""
+    st.subheader(":material/receipt_long: Local receipt OCR")
+    st.caption("Receipt images stay on this PC. RapidOCR with PP-OCRv6-small is "
+               "the packaged default. OvisOCR2 is an optional local runtime "
+               "you provide yourself; the app does not download or bundle its model.")
+    current = get_local_ocr_config(settings)
+    engine = st.selectbox(
+        "Receipt OCR engine",
+        list(LOCAL_OCR_CHOICES),
+        index=list(LOCAL_OCR_CHOICES).index(current["engine"]),
+        format_func=LOCAL_OCR_CHOICES.get,
+        key="local_receipt_ocr_engine",
+    )
+    with st.form("local_receipt_ocr_form"):
+        endpoint = model = ""
+        if engine == "ovisocr2":
+            endpoint = st.text_input(
+                "OvisOCR2 local endpoint",
+                value=current["endpoint"],
+                help="HTTP only, and must resolve to 127.0.0.1, localhost, or ::1. "
+                     "Credentials, LAN/public hosts, and HTTPS are rejected.",
+            ).strip()
+            model = st.text_input(
+                "OvisOCR2 model name", value=current["model"]
+            ).strip()
+        else:
+            st.caption("Model: PP-OCRv6-small (packaged RapidOCR path).")
+        if st.form_submit_button("Save local OCR settings", type="primary",
+                                 icon=":material/save:"):
+            config = {"engine": engine,
+                      "model": model or "ATH-MaaS/OvisOCR2",
+                      "endpoint": endpoint or LOCAL_OCR_DEFAULT_URL}
+            if engine == "ovisocr2":
+                from ingestion.receipt.ovisocr2_engine import validate_ovis_endpoint
+                if not validate_ovis_endpoint(endpoint):
+                    st.error("OvisOCR2 endpoint must be an HTTP loopback URL "
+                             "without credentials.")
+                    return
+            else:
+                config = {"engine": LOCAL_OCR_DEFAULT,
+                          "model": LOCAL_OCR_DEFAULT_MODEL, "endpoint": ""}
+            try:
+                _save_local_ocr_config(user_id, settings, config)
+            except Exception as exc:
+                st.error(f"Couldn't save local OCR settings: {exc}")
+            else:
+                st.success("Local receipt OCR settings saved.", icon=":material/check:")
+                st.rerun()
+
 
 def render_ai_settings(user_id: int, settings: dict) -> None:
     """AI assistant section: provider select, local model path / API fields,
     runtime status, save + one-click test. Keys and the form name are stable
     so session state survives the move out of notifications.py."""
+    render_local_ocr_settings(user_id, settings)
     st.subheader(":material/smart_toy: AI assistant (optional)")
     st.caption("A lightweight local Gemma model (< 4 GB VRAM, via llama.cpp) or "
                "an external API key writes the weekly summary paragraph and the "

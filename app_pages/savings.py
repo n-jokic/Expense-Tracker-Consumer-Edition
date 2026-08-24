@@ -38,7 +38,6 @@ rates   = st.session_state.rates
 SYM     = get_currency_symbol(DC)
 today   = date.today()
 
-st.title(":material/savings: Savings")
 st.caption("Save towards goals, and lock money in term deposits that mature "
            "on a date with a fixed annual interest rate.")
 help_expander("How savings works",

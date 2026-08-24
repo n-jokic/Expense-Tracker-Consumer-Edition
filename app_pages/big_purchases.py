@@ -88,7 +88,6 @@ def _goal_choices() -> dict[str, str]:
     return choices
 
 
-st.title(":material/shopping_cart: Big purchases")
 st.caption("Decide what's worth it: how many work-hours it costs vs how much you'll actually use it.")
 help_expander("How the matrix works",
               "Each item is placed on a 4-square matrix: the x-axis is how much you expect "

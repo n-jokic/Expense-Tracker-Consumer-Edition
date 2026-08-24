@@ -1,4 +1,4 @@
-# 💰 Expense Tracker — Consumer Edition (v1.1.1)
+# 💰 Expense Tracker — Consumer Edition (v1.2.0)
 
 A personal finance app with expense/income/savings logging, budgets, forecasting,
 auto-insights, gamification, bank-statement import, households, email alerts, a
@@ -8,6 +8,46 @@ self-hosted Python app.
 The app runs as a **server on one computer** (your PC). Any phone, tablet, or
 laptop **on the same Wi-Fi network** opens it in a browser — all devices share
 the same database, so there is nothing to sync and no conflicts.
+
+---
+
+## What's new in 1.2.0
+
+This is the corrected visible feature release. It makes the desktop app feel
+like one product while keeping the local services that already have coverage:
+
+- **shared visual shell and KPI-first dashboard** — pages use the same shell,
+  panel treatment, and main period controls (Month, Quarter, Year, Custom).
+- **Visible safe three-recipe AI dashboard panel builder** — it offers exactly
+  three validated recipes (spending trend, category spending, and top
+  merchants). It previews and saves read-only panels; it does not execute
+  generated code or arbitrary SQL.
+- **local ML readiness links** — the dashboard and [ML model guide](#-how-the-ml-models-work)
+  point to the local data/readiness path without silently
+  training or enabling a model.
+- **Receipt OCR choices** — the package includes RapidOCR with the small
+  PP-OCRv6 model as the default, while advanced user-provided loopback OvisOCR2
+  is available. OvisOCR2 is local-only and remains benchmark-gated
+  before becoming a default.
+- **overview-first Travel and Portfolio** — each page leads with its period
+  overview and evidence before configuration or import details.
+- **Mobile remains an Expo/React Native companion** — it is still a companion
+  to the shared desktop/server ledger, not a duplicate of every desktop page.
+
+Upgrade preserves user data under `%LOCALAPPDATA%\ExpenseTracker`; reinstalling
+the application package does not remove that database or its backups.
+
+Streamlit was kept because it reuses the tested local Python finance/ML
+services and keeps the desktop/server and companion workflows aligned. We will
+reconsider that choice if the product needs offline browser state, complex drag-drop
+interactions, or native-window requirements that Streamlit cannot
+support cleanly.
+
+Release validation: the full Python suite passes (1,086 tests), the installed
+dependency set has no known vulnerabilities reported by `pip-audit`, and the
+packaged executable passes its app, OCR, Streamlit, and phone-sync API checks.
+The Windows 1.2.0 installer is available at
+`dist\installer\ExpenseTracker-Setup.exe`.
 
 ---
 
@@ -846,24 +886,24 @@ sync"). A standalone offline-first Expo/React Native phone app (under
 offline edits, and syncs in the foreground when paired and unlocked; it is not
 a second desktop database.
 
-### Receipt OCR setup (optional)
+### Receipt OCR setup
 
 ```bat
 winget install UB-Mannheim.TesseractOCR
 ```
 
-The Docker image installs it automatically. The app **auto-detects**
-Tesseract wherever winget installed it (PATH, `Program Files`, or the
-registry) — no PATH setup and no server restart needed; install once and the
-scan control starts working. Without Tesseract, the rest of the app works
-normally and the scan control explains exactly what's missing.
+The packaged/default path is RapidOCR with the small PP-OCRv6 model.
+Tesseract is the fallback; the Docker image installs it automatically, while
+Windows users can install it with winget as shown above. Without either OCR
+engine, the rest of the app still works and the scan control explains what is
+missing.
 
-For the normal local path, the app first tries RapidOCR with the small
-PP-OCRv6 model. OvisOCR2 is a local-only, loopback benchmark target rather
-than a production default. Run `qa/bench_ocr.py` against a local OvisOCR2/vLLM
-endpoint before considering it for receipt traffic; the gates and measured
-results are recorded in
-[`reports/ocr-model-evaluation.md`](./reports/ocr-model-evaluation.md).
+Advanced users can select **OvisOCR2** at **Settings → Notifications → Local receipt OCR**
+and provide their own server. OvisOCR2 is HTTP loopback only: no redirects
+are followed and no OvisOCR2 model is bundled. Run `qa/bench_ocr.py` against
+the user-provided endpoint before considering it for receipt traffic; it is
+benchmark-gated before it can become the default. Gates and measured results
+are recorded in [`reports/ocr-model-evaluation.md`](./reports/ocr-model-evaluation.md).
 
 ### 🤖 AI assistant access (OpenClaw / MCP)
 

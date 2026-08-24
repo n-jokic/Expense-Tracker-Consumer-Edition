@@ -23,7 +23,7 @@ from utils import (
     fmt, to_display, get_currency_symbol,
     help_expander,
 )
-from ui.panel import PanelSpec, panel
+from ui.panel import PanelSpec, page_kpi_band, panel
 
 user_id  = st.session_state.user_id
 DC       = st.session_state.dc
@@ -31,7 +31,6 @@ rates    = st.session_state.rates
 settings = st.session_state.settings
 today    = date.today()
 
-st.title(":material/trending_up: Portfolio")
 st.caption("Track stocks & ETFs — free daily prices, refreshed on login (or manually).")
 help_expander("How portfolio tracking works",
               "Add a holding with its symbol, quantity and what you paid. Prices come from "
@@ -42,28 +41,63 @@ help_expander("How portfolio tracking works",
 if (msg := st.session_state.pop("pf_flash", None)):
     st.success(msg, icon=":material/check_circle:")
 
-# ── Refresh ───────────────────────────────────────────────────────────────────
+# ── Overview ──────────────────────────────────────────────────────────────────
 df_hold = q.holdings(user_id)
+
+# Compute the display view once; the portfolio service remains the source of
+# truth for gain/loss and all FIFO/import calculations.
+rows = []
+for _, h in df_hold.iterrows():
+    cur = str(h["currency"] or "EUR")
+    last_price = float(h["last_price"]) if pd.notna(h["last_price"]) else 0.0
+    quantity   = float(h["quantity"]) if pd.notna(h["quantity"]) else 0.0
+    cost_eur   = float(h["cost_eur"]) if pd.notna(h["cost_eur"]) else 0.0
+    price_eur = last_price
+    if cur != "EUR" and price_eur > 0:
+        price_eur = price_eur / (rates.get(cur, 1.0) or 1.0)
+    rows.append({
+        "id": str(h["id"]), "symbol": str(h["symbol"]), "name": str(h.get("name") or ""),
+        "quantity": quantity, "currency": cur,
+        "last_price": last_price, "price_eur": price_eur,
+        "value_eur": quantity * price_eur, "cost_eur": cost_eur,
+        "last_price_date": h.get("last_price_date"),
+    })
+view = pd.DataFrame(rows)
+m = portfolio_metrics(view.rename(columns={"price_eur": "last_price_eur"}).to_dict("records"))
 if not df_hold.empty:
-    rc1, rc2 = st.columns([3, 1.2])
-    with rc1:
+    page_kpi_band([
+        {"label": "Market value", "value": fmt(m["value"], DC, rates)},
+        {"label": "Invested", "value": fmt(m["invested"], DC, rates)},
+        {"label": "Gain / loss", "value": fmt(m["gain"], DC, rates)},
+        {"label": "Holdings", "value": str(len(view))},
+    ])
+else:
+    st.info("No open holdings yet — import a broker CSV or record a buy to get started.")
+
+with st.container(horizontal=True):
+    st.caption("Overview")
+    if not df_hold.empty:
         last_dates = [d.strftime("%d %b %Y") for d in df_hold["last_price_date"].dropna()] \
             if "last_price_date" in df_hold.columns else []
         st.caption("Prices last updated: " + (", ".join(sorted(set(last_dates))) if last_dates else "never"))
-    with rc2:
-        if st.button("Refresh prices", icon=":material/refresh:", width="stretch", key="pf_refresh"):
-            with st.spinner("Fetching prices..."):
-                n, ok = refresh_prices_if_due(user_id, force=True, cached=False)
-            if ok:
-                q.bump_db_version()
-                st.success(f"Updated {n} holding(s)", icon=":material/check_circle:")
-                st.rerun()
-            else:
-                st.error("Couldn't fetch prices — keeping the last known values.",
-                         icon=":material/error:")
+    else:
+        st.caption("Add a holding before fetching market prices.")
+    if st.button("Refresh prices", icon=":material/refresh:", key="pf_refresh",
+                 disabled=df_hold.empty):
+        with st.spinner("Fetching prices..."):
+            n, ok = refresh_prices_if_due(user_id, force=True, cached=False)
+        if ok:
+            q.bump_db_version()
+            st.success(f"Updated {n} holding(s)", icon=":material/check_circle:")
+            st.rerun()
+        else:
+            st.error("Couldn't fetch prices — keeping the last known values.",
+                     icon=":material/error:")
+
+import_tab, trade_tab = st.tabs(["Import broker CSV", "Record trade"])
 
 # ── File-first broker import ──────────────────────────────────────────────────
-with st.expander("Import broker CSV", icon=":material/upload_file:"):
+with import_tab:
     st.caption("Preview locally, then commit all valid trades in one transaction. "
                "IBKR imports currently support stock buys/sells from EUR-base exports.")
     fmt_label = st.radio("Format", ["Generic CSV", "IBKR Activity CSV"],
@@ -125,40 +159,42 @@ with st.expander("Import broker CSV", icon=":material/upload_file:"):
 
 # ── Add / edit holdings ───────────────────────────────────────────────────────
 # Currency outside so Cost label matches immediately.
-h_cur = st.selectbox("Currency", list(SUPPORTED_CURRENCIES.keys()), key="hold_cur")
-_h_sym = get_currency_symbol(h_cur)
-with st.form(f"hold_form_{h_cur}", clear_on_submit=True):
-    st.markdown("**:material/add: Add holding**")
-    c1, c2 = st.columns(2)
-    with c1:
-        h_symbol = st.text_input("Symbol", placeholder="e.g. AAPL, VWCE.DE, MSFT")
-        h_name   = st.text_input("Name (optional)", placeholder="e.g. Apple Inc.")
-        h_qty    = st.number_input("Quantity", min_value=0.0, step=0.01, format="%.4f")
-    with c2:
-        h_cost   = st.number_input(f"Total invested ({_h_sym})",
-                                   min_value=0.0, max_value=MAX_SAVINGS_TARGET,
-                                   step=100.0, format="%.2f")
-        h_date = st.date_input("Trade / opening date", value=date.today())
-        st.caption("Include fees — this is your cost basis.")
-    if st.form_submit_button("Record buy", type="primary", width="stretch", icon=":material/save:"):
-        if h_symbol.strip() and h_qty > 0 and h_cost > 0:
-            sym = h_symbol.strip().upper()
-            try:
-                record_portfolio_buy(
-                    user_id, symbol=sym, name=h_name.strip(),
-                    quantity=float(h_qty), price=float(h_cost) / float(h_qty),
-                    currency=h_cur, fx_rate=float(rates.get(h_cur, 1.0) or 1.0),
-                    trade_date=h_date, broker="manual")
-            except Exception as e:
-                st.error(f"Couldn't save: {e}")
+# Record trade stays as a first-class action beside import instead of being
+# buried below the portfolio evidence.
+with trade_tab:
+    h_cur = st.selectbox("Currency", list(SUPPORTED_CURRENCIES.keys()), key="hold_cur")
+    _h_sym = get_currency_symbol(h_cur)
+    with st.form(f"hold_form_{h_cur}", clear_on_submit=True):
+        st.markdown("**:material/add: Record buy**")
+        c1, c2 = st.columns(2)
+        with c1:
+            h_symbol = st.text_input("Symbol", placeholder="e.g. AAPL, VWCE.DE, MSFT")
+            h_name   = st.text_input("Name (optional)", placeholder="e.g. Apple Inc.")
+            h_qty    = st.number_input("Quantity", min_value=0.0, step=0.01, format="%.4f")
+        with c2:
+            h_cost   = st.number_input(f"Total invested ({_h_sym})",
+                                       min_value=0.0, max_value=MAX_SAVINGS_TARGET,
+                                       step=100.0, format="%.2f")
+            h_date = st.date_input("Trade / opening date", value=date.today())
+            st.caption("Include fees — this is your cost basis.")
+        if st.form_submit_button("Record buy", type="primary", width="stretch", icon=":material/save:"):
+            if h_symbol.strip() and h_qty > 0 and h_cost > 0:
+                sym = h_symbol.strip().upper()
+                try:
+                    record_portfolio_buy(
+                        user_id, symbol=sym, name=h_name.strip(),
+                        quantity=float(h_qty), price=float(h_cost) / float(h_qty),
+                        currency=h_cur, fx_rate=float(rates.get(h_cur, 1.0) or 1.0),
+                        trade_date=h_date, broker="manual")
+                except Exception as e:
+                    st.error(f"Couldn't save: {e}")
+                else:
+                    st.session_state["pf_flash"] = f"**{sym}** buy recorded — refresh for a market quote"
+                    st.rerun()
             else:
-                st.session_state["pf_flash"] = f"**{sym}** buy recorded — refresh for a market quote"
-                st.rerun()
-        else:
-            st.error("Enter a symbol, quantity, and total invested amount.")
+                st.error("Enter a symbol, quantity, and total invested amount.")
 
 # ── Portfolio view ────────────────────────────────────────────────────────────
-df_hold = q.holdings(user_id)
 transactions = get_portfolio_transactions(user_id)
 if not transactions.empty:
     with st.expander("Transaction evidence", icon=":material/receipt_long:"):
@@ -172,42 +208,6 @@ if not transactions.empty:
 if df_hold.empty:
     st.info("No open holdings — record a buy or import a broker CSV above.")
     st.stop()
-
-# Compute per-holding EUR values using current rates
-rows = []
-for _, h in df_hold.iterrows():
-    cur = str(h["currency"] or "EUR")
-    last_price = float(h["last_price"]) if pd.notna(h["last_price"]) else 0.0
-    quantity   = float(h["quantity"]) if pd.notna(h["quantity"]) else 0.0
-    cost_eur   = float(h["cost_eur"]) if pd.notna(h["cost_eur"]) else 0.0
-    price_eur = last_price
-    if cur != "EUR" and price_eur > 0:
-        price_eur = price_eur / (rates.get(cur, 1.0) or 1.0)
-    value_eur = quantity * price_eur
-    rows.append({
-        "id": str(h["id"]), "symbol": str(h["symbol"]), "name": str(h.get("name") or ""),
-        "quantity": quantity, "currency": cur,
-        "last_price": last_price, "price_eur": price_eur,
-        "value_eur": value_eur, "cost_eur": cost_eur,
-        "last_price_date": h.get("last_price_date"),
-    })
-view = pd.DataFrame(rows)
-m = portfolio_metrics(view.rename(columns={"price_eur": "last_price_eur"}).to_dict("records"))
-
-spec = PanelSpec(id="portfolio_metrics", title="Metrics",
-                 icon=":material/speed:", collapsible=True,
-                 default_expanded=True)
-expanded, container = panel(spec, user_id=user_id, area="portfolio")
-if expanded:
-    with container:
-        with st.container(horizontal=True):
-            st.metric("Market value", fmt(m["value"], DC, rates), border=True)
-            st.metric("Invested", fmt(m["invested"], DC, rates), border=True)
-            st.metric("Gain / loss", fmt(m["gain"], DC, rates), border=True)
-            gain_pct_txt = (f"{m['gain_pct']:+.1f}%" if m["invested"] > 0 else "—")
-            st.metric("Gain %", gain_pct_txt, border=True)
-        st.caption("Market values are estimates until prices refresh; transaction fees, "
-                   "withholding, and FIFO basis remain preserved as evidence.")
 
 # Allocation pie
 r1, r2 = st.columns(2)

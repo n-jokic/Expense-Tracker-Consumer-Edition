@@ -28,7 +28,6 @@ DC       = st.session_state.dc
 rates    = st.session_state.rates
 settings = st.session_state.settings
 
-st.title(":material/workspace_premium: Rewards & badges")
 st.caption("Turn consistent money habits into milestones, badges, and fun-money bonuses.")
 help_expander("How rewards work",
               "Log expenses, income, budgets, and savings to unlock badges. "

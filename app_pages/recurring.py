@@ -25,7 +25,6 @@ CAT_LIST, CATEGORIES = q.effective_categories(user_id)
 DC      = st.session_state.dc
 rates   = st.session_state.rates
 
-st.title(":material/autorenew: Recurring expenses")
 st.caption("One-click logging for monthly fixed costs — the actual amount may differ from the expected.")
 help_expander("What are recurring expenses?",
               "These are fixed monthly costs like rent, subscriptions, or utilities. "

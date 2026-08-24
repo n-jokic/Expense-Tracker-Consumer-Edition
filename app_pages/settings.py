@@ -41,7 +41,6 @@ rates    = st.session_state.rates
 settings = st.session_state.settings
 display_name = st.session_state.display_name
 
-st.title(":material/settings: Settings")
 st.caption("Manage currencies, notifications, account data, sync, and app preferences.")
 help_expander("How settings work",
               "Settings control display currency, notifications, account data, "

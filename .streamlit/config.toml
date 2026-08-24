@@ -3,17 +3,67 @@
 # chartCategoricalColors mirrors ui.styles.CHART_COLORS so plotly figures
 # built without an explicit palette still match the app.
 
+[theme]
+showSidebarBorder = true
+baseFontSize = 15
+baseFontWeight = 400
+chartCategoricalColors = ["#0F3460", "#2A9D8F", "#E9C46A", "#E94560", "#457B9D", "#00B050", "#F4A261", "#A8DADC"]
+
 [theme.light]
 primaryColor = "#0F3460"
 backgroundColor = "#FFFFFF"
 secondaryBackgroundColor = "#F0F2F6"
 textColor = "#262730"
+borderColor = "#D9E1EA"
+dataframeBorderColor = "#D9E1EA"
+dataframeHeaderBackgroundColor = "#EAF0F6"
+baseRadius = "8px"
+buttonRadius = "8px"
+showWidgetBorder = true
+font = "sans-serif"
+headingFontSizes = ["2rem", "1.5rem", "1.2rem", "1rem", "0.9rem", "0.8rem"]
+headingFontWeights = [700, 650, 600, 600, 500, 500]
+linkUnderline = false
+blueColor = "#0F3460"
+greenColor = "#147D4B"
+orangeColor = "#A85B00"
+redColor = "#B4233C"
+grayColor = "#5F6B7A"
 
 [theme.dark]
 primaryColor = "#7EA8FF"
 backgroundColor = "#0E1526"
 secondaryBackgroundColor = "#16203A"
 textColor = "#E8EDF5"
+borderColor = "#2D3A55"
+dataframeBorderColor = "#2D3A55"
+dataframeHeaderBackgroundColor = "#1D2A45"
+baseRadius = "8px"
+buttonRadius = "8px"
+showWidgetBorder = true
+font = "sans-serif"
+headingFontSizes = ["2rem", "1.5rem", "1.2rem", "1rem", "0.9rem", "0.8rem"]
+headingFontWeights = [700, 650, 600, 600, 500, 500]
+linkUnderline = false
+blueColor = "#7EA8FF"
+greenColor = "#64D69B"
+orangeColor = "#FFB86C"
+redColor = "#FF7087"
+grayColor = "#AAB7CC"
+
+[theme.light.sidebar]
+backgroundColor = "#F5F8FB"
+secondaryBackgroundColor = "#EAF0F6"
+textColor = "#262730"
+borderColor = "#D9E1EA"
+primaryColor = "#0F3460"
+
+[theme.dark.sidebar]
+backgroundColor = "#101A2E"
+secondaryBackgroundColor = "#1D2A45"
+textColor = "#E8EDF5"
+borderColor = "#2D3A55"
+primaryColor = "#7EA8FF"
 
 [server]
 maxUploadSize = 10

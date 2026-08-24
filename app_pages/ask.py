@@ -19,7 +19,6 @@ from utils import help_expander
 user_id = st.session_state.user_id
 settings = st.session_state.settings
 
-st.title(":material/forum: Ask your data")
 st.caption(
     "Chat with your own financial data. Answers are computed by canonical "
     "finance services (Streamlit + MCP + AI share the same code) and every "
@@ -60,6 +59,23 @@ if provider == "none":
 if "ask_history" not in st.session_state:
     st.session_state.ask_history = []
 
+
+def _consume_dashboard_prompt():
+    """Consume a dashboard handoff once, preserving the complete prompt."""
+    prompt = st.query_params.get("ask")
+    if prompt is None:
+        return None
+    st.query_params.pop("ask", None)
+    prompt = str(prompt).strip()
+    if not prompt:
+        return None
+    st.session_state.ask_history.append({"role": "user", "content": prompt})
+    st.session_state.ask_pending = prompt
+    return prompt
+
+
+_consume_dashboard_prompt()
+
 # ── Suggested questions (empty chat only) ──────────────────────────────────
 SUGGESTIONS = [
     "How much did I spend this month?",
@@ -69,7 +85,27 @@ SUGGESTIONS = [
     "What did I spend at the grocery store?",
 ]
 
+# These starters map directly to the three allowlisted dashboard panel
+# recipes. They are prompts, not a free-form panel generator: saving remains
+# gated by services.dashboard_panels.panel_from_tool_call().
+PANEL_STARTERS = [
+    "Show my spending trend chart",
+    "Show my category breakdown chart",
+    "Show my top merchant breakdown chart",
+]
+
 if not st.session_state.ask_history:
+    with st.container(border=True):
+        st.markdown("**Build a dashboard panel**")
+        st.caption("Pick a validated recipe to preview it here, then save it to your dashboard if it fits.")
+        panel_prompt = st.pills("Panel recipe", PANEL_STARTERS,
+                                selection_mode="single",
+                                label_visibility="collapsed",
+                                key="ask_panel_recipe")
+        if panel_prompt:
+            st.session_state.ask_history.append({"role": "user", "content": panel_prompt})
+            st.session_state.ask_pending = panel_prompt
+            st.rerun()
     picked = st.pills("Try asking", SUGGESTIONS, label_visibility="collapsed", key="ask_pills")
     if picked:
         st.session_state.ask_history.append({"role": "user", "content": picked})

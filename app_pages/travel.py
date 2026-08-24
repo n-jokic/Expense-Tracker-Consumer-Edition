@@ -13,7 +13,7 @@ import streamlit as st
 
 import queries as q
 from db import add_trip, delete_trip, get_trips, update_trip
-from ui.panel import PanelSpec, page_kpi_band, panel
+from ui.panel import page_kpi_band
 from services.travel_apis import destination_forecast, geocode_destination
 from services.travel_queries import travel_rows, travel_spending, trip_pace_series, trip_spending
 from domain.periods import custom_period, month_period, quarter_period, year_period
@@ -34,58 +34,6 @@ rates    = st.session_state.rates
 settings = st.session_state.settings
 today    = date.today()
 
-st.title(":material/flight: Travel budget")
-st.caption("A yearly allowance for trips — flights, hotels and everything vacation.")
-help_expander("How the travel budget works",
-              "Set a yearly amount and choose which expense categories count as travel. "
-              "The page checks whether you're spending faster than the year is passing, "
-              "and shows your Vacation / Travel savings goal next to it.")
-
-if (msg := st.session_state.pop("travel_flash", None)):
-    st.success(msg, icon=":material/check_circle:")
-
-# ── Setup ─────────────────────────────────────────────────────────────────────
-_travel_spec = PanelSpec(id="travel_budget_settings", title="Travel budget settings",
-                         icon=":material/settings:", default_expanded=True)
-_travel_expanded, _travel_container = panel(
-    _travel_spec, user_id=user_id, area="travel")
-if _travel_expanded:
-    with _travel_container:
-        with st.form("travel_setup", clear_on_submit=True):
-            _tb = float(settings.get("travel_budget") or 0.0)
-            t_amt = st.number_input(f"Yearly travel budget ({get_currency_symbol('EUR')})", min_value=0.0,
-                                    step=100.0, format="%.2f",
-                                    value=_tb if math.isfinite(_tb) else 0.0)
-            all_pairs = ([f"{c} › (all)" for c in CAT_LIST] +
-                         [f"{c} › {s}" for c in CAT_LIST for s in CATEGORIES[c]])
-            current = settings.get("travel_categories") or DEFAULT_TRAVEL_CATEGORIES
-            # Map stored forms back to the display forms: "Category › " (whole
-            # category) -> "Category › (all)" and BARE category names (the
-            # default ["Travel"]) -> "Category › (all)" too, so a fresh user's
-            # defaults stay selected instead of being silently wiped on save.
-            def _to_display(p: str) -> str:
-                p = str(p or "")
-                if p.endswith(" › "):
-                    return p + "(all)"
-                if p in CAT_LIST:
-                    return p + " › (all)"
-                return p
-            current_display = [_to_display(p) for p in current]
-            t_cats = st.multiselect("Categories that count as travel",
-                                    all_pairs,
-                                    default=[p for p in current_display if p in all_pairs])
-            if st.form_submit_button("Save", type="primary", width="stretch", icon=":material/save:"):
-                try:
-                    q.save_settings(user_id, {
-                        "travel_budget": float(t_amt),
-                        "travel_categories": [p.replace(" › (all)", " › ") for p in t_cats],
-                    })
-                except Exception as e:
-                    st.error(f"Couldn't save: {e}")
-                else:
-                    st.session_state["travel_flash"] = "Travel budget saved."
-                    st.rerun()
-
 budget = float(settings.get("travel_budget") or 0.0)
 pairs  = settings.get("travel_categories") or DEFAULT_TRAVEL_CATEGORIES
 
@@ -95,42 +43,50 @@ years = sorted(set(
     (list(dfe["date"].dropna().dt.year.unique()) if not dfe.empty else [])
     + [today.year]
 ), reverse=True)
-with st.sidebar:
-    period_kind = st.segmented_control(
-        "Travel period", ["Month", "Quarter", "Year", "Custom"],
-        default="Year", key="travel_period_kind")
-    if period_kind == "Custom":
-        custom_start = st.date_input("From", value=today.replace(month=1, day=1),
-                                     key="travel_custom_start")
-        custom_through = st.date_input("Through", value=today,
-                                       key="travel_custom_through")
-        if custom_through < custom_start:
-            st.error("Through must be on or after From.")
-            st.stop()
-        selected_period = custom_period(custom_start, custom_through + timedelta(days=1))
-        period_label = f"{custom_start:%d %b %Y} – {custom_through:%d %b %Y}"
+st.markdown("#### Travel overview")
+period_kind = st.segmented_control(
+    "Travel period", ["Month", "Quarter", "Year", "Custom"],
+    default="Year", key="travel_period_kind")
+if period_kind == "Custom":
+    custom_start = st.date_input("From", value=today.replace(month=1, day=1),
+                                 key="travel_custom_start")
+    custom_through = st.date_input("Through", value=today,
+                                   key="travel_custom_through")
+    if custom_through < custom_start:
+        st.error("Through must be on or after From.")
+        st.stop()
+    selected_period = custom_period(custom_start, custom_through + timedelta(days=1))
+    period_label = f"{custom_start:%d %b %Y} – {custom_through:%d %b %Y}"
+else:
+    selected_year = st.selectbox("Travel year", years, key="travel_period_year")
+    if period_kind == "Month":
+        month_names = [calendar.month_name[m] for m in range(1, 13)]
+        month_name = st.selectbox(
+            "Travel month", month_names,
+            index=today.month - 1 if selected_year == today.year else 0,
+            key="travel_period_month")
+        selected_period = month_period(
+            f"{selected_year:04d}-{month_names.index(month_name) + 1:02d}")
+        period_label = f"{month_name} {selected_year}"
+    elif period_kind == "Quarter":
+        quarter = st.segmented_control(
+            "Travel quarter", [1, 2, 3, 4],
+            default=(today.month - 1) // 3 + 1,
+            format_func=lambda value: f"Q{value}", key="travel_period_quarter")
+        selected_period = quarter_period(selected_year, quarter)
+        period_label = f"Q{quarter} {selected_year}"
     else:
-        selected_year = st.selectbox("Travel year", years, key="travel_period_year")
-        if period_kind == "Month":
-            month_names = [calendar.month_name[m] for m in range(1, 13)]
-            month_name = st.selectbox(
-                "Travel month", month_names,
-                index=today.month - 1 if selected_year == today.year else 0,
-                key="travel_period_month")
-            selected_period = month_period(
-                f"{selected_year:04d}-{month_names.index(month_name) + 1:02d}")
-            period_label = f"{month_name} {selected_year}"
-        elif period_kind == "Quarter":
-            quarter = st.segmented_control(
-                "Travel quarter", [1, 2, 3, 4],
-                default=(today.month - 1) // 3 + 1,
-                format_func=lambda value: f"Q{value}", key="travel_period_quarter")
-            selected_period = quarter_period(selected_year, quarter)
-            period_label = f"Q{quarter} {selected_year}"
-        else:
-            selected_period = year_period(selected_year)
-            period_label = str(selected_year)
-    st.caption(f"Showing {period_label}.")
+        selected_period = year_period(selected_year)
+        period_label = str(selected_year)
+st.caption(f"Showing {period_label}.")
+st.caption("A yearly allowance for trips — flights, hotels and everything vacation.")
+help_expander("How the travel budget works",
+              "Set a yearly amount and choose which expense categories count as travel. "
+              "The page checks whether you're spending faster than the year is passing, "
+              "and shows your Vacation / Travel savings goal next to it.")
+
+if (msg := st.session_state.pop("travel_flash", None)):
+    st.success(msg, icon=":material/check_circle:")
 
 selected_travel = travel_rows(dfe, pairs, selected_period)
 spent = travel_spending(dfe, pairs, selected_period)
@@ -166,7 +122,7 @@ if period_budget > 0:
         st.success(f"{fmt(remaining, DC, rates)} remains for {period_label}.",
                    icon=":material/check_circle:")
 else:
-    st.info("Set a yearly travel budget in the settings above")
+    st.info("Set a yearly travel budget in Travel budget settings below")
 
 # ── Breakdown + savings goal ──────────────────────────────────────────────────
 c1, c2 = st.columns(2)
@@ -247,7 +203,7 @@ def new_trip_dialog():
 
 hdr_l, hdr_r = st.columns([3, 1])
 with hdr_l:
-    st.subheader("Trips")
+    st.subheader("Current trips")
 with hdr_r:
     if st.button("New trip", icon=":material/add:", width="stretch",
                  key="trip_new_btn"):
@@ -268,7 +224,7 @@ else:
         with st.container(border=True):
             h1c, h2c, h3c = st.columns([3, 2, 1])
             with h1c:
-                st.markdown(f"**{title}** · {badge}")
+                st.markdown(f"**{title}**")
                 dest = str(t.get("destination") or "")
                 if dest:
                     st.caption(dest)
@@ -276,6 +232,7 @@ else:
                            f"{t_end.strftime('%d %b %Y')} · {days} days"
                            + (f" · {len(t['participants_json'] or [])} people"
                               if t["participants_json"] else ""))
+                st.metric("Trip status", badge, border=True)
             with h2c:
                 env = float(t["envelope_eur"] or 0.0)
                 spend_through = t_end if today >= t_end else today
@@ -300,13 +257,20 @@ else:
             per_day = trip_per_day(env, days)
             _pace = trip_pace(is_active, spent_t, per_day, elapsed, env)
             if _pace == "fast":
-                st.warning(f"Burning faster than planned: "
-                           f"{fmt(per_day * elapsed, DC, rates)} was the "
-                           f"day-{elapsed} mark.", icon=":material/speed:")
+                st.metric("Pacing", "Spending faster than plan",
+                          delta=(f"Day {elapsed}/{days} · {fmt(spent_t, DC, rates)} spent; "
+                                 f"{fmt(per_day * elapsed, DC, rates)} planned"),
+                          border=True)
             elif _pace == "on":
-                st.success(f"On pace — day {elapsed}/{days}, daily budget "
-                           f"{fmt(per_day, DC, rates)}.",
-                           icon=":material/check_circle:")
+                st.metric("Pacing", "On pace",
+                          delta=f"Day {elapsed}/{days} · {fmt(per_day, DC, rates)}/day",
+                          border=True)
+            elif is_upcoming:
+                st.metric("Pacing", "Not started",
+                          delta=f"{days} days planned · {fmt(per_day, DC, rates)}/day",
+                          border=True)
+            else:
+                st.metric("Pacing", "Complete", border=True)
 
             # cumulative spend vs ideal line for the window
             pace_through = min(today, t_end)
@@ -418,3 +382,39 @@ else:
                     else:
                         st.caption("Forecast unavailable (window out of "
                                    "range or offline).")
+
+# Keep configuration available without competing with the period overview.
+with st.expander("Travel budget settings", expanded=False,
+                 icon=":material/settings:"):
+    with st.form("travel_setup", clear_on_submit=True):
+        _tb = float(settings.get("travel_budget") or 0.0)
+        t_amt = st.number_input(f"Yearly travel budget ({get_currency_symbol('EUR')})", min_value=0.0,
+                                step=100.0, format="%.2f",
+                                value=_tb if math.isfinite(_tb) else 0.0)
+        all_pairs = ([f"{c} › (all)" for c in CAT_LIST] +
+                     [f"{c} › {s}" for c in CAT_LIST for s in CATEGORIES[c]])
+        current = settings.get("travel_categories") or DEFAULT_TRAVEL_CATEGORIES
+
+        def _to_display(p: str) -> str:
+            p = str(p or "")
+            if p.endswith(" › "):
+                return p + "(all)"
+            if p in CAT_LIST:
+                return p + " › (all)"
+            return p
+
+        current_display = [_to_display(p) for p in current]
+        t_cats = st.multiselect("Categories that count as travel",
+                                all_pairs,
+                                default=[p for p in current_display if p in all_pairs])
+        if st.form_submit_button("Save", type="primary", width="stretch", icon=":material/save:"):
+            try:
+                q.save_settings(user_id, {
+                    "travel_budget": float(t_amt),
+                    "travel_categories": [p.replace(" › (all)", " › ") for p in t_cats],
+                })
+            except Exception as e:
+                st.error(f"Couldn't save: {e}")
+            else:
+                st.session_state["travel_flash"] = "Travel budget saved."
+                st.rerun()

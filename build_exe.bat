@@ -52,6 +52,8 @@ if errorlevel 1 (
 )
 dist\ExpenseTracker\ExpenseTracker.exe --smoke
 if errorlevel 1 goto :fail
+dist\ExpenseTracker\ExpenseTracker.exe --ocr-smoke
+if errorlevel 1 goto :fail
 where iscc >nul 2>nul
 if errorlevel 1 goto :inno_missing
 iscc installer.iss

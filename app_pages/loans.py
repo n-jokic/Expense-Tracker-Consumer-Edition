@@ -27,7 +27,6 @@ DC      = st.session_state.dc
 rates   = st.session_state.rates
 today   = date.today()
 
-st.title(":material/account_balance: Loans")
 st.caption("Track loans with real amortization — payments are logged as expenses, "
            "so missed or partial payments automatically extend the payoff date.")
 help_expander("How loans work",

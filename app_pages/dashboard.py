@@ -11,8 +11,10 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
+import llm
 import queries as q
-from db import add_expense
+from db import add_expense, get_active_ml_model, list_ml_models
+from forecasting import MIN_HISTORY_MONTHS, MIN_LABELLED_FOR_TRAINING, MIN_ROWS_FOR_ANOMALIES
 from services.finance_queries import (
     get_savings_summary, unallocated_breakdown, allocation_donut_slices,
     effective_category_budgets_for_period,
@@ -45,15 +47,120 @@ dfi = q.income(user_id)
 dfs = q.savings(user_id)
 dfb = q.budgets(user_id)
 
+
+def _local_ml_summary(expenses_df, owner_id: int) -> str:
+    """Cheap ML readiness summary; never trains or loads a model."""
+    labelled = (0 if expenses_df is None or expenses_df.empty
+                else int(expenses_df["category"].notna().sum()))
+    try:
+        versions = list_ml_models(owner_id, "expense_categorizer")
+        active = get_active_ml_model(owner_id, "expense_categorizer")
+    except Exception:
+        versions, active = [], None
+    if active is not None:
+        categorizer = f"categorizer active (v{active.version})"
+    elif versions:
+        categorizer = "categorizer candidate awaiting review"
+    else:
+        needed = max(MIN_LABELLED_FOR_TRAINING - labelled, 0)
+        categorizer = ("categorizer keyword rules"
+                       if needed == 0 else
+                       f"categorizer keyword rules · {needed} more labelled expense(s) to train")
+    months = _forecast_readiness_months(expenses_df)
+    forecast = ("forecast ready" if months >= MIN_HISTORY_MONTHS else
+                f"forecast fallback · requires {MIN_HISTORY_MONTHS}+ consecutive months with no gaps")
+    expense_count = 0 if expenses_df is None else len(expenses_df)
+    anomaly = ("anomaly scan ready" if expense_count >= MIN_ROWS_FOR_ANOMALIES else
+               f"anomaly scan needs {MIN_ROWS_FOR_ANOMALIES} expenses")
+    return f"{categorizer} · {forecast} · {anomaly}"
+
+
+def _forecast_readiness_months(expenses_df) -> int:
+    """Return observed months only when the full min→max range is complete."""
+    if expenses_df is None or expenses_df.empty or "date" not in expenses_df:
+        return 0
+    dates = pd.to_datetime(expenses_df["date"], errors="coerce").dropna()
+    periods = dates.dt.to_period("M").drop_duplicates().sort_values()
+    if periods.empty:
+        return 0
+    expected = pd.period_range(periods.iloc[0], periods.iloc[-1], freq="M")
+    return len(periods) if len(periods) == len(expected) else 0
+
+# Resolve household data before the period controls so changing View does not
+# change the selected-period semantics. The existing View key tells us which
+# data set supplies the year options before its control is rendered below.
+hh_id = q.current_household_id(user_id)
+_household_dfe = q.household_expenses(hh_id) if hh_id else None
+_period_dfe = (_household_dfe if hh_id and
+               st.session_state.get("dash_view", "My data") == "Household" else dfe)
+
+# The period context is deliberately above the task hub so the dashboard's
+# first viewport always explains which slice the numbers represent.
+ayrs = sorted(set(
+    (list(_period_dfe["date"].dropna().dt.year.unique())
+     if _period_dfe is not None and not _period_dfe.empty else []) +
+    (list(dfi["date"].dropna().dt.year.unique()) if not dfi.empty else []) +
+    [date.today().year]
+), reverse=True) or [date.today().year]
+
+with st.container(border=True):
+    st.markdown("**Choose a dashboard period**")
+    period_kind = st.segmented_control(
+        "Period", ["Month", "Quarter", "Year", "Custom"],
+        default="Month", key="dash_period_kind")
+    if period_kind == "Custom":
+        default_start = date.today().replace(day=1)
+        custom_start = st.date_input("From", value=default_start,
+                                     key="dash_custom_start")
+        custom_through = st.date_input("Through", value=date.today(),
+                                       key="dash_custom_through")
+        if custom_through < custom_start:
+            st.error("Through must be on or after From.")
+            st.stop()
+        selected_period = custom_period(custom_start, custom_through + timedelta(days=1))
+        duration = selected_period.end_exclusive - selected_period.start
+        previous_period = Period(selected_period.start - duration, selected_period.start)
+        period_label = f"{custom_start:%d %b %Y} – {custom_through:%d %b %Y}"
+    else:
+        sy = st.selectbox("Year", ayrs, key="dash_period_year")
+        if period_kind == "Month":
+            month_names = [calendar.month_name[m] for m in range(1, 13)]
+            month_name = st.selectbox(
+                "Month", month_names,
+                index=(date.today().month - 1 if sy == date.today().year else 0),
+                key="dash_period_month")
+            sm = month_names.index(month_name) + 1
+            selected_period = month_period(f"{sy:04d}-{sm:02d}")
+            previous_period = month_period(
+                f"{(selected_period.start - timedelta(days=1)).year:04d}-"
+                f"{(selected_period.start - timedelta(days=1)).month:02d}")
+            period_label = f"{month_name} {sy}"
+        elif period_kind == "Quarter":
+            quarter = st.segmented_control(
+                "Quarter", [1, 2, 3, 4], default=((date.today().month - 1) // 3 + 1),
+                format_func=lambda value: f"Q{value}", key="dash_period_quarter")
+            selected_period = quarter_period(sy, quarter)
+            previous_period = (quarter_period(sy - 1, 4) if quarter == 1
+                               else quarter_period(sy, quarter - 1))
+            period_label = f"Q{quarter} {sy}"
+        else:
+            selected_period = year_period(sy)
+            previous_period = year_period(sy - 1)
+            period_label = str(sy)
+    st.caption(f"Showing {period_label}. Custom monthly budgets are prorated by day.")
+
 # Household toggle (#21a): derive membership from the DB each run — the
 # session_state copy goes stale when leave/join happens on another device.
-hh_id = q.current_household_id(user_id)
 personal_view = True
 if hh_id:
     view = st.segmented_control("View", ["My data", "Household"], default="My data", key="dash_view")
     if view == "Household":
         personal_view = False
-        dfe = q.household_expenses(hh_id)
+        dfe = _household_dfe
+
+# Reserve the KPI band at the top; the existing calculations below fill this
+# slot without duplicating the financial queries or changing their semantics.
+kpi_slot = st.container()
 
 # ── Personal task hub (Personal mode only) ──────────────────────────────────
 if personal_view:
@@ -536,61 +643,6 @@ if personal_view:
                     },
                 )
 
-if personal_view and dfe.empty and dfi.empty:
-    st.info("No data yet — start logging expenses or income.")
-    st.stop()
-
-ayrs = sorted(set(
-    (list(dfe["date"].dropna().dt.year.unique()) if not dfe.empty else []) +
-    (list(dfi["date"].dropna().dt.year.unique()) if not dfi.empty else []) +
-    [date.today().year]
-), reverse=True) or [date.today().year]
-
-with st.sidebar:
-    period_kind = st.segmented_control(
-        "Period", ["Month", "Quarter", "Year", "Custom"],
-        default="Month", key="dash_period_kind")
-    if period_kind == "Custom":
-        default_start = date.today().replace(day=1)
-        custom_start = st.date_input("From", value=default_start,
-                                     key="dash_custom_start")
-        custom_through = st.date_input("Through", value=date.today(),
-                                       key="dash_custom_through")
-        if custom_through < custom_start:
-            st.error("Through must be on or after From.")
-            st.stop()
-        selected_period = custom_period(custom_start, custom_through + timedelta(days=1))
-        duration = selected_period.end_exclusive - selected_period.start
-        previous_period = Period(selected_period.start - duration, selected_period.start)
-        period_label = f"{custom_start:%d %b %Y} – {custom_through:%d %b %Y}"
-    else:
-        sy = st.selectbox("Year", ayrs, key="dash_period_year")
-        if period_kind == "Month":
-            month_names = [calendar.month_name[m] for m in range(1, 13)]
-            month_name = st.selectbox(
-                "Month", month_names,
-                index=(date.today().month - 1 if sy == date.today().year else 0),
-                key="dash_period_month")
-            sm = month_names.index(month_name) + 1
-            selected_period = month_period(f"{sy:04d}-{sm:02d}")
-            previous_period = month_period(
-                f"{(selected_period.start - timedelta(days=1)).year:04d}-"
-                f"{(selected_period.start - timedelta(days=1)).month:02d}")
-            period_label = f"{month_name} {sy}"
-        elif period_kind == "Quarter":
-            quarter = st.segmented_control(
-                "Quarter", [1, 2, 3, 4], default=((date.today().month - 1) // 3 + 1),
-                format_func=lambda value: f"Q{value}", key="dash_period_quarter")
-            selected_period = quarter_period(sy, quarter)
-            previous_period = (quarter_period(sy - 1, 4) if quarter == 1
-                               else quarter_period(sy, quarter - 1))
-            period_label = f"Q{quarter} {sy}"
-        else:
-            selected_period = year_period(sy)
-            previous_period = year_period(sy - 1)
-            period_label = str(sy)
-    st.caption(f"Showing {period_label}. Custom monthly budgets are prorated by day.")
-
 def flt(df, period=selected_period):
     if df.empty: return df
     mask = ((df["date"] >= pd.Timestamp(period.start))
@@ -703,46 +755,87 @@ if personal_view:
     net_worth = sav_total + port_value - total_debt
 
 if personal_view:
-    with st.container(horizontal=True):
-        st.metric("Income", fmt(ie, DC, rates), delta=_delta(ie, pie) or None,
-                  chart_data=_income_week, border=True)
-        st.metric("Expenses", fmt(ee, DC, rates), delta=_delta(ee, pee) or None,
-                  delta_color="inverse", chart_data=_spend_week, border=True)
-        st.metric("Saved", fmt(sd, DC, rates), border=True)
-        st.metric("After goal funding", fmt(ne, DC, rates), border=True)
-        st.metric("Savings rate", f"{sr:.1f}%", border=True)
-        if yearly_fixed > 0:
-            st.metric("Fixed costs/yr",
-                      f"{fmt(yearly_fixed, DC, rates)} · {len(rec_active)} bills",
-                      border=True)
-        if total_debt > 0 or free_dates:
-            st.metric("Total debt", fmt(total_debt, DC, rates), border=True)
-            st.metric("Debt-free by",
-                      max(free_dates).strftime("%b %Y") if free_dates else "—",
-                      border=True)
-        if sav_total or port_value:
-            st.metric("Net worth", fmt(net_worth, DC, rates), border=True)
+    with kpi_slot:
+        with st.container(horizontal=True):
+            st.metric("Income", fmt(ie, DC, rates), delta=_delta(ie, pie) or None,
+                      chart_data=_income_week, border=True)
+            st.metric("Expenses", fmt(ee, DC, rates), delta=_delta(ee, pee) or None,
+                      delta_color="inverse", chart_data=_spend_week, border=True)
+            st.metric("Saved", fmt(sd, DC, rates), border=True)
+            st.metric("After goal funding", fmt(ne, DC, rates), border=True)
+            st.metric("Savings rate", f"{sr:.1f}%", border=True)
+            if yearly_fixed > 0:
+                st.metric("Fixed costs/yr",
+                          f"{fmt(yearly_fixed, DC, rates)} · {len(rec_active)} bills",
+                          border=True)
+            if total_debt > 0 or free_dates:
+                st.metric("Total debt", fmt(total_debt, DC, rates), border=True)
+                st.metric("Debt-free by",
+                          max(free_dates).strftime("%b %Y") if free_dates else "—",
+                          border=True)
+            if sav_total or port_value:
+                st.metric("Net worth", fmt(net_worth, DC, rates), border=True)
 
-    # research.md U7: one-tap handoff from the dashboard into the advisor.
-    _ask_pick = st.pills("Ask AI", [
-        "How much did I spend this month?",
-        "Where does my money go?",
-        "Can I afford a big purchase?",
-    ], selection_mode="single")
-    if _ask_pick:
-        st.query_params["ask"] = _ask_pick[0]
-        st.switch_page("app_pages/ask.py")
+        # This is a bounded handoff to Ask your data. The assistant can save
+        # only the three validated recipes shown there; it never writes code
+        # or SQL for a dashboard panel.
+        with st.container(border=True):
+            st.markdown("**Customize dashboard with AI**")
+            st.caption("Build a panel from a fixed spending trend, category, or merchant recipe in Ask your data.")
+            if st.button("Build a dashboard panel", key="dash_customize_ai",
+                         icon=":material/dashboard_customize:", width="stretch"):
+                st.switch_page("app_pages/ask.py")
+
+        # Status-only checks: resolve the configured provider and, for Local
+        # Gemma, verify the runtime/model path without loading a model.
+        try:
+            _ai_settings = st.session_state.settings
+            _raw_provider = str(_ai_settings.get("ai_provider") or "none").strip().lower()
+            _provider = llm.resolve_provider(_ai_settings)
+            if _raw_provider == "local" and _provider == "none":
+                _ready, _diag = llm.local_runtime_status(_ai_settings)
+                _intelligence_state = f"Local Gemma configured but unavailable — {_diag}"
+            elif _provider == "local":
+                _ready, _diag = llm.local_runtime_status(_ai_settings)
+                _intelligence_state = "Local Gemma ready" if _ready else f"Local Gemma unavailable — {_diag}"
+            elif _provider == "api":
+                _intelligence_state = f"Cloud API model ready ({_ai_settings.get('ai_api_model') or 'configured model'})"
+            else:
+                _intelligence_state = "Deterministic services ready · optional AI provider not configured"
+        except Exception:
+            _intelligence_state = "Deterministic services ready · AI provider status unavailable"
+        with st.container(border=True):
+            st.markdown("**Local intelligence**")
+            st.caption(f"{_intelligence_state} · {_local_ml_summary(dfe, user_id)}")
+            st.page_link("app_pages/forecast.py", label="Forecast", icon=":material/query_stats:")
+            st.page_link("app_pages/insights_view.py", label="Insights", icon=":material/lightbulb:")
+            st.page_link("app_pages/settings.py", label="Settings", icon=":material/settings:")
+
+        # research.md U7: one-tap handoff from the dashboard into the advisor.
+        _ask_pick = st.pills("Ask AI", [
+            "How much did I spend this month?",
+            "Where does my money go?",
+            "Can I afford a big purchase?",
+        ], selection_mode="single")
+        if _ask_pick:
+            st.query_params["ask"] = _ask_pick
+            st.switch_page("app_pages/ask.py")
 else:
     # Household spending summary — no personal net balance or savings KPIs.
     hh_members = q.household_members(hh_id)
     hh_top     = (exp.groupby("category")["amount_eur"].sum().idxmax()
                   if not exp.empty else None)
-    with st.container(horizontal=True):
-        st.metric("Household spending", fmt(ee, DC, rates), border=True)
-        st.metric("Members", str(len(hh_members)), border=True)
-        st.metric("Top category", hh_top or "—", border=True)
-    st.caption("Personal income, savings, budgets, loans and fun money are hidden "
-               "in household view — switch to Personal mode to see them.")
+    with kpi_slot:
+        with st.container(horizontal=True):
+            st.metric("Household spending", fmt(ee, DC, rates), border=True)
+            st.metric("Members", str(len(hh_members)), border=True)
+            st.metric("Top category", hh_top or "—", border=True)
+        st.caption("Personal income, savings, budgets, loans and fun money are hidden "
+                   "in household view — switch to Personal mode to see them.")
+
+if personal_view and dfe.empty and dfi.empty:
+    st.info("No data yet — start logging expenses or income.")
+    st.stop()
 
 # Budget alerts (personal)
 if personal_view and not dfb.empty and not exp.empty:
@@ -875,6 +968,14 @@ if custom_panels:
             st.caption(
                 f"Live panel · follows selected dashboard period ({period_label}) "
                 "· Source: recorded expenses · Basis: EUR")
+else:
+    with st.container(border=True):
+        st.markdown("**Custom panels**")
+        st.info("No custom panels yet. Build one from a validated recipe in Ask your data.",
+                icon=":material/dashboard_customize:")
+        if st.button("Customize dashboard with AI", key="dash_empty_customize_ai",
+                     icon=":material/auto_awesome:", width="stretch"):
+            st.switch_page("app_pages/ask.py")
 
 # Charts row 1
 r1a, r1b = st.columns(2)

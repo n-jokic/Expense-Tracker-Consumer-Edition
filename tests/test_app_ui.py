@@ -85,6 +85,7 @@ def test_grouped_navigation_routes_every_group(ui_user):
         at.switch_page(os.path.join(APP_DIR, "app_pages", page))
         at.run()
         assert not at.exception, f"group page {page} failed: {at.exception}"
+        assert len(at.title) == 1, f"{page} rendered duplicate page H1s"
 
 
 def test_loans_page_renders_with_current_month_payment(ui_user):
@@ -164,6 +165,11 @@ def test_dashboard_task_hub_quick_actions(ui_user):
     at.switch_page(os.path.join(APP_DIR, "app_pages", "dashboard.py"))
     at.run()
     assert not at.exception
+    assert len(at.title) == 1, "routed page should have one shared H1"
+    assert "Dashboard" in str(at.title[0].value)
+    assert any("selected period" in str(c.value).lower() or
+               "headline balances" in str(c.value).lower()
+               for c in at.caption)
     main_text = _main_text(at, "markdown") + " " + _main_text(at, "caption")
     assert "Quick actions" in main_text
 

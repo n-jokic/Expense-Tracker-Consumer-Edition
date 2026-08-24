@@ -208,6 +208,15 @@ def _smoke_check() -> None:
         pass  # optional runtime; the UI degrades gracefully without it
 
 
+def _ocr_smoke_check() -> None:
+    """Strictly validate the bundled RapidOCR + ONNX Runtime path."""
+    import onnxruntime  # noqa: F401
+    from ingestion.receipt.rapidocr_engine import _get_rapid_engine
+
+    if _get_rapid_engine() is None:
+        raise RuntimeError("RapidOCR engine failed to initialize")
+
+
 def _fail(message: str) -> None:
     try:
         import ctypes
@@ -244,6 +253,9 @@ def main() -> None:
         return
     if len(sys.argv) == 2 and sys.argv[1] == "--smoke":
         _smoke_check()
+        return
+    if len(sys.argv) == 2 and sys.argv[1] == "--ocr-smoke":
+        _ocr_smoke_check()
         return
     project = _project_dir()
     if not os.path.isfile(os.path.join(project, "app.py")):

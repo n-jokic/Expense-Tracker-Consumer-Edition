@@ -27,6 +27,7 @@ from notifications import (
 )
 from rates import refresh_rates_if_due
 from market_data import maybe_refresh_in_background
+from ui.shell import render_page_header
 
 # ── Page config & boot ────────────────────────────────────────────────────────
 st.set_page_config(
@@ -103,7 +104,8 @@ if new_cm:
 
 # ── Shared sidebar ────────────────────────────────────────────────────────────
 with st.sidebar:
-    st.markdown(f"## {display_name}")
+    st.markdown("## :material/account_balance_wallet: Expense Tracker")
+    st.markdown(f"Signed in as **{display_name}**")
 
     cur_list  = list(SUPPORTED_CURRENCIES.keys())
     dc_default = settings.get("default_currency", "EUR")
@@ -117,62 +119,62 @@ with st.sidebar:
             st.warning(f"Couldn't persist display currency: {e}")
     st.session_state.dc = DC
 
-    with st.form("rate_form"):
-        rsd_val = st.number_input("Exchange rate (1 EUR = ? din)",
-                                  value=max(float(rates.get("RSD", 117.0)), 0.0001),
-                                  step=1.0, format="%.2f", min_value=0.0001)
-        saved_rate = st.form_submit_button(
-            "Update rate", icon=":material/currency_exchange:", width="stretch",
-        )
-    if saved_rate:
-        if not (float(rsd_val) > 0 and float(rsd_val) == float(rsd_val)):
-            st.error("The exchange rate must be a positive number greater than 0.")
-        else:
-            from db import get_settings as _db_get_settings
-            fresh_rates = dict((_db_get_settings(user_id) or {}).get("currency_rates") or {})
-            fresh_rates["RSD"] = float(rsd_val)
-            try:
-                q.save_settings(user_id, {"currency_rates": fresh_rates})
-            except Exception as e:
-                st.error(f"Couldn't save: {e}")
-            else:
-                st.rerun()
-    st.caption(f"1 EUR = {rates['RSD']:.2f} din · other rates in Settings")
-
-    # Gamification
-    render_gamification_sidebar(
-        _expenses_snap, _income_snap,
-        _savings_snap, _budgets_snap,
-        settings=settings, loans_df=_loans_snap,
-    )
-
-    # Phone access panel (experimental)
-    st.markdown("**Phone access**")
-    port = get_server_port()
-    urls, hostname = get_lan_urls(port)
-    if urls:
-        st.code(urls[0], language=None)
-        try:
-            qr_bytes = qr_png(urls[0])
-            st.image(qr_bytes, width=220)
-            st.download_button(
-                "Download QR code", data=qr_bytes,
-                file_name="expense_tracker_qr.png", mime="image/png",
-                key="dl_qr", icon=":material/download:", width="stretch",
+    with st.expander("Exchange rates", expanded=False, icon=":material/currency_exchange:"):
+        with st.form("rate_form"):
+            rsd_val = st.number_input("Exchange rate (1 EUR = ? din)",
+                                      value=max(float(rates.get("RSD", 117.0)), 0.0001),
+                                      step=1.0, format="%.2f", min_value=0.0001)
+            saved_rate = st.form_submit_button(
+                "Update rate", icon=":material/currency_exchange:", width="stretch",
             )
-        except Exception as e:
-            import logging as _log
-            _log.getLogger(__name__).warning("QR failed: %s", e)
-            # A QR failure must never take the whole shell down.
-            st.caption("QR code unavailable — open the address above manually.")
-        st.caption("Scan with your phone camera — same Wi-Fi network.")
-        if hostname:
-            scheme = "https" if TLS_ENABLED else "http"
-            st.caption(f"or {scheme}://{hostname}:{port}")
-        st.caption("Phone access & sync are **experimental** — "
-                   "see Settings → Sync for pairing.")
-    else:
-        st.caption("Start the server with `run_server.bat` and allow Private network access in the firewall prompt.")
+        if saved_rate:
+            if not (float(rsd_val) > 0 and float(rsd_val) == float(rsd_val)):
+                st.error("The exchange rate must be a positive number greater than 0.")
+            else:
+                from db import get_settings as _db_get_settings
+                fresh_rates = dict((_db_get_settings(user_id) or {}).get("currency_rates") or {})
+                fresh_rates["RSD"] = float(rsd_val)
+                try:
+                    q.save_settings(user_id, {"currency_rates": fresh_rates})
+                except Exception as e:
+                    st.error(f"Couldn't save: {e}")
+                else:
+                    st.rerun()
+        st.caption(f"1 EUR = {rates['RSD']:.2f} din · other rates in Settings")
+
+    with st.expander("Rewards", expanded=False, icon=":material/workspace_premium:"):
+        render_gamification_sidebar(
+            _expenses_snap, _income_snap,
+            _savings_snap, _budgets_snap,
+            settings=settings, loans_df=_loans_snap,
+        )
+
+    with st.expander("Phone access", expanded=False, icon=":material/phonelink:"):
+        port = get_server_port()
+        urls, hostname = get_lan_urls(port)
+        if urls:
+            st.code(urls[0], language=None)
+            try:
+                qr_bytes = qr_png(urls[0])
+                st.image(qr_bytes, width=220)
+                st.download_button(
+                    "Download QR code", data=qr_bytes,
+                    file_name="expense_tracker_qr.png", mime="image/png",
+                    key="dl_qr", icon=":material/download:", width="stretch",
+                )
+            except Exception as e:
+                import logging as _log
+                _log.getLogger(__name__).warning("QR failed: %s", e)
+                # A QR failure must never take the whole shell down.
+                st.caption("QR code unavailable — open the address above manually.")
+            st.caption("Scan with your phone camera — same Wi-Fi network.")
+            if hostname:
+                scheme = "https" if TLS_ENABLED else "http"
+                st.caption(f"or {scheme}://{hostname}:{port}")
+            st.caption("Phone access & sync are **experimental** — "
+                       "see Settings → Sync for pairing.")
+        else:
+            st.caption("Start the server with `run_server.bat` and allow Private network access in the firewall prompt.")
 
     if st.button("Logout", icon=":material/logout:", width="stretch"):
         logout()
@@ -223,4 +225,5 @@ pg = st.navigation({
         st.Page("app_pages/settings.py", title="Settings", icon=":material/settings:"),
     ],
 })
+render_page_header(pg)
 pg.run()

@@ -31,7 +31,6 @@ rates    = st.session_state.rates
 settings = st.session_state.settings
 today    = date.today()
 
-st.title(":material/payments: Log income")
 st.caption("Track salary, hourly work, bonuses, and recurring income in one place.")
 
 help_expander("Salary, hourly & bonus income",

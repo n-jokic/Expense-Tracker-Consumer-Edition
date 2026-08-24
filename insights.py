@@ -229,7 +229,6 @@ def render_insights(expenses_df: pd.DataFrame, income_df: pd.DataFrame,
                     user_id: int | None = None,
                     on_add_subscription=None):
     """Render the full insights page."""
-    st.title(":material/lightbulb: Spending insights")
     st.caption("Auto-generated observations about your finances — updated every time you open this page.")
     help_expander("How insights work",
                   "Insights are generated from your logged expenses, income, "

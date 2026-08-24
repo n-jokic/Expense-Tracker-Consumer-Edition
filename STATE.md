@@ -6,10 +6,26 @@ Implement the approved local-first application plan across desktop, mobile, fina
 
 ## Current phase
 
-Complete — release 1.1.1 fixes both packaging-only startup failures at the shared launcher boundary; review, tests, packaged health checks, executable build, installer build, release commit, and annotated tag are complete.
+Release 1.2.0 ready to record — the visible desktop redesign, feature surfacing, review, full tests, browser checks, packaged diagnostics, dependency audit, and corrected installer build are complete. Only the requested commit and immutable tag remain.
 
 ## What has already been completed
 
+- Confirmed the user's installed app is not stale: the 1.1 source itself retained the previous visual shell. The release added functional period/panel behavior and minor component consistency, but no new desktop-wide page header, navigation identity, information hierarchy, or materially different theme.
+- Localized the visual defect to the shared Streamlit layer: `.streamlit/config.toml` only changes a few palette values, `inject_mobile_css()` is mostly narrow-screen/form styling, individual pages still own inconsistent titles, and the dashboard renders several task panels before its period context and headline KPIs.
+- Inspected the installed `%ProgramFiles%\ExpenseTracker` bundle and confirmed it contains the 1.1 dashboard period/custom-panel code, broker CSV importer, and travel period code. The installer is not serving stale source; the features are buried in the old interaction hierarchy.
+- Confirmed the promised feature-surfacing gaps: AI dashboard panels appear only after a compatible Ask response and have no dashboard entry point; broker import is collapsed inside the old Portfolio page; Travel period controls live in the crowded global sidebar; RapidOCR/PP-OCRv6 runs transparently behind the existing receipt expander with no engine/status UI; OvisOCR2 is benchmark-only; ML changes are mostly evaluation/registry/backend behavior behind existing Forecast/Insights/Settings screens.
+- Found a release-blocking OCR packaging bug: the installed bundle contains `ingestion/receipt/rapidocr_engine.py` but neither the `rapidocr` nor `onnxruntime` runtime package. Because the wrapper imports RapidOCR dynamically, PyInstaller did not discover it from the current spec; installed receipt scans therefore cannot use the advertised PP-OCRv6 path and fall back to Tesseract. The corrected release must collect both runtimes and prove the packaged engine imports/initializes.
+- Repaired the OCR package manifest: PyInstaller now collects RapidOCR 3.9.2, ONNX Runtime, native libraries, and the PP-OCRv6-small model assets. A dedicated `--ocr-smoke` launcher diagnostic initializes the real engine; its two-test RED/green regression, combined launcher checks, source diagnostic, syntax check, and diff check pass. A fresh packaged diagnostic remains required after rebuild; expected uncompressed bundle growth is about 70 MiB.
+- Recorded the corrected desktop release contract in ADR-030: Streamlit remains because it directly reuses the tested Python finance/ML services, but a feature is no longer considered shipped without a discoverable UI entry point, honest state, focused coverage, and packaged-runtime proof where applicable.
+- Completed the visible Travel and Portfolio overhaul. Travel's Month/Quarter/Year/Custom filter, selected-period overview, and current-trip status/pacing now lead the page while configuration is secondary and collapsed. Portfolio now opens with market value/invested/gain/holding KPIs and persistent top-level import, trade, and refresh actions; broker import is no longer buried and the empty state leads directly to setup. Canonical travel proration/matching and portfolio FIFO/import calculations were not changed.
+- Completed the visible dashboard/AI/ML slice. The full period selector now lives under the dashboard H1, KPIs render before task panels, the dashboard links directly to a safe three-recipe panel builder, saved-panel empty state is explicit, and a metadata-only Local intelligence card reports actual LLM/categorizer/forecast/anomaly readiness without loading or training models. Forecast readiness now requires a contiguous observed-month run rather than a misleading calendar span.
+- Completed the local OCR product wiring. Settings now separates Local receipt OCR from optional cloud AI, defaults to packaged RapidOCR/PP-OCRv6-small, and offers OvisOCR2 only through a validated no-redirect loopback endpoint. Log expense opens its local scan surface by default and reports the actual engine/model. A browser/code review caught and repaired the compatibility façade so injected OCR runners now reach the receipt service instead of raising `TypeError`; nested settings saves preserve sibling dashboard/layout state.
+- Real-browser verification confirmed the redesigned Dashboard, guided Ask panel builder, Portfolio import/trade empty state, main-content Travel filters, collapsed Travel settings, open local receipt scan, and independent Local receipt OCR settings. The pass caught and repaired stale Travel copy and the default-collapse mismatch that source tests missed.
+- ADR-031 records the final OCR tier: bundled RapidOCR/PP-OCRv6-small remains the default, while OvisOCR2 is an explicit advanced user-provided loopback runner with redirects refused and no accuracy/default claim.
+- The stable integrated Python suite is green at `1082 passed` with 234 existing warnings. A separate Luna High application review found two remaining release blockers: the pre-existing Dashboard Ask pill truncates the selected prompt to one character and Ask does not consume the handoff, while four theme keys are in Streamlit sections where they are ignored. Focused fixes are active; no other actionable application finding was reported.
+- Repaired both final review findings: Dashboard now sends the full scalar Ask prompt, Ask consumes and clears it exactly once, and shared Streamlit 1.61 theme options live under the valid `[theme]` section. The final focused handoff/theme/release gate is `34 passed`; the post-fix full suite is `1086 passed` with 234 existing warnings.
+- Installed `pip-audit` only in the ignored project virtual environment for the release check. The local environment audit completed against the live advisory service with `No known vulnerabilities found`.
+- Captured a real-browser baseline showing the dashboard opens without an H1, with navigation and technical account/QR controls dominating the sidebar and Quick actions/allocation/automation preceding the selected-period KPI overview.
 - The repository and approved plan were reviewed in detail.
 - Product decisions were locked for finance semantics, period filtering, onboarding, portfolio imports, travel, custom AI panels, local OCR, UI posture, and mobile framework.
 - The existing mobile TypeScript domain core has broad Python golden-fixture parity.
@@ -192,8 +208,13 @@ Complete — release 1.1.1 fixes both packaging-only startup failures at the sha
 - `requirements-ai.txt` — uses the canonical repaired `.venv` in optional local-AI setup guidance.
 - `mobile/App.tsx`, `mobile/core/src/merge.ts`, `mobile/core/src/pushmap.ts`, `mobile/src/AppProvider.tsx`, `mobile/core/test/holdingOutbox.test.ts`, and `mobile/core/test/appProvider.tombstone.test.ts` — synchronize holding CRUD without guessing desktop quantity and apply server deletion markers without resurrecting local rows.
 - `DECISIONS.md` — records the validated local-interpreter, host-policy, mobile snapshot-deletion, and packaged-runtime decisions.
+- `DECISIONS.md` — also records the user-visible release contract and the measured threshold for reconsidering Streamlit.
+- `DECISIONS.md` — also records the selectable-but-benchmark-gated OvisOCR2 trust boundary.
+- `app_pages/travel.py`, `app_pages/portfolio.py`, and `tests/test_travel_portfolio_ui.py` — implement and verify the overview-first Travel/Portfolio information hierarchy.
+- `app_pages/dashboard.py`, `app_pages/ask.py`, `insights.py`, and `tests/test_ai_dashboard_repair.py` — surface safe AI panels and honest local intelligence/readiness in the primary workflow.
+- `app_pages/settings_ai.py`, `app_pages/log_expense.py`, `ingestion/receipt/ovisocr2_engine.py`, `ocr.py`, `tests/test_local_ocr_ui.py`, and `tests/test_ocr.py` — expose, secure, persist, and verify selectable local OCR runners end to end.
 
-Release source and documentation are staged as one reviewed commit; generated environments and build outputs remain ignored.
+Release source and documentation are prepared as one reviewed commit; generated environments and build outputs remain ignored.
 
 ## Tests run
 
@@ -247,6 +268,9 @@ Release source and documentation are staged as one reviewed commit; generated en
 - Post-fix full host-verifiable suite: `1027 passed`, zero failures, and 189 existing warnings (`tests/test_mcp.py` and `tests/test_service_smoke.py` excluded only for the recorded Windows runtime dependency blocker).
 - Post-fix Android Hermes production export succeeds (`2.9 MB`); Expo Doctor remains `21/21` because dependencies/config did not change after its final run.
 - Post-fix read-only Luna High review confirms all four late P1/P2 scenarios are closed and found no new actionable P0–P2 issue.
+- Travel/Portfolio visual slice: initial focused RED had 3 expected failures; the completed focused/regression gate is `34 passed`, the page smoke gate is `3 passed`, and syntax/diff checks pass.
+- AI/dashboard slice: initial focused RED had 3 expected failures; the completed focused gate is `38 passed`, the dashboard/UI gate is `21 passed`, and syntax/diff checks pass.
+- Local OCR slice: RED-first coverage was added; the final focused OCR/UI gate is `61 passed`, including a real injected-runner façade regression, and syntax/diff checks pass.
 - MCP helper re-export verification remains part of the known Windows-runtime collection blocker (`pywintypes`); its implementation delegates directly to the tested canonical helper.
 - Production dependency audit at SDK 57 reports 10 moderate and zero high/critical transitive advisories; the proposed forced fix would incorrectly downgrade Expo and was not applied.
 - Production dependency audit at SDK 54 reports 7 moderate and 9 high transitive advisories; npm identifies Expo SDK 57 as the non-breaking-upgrade target within the approved plan.
@@ -264,6 +288,7 @@ Release source and documentation are staged as one reviewed commit; generated en
 - Hotfix packaged gate: PyInstaller completed; the v1.1.1 executable passes `--smoke`, packaged Streamlit returns HTTP 200 from `/_stcore/health`, and the windowed packaged API returns HTTP 200 from `/health`.
 - Hotfix final full Python gate: `1059 passed`, zero failures, and 234 warnings after the reviewed runtime logging adjustment.
 - Hotfix installer gate: Inno Setup 6.7.3 emitted `dist/installer/ExpenseTracker-Setup.exe` with product version 1.1.1, size 165,217,109 bytes, and SHA-256 `C344A58C16261D876F109654F015806303AF43BE421671F1F60420F31492C3EB`.
+- Desktop UI shell slice: added one routed page header with Material icon/title/description, removed legacy page H1s (including delegated Insights and Bank import renderers), grouped sidebar secondary controls, and moved dashboard period context/KPIs ahead of detail panels. Focused UI/AppTest gate: `36 passed`.
 
 ## Blockers
 
@@ -273,4 +298,20 @@ Release source and documentation are staged as one reviewed commit; generated en
 
 ## Exact next action
 
-Install the v1.1.1 patch over v1.1.0, then launch the existing desktop shortcut and confirm the user's machine reaches the app without either prior traceback.
+Create the requested release commit, then create and verify the immutable annotated `1.2.0` tag.
+
+## 1.2.0 packaged release verification — 2026-08-24
+
+- PyInstaller rebuilt the corrected desktop package successfully.
+- Packaged `--smoke` and `--ocr-smoke` both exit zero; RapidOCR and ONNX Runtime are present.
+- The packaged Streamlit `/_stcore/health` endpoint returns HTTP 200.
+- The packaged phone-sync `/health` endpoint returns HTTP 200 with protocol version 3 when its Windows profile/log directory is redirected to the isolated writable test directory. The earlier failure was the workspace sandbox denying `%LOCALAPPDATA%`, not an application defect.
+- Inno Setup 6.7.3 successfully emitted `dist/installer/ExpenseTracker-Setup.exe` for version 1.2.0.
+- Installer size: 234,992,999 bytes.
+- Installer SHA-256: `832AF14668E7DF9131537A4F441D0EAA0C6F65899FDFBE2D638F26D31EF4A0C2`.
+- Packaged executable SHA-256: `ABDDFD5997CA4071D8BC910BE9F7329F46EE7914E592ED6AA953CD9BF1709593`.
+- Final Python suite: `1086 passed`, zero failures, 234 warnings.
+- Dependency audit: `pip-audit --local` reports no known vulnerabilities.
+- All exact packaged test PIDs were stopped; no ExpenseTracker process or port 8502 listener remains.
+- A second silent installer run was intentionally skipped because the stable Inno `AppId` could rewrite the user's existing uninstall registration even with an alternate target directory; the compiled payload itself was tested directly.
+- The exact staged release diff passes `git diff --cached --check`; the staged secret scan found zero matches.

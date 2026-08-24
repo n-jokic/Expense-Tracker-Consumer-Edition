@@ -1,0 +1,30 @@
+"""Regression coverage for the base-bundle RapidOCR runtime."""
+
+import ast
+import importlib.util
+from pathlib import Path
+
+
+REPO = Path(__file__).resolve().parents[1]
+
+
+def _spec_packages() -> set[str]:
+    tree = ast.parse((REPO / "ExpenseTracker.spec").read_text(encoding="utf-8"))
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.For) or not isinstance(node.iter, ast.Tuple):
+            continue
+        if isinstance(node.target, ast.Name) and node.target.id == "package":
+            return {item.value for item in node.iter.elts if isinstance(item, ast.Constant)}
+    raise AssertionError("ExpenseTracker.spec has no package collection loop")
+
+
+def test_base_bundle_collects_rapidocr_and_onnxruntime():
+    assert {"rapidocr", "onnxruntime"} <= _spec_packages()
+
+
+def test_ocr_smoke_initializes_real_cached_engine():
+    launcher_spec = importlib.util.spec_from_file_location("launcher_under_test", REPO / "launcher.py")
+    launcher = importlib.util.module_from_spec(launcher_spec)
+    launcher_spec.loader.exec_module(launcher)
+
+    launcher._ocr_smoke_check()

@@ -5,7 +5,7 @@ import base64
 import io
 import json
 from urllib.parse import urlparse
-from urllib.request import Request, urlopen
+from urllib.request import (HTTPRedirectHandler, Request, build_opener)
 
 from ingestion.receipt.models import OCRDocument, OCRToken
 
@@ -14,11 +14,39 @@ OCR_ENGINE_VERSION = "ATH-MaaS/OvisOCR2-0.8B"
 DEFAULT_URL = "http://127.0.0.1:8000/v1/chat/completions"
 
 
+class _NoRedirectHandler(HTTPRedirectHandler):
+    def redirect_request(self, *_args, **_kwargs):
+        return None
+
+
+_NO_REDIRECT_OPENER = build_opener(_NoRedirectHandler)
+
+
+def urlopen(request, timeout):
+    """Open an Ovis request without following a server redirect."""
+    return _NO_REDIRECT_OPENER.open(request, timeout=timeout)
+
+
+def validate_ovis_endpoint(endpoint: str) -> bool:
+    """Return whether *endpoint* is an unauthenticated HTTP loopback URL."""
+    try:
+        parsed = urlparse(str(endpoint).strip())
+        # Accessing .port also rejects malformed ports without making a request.
+        _ = parsed.port
+    except (TypeError, ValueError):
+        return False
+    return (
+        parsed.scheme == "http"
+        and parsed.hostname in {"127.0.0.1", "localhost", "::1"}
+        and parsed.username is None
+        and parsed.password is None
+    )
+
+
 def run_ovisocr2(image, stage="pass1", *, endpoint=DEFAULT_URL,
                  model="ATH-MaaS/OvisOCR2", timeout=120):
     """Return the shared OCRDocument shape without allowing off-device URLs."""
-    parsed = urlparse(str(endpoint))
-    if parsed.scheme != "http" or parsed.hostname not in {"127.0.0.1", "localhost", "::1"}:
+    if not validate_ovis_endpoint(endpoint):
         raise ValueError("OvisOCR2 endpoint must be an HTTP loopback URL")
     output = io.BytesIO()
     image.convert("RGB").save(output, format="PNG")
@@ -48,9 +76,9 @@ def run_ovisocr2(image, stage="pass1", *, endpoint=DEFAULT_URL,
                   for index, line in enumerate(lines)]
         return OCRDocument(tokens=tokens, width=image.width, height=image.height,
                            mean_confidence=.7 if tokens else 0.0,
-                           engine="OvisOCR2", model_version=OCR_ENGINE_VERSION,
+                           engine="OvisOCR2", model_version=str(model),
                            preprocessing=stage)
     except Exception:
         return OCRDocument(width=image.width, height=image.height,
-                           engine="OvisOCR2-error", model_version=OCR_ENGINE_VERSION,
+                           engine="OvisOCR2-error", model_version=str(model),
                            preprocessing=stage)
