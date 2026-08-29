@@ -150,10 +150,10 @@ def analyze_receipt(image_bytes: bytes, expenses_df=None, user_id=None,
     # failures are terminal and must never bypass limits through Tesseract.
     try:
         img1 = preprocess_image(image_bytes, stage="pass1")
-    except ValueError:
+    except ValueError as exc:
         document = OCRDocument(engine="rejected", model_version=OCR_ENGINE_VERSION)
         return {
-            "ok": False, "reason": "invalid_image", "error": None,
+            "ok": False, "reason": "invalid_image", "error": str(exc),
             "text": None, "amount": None, "merchant": None,
             "category": None, "subcategory": "", "confidence": 0.0,
             "subcategory_confidence": None, "subcategory_source": None,

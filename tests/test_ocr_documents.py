@@ -225,7 +225,8 @@ def test_invalid_receipt_never_reaches_tesseract_fallback(monkeypatch):
     monkeypatch.setattr(service, "_tesseract_fallback", fallback)
     result = service.analyze_receipt(b"not an image")
     assert result["reason"] == "invalid_image"
-    assert result["error"] is None
+    assert result["error"].startswith("cannot open image:")
+    assert "Traceback" not in result["error"]
     assert result["fallback_code"] is None
     assert result["elapsed_ms"] >= 0
     assert result["document"].engine == "rejected"

@@ -7,6 +7,11 @@ import pytest
 
 import ocr
 from ocr import extract_amounts, guess_total_amount, guess_merchant, analyze_receipt
+from ingestion.receipt import rapidocr_engine
+
+
+def _rapidocr_unavailable(*_args, **_kwargs):
+    raise rapidocr_engine.RapidOCRAvailabilityError("missing")
 
 
 def _image_bytes(color="white"):
@@ -73,6 +78,7 @@ def test_analyze_receipt_without_tesseract(monkeypatch):
         return None, "ocr_not_installed"
 
     monkeypatch.setattr(ocr, "ocr_image", fake_ocr)
+    monkeypatch.setattr(rapidocr_engine, "run_rapidocr", _rapidocr_unavailable)
     res = analyze_receipt(_image_bytes())
     assert res["ok"] is False
     assert res["reason"] == "ocr_not_installed"
@@ -83,6 +89,7 @@ def test_analyze_receipt_keyword_fallback(monkeypatch):
         return "LIDL 1234\nBread 120,00\nTOTAL 120,00", None
 
     monkeypatch.setattr(ocr, "ocr_image", fake_ocr)
+    monkeypatch.setattr(rapidocr_engine, "run_rapidocr", _rapidocr_unavailable)
     res = analyze_receipt(_image_bytes("ivory"), expenses_df=None)
     assert res["ok"] is True
     assert res["amount"] == 120.0
