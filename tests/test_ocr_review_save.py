@@ -139,6 +139,17 @@ def test_images_never_uploaded_without_explicit_opt_in():
     assert 'value=bool(settings.get("ocr_cloud_fallback"))' in settings_src
 
 
+def test_receipt_scan_calls_service_without_ui_engine_selection():
+    page = _page("log_expense.py")
+    assert "from ingestion.receipt.service import analyze_receipt" in page
+    assert "ocr_runner=" not in page
+    assert "_configured_ocr_runner" not in page
+    assert '"Receipt OCR engine"' not in page
+    assert "OvisOCR2" not in page
+    assert "winget install UB-Mannheim.TesseractOCR" not in page
+    assert "OCR fallback used:" in page
+
+
 # NB: the full-app AppTest coverage for the scan flow lives in
 # tests/test_ocr_review.py::test_receipt_review_shows_uncertainty_and_reuses_result,
 # which now passes because the nested receipt form is gone. A second AppTest

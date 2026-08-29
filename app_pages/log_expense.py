@@ -13,9 +13,8 @@ import streamlit as st
 import queries as q
 from db import add_expense, update_expense, soft_delete_expense, restore_expense, add_recurring
 from forecasting import pick_manual_suggestion
-from ocr import analyze_receipt
+from ingestion.receipt.service import analyze_receipt
 from ingestion.receipt.confidence import LOW_CONF
-from app_pages.settings_ai import get_local_ocr_config
 from utils import (
     CATEGORIES, CAT_LIST, ALL_SUBCATS, SUPPORTED_CURRENCIES, MAX_AMOUNT,
     fmt, fmt_row, fmt_dual, to_eur, get_currency_symbol,
@@ -173,21 +172,6 @@ def _render_receipt_uncertainty(receipt_result) -> None:
             st.warning(f"We could not confidently read the {label}; please enter it manually.")
 
 
-def _configured_ocr_runner(settings):
-    config = get_local_ocr_config(settings)
-    if config["engine"] == "ovisocr2":
-        from ingestion.receipt.ovisocr2_engine import OCR_ENGINE_VERSION, run_ovisocr2
-
-        def runner(image, stage="pass1"):
-            return run_ovisocr2(image, stage=stage, endpoint=config["endpoint"],
-                                model=config["model"])
-
-        version = f"{OCR_ENGINE_VERSION}:{config['model']}:{config['endpoint']}"
-        return runner, version
-    from ingestion.receipt.rapidocr_engine import OCR_ENGINE_VERSION, run_rapidocr
-    return run_rapidocr, OCR_ENGINE_VERSION
-
-
 def _receipt_ocr_runtime(result):
     document = result.get("document") if isinstance(result, dict) else None
     if document is None and isinstance(result, dict):
@@ -200,8 +184,8 @@ def _receipt_ocr_runtime(result):
 with st.expander("Scan a receipt — local OCR", expanded=True,
                  icon=":material/photo_camera:"):
     st.caption(":material/shield: Local privacy: the receipt image stays on this PC. "
-               "OvisOCR2, if selected, is a local runtime you provide; no model is "
-               "downloaded or bundled by the app.")
+               "RapidOCR is the packaged primary engine; the service-owned typed "
+               "fallback is also local.")
     cam_img = st.camera_input("Take a photo of the receipt", key="receipt_cam")
     up_img  = st.file_uploader("Or upload a photo", type=["png","jpg","jpeg"],
                                key="receipt_up")
@@ -221,11 +205,8 @@ with st.expander("Scan a receipt — local OCR", expanded=True,
                 _settings = {}
             DC = (str(_settings.get("default_currency") or "").strip().upper()
                   or "EUR")
-            _ocr_runner, _ocr_version = _configured_ocr_runner(_settings)
             result = analyze_receipt(image_bytes, q.expenses(user_id),
-                                     user_id=user_id, default_currency=DC,
-                                     ocr_runner=_ocr_runner,
-                                     ocr_engine_version=_ocr_version)
+                                     user_id=user_id, default_currency=DC)
             st.session_state["receipt_review_image_key"] = image_key
             st.session_state["receipt_review_result"] = result
             receipt_result = result.get("receipt_result")
@@ -247,15 +228,12 @@ with st.expander("Scan a receipt — local OCR", expanded=True,
             result = st.session_state.get("receipt_review_result") or {}
         _ocr_engine, _ocr_model = _receipt_ocr_runtime(result)
         st.caption(f"OCR used: {_ocr_engine} · model {_ocr_model}")
+        if result.get("fallback_code"):
+            st.warning(f"OCR fallback used: {_ocr_engine} · model {_ocr_model}. "
+                       "Please check the extracted details carefully.")
         if not result["ok"]:
-            if result.get("reason") == "ocr_not_installed":
-                st.warning("Tesseract isn't installed on the server PC yet. "
-                           "Install it once with "
-                           "`winget install UB-Mannheim.TesseractOCR` — the app "
-                           "detects it automatically (no PATH setup or restart needed).")
-            else:
-                st.warning("OCR couldn't read that image — try a sharper, "
-                           "straighter photo, or enter the expense manually below.")
+            st.warning("OCR couldn't read that image — try a sharper, straighter "
+                       "photo, or enter the expense manually below.")
             # OCR-02: cloud fallback is explicit OPT-IN — images are never
             # uploaded unless the user enabled it in Settings.
             try:

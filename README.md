@@ -25,10 +25,9 @@ like one product while keeping the local services that already have coverage:
 - **local ML readiness links** — the dashboard and [ML model guide](#-how-the-ml-models-work)
   point to the local data/readiness path without silently
   training or enabling a model.
-- **Receipt OCR choices** — the package includes RapidOCR with the small
-  PP-OCRv6 model as the default, while advanced user-provided loopback OvisOCR2
-  is available. OvisOCR2 is local-only and remains benchmark-gated
-  before becoming a default.
+- **Receipt OCR policy** — the receipt page calls the service-owned RapidOCR
+  pipeline directly. A typed local fallback is disclosed in the review UI;
+  images are never uploaded by the receipt flow.
 - **overview-first Travel and Portfolio** — each page leads with its period
   overview and evidence before configuration or import details.
 - **Mobile remains an Expo/React Native companion** — it is still a companion
@@ -88,9 +87,9 @@ app is used every day without claiming a complete visual reskin:
   and Custom filters, with exact calendar-day budget proration and clearer
   trip pacing/over-budget states.
 - **Local OCR posture** — RapidOCR with the small PP-OCRv6 model is the normal
-  CPU path, with Tesseract as fallback. OvisOCR2 is available as a loopback
-  benchmark adapter only; it is not silently enabled for production receipts
-  until it passes the accuracy, calibration, and latency gates.
+  CPU path, with the service-owned typed Tesseract fallback. The UI identifies
+  the fallback engine when it is used. OvisOCR2 remains an optional loopback
+  adapter for internal use, not a receipt-page setting.
 - **Mobile direction** — the companion remains Expo/React Native, now with
   encrypted local storage, task-oriented navigation, offline editing, pairing,
   and foreground sync. It is still a companion app, not a one-for-one copy of
@@ -350,8 +349,9 @@ small warning tells you it will reset on reload instead of failing silently.
   computed from the current rate table and stored **together with the original
   amount and currency**, so later rate changes never rewrite history.
 - Optionally save the entry as a **recurring template** in one tick.
-- **Receipt scanning (OCR)**: photograph or upload a receipt; Tesseract reads
-  it **on the server** (the phone only sends the photo), extracts not just the
+- **Receipt scanning (OCR)**: photograph or upload a receipt; the local
+  RapidOCR service reads it **on the server** (the phone only sends the photo),
+  with a disclosed local fallback, and extracts not just the
   total but **individual line items** (including `2 x 289,99` quantity rows)
   and reconciles them against the printed total. You review **each extracted
   row** — keep/edit/reject per item — and nothing is saved until you confirm;
@@ -888,22 +888,12 @@ a second desktop database.
 
 ### Receipt OCR setup
 
-```bat
-winget install UB-Mannheim.TesseractOCR
-```
-
-The packaged/default path is RapidOCR with the small PP-OCRv6 model.
-Tesseract is the fallback; the Docker image installs it automatically, while
-Windows users can install it with winget as shown above. Without either OCR
-engine, the rest of the app still works and the scan control explains what is
-missing.
-
-Advanced users can select **OvisOCR2** at **Settings → Notifications → Local receipt OCR**
-and provide their own server. OvisOCR2 is HTTP loopback only: no redirects
-are followed and no OvisOCR2 model is bundled. Run `qa/bench_ocr.py` against
-the user-provided endpoint before considering it for receipt traffic; it is
-benchmark-gated before it can become the default. Gates and measured results
-are recorded in [`reports/ocr-model-evaluation.md`](./reports/ocr-model-evaluation.md).
+The packaged/default path is RapidOCR with the small PP-OCRv6 model. If the
+typed local fallback is needed, the receipt review identifies the fallback
+engine. Receipt images stay on the server PC and no cloud upload path is
+enabled by default; the separate cloud OCR opt-in remains explicit in AI
+settings. OvisOCR2 remains a loopback adapter for internal/benchmark use and
+is not selectable in the receipt UI.
 
 ### 🤖 AI assistant access (OpenClaw / MCP)
 
