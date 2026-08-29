@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import os
 
-import ocr
+from ingestion.receipt import service as receipt_service
 from ingestion.receipt.models import FieldCandidate, OCRDocument, ReceiptResult
 from streamlit.testing.v1 import AppTest
 
@@ -54,7 +54,7 @@ def test_receipt_review_shows_uncertainty_and_reuses_result(monkeypatch):
             "document": result.document,
         }
 
-    monkeypatch.setattr(ocr, "analyze_receipt", fake_analyze)
+    monkeypatch.setattr(receipt_service, "analyze_receipt", fake_analyze)
     try:
         at = AppTest.from_file(APP_PATH, default_timeout=60)
         at.session_state["authenticated"] = True
