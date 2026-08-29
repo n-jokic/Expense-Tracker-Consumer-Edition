@@ -38,19 +38,20 @@ def _get_rapid_engine():
             else:
                 model_root = Path(getattr(rapidocr, "__file__", __file__)).resolve().parent / "models"
             params = {"Global.model_root_dir": str(model_root)}
-            try:
-                signature = inspect.signature(RapidOCR)
-            except (TypeError, ValueError):
-                _RAPID_CACHE = RapidOCR(params=params)
-            else:
-                try:
-                    signature.bind(params=params)
-                except TypeError:
-                    _RAPID_CACHE = RapidOCR()
-                else:
-                    _RAPID_CACHE = RapidOCR(params=params)
         except Exception:
             _RAPID_CACHE = False
+            return None
+        try:
+            signature = inspect.signature(RapidOCR)
+        except (TypeError, ValueError):
+            _RAPID_CACHE = RapidOCR(params=params)
+        else:
+            try:
+                signature.bind(params=params)
+            except TypeError:
+                _RAPID_CACHE = RapidOCR()
+            else:
+                _RAPID_CACHE = RapidOCR(params=params)
         return _RAPID_CACHE or None
 
 

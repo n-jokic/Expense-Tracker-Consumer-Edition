@@ -6,6 +6,8 @@ import sys
 import types
 from pathlib import Path
 
+import pytest
+
 
 REPO = Path(__file__).resolve().parents[1]
 
@@ -69,5 +71,6 @@ def test_rapidocr_constructor_type_error_is_not_swallowed(monkeypatch):
 
     monkeypatch.setitem(sys.modules, "rapidocr", types.SimpleNamespace(RapidOCR=FakeRapidOCR))
 
-    assert engine._get_rapid_engine() is None
+    with pytest.raises(TypeError, match="internal constructor failure"):
+        engine._get_rapid_engine()
     assert calls == 1
