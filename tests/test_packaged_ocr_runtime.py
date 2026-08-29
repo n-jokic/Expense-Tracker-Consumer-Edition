@@ -50,3 +50,24 @@ def test_rapidocr_receives_string_model_root_on_windows(monkeypatch):
     assert isinstance(engine._get_rapid_engine(), FakeRapidOCR)
     assert isinstance(received["params"]["Global.model_root_dir"], str)
     assert received["params"]["Global.model_root_dir"].endswith("models")
+
+
+def test_rapidocr_constructor_type_error_is_not_swallowed(monkeypatch):
+    engine_spec = importlib.util.spec_from_file_location(
+        "rapidocr_engine_under_test", REPO / "ingestion" / "receipt" / "rapidocr_engine.py")
+    engine = importlib.util.module_from_spec(engine_spec)
+    engine_spec.loader.exec_module(engine)
+
+    calls = 0
+
+    class FakeRapidOCR:
+        def __init__(self, params=None):
+            nonlocal calls
+            calls += 1
+            if params is not None:
+                raise TypeError("internal constructor failure")
+
+    monkeypatch.setitem(sys.modules, "rapidocr", types.SimpleNamespace(RapidOCR=FakeRapidOCR))
+
+    assert engine._get_rapid_engine() is None
+    assert calls == 1

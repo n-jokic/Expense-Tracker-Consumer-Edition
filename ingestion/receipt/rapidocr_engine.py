@@ -7,6 +7,7 @@ Gracefully returns unavailable OCRDocument when rapidocr/onnxruntime not install
 
 from __future__ import annotations
 
+import inspect
 import threading
 from pathlib import Path
 from typing import Any
@@ -36,10 +37,18 @@ def _get_rapid_engine():
                 model_root = Path(package_root).resolve() / "models"
             else:
                 model_root = Path(getattr(rapidocr, "__file__", __file__)).resolve().parent / "models"
+            params = {"Global.model_root_dir": str(model_root)}
             try:
-                _RAPID_CACHE = RapidOCR(params={"Global.model_root_dir": str(model_root)})
-            except TypeError:
-                _RAPID_CACHE = RapidOCR()
+                signature = inspect.signature(RapidOCR)
+            except (TypeError, ValueError):
+                _RAPID_CACHE = RapidOCR(params=params)
+            else:
+                try:
+                    signature.bind(params=params)
+                except TypeError:
+                    _RAPID_CACHE = RapidOCR()
+                else:
+                    _RAPID_CACHE = RapidOCR(params=params)
         except Exception:
             _RAPID_CACHE = False
         return _RAPID_CACHE or None
