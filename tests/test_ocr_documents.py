@@ -296,6 +296,57 @@ def test_cached_availability_race_raises_typed_error(monkeypatch):
     rapidocr_engine._RAPID_CACHE = None
 
 
+def test_rapidocr_constructor_import_failure_is_typed(monkeypatch):
+    import sys
+    from ingestion.receipt import rapidocr_engine
+
+    def unavailable_constructor(**_kwargs):
+        raise ImportError("runtime dependency missing")
+
+    monkeypatch.setitem(sys.modules, "rapidocr", SimpleNamespace(
+        RapidOCR=unavailable_constructor))
+    monkeypatch.setattr(rapidocr_engine, "_RAPID_CACHE", None)
+    with pytest.raises(rapidocr_engine.RapidOCRAvailabilityError):
+        rapidocr_engine._get_rapid_engine()
+    rapidocr_engine._RAPID_CACHE = None
+
+
+def test_rapidocr_constructor_type_error_remains_visible(monkeypatch):
+    import sys
+    from ingestion.receipt import rapidocr_engine
+
+    def broken_constructor(**_kwargs):
+        raise TypeError("constructor bug")
+
+    monkeypatch.setitem(sys.modules, "rapidocr", SimpleNamespace(
+        RapidOCR=broken_constructor))
+    monkeypatch.setattr(rapidocr_engine, "_RAPID_CACHE", None)
+    with pytest.raises(TypeError, match="constructor bug"):
+        rapidocr_engine._get_rapid_engine()
+    rapidocr_engine._RAPID_CACHE = None
+
+
+def test_injected_runner_does_not_read_or_write_ocr_cache(monkeypatch):
+    from ingestion.receipt import service
+
+    service._CACHE.clear()
+    calls = 0
+
+    def runner(*_args, **_kwargs):
+        nonlocal calls
+        calls += 1
+        return OCRDocument(engine="injected", mean_confidence=.99)
+
+    image = _valid_image_bytes()
+    key = service._image_cache_key(image)
+    service._cache_put(key, {"text": "production cache"})
+    service.analyze_receipt(image, ocr_runner=runner)
+    service.analyze_receipt(image, ocr_runner=runner)
+
+    assert calls == 4
+    assert service._cache_get(key)["text"] == "production cache"
+
+
 def test_typed_pass2_failure_uses_tesseract(monkeypatch):
     from ingestion.receipt import service
     from ingestion.receipt.rapidocr_engine import RapidOCRInferenceUnavailableError

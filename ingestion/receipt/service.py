@@ -135,16 +135,16 @@ def analyze_receipt(image_bytes: bytes, expenses_df=None, user_id=None,
                     ocr_runner=None, ocr_engine_version: str | None = None) -> dict:
     """Full pipeline compatible with ocr.analyze_receipt return shape."""
     started_at = monotonic()
+    cache_enabled = ocr_runner is None
     engine_key = f"{ocr_engine_version or OCR_ENGINE_VERSION}__{PREPROCESSING_VERSION}"
     # Cache
-    try:
+    key = None
+    if cache_enabled:
         key = _image_cache_key(image_bytes, engine_key)
         cached = _cache_get(key) if key else None
         if cached is not None:
             # still re-run category suggestion with current expenses_df
             return _with_category_suggestion(cached, expenses_df, user_id)
-    except Exception:
-        key = None
 
     # Validate once before any backend or fallback sees the upload. Validation
     # failures are terminal and must never bypass limits through Tesseract.
@@ -235,7 +235,7 @@ def _with_category_suggestion(compat: dict, expenses_df, user_id) -> dict:
             elif sub:
                 compat["subcategory_source"] = "keywords"
             return compat
-    except Exception:
+    except ImportError:
         pass
     return compat
 
@@ -246,33 +246,29 @@ def _to_compat_dict(document: OCRDocument, raw_text: str, receipt_result: Receip
     merchant = str(receipt_result.merchant.value) if receipt_result.merchant and receipt_result.merchant.value else None
     # Fallback merchant guess from raw_text if merchant extractor missed
     if not merchant and raw_text:
-        try:
-            from ocr import guess_merchant as _gm
-            _guessed = _gm(raw_text)
-            if _guessed:
-                merchant = _guessed
-                # Record the fallback on receipt_result.merchant so callers
-                # (e.g. _render_receipt_uncertainty) see a low-confidence
-                # candidate instead of a None that contradicts the pre-filled
-                # compat['merchant']. confidence=0.0 falls below LOW_CONF.
-                from dataclasses import replace as _replace
-                fallback_cand = FieldCandidate(
-                    value=_guessed,
-                    confidence=0.0,
-                    reasons=("fallback:guess_merchant",),
-                )
-                if receipt_result.merchant is None:
-                    receipt_result = _replace(receipt_result, merchant=fallback_cand)
-        except Exception:
-            pass
+        from ocr import guess_merchant as _gm
+        _guessed = _gm(raw_text)
+        if _guessed:
+            merchant = _guessed
+            # Record the fallback on receipt_result.merchant so callers
+            # (e.g. _render_receipt_uncertainty) see a low-confidence
+            # candidate instead of a None that contradicts the pre-filled
+            # compat['merchant']. confidence=0.0 falls below LOW_CONF.
+            from dataclasses import replace as _replace
+            fallback_cand = FieldCandidate(
+                value=_guessed,
+                confidence=0.0,
+                reasons=("fallback:guess_merchant",),
+            )
+            if receipt_result.merchant is None:
+                receipt_result = _replace(receipt_result, merchant=fallback_cand)
+
     if amount is None and raw_text:
-        try:
-            from ocr import guess_total_amount as _gta
-            alt = _gta(raw_text)
-            if alt is not None:
-                amount = float(alt)
-        except Exception:
-            pass
+        from ocr import guess_total_amount as _gta
+        alt = _gta(raw_text)
+        if alt is not None:
+            amount = float(alt)
+
     # Category suggestion
     category, subcategory, confidence = None, "", 0.0
     subcategory_confidence = None
@@ -294,13 +290,13 @@ def _to_compat_dict(document: OCRDocument, raw_text: str, receipt_result: Receip
                     subcategory_source = "keywords"
             else:
                 raise ValueError("low confidence")
-        except Exception:
+        except (ImportError, ValueError):
             try:
                 from bank_import import categorize_expense
                 category, subcategory = categorize_expense(merchant)
                 source = "keywords"
                 subcategory_source = "keywords"
-            except Exception:
+            except ImportError:
                 pass
     ok = receipt_result.total is not None or merchant is not None or bool(raw_text)
     if document.engine in ("tesseract-unavailable",) and not raw_text:

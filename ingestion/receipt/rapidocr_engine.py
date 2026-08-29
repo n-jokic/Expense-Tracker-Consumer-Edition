@@ -54,16 +54,20 @@ def _get_rapid_engine():
             _RAPID_CACHE = False
             raise RapidOCRAvailabilityError("RapidOCR is unavailable") from exc
         try:
-            signature = inspect.signature(RapidOCR)
-        except (TypeError, ValueError):
-            _RAPID_CACHE = RapidOCR(params=params)
-        else:
             try:
-                signature.bind(params=params)
-            except TypeError:
-                _RAPID_CACHE = RapidOCR()
-            else:
+                signature = inspect.signature(RapidOCR)
+            except (TypeError, ValueError):
                 _RAPID_CACHE = RapidOCR(params=params)
+            else:
+                try:
+                    signature.bind(params=params)
+                except TypeError:
+                    _RAPID_CACHE = RapidOCR()
+                else:
+                    _RAPID_CACHE = RapidOCR(params=params)
+        except (ImportError, ModuleNotFoundError, FileNotFoundError) as exc:
+            _RAPID_CACHE = False
+            raise RapidOCRAvailabilityError("RapidOCR is unavailable") from exc
         return _RAPID_CACHE or None
 
 
