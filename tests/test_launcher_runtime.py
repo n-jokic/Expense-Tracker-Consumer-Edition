@@ -16,22 +16,31 @@ def record(monkeypatch, tmp_path, version="1.2.1", ports=None):
 
 def test_mutex_is_held_until_release(monkeypatch, tmp_path):
     monkeypatch.setattr(launcher, "_state_dir", lambda: str(tmp_path))
-    handles = [(object(), False)]
+    handle = object()
+    handles = [(handle, False)]
     monkeypatch.setattr(launcher, "_create_mutex", lambda name: handles.pop())
     monkeypatch.setattr(launcher, "_server_healthy", lambda port: False)
     monkeypatch.setattr(launcher, "_api_healthy", lambda port: False)
+    monkeypatch.setattr(launcher, "_port_available", lambda port: True)
     closed = []
-    monkeypatch.setattr(launcher, "_release_mutex", lambda handle: closed.append(handle))
+    monkeypatch.setattr(launcher, "_release_mutex", lambda handle, owned=False: closed.append((handle, owned)))
     assert launcher._acquire_instance_guard({"streamlit": 8501, "api": 8502})
     assert not closed
     launcher._release_instance_guard()
-    assert len(closed) == 1
+    assert closed == [(handle, True)]
+
+
+def test_probe_mutex_is_closed_without_release(monkeypatch):
+    calls = []
+    monkeypatch.setattr(launcher, "_release_mutex", lambda handle, owned=False: calls.append((handle, owned)))
+    launcher._release_mutex("probe")
+    assert calls == [("probe", False)]
 
 
 def test_same_version_reuses_only_healthy_recorded_services(monkeypatch, tmp_path):
     record(monkeypatch, tmp_path)
     monkeypatch.setattr(launcher, "_create_mutex", lambda name: (object(), True))
-    monkeypatch.setattr(launcher, "_release_mutex", lambda handle: None)
+    monkeypatch.setattr(launcher, "_release_mutex", lambda handle, owned=False: None)
     monkeypatch.setattr(launcher, "_server_healthy", lambda port: port == 8501)
     monkeypatch.setattr(launcher, "_api_healthy", lambda port: port == 8502)
     opened = []
@@ -43,7 +52,7 @@ def test_same_version_reuses_only_healthy_recorded_services(monkeypatch, tmp_pat
 def test_reuse_rejects_recorded_service_set_mismatch(monkeypatch, tmp_path):
     record(monkeypatch, tmp_path, ports={"streamlit": 8501})
     monkeypatch.setattr(launcher, "_create_mutex", lambda name: (object(), True))
-    monkeypatch.setattr(launcher, "_release_mutex", lambda handle: None)
+    monkeypatch.setattr(launcher, "_release_mutex", lambda handle, owned=False: None)
     with pytest.raises(RuntimeError, match="services do not match"):
         launcher._acquire_instance_guard({"streamlit": 8501, "api": 8502})
 
@@ -51,7 +60,7 @@ def test_reuse_rejects_recorded_service_set_mismatch(monkeypatch, tmp_path):
 def test_incompatible_active_version_is_rejected_without_termination(monkeypatch, tmp_path):
     record(monkeypatch, tmp_path, version="1.2.0")
     monkeypatch.setattr(launcher, "_create_mutex", lambda name: (object(), True))
-    monkeypatch.setattr(launcher, "_release_mutex", lambda handle: None)
+    monkeypatch.setattr(launcher, "_release_mutex", lambda handle, owned=False: None)
     with pytest.raises(RuntimeError, match="already active"):
         launcher._acquire_instance_guard({"streamlit": 8501, "api": 8502})
 
@@ -59,14 +68,28 @@ def test_incompatible_active_version_is_rejected_without_termination(monkeypatch
 def test_missing_metadata_and_healthy_endpoint_fail_safe(monkeypatch, tmp_path):
     monkeypatch.setattr(launcher, "_state_dir", lambda: str(tmp_path))
     monkeypatch.setattr(launcher, "_create_mutex", lambda name: (object(), True))
-    monkeypatch.setattr(launcher, "_release_mutex", lambda handle: None)
+    monkeypatch.setattr(launcher, "_release_mutex", lambda handle, owned=False: None)
     with pytest.raises(RuntimeError, match="metadata"):
         launcher._acquire_instance_guard({"streamlit": 8501})
 
     monkeypatch.setattr(launcher, "_create_mutex", lambda name: (object(), False))
     monkeypatch.setattr(launcher, "_server_healthy", lambda port: True)
+    monkeypatch.setattr(launcher, "_port_available", lambda port: True)
     with pytest.raises(RuntimeError, match="healthy"):
         launcher._acquire_instance_guard({"streamlit": 8501})
+    assert not (tmp_path / launcher.INSTANCE_METADATA).exists()
+
+
+def test_occupied_requested_port_releases_guard_and_cleans_metadata(monkeypatch, tmp_path):
+    monkeypatch.setattr(launcher, "_state_dir", lambda: str(tmp_path))
+    handle = object()
+    monkeypatch.setattr(launcher, "_create_mutex", lambda name: (handle, False))
+    monkeypatch.setattr(launcher, "_port_available", lambda port: port == 8501)
+    released = []
+    monkeypatch.setattr(launcher, "_release_mutex", lambda value, owned=False: released.append((value, owned)))
+    with pytest.raises(RuntimeError, match="port"):
+        launcher._acquire_instance_guard({"streamlit": 8501, "api": 8502})
+    assert released == [(handle, True)]
     assert not (tmp_path / launcher.INSTANCE_METADATA).exists()
 
 
@@ -74,6 +97,7 @@ def test_missing_metadata_and_healthy_endpoint_fail_safe(monkeypatch, tmp_path):
     {"pid": 1, "version": "dev", "ports": {"streamlit": 8501}},
     {"pid": 1, "version": "1.2.1", "ports": {"streamlit": 0}},
     {"pid": 1, "version": "1.2.1", "ports": {"streamlit": 8501, "api": 65536}},
+    {"pid": 1, "version": "1.2.1", "ports": {"streamlit": 8501, "api": 8501}},
 ])
 def test_malformed_metadata_is_rejected(monkeypatch, tmp_path, bad):
     monkeypatch.setattr(launcher, "_state_dir", lambda: str(tmp_path))
@@ -182,3 +206,17 @@ def test_smoke_uses_ephemeral_ports_and_cleans_children(monkeypatch, tmp_path):
     launcher._smoke_check()
     assert selected[0] == {"streamlit": 9101, "api": 9102}
     assert selected[1] == children
+
+
+def test_api_tls_uses_generated_certificate(monkeypatch):
+    calls = []
+    app = object()
+    monkeypatch.setenv("EXPENSE_TRACKER_TLS", "1")
+    monkeypatch.setitem(__import__("sys").modules, "api", types.SimpleNamespace(app=app))
+    monkeypatch.setitem(__import__("sys").modules, "make_cert", types.SimpleNamespace(
+        ensure_cert=lambda: calls.append("cert") or ("cert.pem", "key.pem")))
+    monkeypatch.setitem(__import__("sys").modules, "uvicorn", types.SimpleNamespace(
+        run=lambda app, **kwargs: calls.append((app, kwargs))))
+    launcher._run_api()
+    assert calls == ["cert", (app, {"host": "0.0.0.0", "port": launcher.API_PORT,
+                                     "ssl_certfile": "cert.pem", "ssl_keyfile": "key.pem"})]

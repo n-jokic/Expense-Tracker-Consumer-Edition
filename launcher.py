@@ -52,6 +52,8 @@ def _valid_metadata(value) -> dict | None:
         return None
     if "api" in ports and not _valid_port(ports["api"]):
         return None
+    if len(set(ports.values())) != len(ports):
+        return None
     return value
 
 
@@ -103,10 +105,14 @@ def _create_mutex(name: str):
     return handle, kernel32.GetLastError() == 183
 
 
-def _release_mutex(handle) -> None:
+def _release_mutex(handle, owned: bool = False) -> None:
     if not handle or os.name != "nt":
         return
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    if owned:
+        kernel32.ReleaseMutex.restype = wintypes.BOOL
+        kernel32.ReleaseMutex.argtypes = [wintypes.HANDLE]
+        kernel32.ReleaseMutex(handle)
     kernel32.CloseHandle.restype = wintypes.BOOL
     kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
     kernel32.CloseHandle(handle)
@@ -132,15 +138,23 @@ def _acquire_instance_guard(ports: dict, *, version: str = LAUNCHER_VERSION, cre
             raise RuntimeError("Expense Tracker is active but its API service is unhealthy")
         webbrowser.open(f"http://localhost:{record['ports']['streamlit']}")
         return False
-    occupied = _server_healthy(ports["streamlit"]) or ("api" in ports and _api_healthy(ports["api"]))
+    try:
+        if any(not _port_available(port) for port in ports.values()):
+            raise RuntimeError("A required service port is already occupied")
+        occupied = _server_healthy(ports["streamlit"]) or ("api" in ports and _api_healthy(ports["api"]))
+    except Exception:
+        _release_mutex(handle, owned=True)
+        _remove_stale_metadata()
+        raise
     if occupied:
-        _release_mutex(handle)
+        _release_mutex(handle, owned=True)
         _remove_stale_metadata()
         raise RuntimeError("Cannot safely start: a target Expense Tracker endpoint is already healthy")
     try:
         _write_instance_metadata(ports, version)
     except Exception:
-        _release_mutex(handle)
+        _release_mutex(handle, owned=True)
+        _remove_stale_metadata()
         raise
     _mutex_handle = handle
     return True
@@ -149,7 +163,7 @@ def _acquire_instance_guard(ports: dict, *, version: str = LAUNCHER_VERSION, cre
 def _release_instance_guard() -> None:
     global _mutex_handle
     handle, _mutex_handle = _mutex_handle, None
-    _release_mutex(handle)
+    _release_mutex(handle, owned=True)
 
 
 def _wait_for_health(check, port: int, timeout: float = HEALTH_TIMEOUT, interval: float = 0.5, children=()) -> None:
@@ -303,6 +317,10 @@ def _run_api() -> None:
     import uvicorn
     from api import app
     kwargs = {"host": "0.0.0.0", "port": int(os.environ.get("EXPENSE_TRACKER_API_PORT", API_PORT))}
+    if os.environ.get("EXPENSE_TRACKER_TLS") == "1":
+        from make_cert import ensure_cert
+        cert, key = ensure_cert()
+        kwargs.update(ssl_certfile=cert, ssl_keyfile=key)
     if sys.stdout is None or sys.stderr is None: kwargs["log_config"] = _windowed_api_log_config()
     uvicorn.run(app, **kwargs)
 
