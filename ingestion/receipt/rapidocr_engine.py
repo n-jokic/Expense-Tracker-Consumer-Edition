@@ -2,7 +2,7 @@
 ingestion/receipt/rapidocr_engine.py — RapidOCR 3.9.2 wrapper (O3).
 
 Provides run_rapidocr(PIL Image) -> OCRDocument with tokens + confidences.
-Gracefully returns unavailable OCRDocument when rapidocr/onnxruntime not installed.
+Raises typed errors when RapidOCR is unavailable or cannot perform inference.
 """
 
 from __future__ import annotations
@@ -37,7 +37,7 @@ def _get_rapid_engine():
         return _RAPID_CACHE
     with _RAPID_LOCK:
         if _RAPID_CACHE is False:
-            return None
+            raise RapidOCRAvailabilityError("RapidOCR is unavailable")
         if _RAPID_CACHE is not None:
             return _RAPID_CACHE
         try:
@@ -70,7 +70,7 @@ def _get_rapid_engine():
 def run_rapidocr(image, stage: str = "pass1"):
     """Run RapidOCR on a PIL Image -> OCRDocument.
 
-    When rapidocr not installed, returns OCRDocument with engine='unavailable' and mean_confidence 0.
+    Raises a typed availability or inference error when RapidOCR cannot run.
     """
     from ingestion.receipt.models import OCRDocument, OCRToken
     w, h = (image.size if hasattr(image, "size") else (0, 0))
@@ -79,8 +79,8 @@ def run_rapidocr(image, stage: str = "pass1"):
         import numpy as np
     except (ImportError, ModuleNotFoundError) as exc:
         raise RapidOCRAvailabilityError("RapidOCR runtime is unavailable") from exc
+    arr = np.array(image.convert("RGB"))
     try:
-        arr = np.array(image.convert("RGB"))
         result = engine(arr)
     except Exception as exc:
         raise RapidOCRInferenceUnavailableError("RapidOCR inference unavailable") from exc

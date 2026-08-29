@@ -150,13 +150,15 @@ def analyze_receipt(image_bytes: bytes, expenses_df=None, user_id=None,
     # failures are terminal and must never bypass limits through Tesseract.
     try:
         img1 = preprocess_image(image_bytes, stage="pass1")
-    except ValueError as exc:
+    except ValueError:
         document = OCRDocument(engine="rejected", model_version=OCR_ENGINE_VERSION)
         return {
-            "ok": False, "reason": "invalid_image", "error": str(exc),
+            "ok": False, "reason": "invalid_image", "error": None,
             "text": None, "amount": None, "merchant": None,
             "category": None, "subcategory": "", "confidence": 0.0,
             "subcategory_confidence": None, "subcategory_source": None,
+            "fallback_code": None,
+            "elapsed_ms": round((monotonic() - started_at) * 1000, 2),
             "receipt_result": ReceiptResult(document=document),
             "document": document,
         }
@@ -166,8 +168,6 @@ def analyze_receipt(image_bytes: bytes, expenses_df=None, user_id=None,
         ocr_runner = run_rapidocr
     try:
         doc1 = ocr_runner(img1, stage="pass1")
-        if doc1.engine == "unavailable" or doc1.mean_confidence == 0 and not doc1.tokens:
-            raise RapidOCRAvailabilityError("RapidOCR is unavailable")
     except (RapidOCRAvailabilityError, RapidOCRInferenceUnavailableError) as exc:
         doc, raw_text, receipt_result, reason = _tesseract_fallback(
             image_bytes, user_locale=user_locale, default_currency=default_currency)
@@ -181,7 +181,8 @@ def analyze_receipt(image_bytes: bytes, expenses_df=None, user_id=None,
     total_conf1 = result1.total.confidence if result1.total else 0
     use_pass2 = not (doc1.mean_confidence >= 0.75 and total_conf1 >= 0.80)
     if not use_pass2:
-        compat = _to_compat_dict(doc1, raw_text1, result1, None, expenses_df, user_id)
+        compat = _to_compat_dict(doc1, raw_text1, result1, None, expenses_df, user_id,
+                                  started_at=started_at)
         if key:
             _cache_put(key, compat)
         return compat
@@ -208,7 +209,7 @@ def analyze_receipt(image_bytes: bytes, expenses_df=None, user_id=None,
     compat = _to_compat_dict(doc2 if score2 > score1 else doc1,
                              raw_text2 if score2 > score1 else raw_text1,
                              result2 if score2 > score1 else result1,
-                             None, expenses_df, user_id)
+                             None, expenses_df, user_id, started_at=started_at)
     if key:
         _cache_put(key, compat)
     return compat

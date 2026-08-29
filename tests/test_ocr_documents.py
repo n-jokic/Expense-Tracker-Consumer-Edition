@@ -225,6 +225,9 @@ def test_invalid_receipt_never_reaches_tesseract_fallback(monkeypatch):
     monkeypatch.setattr(service, "_tesseract_fallback", fallback)
     result = service.analyze_receipt(b"not an image")
     assert result["reason"] == "invalid_image"
+    assert result["error"] is None
+    assert result["fallback_code"] is None
+    assert result["elapsed_ms"] >= 0
     assert result["document"].engine == "rejected"
     assert called is False
 
@@ -258,6 +261,79 @@ def test_primary_inference_failure_uses_tesseract(monkeypatch):
             RapidOCRInferenceUnavailableError("inference")))
     assert result["amount"] == 13.0
     assert result["fallback_code"] == "rapidocr_inference_unavailable"
+
+
+def test_empty_successful_primary_result_does_not_use_tesseract(monkeypatch):
+    from ingestion.receipt import service
+
+    service._CACHE.clear()
+    monkeypatch.setattr(service, "_tesseract_fallback",
+                        lambda *_a, **_k: pytest.fail("successful empty OCR must not fall back"))
+    result = service.analyze_receipt(
+        _valid_image_bytes(),
+        ocr_runner=lambda *_a, **_k: OCRDocument(engine="RapidOCR"))
+    assert result["ok"] is False
+    assert result["text"] == ""
+    assert result["fallback_code"] is None
+    assert result["elapsed_ms"] >= 0
+
+
+def test_cached_availability_race_raises_typed_error(monkeypatch):
+    from ingestion.receipt import rapidocr_engine
+
+    class RaceLock:
+        def __enter__(self):
+            rapidocr_engine._RAPID_CACHE = False
+
+        def __exit__(self, *_args):
+            return False
+
+    rapidocr_engine._RAPID_CACHE = None
+    monkeypatch.setattr(rapidocr_engine, "_RAPID_LOCK", RaceLock())
+    with pytest.raises(rapidocr_engine.RapidOCRAvailabilityError):
+        rapidocr_engine._get_rapid_engine()
+    rapidocr_engine._RAPID_CACHE = None
+
+
+def test_typed_pass2_failure_uses_tesseract(monkeypatch):
+    from ingestion.receipt import service
+    from ingestion.receipt.rapidocr_engine import RapidOCRInferenceUnavailableError
+
+    service._CACHE.clear()
+    calls = 0
+
+    def runner(*_args, **_kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return OCRDocument(engine="RapidOCR", mean_confidence=0.1)
+        raise RapidOCRInferenceUnavailableError("inference")
+
+    monkeypatch.setattr(service, "_tesseract_fallback", lambda *_a, **_k: (
+        OCRDocument(engine="tesseract"), "TOTAL 14,00", service.ReceiptResult(
+            document=OCRDocument(engine="tesseract")), None))
+    result = service.analyze_receipt(_valid_image_bytes(), ocr_runner=runner)
+    assert result["amount"] == 14.0
+    assert result["fallback_code"] == "rapidocr_inference_unavailable"
+
+
+def test_generic_pass2_failure_propagates_without_fallback(monkeypatch):
+    from ingestion.receipt import service
+
+    service._CACHE.clear()
+    calls = 0
+
+    def runner(*_args, **_kwargs):
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return OCRDocument(engine="RapidOCR", mean_confidence=0.1)
+        raise RuntimeError("pass2 exploded")
+
+    monkeypatch.setattr(service, "_tesseract_fallback",
+                        lambda *_a, **_k: pytest.fail("generic pass2 errors must propagate"))
+    with pytest.raises(RuntimeError, match="pass2 exploded"):
+        service.analyze_receipt(_valid_image_bytes(), ocr_runner=runner)
 
 
 def test_unexpected_primary_parser_failure_is_visible_without_fallback(monkeypatch):
