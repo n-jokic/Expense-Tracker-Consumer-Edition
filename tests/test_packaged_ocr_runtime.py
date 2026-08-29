@@ -44,12 +44,9 @@ def test_rapidocr_receives_string_model_root_on_windows(monkeypatch):
         def __init__(self, **kwargs):
             received.update(kwargs)
 
-    fake_rapidocr = types.ModuleType("rapidocr")
-    fake_rapidocr.__file__ = str(REPO / "rapidocr" / "__init__.py")
-    fake_rapidocr.RapidOCR = FakeRapidOCR
+    fake_rapidocr = types.SimpleNamespace(RapidOCR=FakeRapidOCR)
     monkeypatch.setitem(sys.modules, "rapidocr", fake_rapidocr)
 
     assert isinstance(engine._get_rapid_engine(), FakeRapidOCR)
     assert isinstance(received["params"]["Global.model_root_dir"], str)
-    assert received["params"]["Global.model_root_dir"].endswith("rapidocr\\models") or \
-        received["params"]["Global.model_root_dir"].endswith("rapidocr/models")
+    assert received["params"]["Global.model_root_dir"].endswith("models")

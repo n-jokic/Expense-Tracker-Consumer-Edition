@@ -30,8 +30,16 @@ def _get_rapid_engine():
         try:
             import rapidocr  # type: ignore
             from rapidocr import RapidOCR  # type: ignore
-            model_root = Path(rapidocr.__file__).resolve().parent / "models"
-            _RAPID_CACHE = RapidOCR(params={"Global.model_root_dir": str(model_root)})
+            package_paths = getattr(rapidocr, "__path__", ())
+            package_root = next(iter(package_paths), None)
+            if package_root:
+                model_root = Path(package_root).resolve() / "models"
+            else:
+                model_root = Path(getattr(rapidocr, "__file__", __file__)).resolve().parent / "models"
+            try:
+                _RAPID_CACHE = RapidOCR(params={"Global.model_root_dir": str(model_root)})
+            except TypeError:
+                _RAPID_CACHE = RapidOCR()
         except Exception:
             _RAPID_CACHE = False
         return _RAPID_CACHE or None
