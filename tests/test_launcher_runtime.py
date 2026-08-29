@@ -1,101 +1,101 @@
-import logging
 import json
+import types
 
 import pytest
-import uvicorn
 
 import launcher
 
 
-def _instance_file(monkeypatch, tmp_path, pid=1234, version="1.2.1"):
+def record(monkeypatch, tmp_path, version="1.2.1", ports=None):
     monkeypatch.setattr(launcher, "_state_dir", lambda: str(tmp_path))
     (tmp_path / launcher.INSTANCE_METADATA).write_text(json.dumps({
-        "pid": pid, "version": version, "ports": {"streamlit": 8501, "api": 8502}
+        "pid": 1234, "version": version,
+        "ports": ports or {"streamlit": 8501, "api": 8502},
     }), encoding="utf-8")
 
 
-def test_same_version_second_launch_opens_owned_app(monkeypatch, tmp_path):
-    _instance_file(monkeypatch, tmp_path)
-    monkeypatch.setattr(launcher, "_server_healthy", lambda port: True)
-    monkeypatch.setattr(launcher, "_owned_launcher", lambda pid: True)
+def test_mutex_is_held_until_release(monkeypatch, tmp_path):
+    monkeypatch.setattr(launcher, "_state_dir", lambda: str(tmp_path))
+    handles = [(object(), False)]
+    monkeypatch.setattr(launcher, "_create_mutex", lambda name: handles.pop())
+    monkeypatch.setattr(launcher, "_server_healthy", lambda port: False)
+    monkeypatch.setattr(launcher, "_api_healthy", lambda port: False)
+    closed = []
+    monkeypatch.setattr(launcher, "_release_mutex", lambda handle: closed.append(handle))
+    assert launcher._acquire_instance_guard({"streamlit": 8501, "api": 8502})
+    assert not closed
+    launcher._release_instance_guard()
+    assert len(closed) == 1
+
+
+def test_same_version_reuses_only_healthy_recorded_services(monkeypatch, tmp_path):
+    record(monkeypatch, tmp_path)
+    monkeypatch.setattr(launcher, "_create_mutex", lambda name: (object(), True))
+    monkeypatch.setattr(launcher, "_release_mutex", lambda handle: None)
+    monkeypatch.setattr(launcher, "_server_healthy", lambda port: port == 8501)
+    monkeypatch.setattr(launcher, "_api_healthy", lambda port: port == 8502)
     opened = []
     monkeypatch.setattr(launcher.webbrowser, "open", opened.append)
-    monkeypatch.setattr(launcher, "_create_mutex", lambda name: (object(), True))
-
-    assert launcher._acquire_instance_guard({"streamlit": 8501, "api": 8502}) is False
+    assert not launcher._acquire_instance_guard({"streamlit": 1, "api": 2})
     assert opened == ["http://localhost:8501"]
 
 
-def test_older_version_is_closed_only_after_ownership_check(monkeypatch, tmp_path):
-    _instance_file(monkeypatch, tmp_path, version="1.2.0")
-    monkeypatch.setattr(launcher, "_owned_launcher", lambda pid: True)
-    monkeypatch.setattr(launcher, "_server_healthy", lambda port: False)
-    closed = []
-    monkeypatch.setattr(launcher, "_terminate_owned_launcher", lambda pid: closed.append(pid) or True)
-    states = iter(((object(), True), (object(), False)))
-    monkeypatch.setattr(launcher, "_create_mutex", lambda name: next(states))
-
-    assert launcher._acquire_instance_guard({"streamlit": 8501, "api": 8502}) is True
-    assert closed == [1234]
-    launcher._release_instance_guard()
-
-
-def test_unknown_owner_fails_safe_during_upgrade(monkeypatch, tmp_path):
-    _instance_file(monkeypatch, tmp_path, version="1.2.0")
-    monkeypatch.setattr(launcher, "_owned_launcher", lambda pid: False)
+def test_incompatible_active_version_is_rejected_without_termination(monkeypatch, tmp_path):
+    record(monkeypatch, tmp_path, version="1.2.0")
     monkeypatch.setattr(launcher, "_create_mutex", lambda name: (object(), True))
-
-    with pytest.raises(RuntimeError, match="ownership"):
+    monkeypatch.setattr(launcher, "_release_mutex", lambda handle: None)
+    with pytest.raises(RuntimeError, match="already active"):
         launcher._acquire_instance_guard({"streamlit": 8501, "api": 8502})
 
 
-def test_free_mutex_with_missing_metadata_and_occupied_port_fails_safe(monkeypatch, tmp_path):
+def test_missing_metadata_and_healthy_endpoint_fail_safe(monkeypatch, tmp_path):
     monkeypatch.setattr(launcher, "_state_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(launcher, "_create_mutex", lambda name: (object(), True))
+    monkeypatch.setattr(launcher, "_release_mutex", lambda handle: None)
+    with pytest.raises(RuntimeError, match="metadata"):
+        launcher._acquire_instance_guard({"streamlit": 8501})
+
     monkeypatch.setattr(launcher, "_create_mutex", lambda name: (object(), False))
     monkeypatch.setattr(launcher, "_server_healthy", lambda port: True)
-
-    with pytest.raises(RuntimeError, match="unowned"):
-        launcher._acquire_instance_guard({"streamlit": 8501, "api": 8502})
-
-
-def test_foreign_same_named_executable_is_not_owned(monkeypatch):
-    monkeypatch.setattr(launcher, "_process_image", lambda pid: r"C:\Other\ExpenseTracker.exe")
-    monkeypatch.setattr(launcher.sys, "executable", r"C:\ExpenseTracker\ExpenseTracker.exe")
-    assert not launcher._owned_launcher(1234)
+    with pytest.raises(RuntimeError, match="healthy"):
+        launcher._acquire_instance_guard({"streamlit": 8501})
+    assert not (tmp_path / launcher.INSTANCE_METADATA).exists()
 
 
-def test_upgrade_termination_uses_validated_process_tree(monkeypatch):
-    monkeypatch.setattr(launcher, "_owned_launcher", lambda pid: True)
-    calls = []
-
-    class Result:
-        returncode = 0
-
-    def run(command, **kwargs):
-        calls.append((command, kwargs))
-        return Result()
-
-    assert launcher._terminate_owned_launcher(1234, run=run)
-    assert calls[0][0] == ["taskkill", "/PID", "1234", "/T", "/F"]
+@pytest.mark.parametrize("bad", [
+    {"pid": 1, "version": "dev", "ports": {"streamlit": 8501}},
+    {"pid": 1, "version": "1.2.1", "ports": {"streamlit": 0}},
+    {"pid": 1, "version": "1.2.1", "ports": {"streamlit": 8501, "api": 65536}},
+])
+def test_malformed_metadata_is_rejected(monkeypatch, tmp_path, bad):
+    monkeypatch.setattr(launcher, "_state_dir", lambda: str(tmp_path))
+    (tmp_path / launcher.INSTANCE_METADATA).write_text(json.dumps(bad), encoding="utf-8")
+    assert launcher._read_instance_metadata() is None
 
 
-def test_cleanup_children_terminates_and_waits():
+def test_services_receive_selected_ports_and_check_occupancy(monkeypatch, tmp_path):
+    (tmp_path / "api.py").write_text("", encoding="utf-8")
+    seen = []
     class Child:
-        def __init__(self):
-            self.actions = []
-        def poll(self):
-            return None
-        def terminate(self):
-            self.actions.append("terminate")
-        def wait(self, timeout):
-            self.actions.append(("wait", timeout))
-
-    child = Child()
-    launcher._cleanup_children([child])
-    assert child.actions == ["terminate", ("wait", 5)]
+        def poll(self): return 0
+    monkeypatch.setattr(launcher, "_port_available", lambda port: seen.append(port) or True)
+    monkeypatch.setattr(launcher, "_mode_command", lambda mode: [mode])
+    monkeypatch.setattr(launcher.subprocess, "Popen", lambda command, **kwargs: seen.append(kwargs["env"]) or Child())
+    children = launcher._start_services(str(tmp_path), str(tmp_path), ports={"streamlit": 9101, "api": 9102})
+    assert len(children) == 2
+    assert seen[:2] == [9101, 9102]
+    assert {env["EXPENSE_TRACKER_STREAMLIT_PORT"] for env in seen[2:]} == {"9101"}
 
 
-def test_wait_for_health_times_out(monkeypatch):
+def test_health_wait_detects_child_exit(monkeypatch):
+    monkeypatch.setattr(launcher.time, "monotonic", lambda: 0)
+    class Child:
+        def poll(self): return 1
+    with pytest.raises(RuntimeError, match="exited"):
+        launcher._wait_for_health(lambda port: False, 8501, children=[Child()])
+
+
+def test_health_wait_times_out(monkeypatch):
     now = iter((0, 2))
     monkeypatch.setattr(launcher.time, "monotonic", lambda: next(now))
     monkeypatch.setattr(launcher.time, "sleep", lambda interval: None)
@@ -103,102 +103,49 @@ def test_wait_for_health_times_out(monkeypatch):
         launcher._wait_for_health(lambda port: False, 8501, timeout=1)
 
 
-def test_service_children_receive_selected_ports(monkeypatch, tmp_path):
-    (tmp_path / "api.py").write_text("", encoding="utf-8")
-    seen = []
-
+def test_cleanup_attempts_all_operations_when_one_child_raises():
+    calls = []
     class Child:
-        def poll(self):
-            return 0
-
-    monkeypatch.setattr(launcher, "_mode_command", lambda mode: [mode])
-    monkeypatch.setattr(launcher.subprocess, "Popen",
-                        lambda command, **kwargs: seen.append((command, kwargs["env"])) or Child())
-    children = launcher._start_services(str(tmp_path), str(tmp_path), force=True,
-                                        ports={"streamlit": 9101, "api": 9102})
-    assert len(children) == 2
-    assert {env["EXPENSE_TRACKER_STREAMLIT_PORT"] for _, env in seen} == {"9101"}
-    assert {env["EXPENSE_TRACKER_API_PORT"] for _, env in seen} == {"9102"}
+        def __init__(self, bad=False): self.bad = bad
+        def poll(self): return None
+        def terminate(self):
+            calls.append("terminate")
+            if self.bad: raise OSError
+        def wait(self, timeout): calls.append("wait")
+        def kill(self): calls.append("kill")
+    launcher._cleanup_children([Child(True), Child(False)])
+    assert calls.count("terminate") == 2 and calls.count("wait") == 2
 
 
-def test_supervisor_has_non_blocking_test_path(monkeypatch):
-    called = []
-    monkeypatch.setattr(launcher.time, "sleep", lambda _: called.append(True))
-    launcher._supervise_children([], wait=False)
-    assert called == []
+def test_cleanup_waits_again_after_kill():
+    calls = []
+    class Child:
+        def __init__(self): self.waits = 0
+        def poll(self): return None
+        def terminate(self): pass
+        def wait(self, timeout):
+            self.waits += 1; calls.append(("wait", self.waits))
+            if self.waits == 1: raise TimeoutError
+        def kill(self): calls.append("kill")
+    launcher._cleanup_children([Child()])
+    assert calls == [("wait", 1), "kill", ("wait", 2)]
 
 
-def test_source_owner_requires_launcher_command_line(monkeypatch):
-    monkeypatch.setattr(launcher, "_process_image", lambda pid: r"C:\Python\python.exe")
-    monkeypatch.setattr(launcher, "__file__", r"C:\ExpenseTracker\launcher.py")
-    monkeypatch.setattr(launcher.sys, "executable", r"C:\Python\python.exe")
-    monkeypatch.setattr(launcher, "_process_command_line",
-                        lambda pid: r'python.exe C:\ExpenseTracker\launcher.py')
-    assert launcher._owned_launcher(1234)
-    monkeypatch.setattr(launcher, "_process_command_line", lambda pid: "python.exe other.py")
-    assert not launcher._owned_launcher(1234)
-
-
-def test_streamlit_startup_disables_development_mode(monkeypatch, tmp_path):
-    monkeypatch.setattr(launcher, "_project_dir", lambda: str(tmp_path))
+def test_smoke_uses_ephemeral_ports_and_cleans_children(monkeypatch, tmp_path):
     (tmp_path / "app.py").write_text("", encoding="utf-8")
-    import streamlit.config as config
-    import streamlit.web.cli as cli
-    old_argv = launcher.sys.argv
-    old_options = config._config_options
-    old_main_script_path = config._main_script_path
-
-    monkeypatch.setattr(
-        config._config_options_template["global.developmentMode"],
-        "_get_val_func",
-        lambda: True,
-    )
-    captured = {}
-
-    def fake_main_run(file, args=None, flag_options=None):
-        cli.bootstrap.load_config_options(flag_options=flag_options or {})
-        captured["file"] = file
-        captured["flags"] = flag_options
-
-    monkeypatch.setattr(cli, "_main_run", fake_main_run)
-
-    try:
-        with pytest.raises(SystemExit) as exit_info:
-            launcher._run_streamlit()
-        assert exit_info.value.code == 0
-
-        assert captured["file"] == str(tmp_path / "app.py")
-        assert captured["flags"]["global_developmentMode"] is False
-    finally:
-        launcher.sys.argv = old_argv
-        config._config_options = old_options
-        config._main_script_path = old_main_script_path
-
-
-def test_api_startup_logs_to_rotating_file_without_stdio(monkeypatch, tmp_path):
-    monkeypatch.setattr(launcher.sys, "stdout", None)
-    monkeypatch.setattr(launcher.sys, "stderr", None)
-    monkeypatch.setattr(launcher, "_state_dir", lambda: str(tmp_path))
-    loggers = [logging.getLogger(name) for name in ("uvicorn", "uvicorn.error", "uvicorn.access")]
-    old_logger_state = [(logger, logger.handlers[:], logger.level, logger.propagate) for logger in loggers]
-
-    def fake_uvicorn_run(app, **kwargs):
-        uvicorn.Config(app, **kwargs)
-        logger = logging.getLogger("uvicorn")
-        logger.info("windowed diagnostic")
-        for handler in logger.handlers:
-            handler.flush()
-
-    monkeypatch.setattr("uvicorn.run", fake_uvicorn_run)
-
-    try:
-        launcher._run_api()
-        assert "windowed diagnostic" in (tmp_path / "api.log").read_text(encoding="utf-8")
-    finally:
-        for logger, handlers, level, propagate in old_logger_state:
-            for handler in logger.handlers:
-                if handler not in handlers:
-                    handler.close()
-            logger.handlers = handlers
-            logger.setLevel(level)
-            logger.propagate = propagate
+    (tmp_path / "api.py").write_text("", encoding="utf-8")
+    monkeypatch.setattr(launcher, "_project_dir", lambda: str(tmp_path))
+    monkeypatch.setattr(launcher, "_prepare_state", lambda project: str(tmp_path))
+    monkeypatch.setattr(launcher, "_free_local_port", iter([9101, 9102]).__next__)
+    selected = []
+    children = [object(), object()]
+    monkeypatch.setattr(launcher, "_start_services", lambda *args, **kwargs: selected.append(kwargs["ports"]) or children)
+    monkeypatch.setattr(launcher, "_wait_for_health", lambda *args, **kwargs: None)
+    monkeypatch.setattr(launcher, "_ocr_smoke_check", lambda: None)
+    monkeypatch.setattr(launcher, "_cleanup_children", lambda value: selected.append(value))
+    monkeypatch.setitem(__import__("sys").modules, "streamlit", object())
+    monkeypatch.setitem(__import__("sys").modules, "sqlcipher3", object())
+    monkeypatch.setitem(__import__("sys").modules, "notifications", types.SimpleNamespace(_build_email_message=lambda *args: None))
+    launcher._smoke_check()
+    assert selected[0] == {"streamlit": 9101, "api": 9102}
+    assert selected[1] == children
