@@ -130,57 +130,7 @@ def analyze_receipt(image_bytes: bytes, expenses_df=None, user_id=None,
                     user_locale=None, default_currency="EUR", *,
                     ocr_runner=None, ocr_engine_version=None) -> dict:
     """Compatibility façade — delegates to ingestion.receipt.service."""
-    try:
-        from ingestion.receipt.service import analyze_receipt as _svc
-        return _svc(image_bytes, expenses_df=expenses_df, user_id=user_id,
-                    user_locale=user_locale, default_currency=default_currency,
-                    ocr_runner=ocr_runner,
-                    ocr_engine_version=ocr_engine_version)
-    except Exception:
-        # Fallback to legacy inline (should not happen; keep for safety)
-        text, ocr_reason = ocr_image(image_bytes)
-        if text is None:
-            return {"ok": False, "reason": ocr_reason or "ocr_unavailable",
-                    "text": None, "amount": None, "merchant": None,
-                    "category": None, "subcategory": "", "confidence": 0.0,
-                    "subcategory_confidence": None, "subcategory_source": None}
-        amount = guess_total_amount(text)
-        merchant = guess_merchant(text)
-        category, subcategory, confidence = None, "", 0.0
-        subcategory_confidence = None
-        subcategory_source = None
-        source = None
-        model_version = None
-        if merchant:
-            try:
-                from forecasting import (
-                    suggest_category_and_subcategory, CATEGORIZER_MODEL_VERSION,
-                    CATEGORY_CONFIDENCE, SUBCATEGORY_CONFIDENCE,
-                )
-                cat, sub, cat_conf, sub_conf = suggest_category_and_subcategory(
-                    expenses_df, merchant, user_id=user_id)
-                if cat_conf >= CATEGORY_CONFIDENCE:
-                    category, subcategory, confidence = cat, sub, round(cat_conf, 2)
-                    source = "classifier"
-                    model_version = CATEGORIZER_MODEL_VERSION
-                    if sub and sub_conf >= SUBCATEGORY_CONFIDENCE:
-                        subcategory_confidence = round(sub_conf, 2)
-                        subcategory_source = "classifier"
-                    elif sub:
-                        subcategory_source = "keywords"
-            except Exception:
-                pass
-            if category is None:
-                try:
-                    from bank_import import categorize_expense
-                    category, subcategory = categorize_expense(merchant)
-                    source = "keywords"
-                    subcategory_source = "keywords"
-                except Exception:
-                    pass
-        return {"ok": True, "text": text, "amount": amount, "merchant": merchant,
-                "category": category, "subcategory": subcategory,
-                "confidence": confidence, "reason": None,
-                "source": source, "model_version": model_version,
-                "subcategory_confidence": subcategory_confidence,
-                "subcategory_source": subcategory_source}
+    from ingestion.receipt.service import analyze_receipt as _svc
+    return _svc(image_bytes, expenses_df=expenses_df, user_id=user_id,
+                user_locale=user_locale, default_currency=default_currency,
+                ocr_runner=ocr_runner, ocr_engine_version=ocr_engine_version)

@@ -14,6 +14,14 @@ from ingestion.receipt.service import _tokens_to_text
 from ingestion.receipt.total_extractor import extract_total_candidates
 
 
+def _valid_image_bytes():
+    from io import BytesIO
+    from PIL import Image
+    output = BytesIO()
+    Image.new("RGB", (100, 100), "white").save(output, format="PNG")
+    return output.getvalue()
+
+
 def test_ocr_scanned_pdf_combines_page_text_and_structured_tokens(monkeypatch):
     pages = [b"page-one", b"page-two"]
     monkeypatch.setattr(pdf_scanned, "render_pdf_pages", lambda _pdf, dpi=250: pages)
@@ -219,6 +227,58 @@ def test_invalid_receipt_never_reaches_tesseract_fallback(monkeypatch):
     assert result["reason"] == "invalid_image"
     assert result["document"].engine == "rejected"
     assert called is False
+
+
+def test_primary_unavailable_uses_tesseract_with_stable_fallback_code(monkeypatch):
+    from ingestion.receipt import service
+    from ingestion.receipt.rapidocr_engine import RapidOCRAvailabilityError
+
+    service._CACHE.clear()
+    monkeypatch.setattr(service, "_tesseract_fallback", lambda *_a, **_k: (
+        OCRDocument(engine="tesseract"), "TOTAL 12,00", service.ReceiptResult(
+            document=OCRDocument(engine="tesseract")), None))
+    result = service.analyze_receipt(
+        _valid_image_bytes(), ocr_runner=lambda *_a, **_k: (_ for _ in ()).throw(
+            RapidOCRAvailabilityError("missing")))
+    assert result["text"] == "TOTAL 12,00"
+    assert result["fallback_code"] == "rapidocr_unavailable"
+    assert result["elapsed_ms"] >= 0
+
+
+def test_primary_inference_failure_uses_tesseract(monkeypatch):
+    from ingestion.receipt import service
+    from ingestion.receipt.rapidocr_engine import RapidOCRInferenceUnavailableError
+
+    service._CACHE.clear()
+    monkeypatch.setattr(service, "_tesseract_fallback", lambda *_a, **_k: (
+        OCRDocument(engine="tesseract"), "TOTAL 13,00", service.ReceiptResult(
+            document=OCRDocument(engine="tesseract")), None))
+    result = service.analyze_receipt(
+        _valid_image_bytes(), ocr_runner=lambda *_a, **_k: (_ for _ in ()).throw(
+            RapidOCRInferenceUnavailableError("inference")))
+    assert result["amount"] == 13.0
+    assert result["fallback_code"] == "rapidocr_inference_unavailable"
+
+
+def test_unexpected_primary_parser_failure_is_visible_without_fallback(monkeypatch):
+    from ingestion.receipt import service
+
+    service._CACHE.clear()
+    monkeypatch.setattr(service, "_build_receipt_result", lambda *_a, **_k: (_ for _ in ()).throw(
+        RuntimeError("parser exploded")))
+    fallback_called = False
+
+    def fallback(*_a, **_k):
+        nonlocal fallback_called
+        fallback_called = True
+        raise AssertionError("unexpected parser failure must not fall back")
+
+    monkeypatch.setattr(service, "_tesseract_fallback", fallback)
+    with pytest.raises(RuntimeError, match="parser exploded"):
+        service.analyze_receipt(
+            _valid_image_bytes(), ocr_runner=lambda *_a, **_k: OCRDocument(
+                engine="RapidOCR", mean_confidence=0.99))
+    assert fallback_called is False
 
 
 def test_rapidocr_singleton_initializes_once_across_threads(monkeypatch):

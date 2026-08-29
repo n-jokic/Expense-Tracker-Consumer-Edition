@@ -20,6 +20,8 @@ from typing import Any
 from ingestion.receipt.models import ReceiptResult, OCRDocument, FieldCandidate
 from ingestion.receipt.preprocess import PREPROCESSING_VERSION, preprocess_image
 from ingestion.receipt.rapidocr_engine import OCR_ENGINE_VERSION
+from ingestion.receipt.rapidocr_engine import (
+    RapidOCRAvailabilityError, RapidOCRInferenceUnavailableError)
 from ingestion.receipt.total_extractor import extract_total_candidates
 from ingestion.receipt.merchant_extractor import extract_merchant_candidates
 from ingestion.receipt.date_extractor import extract_date_candidates
@@ -132,6 +134,7 @@ def analyze_receipt(image_bytes: bytes, expenses_df=None, user_id=None,
                     user_locale=None, default_currency="EUR", *,
                     ocr_runner=None, ocr_engine_version: str | None = None) -> dict:
     """Full pipeline compatible with ocr.analyze_receipt return shape."""
+    started_at = monotonic()
     engine_key = f"{ocr_engine_version or OCR_ENGINE_VERSION}__{PREPROCESSING_VERSION}"
     # Cache
     try:
@@ -158,75 +161,57 @@ def analyze_receipt(image_bytes: bytes, expenses_df=None, user_id=None,
             "document": document,
         }
 
-    # RapidOCR path
+    if ocr_runner is None:
+        from ingestion.receipt.rapidocr_engine import run_rapidocr
+        ocr_runner = run_rapidocr
     try:
-        if ocr_runner is None:
-            from ingestion.receipt.rapidocr_engine import run_rapidocr
-            ocr_runner = run_rapidocr
-        # pass1
         doc1 = ocr_runner(img1, stage="pass1")
-        # If engine unavailable, fallback
         if doc1.engine == "unavailable" or doc1.mean_confidence == 0 and not doc1.tokens:
-            doc, raw_text, receipt_result, reason = _tesseract_fallback(
-                image_bytes, user_locale=user_locale, default_currency=default_currency)
-            total_conf = receipt_result.total.confidence if receipt_result.total else 0
-            # Build compat dict
-            compat = _to_compat_dict(doc, raw_text, receipt_result, reason, expenses_df, user_id)
-            if key:
-                _cache_put(key, compat)
-            return compat
-        raw_text1 = _tokens_to_text(doc1)
-        result1 = _build_receipt_result(doc1, raw_text1, user_locale=user_locale, default_currency=default_currency)
-        total_conf1 = result1.total.confidence if result1.total else 0
-        use_pass2 = not (doc1.mean_confidence >= 0.75 and total_conf1 >= 0.80)
-        if not use_pass2:
-            compat = _to_compat_dict(doc1, raw_text1, result1, None, expenses_df, user_id)
-            if key:
-                _cache_put(key, compat)
-            return compat
-        # pass2: light grayscale path (simulate CLAHE via convert L + optional autocontrast)
-        try:
-            from PIL import ImageOps, Image
-            img2_raw = preprocess_image(image_bytes, stage="pass2")
-            # Grayscale + autocontrast as light CLAHE substitute
-            gray = img2_raw.convert("L")
-            gray = ImageOps.autocontrast(gray, cutoff=2)
-            # back to RGB for RapidOCR
-            img2 = gray.convert("RGB")
-            doc2 = ocr_runner(img2, stage="pass2")
-            raw_text2 = _tokens_to_text(doc2)
-            result2 = (_build_receipt_result(doc2, raw_text2, user_locale=user_locale, default_currency=default_currency)
-                       if raw_text2 else result1)
-            # pick better by OCR conf + field conf
-            score1 = doc1.mean_confidence + (total_conf1 or 0)
-            total_conf2 = result2.total.confidence if result2.total else 0
-            score2 = doc2.mean_confidence + (total_conf2 or 0)
-            if score2 > score1:
-                compat = _to_compat_dict(doc2, raw_text2, result2, None, expenses_df, user_id)
-            else:
-                compat = _to_compat_dict(doc1, raw_text1, result1, None, expenses_df, user_id)
-            if key:
-                _cache_put(key, compat)
-            return compat
-        except Exception:
-            compat = _to_compat_dict(doc1, raw_text1, result1, None, expenses_df, user_id)
-            if key:
-                _cache_put(key, compat)
-            return compat
-    except Exception as e:
-        # Any failure -> tesseract fallback
-        try:
-            doc, raw_text, receipt_result, reason = _tesseract_fallback(
-                image_bytes, user_locale=user_locale, default_currency=default_currency)
-            compat = _to_compat_dict(doc, raw_text, receipt_result, reason, expenses_df, user_id)
-            if key:
-                _cache_put(key, compat)
-            return compat
-        except Exception:
-            return {"ok": False, "reason": "ocr_failed", "text": None, "amount": None, "merchant": None,
-                    "category": None, "subcategory": "", "confidence": 0.0,
-                    "subcategory_confidence": None, "subcategory_source": None,
-                    "receipt_result": ReceiptResult(document=OCRDocument(engine="error"))}
+            raise RapidOCRAvailabilityError("RapidOCR is unavailable")
+    except (RapidOCRAvailabilityError, RapidOCRInferenceUnavailableError) as exc:
+        doc, raw_text, receipt_result, reason = _tesseract_fallback(
+            image_bytes, user_locale=user_locale, default_currency=default_currency)
+        compat = _to_compat_dict(doc, raw_text, receipt_result, reason, expenses_df, user_id,
+                                  fallback_code=exc.code, started_at=started_at)
+        if key:
+            _cache_put(key, compat)
+        return compat
+    raw_text1 = _tokens_to_text(doc1)
+    result1 = _build_receipt_result(doc1, raw_text1, user_locale=user_locale, default_currency=default_currency)
+    total_conf1 = result1.total.confidence if result1.total else 0
+    use_pass2 = not (doc1.mean_confidence >= 0.75 and total_conf1 >= 0.80)
+    if not use_pass2:
+        compat = _to_compat_dict(doc1, raw_text1, result1, None, expenses_df, user_id)
+        if key:
+            _cache_put(key, compat)
+        return compat
+    from PIL import ImageOps
+    img2_raw = preprocess_image(image_bytes, stage="pass2")
+    gray = ImageOps.autocontrast(img2_raw.convert("L"), cutoff=2)
+    img2 = gray.convert("RGB")
+    try:
+        doc2 = ocr_runner(img2, stage="pass2")
+    except (RapidOCRAvailabilityError, RapidOCRInferenceUnavailableError) as exc:
+        doc, raw_text, receipt_result, reason = _tesseract_fallback(
+            image_bytes, user_locale=user_locale, default_currency=default_currency)
+        compat = _to_compat_dict(doc, raw_text, receipt_result, reason, expenses_df, user_id,
+                                  fallback_code=exc.code, started_at=started_at)
+        if key:
+            _cache_put(key, compat)
+        return compat
+    raw_text2 = _tokens_to_text(doc2)
+    result2 = (_build_receipt_result(doc2, raw_text2, user_locale=user_locale, default_currency=default_currency)
+               if raw_text2 else result1)
+    score1 = doc1.mean_confidence + (total_conf1 or 0)
+    total_conf2 = result2.total.confidence if result2.total else 0
+    score2 = doc2.mean_confidence + (total_conf2 or 0)
+    compat = _to_compat_dict(doc2 if score2 > score1 else doc1,
+                             raw_text2 if score2 > score1 else raw_text1,
+                             result2 if score2 > score1 else result1,
+                             None, expenses_df, user_id)
+    if key:
+        _cache_put(key, compat)
+    return compat
 
 def _with_category_suggestion(compat: dict, expenses_df, user_id) -> dict:
     """Re-attach category suggestion with current df (cache reuse)."""
@@ -253,7 +238,8 @@ def _with_category_suggestion(compat: dict, expenses_df, user_id) -> dict:
         pass
     return compat
 
-def _to_compat_dict(document: OCRDocument, raw_text: str, receipt_result: ReceiptResult, reason, expenses_df, user_id) -> dict:
+def _to_compat_dict(document: OCRDocument, raw_text: str, receipt_result: ReceiptResult, reason, expenses_df, user_id,
+                    *, fallback_code=None, started_at=None) -> dict:
     """Map ReceiptResult -> legacy analyze_receipt dict."""
     amount = float(receipt_result.total.value) if receipt_result.total and receipt_result.total.value is not None else None
     merchant = str(receipt_result.merchant.value) if receipt_result.merchant and receipt_result.merchant.value else None
@@ -328,6 +314,9 @@ def _to_compat_dict(document: OCRDocument, raw_text: str, receipt_result: Receip
         "subcategory": subcategory,
         "confidence": confidence,
         "reason": reason,
+        "fallback_code": fallback_code,
+        "elapsed_ms": (round((monotonic() - started_at) * 1000, 2)
+                        if started_at is not None else None),
         "source": source,
         "model_version": model_version,
         "subcategory_confidence": subcategory_confidence,
