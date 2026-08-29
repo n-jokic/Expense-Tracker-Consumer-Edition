@@ -17,6 +17,7 @@ from ctypes import wintypes
 APP_PORT = int(os.environ.get("STREAMLIT_SERVER_PORT", 8501))
 APP_URL = f"http://localhost:{APP_PORT}"
 API_PORT = 8502
+API_PROTOCOL_VERSION = 3
 LAUNCHER_VERSION = "1.2.1"
 INSTANCE_MUTEX_NAME = "Local\\ExpenseTrackerLauncher"
 INSTANCE_METADATA = "launcher-instance.json"
@@ -111,12 +112,6 @@ def _release_mutex(handle) -> None:
     kernel32.CloseHandle(handle)
 
 
-def _version_key(version: str) -> tuple[int, int, int]:
-    if not isinstance(version, str) or not _VERSION.fullmatch(version):
-        raise ValueError("Invalid launcher version")
-    return tuple(int(part) for part in version.split("."))
-
-
 def _acquire_instance_guard(ports: dict, *, version: str = LAUNCHER_VERSION, create_mutex=None) -> bool:
     global _mutex_handle
     if _valid_metadata({"pid": 0, "version": version, "ports": ports}) is None:
@@ -129,6 +124,8 @@ def _acquire_instance_guard(ports: dict, *, version: str = LAUNCHER_VERSION, cre
             raise RuntimeError("Expense Tracker is active but its metadata is missing or invalid")
         if record["version"] != version:
             raise RuntimeError(f"Expense Tracker version {record['version']} is already active; close it before starting {version}")
+        if set(record["ports"]) != set(ports):
+            raise RuntimeError("Expense Tracker is active but its services do not match the current project")
         if not _server_healthy(record["ports"]["streamlit"]):
             raise RuntimeError("Expense Tracker is active but its Streamlit service is unhealthy")
         if "api" in record["ports"] and not _api_healthy(record["ports"]["api"]):
@@ -350,7 +347,10 @@ def _server_healthy(port: int) -> bool:
 
 def _api_healthy(port: int) -> bool:
     try:
-        with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=2) as response: return response.status == 200
+        with urllib.request.urlopen(f"http://127.0.0.1:{port}/health", timeout=2) as response:
+            health = json.load(response)
+            return (response.status == 200 and health.get("status") == "ok" and
+                    health.get("protocol_version") == API_PROTOCOL_VERSION)
     except Exception: return False
 
 

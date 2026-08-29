@@ -40,6 +40,14 @@ def test_same_version_reuses_only_healthy_recorded_services(monkeypatch, tmp_pat
     assert opened == ["http://localhost:8501"]
 
 
+def test_reuse_rejects_recorded_service_set_mismatch(monkeypatch, tmp_path):
+    record(monkeypatch, tmp_path, ports={"streamlit": 8501})
+    monkeypatch.setattr(launcher, "_create_mutex", lambda name: (object(), True))
+    monkeypatch.setattr(launcher, "_release_mutex", lambda handle: None)
+    with pytest.raises(RuntimeError, match="services do not match"):
+        launcher._acquire_instance_guard({"streamlit": 8501, "api": 8502})
+
+
 def test_incompatible_active_version_is_rejected_without_termination(monkeypatch, tmp_path):
     record(monkeypatch, tmp_path, version="1.2.0")
     monkeypatch.setattr(launcher, "_create_mutex", lambda name: (object(), True))
@@ -101,6 +109,31 @@ def test_health_wait_times_out(monkeypatch):
     monkeypatch.setattr(launcher.time, "sleep", lambda interval: None)
     with pytest.raises(TimeoutError, match="8501"):
         launcher._wait_for_health(lambda port: False, 8501, timeout=1)
+
+
+@pytest.mark.parametrize("payload", [
+    {"status": "ok", "protocol_version": 2},
+    {"status": "starting", "protocol_version": 3},
+    {"status": "ok"},
+])
+def test_api_health_rejects_invalid_contract(monkeypatch, payload):
+    class Response:
+        status = 200
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+        def read(self): return json.dumps(payload).encode()
+    monkeypatch.setattr(launcher.urllib.request, "urlopen", lambda *args, **kwargs: Response())
+    assert not launcher._api_healthy(8502)
+
+
+def test_api_health_accepts_current_contract(monkeypatch):
+    class Response:
+        status = 200
+        def __enter__(self): return self
+        def __exit__(self, *args): pass
+        def read(self): return b'{"status":"ok","protocol_version":3}'
+    monkeypatch.setattr(launcher.urllib.request, "urlopen", lambda *args, **kwargs: Response())
+    assert launcher._api_healthy(8502)
 
 
 def test_cleanup_attempts_all_operations_when_one_child_raises():
