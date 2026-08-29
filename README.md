@@ -42,7 +42,7 @@ reconsider that choice if the product needs offline browser state, complex drag-
 interactions, or native-window requirements that Streamlit cannot
 support cleanly.
 
-Release validation: the full Python suite passes (1,086 tests), the installed
+Release validation: the full Python suite passes (1,097 tests), the installed
 dependency set has no known vulnerabilities reported by `pip-audit`, and the
 packaged executable passes its app, OCR, Streamlit, and phone-sync API checks.
 The Windows 1.2.0 installer is available at

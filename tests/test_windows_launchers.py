@@ -53,7 +53,7 @@ def test_release_120_metadata_and_packaged_diagnostics():
         "native-window requirements",
         "Settings → Notifications → AI assistant",
         "plain HTTP",
-        "full Python suite passes (1,086 tests)",
+        "full Python suite passes (1,097 tests)",
         "no known vulnerabilities reported by `pip-audit`",
         "packaged executable passes its app, OCR, Streamlit, and phone-sync API checks",
         "dist\\installer\\ExpenseTracker-Setup.exe",
