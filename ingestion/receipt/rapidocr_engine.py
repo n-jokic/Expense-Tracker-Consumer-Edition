@@ -8,6 +8,7 @@ Gracefully returns unavailable OCRDocument when rapidocr/onnxruntime not install
 from __future__ import annotations
 
 import threading
+from pathlib import Path
 from typing import Any
 
 OCR_ENGINE_VERSION = "rapidocr-3.9.2+pp-ocrv6-small"
@@ -27,8 +28,10 @@ def _get_rapid_engine():
         if _RAPID_CACHE is not None:
             return _RAPID_CACHE
         try:
+            import rapidocr  # type: ignore
             from rapidocr import RapidOCR  # type: ignore
-            _RAPID_CACHE = RapidOCR()
+            model_root = Path(rapidocr.__file__).resolve().parent / "models"
+            _RAPID_CACHE = RapidOCR(params={"Global.model_root_dir": str(model_root)})
         except Exception:
             _RAPID_CACHE = False
         return _RAPID_CACHE or None

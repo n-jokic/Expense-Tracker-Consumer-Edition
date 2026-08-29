@@ -10,8 +10,7 @@ import logging
 import smtplib
 import threading
 import calendar
-from email.mime.text import MIMEText
-from email.mime.multipart import MIMEMultipart
+from email.message import EmailMessage
 from datetime import date, timedelta
 
 import streamlit as st
@@ -34,17 +33,19 @@ from crypto import encrypt_str as _encrypt, decrypt_str as _decrypt
 
 # ── Core email sender ─────────────────────────────────────────────────────────
 
+def _build_email_message(smtp_user: str, to_email: str, subject: str,
+                         html_body: str) -> EmailMessage:
+    msg = EmailMessage()
+    msg["Subject"] = str(subject).replace("\r", " ").replace("\n", " ")
+    msg["From"] = smtp_user
+    msg["To"] = to_email
+    msg.set_content(html_body, subtype="html")
+    return msg
+
 def send_email(smtp_host: str, smtp_port: int, smtp_user: str, smtp_password: str,
                to_email: str, subject: str, html_body: str) -> tuple[bool, str]:
     try:
-        msg                    = MIMEMultipart("alternative")
-        # Strip CR/LF from the subject: subjects interpolate user text
-        # (bill/loan names) and a newline would let a header inject extra
-        # fields into the message.
-        msg["Subject"]         = str(subject).replace("\r", " ").replace("\n", " ")
-        msg["From"]            = smtp_user
-        msg["To"]              = to_email
-        msg.attach(MIMEText(html_body, "html"))
+        msg = _build_email_message(smtp_user, to_email, subject, html_body)
         with smtplib.SMTP(smtp_host, smtp_port, timeout=10) as server:
             server.ehlo()
             # Verify the server certificate and hostname (CERT_REQUIRED).

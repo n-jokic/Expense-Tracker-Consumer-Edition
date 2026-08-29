@@ -200,6 +200,8 @@ def _smoke_check() -> None:
     """
     import streamlit  # noqa: F401
     import sqlcipher3  # noqa: F401
+    from notifications import _build_email_message
+    _build_email_message("smoke@example.com", "smoke@example.com", "Smoke", "<p>OK</p>")
     if not os.path.isfile(os.path.join(_project_dir(), "app.py")):
         raise RuntimeError("Packaged app.py is missing")
     try:

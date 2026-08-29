@@ -2,6 +2,8 @@
 
 import ast
 import importlib.util
+import sys
+import types
 from pathlib import Path
 
 
@@ -28,3 +30,26 @@ def test_ocr_smoke_initializes_real_cached_engine():
     launcher_spec.loader.exec_module(launcher)
 
     launcher._ocr_smoke_check()
+
+
+def test_rapidocr_receives_string_model_root_on_windows(monkeypatch):
+    engine_spec = importlib.util.spec_from_file_location(
+        "rapidocr_engine_under_test", REPO / "ingestion" / "receipt" / "rapidocr_engine.py")
+    engine = importlib.util.module_from_spec(engine_spec)
+    engine_spec.loader.exec_module(engine)
+
+    received = {}
+
+    class FakeRapidOCR:
+        def __init__(self, **kwargs):
+            received.update(kwargs)
+
+    fake_rapidocr = types.ModuleType("rapidocr")
+    fake_rapidocr.__file__ = str(REPO / "rapidocr" / "__init__.py")
+    fake_rapidocr.RapidOCR = FakeRapidOCR
+    monkeypatch.setitem(sys.modules, "rapidocr", fake_rapidocr)
+
+    assert isinstance(engine._get_rapid_engine(), FakeRapidOCR)
+    assert isinstance(received["params"]["Global.model_root_dir"], str)
+    assert received["params"]["Global.model_root_dir"].endswith("rapidocr\\models") or \
+        received["params"]["Global.model_root_dir"].endswith("rapidocr/models")

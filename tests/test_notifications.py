@@ -7,6 +7,7 @@ must use the user's currency (not a hardcoded EUR/117.0 rate).
 
 import ssl
 from datetime import date, timedelta
+from email.message import EmailMessage
 
 import pytest
 
@@ -19,6 +20,16 @@ from auth import hash_password
 
 TEST_USERNAME = "notif_test_user"
 TEST_EMAIL    = "notif_test@example.com"
+
+
+def test_email_construction_uses_email_message():
+    msg = notifications._build_email_message("u", "to@example.com", "Subject", "<b>hi</b>")
+    assert isinstance(msg, EmailMessage)
+    assert msg["From"] == "u"
+    assert msg["To"] == "to@example.com"
+    assert msg["Subject"] == "Subject"
+    assert msg.get_content_type() == "text/html"
+    assert "<b>hi</b>" in msg.get_content()
 
 
 @pytest.fixture()
