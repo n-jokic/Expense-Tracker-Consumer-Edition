@@ -359,6 +359,50 @@ def test_refund_restores_prior_state_exactly(user):
         pc.refund_wishlist_item(user, item_id)
 
 
+def test_buy_refund_rebuy_round_trip(user):
+    """Refund restores a re-buyable status, so it must also free the debit's
+    settlement slot: the partial unique index on settlement_ref ignores
+    is_deleted, and a soft-deleted debit still holding the plain
+    ``wishlist-buy:<id>`` ref would crash the next buy's debit insert."""
+    _income(user, 1000.0)
+    cmd.deposit_to_goal(user, "G", 500.0, entry_date=D1)
+    ref = _anchor_ref(user, "G")
+    item_id = _add_item(user, price=250.0, status="saving",
+                        funding_source="savings_goal", funding_goal_ref=ref)
+
+    pc.buy_wishlist_item(user, item_id, entry_date=D1)
+    pc.refund_wishlist_item(user, item_id)
+    assert _item(user, item_id)["status"] == "saving"   # re-buyable by design
+
+    res = pc.buy_wishlist_item(user, item_id, entry_date=D1)   # re-buy
+    assert res.changed
+
+    # exactly two expenses: the original (soft-deleted) + the re-buy (active)
+    assert len(_expenses(user)) == 1
+    kept = _expenses(user, include_deleted=True)
+    assert len(kept) == 2 and int(kept["is_deleted"].map(bool).sum()) == 1
+    row = _item(user, item_id)
+    assert row["status"] == "bought"
+    assert row["expense_id"] == _expenses(user).iloc[0]["id"]
+
+    # exactly two debit rows: the new active one owns the plain ref again,
+    # the refunded one carries a unique tombstone that stays traceable
+    active = _debit_rows(user)
+    assert len(active) == 1
+    assert float(active.iloc[0]["deposited_eur"]) == -250.0
+    assert active.iloc[0]["settlement_ref"] == f"wishlist-buy:{item_id}"
+    all_debits = _debit_rows(user, include_deleted=True)
+    assert len(all_debits) == 2
+    tomb = all_debits[all_debits["is_deleted"].map(bool)]
+    assert len(tomb) == 1
+    tref = str(tomb.iloc[0]["settlement_ref"])
+    assert tref.startswith(f"wishlist-buy:{item_id}:refunded:")
+    assert tref != f"wishlist-buy:{item_id}"
+
+    # the goal was debited again exactly once (500 - 250)
+    assert _principal(user, "G") == pytest.approx(250.0, abs=0.01)
+
+
 def test_refund_legacy_bought_item_restores_status_only(user):
     _income(user, 100.0)
     legacy = _add_item(user, name="Legacy", price=50.0)

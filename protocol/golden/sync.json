@@ -24,6 +24,23 @@
     "revision_is_int": true,
     "taxonomy_len": 13
   },
+  "dashboard_row": {
+    "created_at": "<ts>",
+    "definition_json": {
+      "panels": [],
+      "schema_version": 1
+    },
+    "definition_version": 1,
+    "deleted_at": "<ts-or-null>",
+    "household_id": null,
+    "id": "<uuid>",
+    "is_default": false,
+    "name": "Fixture dashboard",
+    "revision": 1,
+    "scope": "PERSONAL",
+    "updated_at": "<ts>",
+    "user_id": "<uid>"
+  },
   "expense_new_id_len36": true,
   "expense_remapped": true,
   "expense_row": {
@@ -54,6 +71,7 @@
     "suggest_subcategory_accepted": null,
     "suggest_subcategory_confidence": null,
     "suggest_subcategory_source": null,
+    "trip_id": "fx-t1",
     "updated_at": "<ts>",
     "user_id": "<uid>"
   },
@@ -63,6 +81,7 @@
     "cost_total": 2000.0,
     "created_at": "<ts>",
     "currency": "USD",
+    "deleted_at": "<ts-or-null>",
     "id": "fx-h1",
     "last_price": 0.0,
     "last_price_date": null,
@@ -96,6 +115,7 @@
     "annual_rate": 4.9,
     "created_at": "<ts>",
     "currency": "EUR",
+    "deleted_at": "<ts-or-null>",
     "early_repayment_surcharge_type": "fixed",
     "early_repayment_surcharge_value": 0.0,
     "id": "fx-l1",
@@ -112,7 +132,7 @@
   "meta": {
     "source": "api.py /api/v2/bootstrap + /api/v2/sync"
   },
-  "recomputed_principal_eur_gt_4900": false,
+  "recomputed_principal_eur_gt_4900": true,
   "savings_row": {
     "accrual_key": null,
     "balance_eur": 0.0,
@@ -133,32 +153,62 @@
     "user_id": "<uid>"
   },
   "second_sync_delta": {
+    "dashboards": 1,
     "expenses": 0,
     "holdings": 1,
     "income": 0,
     "loans": 1,
     "recurring": 1,
     "savings": 0,
-    "savings_accounts": 0
+    "savings_accounts": 0,
+    "trips": 0
   },
   "snapshot_counts": {
+    "dashboards": 1,
     "expenses": 1,
     "holdings": 1,
     "income": 1,
     "loans": 1,
     "recurring": 1,
     "savings": 1,
-    "savings_accounts": 1
+    "savings_accounts": 1,
+    "trips": 1
   },
   "snapshot_tables": [
+    "dashboards",
     "expenses",
     "holdings",
     "income",
     "loans",
     "recurring",
     "savings",
-    "savings_accounts"
+    "savings_accounts",
+    "trips"
   ],
-  "sync_applied_count": 7,
-  "sync_failed_count": 0
+  "sync_applied_count": 9,
+  "sync_failed_count": 0,
+  "trip_row": {
+    "archived_at": null,
+    "checklist_json": null,
+    "created_at": "<ts>",
+    "deleted_at": "<ts-or-null>",
+    "dest_currency": "EUR",
+    "destination": "Rome",
+    "end_date": "2026-01-05",
+    "envelope_amount": null,
+    "envelope_currency": null,
+    "envelope_eur": 0.0,
+    "envelope_rate": null,
+    "envelope_rate_at": null,
+    "geocoded_at": null,
+    "id": "fx-t1",
+    "latitude": null,
+    "longitude": null,
+    "name": "Fixture trip",
+    "participants_json": null,
+    "revision": 1,
+    "start_date": "2026-01-01",
+    "updated_at": "<ts>",
+    "user_id": "<uid>"
+  }
 }

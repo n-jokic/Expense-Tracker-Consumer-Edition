@@ -302,7 +302,13 @@ def commit_portfolio_import(user_id: int, preview: PreviewResult):
                     budgeted=leg_eur, actual=leg_eur, currency="EUR",
                     budgeted_eur=leg_eur, actual_eur=leg_eur,
                     notes=f"Imported {broker} sale of {quantity} {symbol}",
-                    settlement_ref="portfolio-import:" + key))
+                    # user-scoped marker: uq_income_settlement_ref is a GLOBAL
+                    # unique index, so the user id MUST be part of the marker
+                    # (same class as the savings-interest E1 fix in
+                    # services.commands.post_monthly_interest). Re-import dedup
+                    # is unaffected: it matches PortfolioTransaction.dedupe_key,
+                    # never this marker.
+                    settlement_ref=f"portfolio-import:{int(user_id)}:{key}"))
                 new_quantity = round(held - quantity, 8)
                 if new_quantity <= LOT_EPS:
                     session.query(HoldingPrice).filter(

@@ -1,0 +1,228 @@
+"""Loopback harness for the Playwright desktop-UI end-to-end proof (Gate 4).
+
+Boots the real native desktop app (server.desktop.app.create_app) on 127.0.0.1
+against a throwaway plain-SQLite database with one seeded user, so the browser
+exercises the genuine startup-secret -> login -> CSRF mutation path with no
+Streamlit involved. Run standalone for a manual smoke (ephemeral port, prints
+the URL) or via desktop_ui/e2e/web-server.mjs from `npx playwright test`.
+
+The only harness-specific surface is the read-only /__e2e/state endpoint the
+spec uses to assert audit/revision side effects in the database; it serves no
+production purpose and exists only in this file.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import shutil
+import socket
+import sys
+import time
+import uuid
+from datetime import date
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parents[1]
+if str(PROJECT_ROOT) not in sys.path:
+    sys.path.insert(0, str(PROJECT_ROOT))
+
+# Kept in sync with desktop_ui/e2e/activity.e2e.ts.
+E2E_SECRET = "e2e-secret"
+E2E_USERNAME = "e2e_activity_user"
+E2E_PASSWORD = "e2e-password-1234"
+E2E_DISPLAY_NAME = "E2E Activity User"
+
+# Kept in sync with desktop_ui/e2e/import.e2e.ts: the CSV it uploads contains
+# a row that is an exact canonical duplicate (_dup_key: date, normalized
+# description, amount_eur) of the "Lidl test purchase" expense below, so the
+# preview flags it and apply re-checks it against the ledger. Deliberately
+# only two seed expenses so the user stays under forecasting's
+# MIN_LABELLED_FOR_TRAINING (10) and categorization suggestions keep taking
+# the deterministic KEYWORD_MAP path instead of training a classifier.
+SEED_EXPENSES = (
+    {"date": date(2026, 1, 10), "description": "Lidl test purchase",
+     "amount": 12.50, "currency": "EUR", "amount_eur": 12.50,
+     "category": "Groceries", "subcategory": "Groceries",
+     "notes": "e2e duplicate-pair seed"},
+    {"date": date(2026, 1, 11), "description": "E2E seed office chair",
+     "amount": 45.00, "currency": "EUR", "amount_eur": 45.00,
+     "category": "Other", "subcategory": "Miscellaneous",
+     "notes": "e2e seed"},
+)
+
+# Kept in sync with desktop_ui/e2e/savings.e2e.ts: the savings money-flow
+# needs canonical unallocated cash, so this SECOND identity gets a realized
+# income row. The shared e2e_activity_user above keeps NO income —
+# home.e2e.ts pins its empty-chart invariants on that.
+E2E_SAVINGS_USERNAME = "e2e_savings_user"
+E2E_SAVINGS_PASSWORD = "e2e-savings-password-1234"
+E2E_SAVINGS_DISPLAY_NAME = "E2E Savings User"
+E2E_SAVINGS_INCOME_EUR = 1000.0
+
+
+def _configure_environment(db_dir: Path) -> None:
+    """Point db/crypto at a throwaway plain-SQLite DB before they are imported.
+
+    Mirrors tests/conftest.py: DB_PATH/BACKUP_DIR are forced (never inherited)
+    and EXPENSE_TRACKER_NO_ENCRYPT=1 replaces the SQLCipher key, matching the
+    launcher's isolated-smoke practice of a DB beside the state dir.
+    """
+    db_dir.mkdir(parents=True, exist_ok=True)
+    os.environ["DB_PATH"] = str(db_dir / "e2e_expense_tracker.db")
+    os.environ["BACKUP_DIR"] = str(db_dir / "backups")
+    os.environ["EXPENSE_TRACKER_DATA_DIR"] = str(db_dir)
+    os.environ["EXPENSE_TRACKER_NO_ENCRYPT"] = "1"
+    os.environ.pop("DATABASE_URL", None)
+
+
+def _seed_user() -> int:
+    import db
+    from auth import hash_password
+
+    db.init_db()
+    if db.username_exists(E2E_USERNAME):
+        db.delete_user_account(db.get_user_by_username(E2E_USERNAME)["id"])
+    user_id = int(db.create_user(E2E_USERNAME, f"{E2E_USERNAME}@example.test",
+                                 hash_password(E2E_PASSWORD), E2E_DISPLAY_NAME))
+    for row in SEED_EXPENSES:
+        db.add_expense(user_id, dict(row))
+    return user_id
+
+
+def _seed_savings_user() -> int:
+    """Second harness identity for desktop_ui/e2e/savings.e2e.ts: same seed
+    recipe as _seed_user plus one realized income row, because savings
+    movements draw on the canonical unallocated pool."""
+    import db
+    from auth import hash_password
+
+    if db.username_exists(E2E_SAVINGS_USERNAME):
+        db.delete_user_account(
+            db.get_user_by_username(E2E_SAVINGS_USERNAME)["id"])
+    user_id = int(db.create_user(
+        E2E_SAVINGS_USERNAME, f"{E2E_SAVINGS_USERNAME}@example.test",
+        hash_password(E2E_SAVINGS_PASSWORD), E2E_SAVINGS_DISPLAY_NAME))
+    db.add_income(user_id, {
+        "date": date(2026, 1, 15), "source": "Salary",
+        "income_type": "Salary",
+        "budgeted": E2E_SAVINGS_INCOME_EUR,
+        "budgeted_eur": E2E_SAVINGS_INCOME_EUR,
+        "actual": E2E_SAVINGS_INCOME_EUR,
+        "actual_eur": E2E_SAVINGS_INCOME_EUR,
+        "currency": "EUR", "notes": "e2e savings seed",
+    })
+    return user_id
+
+
+def _register_state_probe(api, user_id: int) -> None:
+    """Read-only DB probe for the e2e spec (audit/revision assertions).
+
+    create_app mounts the SPA static files at "/", which fully matches every
+    path, so a route appended after it is unreachable; the probe route is
+    therefore moved in front of that catch-all mount.
+    """
+    import db
+
+    @api.get("/__e2e/state")
+    def state() -> dict:
+        with db.get_session() as session:
+            audit_rows = (session.query(db.AuditLog)
+                          .filter(db.AuditLog.user_id == user_id)
+                          .order_by(db.AuditLog.id.desc())
+                          .limit(12).all())
+            expenses = (session.query(db.Expense)
+                        .filter(db.Expense.user_id == user_id).all())
+            return {
+                "user_id": user_id,
+                "revision": db.get_data_revision(user_id),
+                "audit": [
+                    {
+                        "id": row.id, "action": row.action,
+                        "table_name": row.table_name, "record_id": row.record_id,
+                        "details": (json.loads(row.details)
+                                    if isinstance(row.details, str)
+                                    and row.details.startswith("{") else row.details),
+                    }
+                    for row in audit_rows
+                ],
+                "expenses": [
+                    {
+                        "id": row.id, "description": row.description or "",
+                        "amount_eur": float(row.amount_eur or 0.0),
+                        "is_deleted": bool(row.is_deleted),
+                    }
+                    for row in expenses
+                ],
+            }
+
+    api.routes.insert(0, api.routes.pop())
+
+
+def _prune_stale_runs(tmp_root: Path) -> None:
+    """Best-effort cleanup of run dirs left by hard-killed prior runs."""
+    if not tmp_root.is_dir():
+        return
+    cutoff = time.time() - 3600
+    for entry in tmp_root.glob("e2e_*"):
+        try:
+            if entry.is_dir() and entry.stat().st_mtime < cutoff:
+                shutil.rmtree(entry, ignore_errors=True)
+        except OSError:
+            pass
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--port", type=int, default=0,
+                        help="TCP port (default: an OS-assigned ephemeral port)")
+    args = parser.parse_args()
+
+    assets_root = PROJECT_ROOT / "desktop_ui" / "dist"
+    if not (assets_root / "index.html").is_file():
+        print("e2e server: desktop_ui/dist/index.html is missing; "
+              "run `npm run build` in desktop_ui first", file=sys.stderr)
+        return 2
+
+    db_dir = PROJECT_ROOT / "data" / "_e2e_tmp" / f"e2e_{os.getpid()}_{uuid.uuid4().hex[:8]}"
+    _prune_stale_runs(db_dir.parent)
+    _configure_environment(db_dir)
+
+    import db
+    import uvicorn
+    from server.desktop.app import create_app
+    from server.desktop.sessions import DesktopSessionStore
+
+    user_id = _seed_user()
+    _seed_savings_user()
+    application = create_app(
+        session_store=DesktopSessionStore(startup_secret=E2E_SECRET),
+        assets_root=assets_root,
+    )
+    # The DB probe stays bound to the SHARED user: activity.e2e.ts asserts its
+    # audit trail; the savings spec asserts via GET payloads instead.
+    _register_state_probe(application, user_id)
+
+    listener = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+    listener.bind(("127.0.0.1", args.port))
+    listener.listen()
+    port = listener.getsockname()[1]
+    print(f"E2E desktop server on http://127.0.0.1:{port} "
+          f"(user {E2E_USERNAME}, db {db_dir})", flush=True)
+    try:
+        uvicorn.Server(uvicorn.Config(application, host="127.0.0.1",
+                                      port=port, log_level="error")
+                       ).run(sockets=[listener])
+    finally:
+        listener.close()
+        try:
+            db.get_engine().dispose()
+        except Exception:
+            pass
+        shutil.rmtree(db_dir, ignore_errors=True)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

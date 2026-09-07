@@ -283,11 +283,13 @@ def _unallocated_eur_in_session(s, user_id: int) -> float:
         .scalar() or 0.0)))
     hold_alloc = Decimal(str(float(s.query(
         sa.func.coalesce(sa.func.sum(Holding.cost_eur), 0.0))
-        .filter(Holding.user_id == user_id)
+        .filter(Holding.user_id == user_id,
+                Holding.deleted_at.is_(None))
         .scalar() or 0.0)))
     financing = Decimal(str(float(s.query(
         sa.func.coalesce(sa.func.sum(Loan.principal_eur), 0.0))
-        .filter(Loan.user_id == user_id)
+        .filter(Loan.user_id == user_id,
+                Loan.deleted_at.is_(None))
         .scalar() or 0.0)))
     total = inflows + financing - outflows - (sav_alloc + term_alloc + hold_alloc)
     return float(total.quantize(Decimal("0.01")))
@@ -655,7 +657,7 @@ def deposit_to_goal(user_id: int, goal_name: str, amount_eur: float, *,
     Rejects InsufficientFunds when amount exceeds the canonical unallocated
     pool. amount_eur is quantized to cents before validation."""
     from datetime import date as _date
-    from db import Savings, log_audit
+    from db import Savings, bump_data_revision, log_audit
     amount = _q2(_finite_amount(amount_eur, "Amount"))
     if amount <= 0:
         raise CommandError("Deposit must be greater than 0.")
@@ -678,30 +680,44 @@ def deposit_to_goal(user_id: int, goal_name: str, amount_eur: float, *,
         s.add(row)
         s.flush()
         rid = row.id
+        # FIN-04: posting pending monthly accrual rides the same transaction
+        # (recovered contract — rework tests).
+        from db import post_pending_savings_interest
+        post_pending_savings_interest(s, user_id, goal_name, row.date)
         log_audit(s, user_id, "CREATE", "savings", rid,
                   {"goal": goal_name, "deposited_eur": amount})
+        # The revision bump rides the WRITE transaction (5A-2 receipt shape):
+        # a bump failure now rolls the money row back with it instead of
+        # committing the row and failing afterwards — which would leave a
+        # committed write behind a released idempotency claim.
+        revision = bump_data_revision(int(user_id), session=s)
         s.commit()
     except Exception:
         s.rollback()
         raise
     finally:
         s.close()
-    return CommandResult(changed=True, revision=_bump(user_id), affected_ids=(rid,))
+    return CommandResult(changed=True, revision=revision, affected_ids=(rid,))
 
 
 def withdraw_from_goal(user_id: int, goal_name: str, amount_eur: float, *,
                        entry_date=None, target_eur: float = 0.0,
                        currency: str = "EUR", interest_rate: float | None = None,
-                       notes: str = "") -> CommandResult:
+                       notes: str = "",
+                       deposited: float | None = None) -> CommandResult:
     """Move money from a goal back to unallocated funds (negative deposit row).
 
     Rejects when amount exceeds the goal's POSTED principal (deposits minus
     withdrawals; posted interest credits count once they exist). No clamp:
     overdrafts are prevented by this validation, not masked on read.
     interest_rate defaults to the goal's current rate so the accrual chain
-    keeps its earning configuration across withdrawals."""
+    keeps its earning configuration across withdrawals.
+    deposited defaults to None = legacy behavior (stored as -amount_eur);
+    callers moving NATIVE money pass deposited=-native_amount so the
+    (deposited, currency, deposited_eur) triple stays consistent for sync
+    (savings (deposited, deposited_eur) is a derived pair)."""
     from datetime import date as _date
-    from db import Savings, log_audit
+    from db import Savings, bump_data_revision, log_audit
     amount = _q2(_finite_amount(amount_eur, "Amount"))
     if amount <= 0:
         raise CommandError("Withdrawal must be greater than 0.")
@@ -727,22 +743,30 @@ def withdraw_from_goal(user_id: int, goal_name: str, amount_eur: float, *,
             user_id=user_id, goal_name=goal_name,
             date=entry_date or _date.today(),
             target_eur=float(target_eur or 0.0),
-            deposited=-amount, currency=currency, deposited_eur=-amount,
+            deposited=float(deposited if deposited is not None else -amount),
+            currency=currency, deposited_eur=-amount,
             interest_rate=rate,
             balance_eur=0.0, notes=notes or "Withdrawal",
         )
         s.add(row)
         s.flush()
         rid = row.id
+        # FIN-04: posting pending monthly accrual rides the same transaction
+        # (recovered contract — rework tests).
+        from db import post_pending_savings_interest
+        post_pending_savings_interest(s, user_id, goal_name, row.date)
         log_audit(s, user_id, "CREATE", "savings", rid,
                   {"goal": goal_name, "withdrawn_eur": amount})
+        # In-transaction revision bump (5A-2 receipt shape): see
+        # deposit_to_goal — a bump failure rolls the withdrawal back too.
+        revision = bump_data_revision(int(user_id), session=s)
         s.commit()
     except Exception:
         s.rollback()
         raise
     finally:
         s.close()
-    return CommandResult(changed=True, revision=_bump(user_id), affected_ids=(rid,))
+    return CommandResult(changed=True, revision=revision, affected_ids=(rid,))
 
 
 def open_term_from_goal(user_id: int, goal_name: str, name: str,
@@ -902,7 +926,11 @@ def post_monthly_interest(user_id: int, *, asof=None) -> CommandResult:
             Savings.is_deleted.isnot(True),
             Savings.goal_name.isnot(None)).distinct().all()]
         for goal in goals:
-            marker = f"savings-interest:{goal}:{marker_month}"
+            # user-scoped marker: the accrual/settlement unique indexes are
+            # global, so the user id MUST be part of the key (two users may
+            # share a goal name). Old-format rows without a user segment
+            # still count toward `due` via posted_val — no migration needed.
+            marker = f"savings-interest:{user_id}:{goal}:{marker_month}"
             already = s.query(Savings).filter(
                 Savings.user_id == user_id,
                 Savings.accrual_key == marker).first()
@@ -975,7 +1003,7 @@ def soft_delete_goal_checked(user_id: int, goal_name: str) -> CommandResult:
     withdrawn/settled first: deletion must never silently release or destroy
     allocated money."""
     from datetime import datetime, timezone
-    from db import get_engine, Savings, SavingsAccount, log_audit
+    from db import bump_data_revision, get_engine, Savings, SavingsAccount, log_audit
     from sqlalchemy.orm import sessionmaker
     s = sessionmaker(bind=get_engine(), expire_on_commit=False)()
     try:
@@ -1002,14 +1030,72 @@ def soft_delete_goal_checked(user_id: int, goal_name: str) -> CommandResult:
             log_audit(s, user_id, "DELETE", "savings", row.id,
                       {"soft": True, "goal_delete": True})
             affected.append(row.id)
+        # In-transaction revision bump (5A-2 receipt shape): see
+        # deposit_to_goal — a bump failure rolls the soft-deletes back too.
+        revision = bump_data_revision(int(user_id), session=s) \
+            if affected else None
         s.commit()
     except Exception:
         s.rollback()
         raise
     finally:
         s.close()
-    rev = _bump(user_id) if affected else None
-    return CommandResult(changed=bool(affected), revision=rev,
+    return CommandResult(changed=bool(affected), revision=revision,
+                         affected_ids=tuple(affected))
+
+
+def archive_goal_checked(user_id: int, goal_name: str) -> CommandResult:
+    """Desktop Plan archive: soft-delete every live row of one goal.
+
+    Differs from soft_delete_goal_checked (the service-parity delete, which
+    refuses a goal that still holds principal): the Plan archive is allowed
+    on an UNCONFIGURED deposit-name (no live row stamps a target_eur > 0 —
+    the resurrect-path parity: names are cheap) and on a fully-withdrawn
+    configured goal; a CONFIGURED goal that still holds principal, or one
+    with active term accounts, must be settled first."""
+    from datetime import datetime, timezone
+    from db import bump_data_revision, get_engine, Savings, SavingsAccount, log_audit
+    from sqlalchemy.orm import sessionmaker
+    s = sessionmaker(bind=get_engine(), expire_on_commit=False)()
+    try:
+        principal = _goal_principal_eur(s, user_id, goal_name)
+        configured = s.query(Savings.id).filter(
+            Savings.user_id == user_id,
+            Savings.goal_name == goal_name,
+            Savings.is_deleted.isnot(True),
+            Savings.target_eur > 0).first() is not None
+        active_terms = s.query(SavingsAccount).filter(
+            SavingsAccount.user_id == user_id,
+            SavingsAccount.goal_name == goal_name,
+            SavingsAccount.status == "active",
+            SavingsAccount.is_deleted.isnot(True)).count()
+        if (configured and abs(principal) > 0.005) or active_terms:
+            raise CommandError(
+                f"Goal '{goal_name}' is not empty "
+                f"({principal:.2f} € principal, {active_terms} active term "
+                "accounts). Withdraw the money or settle the terms first.")
+        now = datetime.now(timezone.utc)
+        rows = s.query(Savings).filter(
+            Savings.user_id == user_id,
+            Savings.goal_name == goal_name,
+            Savings.is_deleted.isnot(True)).all()
+        affected: list[str] = []
+        for row in rows:
+            row.is_deleted = True
+            row.deleted_at = now
+            log_audit(s, user_id, "DELETE", "savings", row.id,
+                      {"soft": True, "goal_delete": True})
+            affected.append(row.id)
+        # In-transaction revision bump (5A-2 receipt shape): see
+        # deposit_to_goal — a bump failure rolls the soft-deletes back too.
+        revision = bump_data_revision(int(user_id), session=s)             if affected else None
+        s.commit()
+    except Exception:
+        s.rollback()
+        raise
+    finally:
+        s.close()
+    return CommandResult(changed=bool(affected), revision=revision,
                          affected_ids=tuple(affected))
 
 
@@ -1047,6 +1133,282 @@ def soft_delete_account_checked(user_id: int, account_id: str) -> CommandResult:
                          affected_ids=(str(account_id),))
 
 
+# ── E4 (R3): row-level money-safety guards for savings rows ──────────────────
+#
+# The savings page edits/trashes ONE Savings row at a time. Rows that are a
+# leg of another money flow ("system legs") must never be re-amounted or
+# trashed from the row editor: deleting a term-open debit releases the
+# allocation while the term account still holds the money; deleting a posted
+# interest credit leaves its income twin live, inflates unallocated funds by
+# the interest and burns the accrual-marker month; deleting a wishlist debit
+# or a settlement credit breaks the paired ledger the owning flow still
+# tracks. The owning flows keep their own compensating commands (settle,
+# refund, withdraw) — the row editor just REJECTS, naming the owner.
+
+
+def _system_leg_owner(s, user_id: int, row) -> str | None:
+    """Name the money flow owning a Savings system-leg row (None = user row).
+
+    System legs are written — and reversed — ONLY by their owning commands:
+      * accrual_key 'savings-interest:...'  — monthly interest posting;
+      * settlement_ref 'term-settle:...'    — term settlement credits;
+      * settlement_ref 'wishlist-buy:...'   — wishlist buy/refund debits
+        (refund tombstones keep the prefix: restoring one would double-count
+        the reversal);
+      * term ALLOCATION debits (no marker): the open_term_from_goal debit
+        whose notes embed the funded account's id prefix — resolved while the
+        account exists, trashed or not (the debit must stay guarded even after
+        its account is settled and trashed) — and create_opening_snapshot's
+        'Opening term allocation: <name>' debit, which embeds no id at all.
+    """
+    import re
+    from db import SavingsAccount
+    accrual = str(getattr(row, "accrual_key", "") or "")
+    if accrual:
+        return "monthly interest posting"
+    ref = str(getattr(row, "settlement_ref", "") or "")
+    if ref.startswith("term-settle:"):
+        return "term settlement"
+    if ref.startswith("wishlist-buy:"):
+        return "wishlist buy/refund"
+    if ref:
+        return "an automated money flow"
+    if float(row.deposited_eur or 0.0) < 0:
+        notes = str(row.notes or "")
+        if notes.startswith("Opening term allocation:"):
+            return "term deposit"
+        m = re.search(r"\(([0-9a-fA-F]{8})\)\s*$", notes)
+        if m and s.query(SavingsAccount).filter(
+                SavingsAccount.user_id == user_id,
+                SavingsAccount.id.like(f"{m.group(1)}%")).first() is not None:
+            return "term deposit"
+    return None
+
+
+def soft_delete_savings_row_checked(user_id: int, savings_id: str) -> CommandResult:
+    """Soft-delete ONE savings row from the page's row editor — reject system
+    legs (E4/R3): trashing a leg of another money flow would release or
+    double-count money the owning flow still tracks. Ordinary deposits and
+    withdrawals move to the trash exactly as the page intends."""
+    from datetime import datetime, timezone
+    from db import Savings, log_audit
+    s = _session()
+    try:
+        row = s.query(Savings).filter(
+            Savings.id == str(savings_id),
+            Savings.user_id == user_id).first()
+        if row is None:
+            s.rollback()
+            return CommandResult(changed=False, revision=None, affected_ids=())
+        owner = _system_leg_owner(s, user_id, row)
+        if owner == "term deposit":
+            raise CommandError(
+                "This row is the allocation debit for a term deposit — it is "
+                "owned by the term deposit flow and cannot be moved to trash "
+                "(the term account still holds the money). Withdraw (settle) "
+                "the term deposit instead.")
+        if owner is not None:
+            raise CommandError(
+                f"This row is a system ledger row owned by the {owner} flow — "
+                "it cannot be moved to trash here (its paired ledger legs "
+                "would go out of sync). Reverse it through the owning flow.")
+        row.is_deleted = True
+        row.deleted_at = datetime.now(timezone.utc)
+        log_audit(s, user_id, "DELETE", "savings", str(row.id),
+                  {"soft": True, "row_delete": True})
+        s.commit()
+    except Exception:
+        s.rollback()
+        raise
+    finally:
+        s.close()
+    return CommandResult(changed=True, revision=_bump(user_id),
+                         affected_ids=(str(row.id),))
+
+
+_ROW_MONEY_FIELDS = {"deposited": "amount", "deposited_eur": "amount",
+                     # R2: date feeds goal_balance_timeline / posted_val
+                     # (backdating a credit inflates the next month's due);
+                     # interest_rate is the in-flight accrual rate.
+                     "date": "date", "interest_rate": "interest rate"}
+_ROW_MARKER_FIELDS = {"accrual_key": "accrual marker",
+                      "settlement_ref": "settlement reference"}
+
+
+def update_savings_row_checked(user_id: int, savings_id: str,
+                               updates: dict) -> CommandResult:
+    """Edit ONE savings row from the page's row editor — system legs keep the
+    fields their owning flow depends on (E4/R3 + rework R1/R2).
+
+    A row owned by another money flow rejects CHANGES to: the amount fields
+    (``deposited`` / ``deposited_eur``), ``date`` (timeline / posted_val
+    input), ``interest_rate`` (in-flight accrual rate) and its marker columns
+    (``accrual_key`` / ``settlement_ref`` — never strippable through the
+    setattr path). Notes-classified term allocation debits additionally
+    reject ``notes`` changes (the note is what identifies the funded account);
+    marker-classified legs may keep harmless notes edits. Submitting stored
+    values unchanged passes (dialog round-trips). Ordinary rows keep the
+    previous editor semantics: every supplied field is applied."""
+    from datetime import datetime as _datetime
+    from db import Savings, log_audit
+    s = _session()
+    try:
+        row = s.query(Savings).filter(
+            Savings.id == str(savings_id),
+            Savings.user_id == user_id).first()
+        if row is None:
+            raise CommandError("Savings entry not found.")
+        clean = dict(updates or {})
+        owner = _system_leg_owner(s, user_id, row)
+        if owner is not None:
+            owned = ("This row is a system ledger row owned by another money "
+                     "flow (term deposit allocation, term settlement, "
+                     "wishlist buy/refund or interest posting)")
+            for fields in (_ROW_MARKER_FIELDS, _ROW_MONEY_FIELDS):
+                for k, what in fields.items():
+                    if k not in clean:
+                        continue
+                    if k in _ROW_MARKER_FIELDS:
+                        changed = (str(clean[k] or "")
+                                   != str(getattr(row, k, None) or ""))
+                    elif k == "date":
+                        new_d = clean[k]
+                        if isinstance(new_d, _datetime):
+                            new_d = new_d.date()
+                        changed = new_d != row.date
+                    else:
+                        try:
+                            new_f = float(clean[k])
+                        except (TypeError, ValueError):
+                            raise CommandError(f"{k} must be a number.")
+                        changed = (abs(new_f - float(getattr(row, k) or 0.0))
+                                   > 0.005)
+                    if changed:
+                        raise CommandError(
+                            f"{owned} — its {what} cannot be edited here. "
+                            "Reverse it through the owning flow.")
+                    clean.pop(k)   # identical value: nothing to write
+            if owner == "term deposit" and "notes" in clean:
+                # R1: the note is the classification anchor for term
+                # allocation debits — erasing it would drop the row out of
+                # every money-safety guard.
+                if str(clean["notes"] or "") != str(row.notes or ""):
+                    raise CommandError(
+                        "This row is the allocation debit for a term deposit "
+                        "— its note is what identifies the funded term "
+                        "account and cannot be edited here.")
+                clean.pop("notes")
+        if not clean:
+            s.rollback()
+            return CommandResult(changed=False, revision=None,
+                                 affected_ids=(str(savings_id),))
+        for k, v in clean.items():
+            if hasattr(row, k):
+                setattr(row, k, v)
+        log_audit(s, user_id, "UPDATE", "savings", str(savings_id), clean)
+        s.commit()
+    except Exception:
+        s.rollback()
+        raise
+    finally:
+        s.close()
+    return CommandResult(changed=True, revision=_bump(user_id),
+                         affected_ids=(str(savings_id),))
+
+
+def restore_savings_row_checked(user_id: int, savings_id: str) -> CommandResult:
+    """Restore ONE trashed savings row — reject system legs (E4 rework R3):
+    the owning flow's compensating command already booked the reversal
+    (e.g. a refund tombstones its wishlist debit), so resurrecting the leg
+    would double-count it. Ordinary trashed rows restore exactly as the page
+    intends."""
+    from db import Savings, bump_data_revision, log_audit
+    s = _session()
+    try:
+        row = s.query(Savings).filter(
+            Savings.id == str(savings_id),
+            Savings.user_id == user_id).first()
+        if row is None:
+            s.rollback()
+            return CommandResult(changed=False, revision=None, affected_ids=())
+        owner = _system_leg_owner(s, user_id, row)
+        if owner is not None:
+            raise CommandError(
+                f"This row is a system ledger row owned by the {owner} flow — "
+                "it cannot be restored from the trash here (its reversal is "
+                "already booked; restoring it would double-count the leg).")
+        row.is_deleted = False
+        row.deleted_at = None
+        log_audit(s, user_id, "RESTORE", "savings", str(row.id),
+                  {"row_restore": True})
+        # In-transaction revision bump (5A-2 receipt shape): see
+        # deposit_to_goal — a bump failure rolls the restore back too.
+        revision = bump_data_revision(int(user_id), session=s)
+        s.commit()
+    except Exception:
+        s.rollback()
+        raise
+    finally:
+        s.close()
+    return CommandResult(changed=True, revision=revision,
+                         affected_ids=(str(row.id),))
+
+
+def restore_savings_account_checked(user_id: int, account_id: str) -> CommandResult:
+    """Restore ONE trashed term account — the FIN-04 delete guard, mirrored
+    (E4 follow-up). soft_delete_account_checked only allows trashing an
+    account that holds no locked value (settled/closed or ~zero amount), so
+    restore must refuse the rest: an ACTIVE account with value sitting in the
+    trash has its money counted as spendable goal principal (the term
+    allocation no longer counts it) — resurrecting it would re-lock money the
+    goal may already have paid out. The linked goal must still exist too: an
+    account restored under a deleted goal would hold value against a ledger
+    that is gone. Valid restores get the usual one-txn write + audit +
+    revision bump; unknown ids are a changed=False no-op."""
+    from db import Savings, SavingsAccount, log_audit
+    s = _session()
+    try:
+        acc = s.query(SavingsAccount).filter(
+            SavingsAccount.id == str(account_id),
+            SavingsAccount.user_id == user_id).first()
+        if acc is None:
+            s.rollback()
+            return CommandResult(changed=False, revision=None, affected_ids=())
+        if acc.is_deleted is not True:
+            # Not in the trash — nothing to restore (idempotent retry).
+            s.rollback()
+            return CommandResult(changed=False, revision=None, affected_ids=())
+        goal = str(acc.goal_name or "")
+        goal_exists = (s.query(Savings.id).filter(
+            Savings.user_id == user_id,
+            Savings.goal_name == goal,
+            Savings.is_deleted.isnot(True)).first() is not None)
+        if not goal_exists:
+            raise CommandError(
+                f"The goal '{goal}' of term deposit '{acc.name}' no longer "
+                "exists — it cannot be restored from the trash (its money "
+                "would be orphaned). Restore the goal's entries first.")
+        if str(acc.status) == "active" and abs(float(acc.amount_eur or 0.0)) > 0.005:
+            raise CommandError(
+                f"'{acc.name}' is an active term holding "
+                f"{float(acc.amount_eur):.2f} € — it cannot be restored from "
+                "the trash (restoring it would re-lock money its goal has "
+                "already released). Withdraw (settle) it through the term "
+                "flow first.")
+        acc.is_deleted = False
+        acc.deleted_at = None
+        log_audit(s, user_id, "RESTORE", "savings_accounts", str(acc.id),
+                  {"account_restore": True})
+        s.commit()
+    except Exception:
+        s.rollback()
+        raise
+    finally:
+        s.close()
+    return CommandResult(changed=True, revision=_bump(user_id),
+                         affected_ids=(str(acc.id),))
+
+
 # ── FIN-08: atomic loan payments, payoff invariant, archive flow ─────────────
 #
 # A loan payment is ONE transaction writing every leg: the linked expense row
@@ -1082,9 +1444,14 @@ class LoanNotPaidOff(LoanError):
 
 
 def _loan_in_session(s, user_id: int, loan_id: str):
+    # Soft-deleted loans are excluded: every caller is a mutation entry point
+    # (record_loan_payment / archive_loan / reopen_loan) that must treat a
+    # deleted loan exactly like an unknown one (E2 parity with the deleted_at
+    # filters in _unallocated_eur_in_session and db.get_loans).
     from db import Loan
     return s.query(Loan).filter(
-        Loan.id == str(loan_id), Loan.user_id == user_id).first()
+        Loan.id == str(loan_id), Loan.user_id == user_id,
+        Loan.deleted_at.is_(None)).first()
 
 
 def _loan_history_records(s, user_id: int, loan_id: str) -> list[dict]:
@@ -1319,17 +1686,27 @@ def save_receipt_items(user_id: int, items: list[dict], *, entry_date=None,
     Every item must carry description/amount_eur (already converted by the
     page); validation of ALL items happens before ANY write, and any
     mid-transaction failure rolls the whole batch back — the receipt is
-    saved completely or not at all. The source receipt total is retained in
-    each row's notes and in the audit group details.
+    saved completely or not at all. The revision bump happens INSIDE the
+    same transaction (session-scoped), so a bump failure rolls the rows
+    back too. The source receipt total is retained in each row's notes and
+    in the audit group details.
+
+    Rows MAY additionally carry a native ``amount`` in the batch
+    ``currency``: when present it is stored as ``amount`` alongside
+    ``currency`` with ``amount_eur`` kept as the EUR figure (a consistent
+    amount/currency/amount_eur triple). When absent (legacy Streamlit
+    caller), ``amount`` equals ``amount_eur`` exactly as before.
     """
     if not items:
         raise ReceiptItemsError("No reviewed items to save.")
     from utils import MAX_AMOUNT
 
-    clean: list[tuple[str, float]] = []
+    clean: list[tuple[str, float, float | None]] = []
     for idx, it in enumerate(items):
         desc = str(it.get("description") or "").strip()
         amt = float(it.get("amount_eur") or 0.0)
+        native = it.get("amount")
+        native_amt = float(native) if native is not None else None
         if not desc:
             raise ReceiptItemsError(f"Item {idx + 1} has no description.")
         if amt <= 0:
@@ -1337,7 +1714,10 @@ def save_receipt_items(user_id: int, items: list[dict], *, entry_date=None,
         if amt > MAX_AMOUNT:
             raise ReceiptItemsError(
                 f"Item {idx + 1} ({desc}) exceeds the per-expense limit.")
-        clean.append((desc, round(amt, 2)))
+        if native_amt is not None and not 0 < native_amt <= MAX_AMOUNT:
+            raise ReceiptItemsError(
+                f"Item {idx + 1} ({desc}) has an invalid native amount.")
+        clean.append((desc, round(amt, 2), native_amt))
 
     suffix = ""
     if source_total_eur is not None:
@@ -1346,17 +1726,20 @@ def save_receipt_items(user_id: int, items: list[dict], *, entry_date=None,
 
     import uuid
 
-    from db import Expense, log_audit
+    from db import Expense, bump_data_revision, log_audit
     s = _session()
     ids: list[str] = []
+    revision: int | None = None
     try:
-        for desc, amt in clean:
+        for desc, amt, native_amt in clean:
             row_notes = f"{base_notes}{suffix}".strip()
             kwargs = dict(
                 id=str(uuid.uuid4()), user_id=user_id,
                 date=entry_date,
                 category=category, subcategory=subcategory,
-                description=desc, amount=amt, currency=currency,
+                description=desc,
+                amount=(amt if native_amt is None else native_amt),
+                currency=currency,
                 amount_eur=amt, recurring=False,
                 notes=row_notes,
             )
@@ -1375,13 +1758,16 @@ def save_receipt_items(user_id: int, items: list[dict], *, entry_date=None,
             "items": len(clean),
             "source_total_eur": source_total_eur,
         })
+        # Session-scoped bump: rows + audit + revision commit atomically, so
+        # a revision failure can never leave committed rows behind.
+        revision = int(bump_data_revision(user_id, session=s))
         s.commit()
     except Exception:
         s.rollback()
         raise
     finally:
         s.close()
-    return CommandResult(changed=True, revision=_bump(user_id),
+    return CommandResult(changed=True, revision=revision,
                          affected_ids=tuple(ids))
 
 

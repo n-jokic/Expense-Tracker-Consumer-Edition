@@ -10,10 +10,13 @@ State machine under test (db-level):
 """
 
 import pytest
+import hashlib
+from pathlib import Path
 
 import db
 from auth import hash_password
-from ml.registry import make_model_info
+from ml.registry import activate_model, make_model_info, persist_model, register_model, clear_registry
+from ml.artifacts import artifact_path, write_artifact
 
 U = "ml01_user"
 E = "ml01@example.com"
@@ -65,15 +68,18 @@ def test_retrain_while_active_creates_new_candidate_not_mutating_active(user):
 
 # ── Deactivate: non-destructive ──────────────────────────────────────────────
 
-def test_deactivate_keeps_artifacts_and_history_and_is_idempotent(user):
-    v1 = db.save_ml_model(user, _info(fp="f1"))
-    v2 = db.save_ml_model(user, _info(fp="f2"))
+def test_deactivate_keeps_artifacts_and_history_and_is_idempotent(user, monkeypatch, tmp_path):
+    monkeypatch.setattr("ml.artifacts.model_dir", lambda: tmp_path / "models")
+    v1 = persist_model(_info(fp="f1"), user, b"active")
+    v2 = persist_model(_info(fp="f2"), user, b"candidate")
     db.activate_ml_model(user, NAME, v1.version)
 
     deactivated = db.deactivate_ml_model(user, NAME)
     assert deactivated is not None and deactivated.version == v1.version
     assert db.get_active_ml_model(user, NAME) is None
     assert sorted(_versions(user)) == [v1.version, v2.version]   # history kept
+    assert artifact_path(user, NAME, v1.version).exists()
+    assert artifact_path(user, NAME, v2.version).exists()
 
     # idempotent: deactivating with nothing active is a clean no-op
     assert db.deactivate_ml_model(user, NAME) is None
@@ -113,6 +119,180 @@ def test_discard_without_active_leaves_candidates_manageable(user):
     v2 = db.save_ml_model(user, _info(fp="f2"))
     assert db.discard_ml_model_version(user, NAME, v1.version) is True
     assert _versions(user) == [v2.version]
+
+
+def test_discard_removes_candidate_artifact_but_not_active(user, monkeypatch, tmp_path):
+    monkeypatch.setattr("ml.artifacts.model_dir", lambda: tmp_path / "models")
+    v1 = persist_model(_info(), user, b"active")
+    v2 = persist_model(_info(fp="f2"), user, b"candidate")
+    db.activate_ml_model(user, NAME, v1.version)
+    assert db.discard_ml_model_version(user, NAME, v2.version) is True
+    assert not artifact_path(user, NAME, v2.version).exists()
+    assert artifact_path(user, NAME, v1.version).exists()
+
+
+def test_activation_rejects_missing_or_tampered_artifact(user, monkeypatch, tmp_path):
+    monkeypatch.setattr("ml.artifacts.model_dir", lambda: tmp_path / "models")
+    path, digest = write_artifact(user, NAME, 1, b"model")
+    from ml.registry import ModelInfo
+    info = ModelInfo(NAME, 0, 1, _info().trained_at, "fp", {"accuracy": .9}, path, digest)
+    db.save_ml_model(user, info)
+    tmp_path.joinpath("models", str(user), NAME, "v1.bin").write_bytes(b"tampered")
+    with pytest.raises(ValueError, match="hash mismatch"):
+        db.activate_ml_model(user, NAME, 1)
+    with db.get_session() as session:
+        session.query(db.MlModel).filter_by(user_id=user, name=NAME, version=1).update({"artifact_sha256": None})
+    with pytest.raises(ValueError, match="artifact metadata"):
+        db.activate_ml_model(user, NAME, 1)
+
+
+def test_activation_rejects_deleted_artifact(user, monkeypatch, tmp_path):
+    monkeypatch.setattr("ml.artifacts.model_dir", lambda: tmp_path / "models")
+    model = persist_model(_info(), user, b"model")
+    artifact_path(user, NAME, model.version).unlink()
+    with pytest.raises(FileNotFoundError):
+        db.activate_ml_model(user, NAME, model.version)
+
+
+def test_activation_rejects_artifact_owned_by_another_user(user, monkeypatch, tmp_path):
+    monkeypatch.setattr("ml.artifacts.model_dir", lambda: tmp_path / "models")
+    if db.username_exists("ml01_other"):
+        db.delete_user_account(db.get_user_by_username("ml01_other")["id"])
+    other = db.create_user("ml01_other", "ml01_other@example.com", hash_password("test1234"), "Other")
+    try:
+        path, digest = write_artifact(other, NAME, 1, b"other-user-model")
+        own_path, own_digest = write_artifact(user, NAME, 1, b"own-model")
+        info = _info()
+        db.save_ml_model(user, type(info)(NAME, 0, 1, info.trained_at, "fp", info.metrics,
+                                          own_path, own_digest))
+        with db.get_session() as session:
+            session.query(db.MlModel).filter_by(user_id=user, name=NAME, version=1).update(
+                {"artifact_path": str(path)})
+        with pytest.raises(ValueError, match="canonical"):
+            db.activate_ml_model(user, NAME, 1)
+    finally:
+        db.delete_user_account(other)
+
+
+def test_discard_never_unlinks_tampered_db_path(user, monkeypatch, tmp_path):
+    monkeypatch.setattr("ml.artifacts.model_dir", lambda: tmp_path / "models")
+    candidate = persist_model(_info(), user, b"candidate")
+    outside = tmp_path / "must-keep.bin"
+    outside.write_bytes(b"do not delete")
+    with db.get_session() as session:
+        session.query(db.MlModel).filter_by(user_id=user, name=NAME, version=candidate.version).update(
+            {"artifact_path": str(outside)})
+    assert db.discard_ml_model_version(user, NAME, candidate.version) is True
+    assert outside.exists()
+
+
+def test_retention_never_unlinks_tampered_db_path(user, monkeypatch, tmp_path):
+    monkeypatch.setattr("ml.artifacts.model_dir", lambda: tmp_path / "models")
+    for index in range(4):
+        persist_model(_info(fp=f"fp-{index}"), user, f"candidate-{index}".encode())
+    outside = tmp_path / "retention-must-keep.bin"
+    outside.write_bytes(b"do not delete")
+    with db.get_session() as session:
+        session.query(db.MlModel).filter_by(user_id=user, name=NAME, version=1).update(
+            {"artifact_path": str(outside)})
+    persist_model(_info(fp="fp-4"), user, b"candidate-4")
+    assert outside.exists()
+
+
+def test_save_rejects_incomplete_and_noncanonical_artifact_metadata(user, tmp_path):
+    from ml.registry import ModelInfo
+    info = _info()
+    with pytest.raises(ValueError, match="artifact metadata"):
+        db.save_ml_model(user, ModelInfo(NAME, 0, 1, info.trained_at, "fp", info.metrics, "x", None))
+    outside = tmp_path / "outside.bin"
+    outside.write_bytes(b"x")
+    with pytest.raises(ValueError, match="canonical"):
+        db.save_ml_model(user, ModelInfo(NAME, 0, 1, info.trained_at, "fp", info.metrics,
+                                         str(outside), hashlib.sha256(b"x").hexdigest()))
+
+
+def test_direct_save_requires_existing_matching_artifact(user, monkeypatch, tmp_path):
+    from ml.registry import ModelInfo
+    monkeypatch.setattr("ml.artifacts.model_dir", lambda: tmp_path / "models")
+    info = _info()
+    missing = artifact_path(user, NAME, 1)
+    with pytest.raises(FileNotFoundError):
+        db.save_ml_model(user, ModelInfo(NAME, 0, 1, info.trained_at, "fp", info.metrics,
+                                         str(missing), hashlib.sha256(b"model").hexdigest()))
+    path, digest = write_artifact(user, NAME, 1, b"actual")
+    with pytest.raises(ValueError, match="hash mismatch"):
+        db.save_ml_model(user, ModelInfo(NAME, 0, 1, info.trained_at, "fp", info.metrics,
+                                         path, hashlib.sha256(b"different").hexdigest()))
+
+
+def test_direct_save_accepts_existing_artifact_and_preserves_hash(user, monkeypatch, tmp_path):
+    from ml.registry import ModelInfo
+    monkeypatch.setattr("ml.artifacts.model_dir", lambda: tmp_path / "models")
+    info = _info()
+    path, digest = write_artifact(user, NAME, 1, b"actual")
+    saved = db.save_ml_model(user, ModelInfo(NAME, 0, 1, info.trained_at, "fp", info.metrics,
+                                             path, digest))
+    assert saved.artifact_path == path
+    assert saved.artifact_sha256 == digest
+
+
+def test_ml_reader_queries_reject_malformed_identity(user):
+    with pytest.raises(ValueError, match="ML identity"):
+        db.list_ml_models(user, "../escape")
+    with pytest.raises(ValueError, match="ML identity"):
+        db.get_active_ml_model(user, "../escape")
+    with pytest.raises(ValueError, match="ML identity"):
+        db.get_ml_feedback(0)
+
+
+def test_legacy_rows_without_artifacts_are_retained_and_activatable(user):
+    versions = [db.save_ml_model(user, _info()).version for _ in range(5)]
+    assert _versions(user) == versions
+    db.activate_ml_model(user, NAME, versions[0])
+    assert db.get_active_ml_model(user, NAME).version == versions[0]
+
+
+@pytest.mark.parametrize("operation", [
+    lambda uid: db.save_ml_model(uid, _info()),
+    lambda uid: db.activate_ml_model(uid, NAME, 1),
+    lambda uid: db.discard_ml_model_version(uid, NAME, 1),
+])
+def test_lifecycle_rejects_malformed_identity_before_query(user, operation):
+    with pytest.raises(ValueError, match="ML identity"):
+        operation(-1)
+
+
+@pytest.mark.parametrize(("name", "version"), [
+    ("../escape", 1),
+    (NAME, 0),
+    (NAME, -1),
+])
+def test_lifecycle_rejects_malformed_model_identity_before_query(user, name, version):
+    with pytest.raises(ValueError, match="ML identity"):
+        db.activate_ml_model(user, name, version)
+
+
+def test_in_memory_activation_rejects_malformed_artifact_metadata():
+    from ml.registry import ModelInfo
+    clear_registry()
+    info = make_model_info("memory_model", 1, 1, "fp", {"f1": .9})
+    with pytest.raises(ValueError, match="artifact metadata"):
+        register_model(ModelInfo(info.name, info.version, info.trained_rows, info.trained_at,
+                                 info.dataset_fingerprint, info.metrics, "x", None))
+
+
+def test_in_memory_activation_verifies_artifact(monkeypatch, tmp_path):
+    monkeypatch.setattr("ml.artifacts.model_dir", lambda: tmp_path / "models")
+    path, digest = write_artifact(1, "memory_model", 1, b"model")
+    info = make_model_info("memory_model", 1, 1, "fp", {"f1": .9})
+    clear_registry()
+    register_model(type(info)(info.name, info.version, info.trained_rows, info.trained_at,
+                              info.dataset_fingerprint, info.metrics, path, digest))
+    assert activate_model("memory_model", 1).artifact_sha256 == digest
+    Path(path).unlink()
+    with pytest.raises(FileNotFoundError):
+        activate_model("memory_model", 1)
+    clear_registry()
 
 
 # ── Audited transitions ──────────────────────────────────────────────────────

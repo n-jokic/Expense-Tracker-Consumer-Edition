@@ -24,6 +24,9 @@ TEST_EMAIL    = "mcp_test@example.com"
 def test_user(monkeypatch):
     init_db()
     monkeypatch.setattr(mcp, "_USER_ID", None)
+    # Other test modules may leave valid accounts in the isolated database;
+    # keep this fixture's documented target deterministic during full runs.
+    monkeypatch.setattr(mcp, "MCP_USERNAME", TEST_USERNAME)
     if username_exists(TEST_USERNAME):
         delete_user_account(get_user_by_username(TEST_USERNAME)["id"])
     uid = create_user(TEST_USERNAME, TEST_EMAIL, hash_password("test1234"),

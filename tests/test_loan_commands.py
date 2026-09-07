@@ -300,6 +300,23 @@ def test_unknown_loan_ids_raise_loan_not_found(user):
         cmd.reopen_loan(user, "no-such-loan")
 
 
+def test_soft_deleted_loan_is_invisible_to_loan_commands(user):
+    # Defense-in-depth (E2 parity with _unallocated_eur_in_session): the
+    # in-session loan lookup excludes soft-deleted rows, so a loan removed
+    # via db.delete_loan is unreachable from every mutation entry point —
+    # not just from the UI reads (get_loans hides deleted rows already).
+    lid = _add_loan(user)
+    assert db.delete_loan(user, lid)
+    with pytest.raises(cmd.LoanNotFound):
+        cmd.record_loan_payment(user, lid, 200.0, FEB1)
+    with pytest.raises(cmd.LoanNotFound):
+        cmd.archive_loan(user, lid)
+    with pytest.raises(cmd.LoanNotFound):
+        cmd.reopen_loan(user, lid)
+    # No payment row leaked through against the deleted loan.
+    assert db.get_loan_payments(user, lid).empty
+
+
 # ── Surcharge INCLUSIVE representation, counted exactly once ─────────────────
 
 def test_surcharge_inclusive_counted_once_in_unallocated_funds(user):

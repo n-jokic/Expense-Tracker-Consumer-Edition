@@ -1,0 +1,493 @@
+export type ApiClient = ReturnType<typeof createApiClient>;
+
+export type Session = { authenticated: boolean; user: Record<string, unknown> | null; csrf_token?: string | null };
+export type Me = Record<string, unknown>;
+export type Bootstrap = {
+  user_id: number; revision: number;
+  settings: {
+    default_currency: string | null; monthly_budget: number | null; fun_money: number | null;
+    travel_budget: number | null; salary_day: number | null; bill_reminder_days: number | null;
+    agent_confirm_threshold_eur: number | null;
+  };
+  rates: Record<string, number>;
+  taxonomy: { categories: string[]; subcategories: Record<string, string[]> };
+  server_time: string;
+};
+export type LoginResult = { user: Me; csrf_token: string };
+export type DashboardScalar = string | number | boolean;
+export type DashboardFilter = {
+  field: string;
+  operator: 'equals' | 'not_equals' | 'in' | 'greater_than' | 'greater_than_or_equal' | 'less_than' | 'less_than_or_equal';
+  value: DashboardScalar | DashboardScalar[];
+};
+export type DashboardPeriod = {
+  mode: 'DASHBOARD' | 'CURRENT' | 'PREVIOUS' | 'CUSTOM';
+  start?: string;
+  end?: string;
+};
+export type DashboardSort = {
+  field: string;
+  direction: 'ascending' | 'descending';
+};
+export type DashboardQuery = {
+  dataset: string;
+  metric: string;
+  dimensions: string[];
+  filters: DashboardFilter[];
+  period: DashboardPeriod;
+  comparison: 'NONE' | 'PREVIOUS_PERIOD' | 'PREVIOUS_YEAR';
+  sort: DashboardSort[];
+  limit: number;
+};
+export type DashboardVisualization = 'KPI' | 'Line' | 'Area' | 'Bar' | 'Stacked bar' | 'Donut' | 'Table';
+export type DashboardFormat = 'AUTO' | 'NUMBER' | 'CURRENCY' | 'PERCENT' | 'INTEGER' | 'DECIMAL' | 'COMPACT';
+export type DashboardPanel = {
+  id: string;
+  title: string;
+  visualization: DashboardVisualization;
+  format: DashboardFormat;
+  query: DashboardQuery;
+  filter_overrides?: DashboardFilter[];
+  filters?: DashboardFilter[];
+  metadata?: Record<string, unknown>;
+};
+export type DashboardLayoutItem = { i: string; x: number; y: number; w: number; h: number };
+export type DashboardDefinition = {
+  schema_version: 1;
+  period?: DashboardPeriod;
+  filters?: DashboardFilter[];
+  panels: DashboardPanel[];
+  layouts?: {
+    desktop?: DashboardLayoutItem[];
+    tablet?: DashboardLayoutItem[];
+    mobile?: DashboardLayoutItem[];
+  };
+  metadata?: Record<string, unknown>;
+};
+export type Dashboard = {
+  id: string; user_id: number; name: string; scope: 'PERSONAL' | 'HOUSEHOLD';
+  household_id: number | null; definition_json: DashboardDefinition;
+  definition_version: number; revision: number; is_default: boolean;
+  created_at: string; updated_at: string;
+};
+export type DashboardCatalog = {
+  datasets: Record<string, { metrics: string[]; dimensions: string[]; filters: string[] }>;
+  metrics: Record<string, Record<string, unknown>>;
+  dimensions: Record<string, Record<string, unknown>>;
+};
+export type DashboardInput = Pick<Dashboard, 'name' | 'scope' | 'definition_json' | 'definition_version' | 'is_default'>;
+export type DashboardPanelData = {
+  panel_id: string; title: string; query: DashboardQuery;
+  rows: Array<Record<string, string | number | boolean | null>>;
+};
+export type DashboardDataResponse = { dashboard_id: string; panels: DashboardPanelData[] };
+export type DashboardDraftResponse = {
+  status: 'READY' | 'NEEDS_CLARIFICATION'; definition_json: DashboardDefinition | null;
+  explanation: string; warnings: string[]; question: string | null;
+  diff?: Record<string, unknown> | null;
+};
+export type HomeResponse = {
+  period: { start: string; end_exclusive: string };
+  kpis: Array<{ key: 'safe_to_spend' | 'income' | 'expenditure' | 'plan_progress'; value: number }>;
+  attention_items: Array<{ category: string; message: string; amount_eur: number }>;
+  recent_activity: Array<{ id: string; date: string; category: string; description: string; amount_eur: number; currency: string }>;
+};
+// Pinned contract for GET /api/web/v1/home/charts?period=... (Wave 5B-2).
+export type HomeChartsResponse = {
+  period: { start: string; end_exclusive: string };
+  savings_target_pct: number;
+  savings_goal_pct: number;
+  sparklines: { income: number[]; expenses: number[] };
+  category_totals: Array<{ category: string; amount_eur: number }>;
+  budget_vs_actual: Array<{ category: string; budget_eur: number; actual_eur: number; status: 'over' | 'near' | 'on_track' }>;
+  monthly_trend: Array<{ month: string; income_eur: number; expenses_eur: number; savings_eur: number }>;
+  savings_balance: Array<{ goal: string; series: Array<{ date: string; balance_eur: number }> }>;
+  allocation: Array<{ label: string; amount_eur: number }>;
+  top_expenses: Array<{ date: string; description: string; category: string; amount: number; currency: string; amount_eur: number }>;
+};
+export type ActivityExpenses = {
+  count: number; total_eur: number; period: { start: string; end_exclusive: string };
+  expenses: HomeResponse['recent_activity'];
+};
+export type MutationResponse = {
+  changed: boolean; revision: number | null; affected_ids: string[];
+  undo_token: string | null; message: string | null;
+};
+export type ExpenseCreateInput = {
+  description: string; amount_eur: number; category?: string; subcategory?: string;
+  date?: string; notes?: string; currency?: string; amount?: number;
+};
+export type ExpensePatchInput = Partial<ExpenseCreateInput>;
+export type TravelTrip = {
+  id: string; name: string; destination: string; start_date: string | null; end_date: string | null;
+  envelope_eur: number; envelope_amount: number | null; envelope_currency: string; dest_currency: string;
+  spent_eur: number; remaining_eur: number; status: 'ACTIVE' | 'UPCOMING' | 'PAST'; revision: number;
+  latitude: number | null; longitude: number | null; geocoded_at: string | null;
+  checklist_done: number; checklist_total: number;
+};
+export type TravelResponse = {
+  as_of: string; trips: TravelTrip[]; total_envelope_eur: number; total_spent_eur: number;
+};
+export type PlanResponse = {
+  period: { start: string; end_exclusive: string };
+  unallocated_eur: number; budget_total_eur: number; budget_spent_eur: number; budget_remaining_eur: number;
+  budgets: Array<{ category: string; budgeted_eur: number; actual_eur: number; remaining_eur: number; utilization: number }>;
+  savings_goals: Array<{ goal_name: string; balance_eur: number; target_eur: number; progress: number; interest_rate_pct: number }>;
+  recurring_monthly_total_eur: number;
+  recurring: Array<{ description: string; category: string; amount_eur: number }>;
+  debt: { total_debt_eur: number; monthly_payments_eur: number; debt_free_date: string | null; active_loan_count: number };
+  big_purchases: Array<{ id: string; name: string; category: string; price_eur: number; status: string; importance: string; funding_source: string }>;
+};
+// Pinned contracts for the Plan budget-mutation endpoints (Wave 5C-2).
+export type BudgetRow = {
+  id: number; year: number; month: number;
+  category: string; subcategory: string; budgeted_eur: number;
+};
+export type PlanBudgetsResponse = { rows: BudgetRow[] };
+export type BudgetUpsertInput = {
+  year: number; month: number; category: string;
+  subcategory: string; // "" = whole category
+  amount: number; currency: string;
+};
+export type OverallBudgetInput = { amount: number; currency: string };
+// Pinned contracts for the Plan savings money-flow endpoints (Wave 5D-2).
+export type SavingsGoalRow = {
+  goal_name: string; balance_eur: number; target_eur: number;
+  interest_rate_pct: number; progress: number; currency: string;
+};
+export type PlanSavingsGoalsResponse = {
+  goals: SavingsGoalRow[];
+  total_balance_eur: number; interest_total_eur: number; unallocated_eur: number;
+};
+export type SavingsInitialDepositInput = {
+  amount: number; currency?: string; date?: string; notes?: string;
+};
+export type SavingsCreateInput = {
+  goal_name: string; target_amount?: number; currency?: string;
+  interest_rate_pct?: number; initial_deposit: SavingsInitialDepositInput;
+};
+export type SavingsDepositInput = {
+  goal_name: string; amount: number; currency?: string;
+  date?: string; notes?: string; target_amount?: number;
+};
+export type SavingsWithdrawInput = Omit<SavingsDepositInput, 'target_amount'>;
+export type SavingsRenameInput = { old_name: string; new_name: string };
+export type SavingsArchiveInput = { goal_name: string };
+export type InsightsResponse = {
+  period: { start: string; end_exclusive: string };
+  trend: { current_eur: number; previous_eur: number; change_pct: number; direction: string };
+  top_categories: Array<{ category: string; amount_eur: number }>;
+  unusual_expenses: Array<{ id: string; date: string; description: string; category: string; amount_eur: number }>;
+  forecast: { total_eur: number | null; lower_eur: number | null; upper_eur: number | null; fallback: boolean; history_months: number; selected_model: string; selection_reason: string };
+  anomalies: Array<{ date: string | null; description: string; category: string; amount_eur: number; anomaly_score: number; severity: string; reasons: string[] }>;
+};
+export type WealthResponse = {
+  as_of: string; net_worth_eur: number; savings_eur: number; locked_eur: number; portfolio_eur: number; debt_eur: number;
+  holdings: Array<{ id: string; symbol: string; name: string; quantity: number; currency: string; cost_eur: number; last_price: number; last_price_date: string | null }>;
+  term_accounts: Array<{ id: string; goal_name: string; name: string; amount_eur: number; currency: string; annual_rate: number; start_date: string | null; maturity_date: string | null; status: string }>;
+};
+export type HouseholdResponse = {
+  household: { id: number; name: string; membership_revision: number; members: Array<{ id: number; display_name: string }> } | null;
+};
+export type ImportSuggestion = {
+  source: string; category: string; subcategory: string;
+  confidence: number | null; subcategory_source: string | null;
+  subcategory_confidence: number | null; model_version: number | null;
+};
+export type ImportPreviewRow = {
+  date: string; description: string; amount: number; currency: string;
+  amount_eur: number | null; category: string; subcategory: string;
+  suggestion: ImportSuggestion; duplicate: boolean; issues: string[];
+};
+export type ImportCounts = { total: number; importable: number; duplicate: number; invalid: number };
+export type ImportParseResponse = {
+  format: string; statement_currency: string; invert_sign: boolean;
+  unknown_currencies: string[]; rows: ImportPreviewRow[]; counts: ImportCounts;
+};
+export type ImportApplyRow = {
+  date: string; description?: string; amount: number;
+  currency?: string | null; category?: string | null; subcategory?: string | null;
+};
+export type ImportApplyRequest = { rows: ImportApplyRow[]; statement_currency?: string | null };
+export type ImportSummary = { imported: number; skipped_duplicate: number; skipped_invalid: number; failed: number };
+export type ImportApplyResponse = {
+  changed: boolean; revision: number | null; affected_ids: string[];
+  message: string | null; summary: ImportSummary;
+};
+export type CategorySuggestion = {
+  description: string; source: string; category: string; subcategory: string;
+  confidence: number | null; subcategory_source: string | null;
+  subcategory_confidence: number | null; model_version: number | null;
+};
+export type ReceiptField = { value: unknown; confidence: number; alternatives: unknown[]; missing: boolean };
+export type ReceiptFields = {
+  date: ReceiptField; amount: ReceiptField; description: ReceiptField;
+  category: ReceiptField; subcategory: ReceiptField; currency: ReceiptField; notes: ReceiptField;
+};
+export type ReceiptLineItem = { description: string; qty: number; unit_price: number | null; line_total: number };
+export type ReceiptAnalyzeResponse = {
+  ok: boolean; engine: string; fallback_code: string | null;
+  fields: ReceiptFields; line_items: ReceiptLineItem[];
+  total_stated: number | null; reconcile_delta: number | null;
+  raw_text: string; warnings: string[];
+};
+export type ReceiptItemInput = {
+  description: string; amount: number; currency?: string | null; date?: string | null;
+  category?: string; subcategory?: string; notes?: string;
+};
+export type ReceiptItemsInput = {
+  items: ReceiptItemInput[]; source_total?: number | null; override_total_mismatch?: boolean;
+};
+export type ReceiptSaveResponse = {
+  changed: boolean; revision: number | null; affected_ids: string[]; message: string | null;
+};
+
+type ApiError = Error & { status?: number; code?: string };
+
+// Caller-managed idempotency keys for pages, shared with the dashboard
+// client flow. A key survives retries of the SAME logical action (its
+// scope) and is released once a response was received — any numeric HTTP
+// status rolls the server claim back — so ONLY a fetch rejection (no
+// response at all) keeps the key for the replay.
+export type OperationKeys = {
+  key: (scope: string) => string;
+  release: (scope: string) => void;
+};
+
+export function createOperationKeys(prefix = 'operation'): OperationKeys {
+  const keys = new Map<string, string>();
+  return {
+    key(scope: string): string {
+      const existing = keys.get(scope);
+      if (existing) return existing;
+      const generated = typeof globalThis.crypto?.randomUUID === 'function'
+        ? globalThis.crypto.randomUUID()
+        : `${prefix}-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+      keys.set(scope, generated);
+      return generated;
+    },
+    release(scope: string): void {
+      keys.delete(scope);
+    },
+  };
+}
+
+export async function withOperationKey<T>(keys: OperationKeys, scope: string,
+                                          request: () => Promise<T>): Promise<T> {
+  try {
+    const result = await request();
+    keys.release(scope);
+    return result;
+  } catch (reason) {
+    if (typeof (reason as ApiError)?.status === 'number') {
+      keys.release(scope);
+    }
+    throw reason;
+  }
+}
+
+export function createApiClient(baseUrl = '') {
+  // Dashboard mutations carry an Idempotency-Key that is stable across
+  // retries of the SAME logical action (same scope). The key is released
+  // once a response was received (any status — failed commands roll the
+  // server claim back) and retained ONLY when fetch itself threw, because
+  // a missing response means the mutation may have committed and a retry
+  // must reuse the same key. Mirrors the LiveActivityPage operationKey flow.
+  const dashboardOperationKeys = createOperationKeys('dashboard');
+
+  function dashboardOperationKey(scope: string): string {
+    return dashboardOperationKeys.key(scope);
+  }
+
+  async function withDashboardOperationKey<T>(scope: string,
+                                              request: () => Promise<T>): Promise<T> {
+    return withOperationKey(dashboardOperationKeys, scope, request);
+  }
+
+  async function get<T>(path: string): Promise<T> {
+    const response = await fetch(`${baseUrl}${path}`, { credentials: 'include' });
+    if (!response.ok) throw await requestError(response);
+    return response.json() as Promise<T>;
+  }
+
+  async function post<T>(path: string, body: unknown, csrfToken?: string,
+                         idempotencyKey?: string): Promise<T> {
+    const response = await fetch(`${baseUrl}${path}`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json',
+        ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
+        ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
+      },
+      body: JSON.stringify(body),
+    });
+    if (!response.ok) throw await requestError(response);
+    return response.json() as Promise<T>;
+  }
+
+  // Multipart upload (receipt analyze, import parse). No Content-Type
+  // header here — the browser must set the multipart boundary itself.
+  async function postForm<T>(path: string, form: FormData,
+                             csrfToken?: string): Promise<T> {
+    const response = await fetch(`${baseUrl}${path}`, {
+      method: 'POST',
+      credentials: 'include',
+      headers: {
+        ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
+      },
+      body: form,
+    });
+    if (!response.ok) throw await requestError(response);
+    return response.json() as Promise<T>;
+  }
+
+  async function patch<T>(path: string, body: unknown, csrfToken: string,
+                          revision?: number, idempotencyKey?: string): Promise<T> {
+    const response = await fetch(`${baseUrl}${path}`, {
+      method: 'PATCH', credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken,
+        ...(revision === undefined ? {} : { 'If-Match': String(revision) }),
+        ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
+      },
+      body: JSON.stringify(body),
+    });
+    if (!response.ok) throw await requestError(response);
+    return response.json() as Promise<T>;
+  }
+
+  async function remove<T>(path: string, csrfToken: string, revision?: number,
+                           idempotencyKey?: string): Promise<T> {
+    const response = await fetch(`${baseUrl}${path}`, {
+      method: 'DELETE', credentials: 'include',
+      headers: {
+        'X-CSRF-Token': csrfToken,
+        ...(revision === undefined ? {} : { 'If-Match': String(revision) }),
+        ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
+      },
+    });
+    if (!response.ok) throw await requestError(response);
+    return response.json() as Promise<T>;
+  }
+
+  async function requestError(response: Response): Promise<ApiError> {
+    const error = new Error(`Request failed: ${response.status}`) as ApiError;
+    error.status = response.status;
+    try {
+      const body = await response.json() as { error?: { message?: string; code?: string } };
+      if (body.error?.message) error.message = body.error.message;
+      // The envelope code lets callers separate domain conflicts (e.g. a
+      // 409 GOAL_NAME_TAKEN) from idempotency replays on the same status.
+      if (body.error?.code) error.code = body.error.code;
+    } catch { /* keep the status fallback */ }
+    return error;
+  }
+
+  return {
+    session: () => get<Session>('/api/web/v1/session'),
+    me: () => get<Me>('/api/web/v1/me'),
+    bootstrap: () => get<Bootstrap>('/api/web/v1/bootstrap'),
+    home: () => get<HomeResponse>('/api/web/v1/home'),
+    homeCharts: (period = 'current') => {
+      const params = new URLSearchParams({ period });
+      return get<HomeChartsResponse>(`/api/web/v1/home/charts?${params.toString()}`);
+    },
+    activityExpenses: (period = 'current', category?: string, limit = 20) => {
+      const params = new URLSearchParams({ period, limit: String(limit) });
+      if (category) params.set('category', category);
+      return get<ActivityExpenses>(`/api/web/v1/activity/expenses?${params.toString()}`);
+    },
+    createExpense: (body: ExpenseCreateInput, csrfToken: string, idempotencyKey?: string) => post<MutationResponse>('/api/web/v1/activity/expenses', body, csrfToken, idempotencyKey),
+    updateExpense: (id: string, body: ExpensePatchInput, csrfToken: string, idempotencyKey?: string) => patch<MutationResponse>(`/api/web/v1/activity/expenses/${encodeURIComponent(id)}`, body, csrfToken, undefined, idempotencyKey),
+    deleteExpense: (id: string, csrfToken: string, idempotencyKey?: string) => remove<MutationResponse>(`/api/web/v1/activity/expenses/${encodeURIComponent(id)}`, csrfToken, undefined, idempotencyKey),
+    undoExpense: (tokenId: string, csrfToken: string, idempotencyKey?: string) => post<MutationResponse>('/api/web/v1/activity/undo', { token_id: tokenId }, csrfToken, idempotencyKey),
+    analyzeReceipt: (file: File, csrfToken?: string) => {
+      const form = new FormData();
+      form.append('image', file);
+      return postForm<ReceiptAnalyzeResponse>('/api/web/v1/activity/receipts/analyze', form, csrfToken);
+    },
+    saveReceiptItems: (body: ReceiptItemsInput, csrfToken: string, idempotencyKey?: string) => post<ReceiptSaveResponse>('/api/web/v1/activity/receipts/items', body, csrfToken, idempotencyKey),
+    parseImport: (file: File, statementCurrency?: string | null, invertSign = false, csrfToken?: string) => {
+      const form = new FormData();
+      form.append('file', file);
+      if (statementCurrency) form.append('statement_currency', statementCurrency);
+      form.append('invert_sign', String(invertSign));
+      return postForm<ImportParseResponse>('/api/web/v1/activity/import/parse', form, csrfToken);
+    },
+    applyImport: (body: ImportApplyRequest, csrfToken: string, idempotencyKey?: string) => post<ImportApplyResponse>('/api/web/v1/activity/import/apply', body, csrfToken, idempotencyKey),
+    suggestCategory: (description: string) => get<CategorySuggestion>(`/api/web/v1/activity/categorization/suggest?description=${encodeURIComponent(description)}`),
+    travel: (asOf?: string, limit = 50) => {
+      const params = new URLSearchParams({ limit: String(limit) });
+      if (asOf) params.set('as_of', asOf);
+      return get<TravelResponse>(`/api/web/v1/travel?${params.toString()}`);
+    },
+    plan: (period = 'current', limit = 50) => {
+      const params = new URLSearchParams({ period, limit: String(limit) });
+      return get<PlanResponse>('/api/web/v1/plan?' + params.toString());
+    },
+    planBudgets: (year?: number, month?: number) => {
+      const params = new URLSearchParams();
+      if (year !== undefined) params.set('year', String(year));
+      if (month !== undefined) params.set('month', String(month));
+      const query = params.toString();
+      return get<PlanBudgetsResponse>(`/api/web/v1/plan/budgets${query ? `?${query}` : ''}`);
+    },
+    upsertBudget: (body: BudgetUpsertInput, csrfToken: string, idempotencyKey?: string) =>
+      post<MutationResponse>('/api/web/v1/plan/budgets', body, csrfToken, idempotencyKey),
+    deleteBudget: (id: number, csrfToken: string, idempotencyKey?: string) =>
+      remove<MutationResponse>(`/api/web/v1/plan/budgets/${id}`, csrfToken, undefined, idempotencyKey),
+    setOverallBudget: (body: OverallBudgetInput, csrfToken: string, idempotencyKey?: string) =>
+      post<MutationResponse>('/api/web/v1/plan/budgets/overall', body, csrfToken, idempotencyKey),
+    savingsGoals: () => get<PlanSavingsGoalsResponse>('/api/web/v1/plan/savings/goals'),
+    createSavingsGoal: (body: SavingsCreateInput, csrfToken: string, idempotencyKey?: string) =>
+      post<MutationResponse>('/api/web/v1/plan/savings/goals', body, csrfToken, idempotencyKey),
+    renameSavingsGoal: (body: SavingsRenameInput, csrfToken: string, idempotencyKey?: string) =>
+      post<MutationResponse>('/api/web/v1/plan/savings/goals/rename', body, csrfToken, idempotencyKey),
+    archiveSavingsGoal: (body: SavingsArchiveInput, csrfToken: string, idempotencyKey?: string) =>
+      post<MutationResponse>('/api/web/v1/plan/savings/goals/archive', body, csrfToken, idempotencyKey),
+    depositToSavings: (body: SavingsDepositInput, csrfToken: string, idempotencyKey?: string) =>
+      post<MutationResponse>('/api/web/v1/plan/savings/deposit', body, csrfToken, idempotencyKey),
+    withdrawFromSavings: (body: SavingsWithdrawInput, csrfToken: string, idempotencyKey?: string) =>
+      post<MutationResponse>('/api/web/v1/plan/savings/withdraw', body, csrfToken, idempotencyKey),
+    restoreSavingsRow: (savingsId: string, csrfToken: string, idempotencyKey?: string) =>
+      post<MutationResponse>(`/api/web/v1/plan/savings/rows/${encodeURIComponent(savingsId)}/restore`, {}, csrfToken, idempotencyKey),
+    insights: (period = 'current', limit = 5) => {
+      const params = new URLSearchParams({ period, limit: String(limit) });
+      return get<InsightsResponse>('/api/web/v1/insights?' + params.toString());
+    },
+    wealth: (asOf?: string, limit = 50) => {
+      const params = new URLSearchParams({ limit: String(limit) });
+      if (asOf) params.set('as_of', asOf);
+      return get<WealthResponse>('/api/web/v1/wealth?' + params.toString());
+    },
+    household: () => get<HouseholdResponse>('/api/web/v1/household'),
+    dashboardCatalog: () => get<DashboardCatalog>('/api/web/v1/dashboard-catalog'),
+    dashboards: () => get<Dashboard[]>('/api/web/v1/dashboards'),
+    dashboard: (id: string) => get<Dashboard>(`/api/web/v1/dashboards/${encodeURIComponent(id)}`),
+    dashboardData: (id: string) => get<DashboardDataResponse>('/api/web/v1/dashboards/' + encodeURIComponent(id) + '/data'),
+    panelPreview: (query: DashboardQuery, title: string, csrfToken: string) => post<DashboardPanelData>('/api/web/v1/panel-previews', { query, title }, csrfToken),
+    dashboardDraft: (instruction: string, currentDefinition: DashboardDefinition, csrfToken: string) => post<DashboardDraftResponse>('/api/web/v1/dashboard-drafts', { instruction, current_definition: currentDefinition }, csrfToken),
+    createDashboard: (body: DashboardInput, csrfToken: string) =>
+      withDashboardOperationKey('create', () =>
+        post<Dashboard>('/api/web/v1/dashboards', body, csrfToken, dashboardOperationKey('create'))),
+    updateDashboard: (id: string, body: Partial<DashboardInput>, csrfToken: string, revision: number) => {
+      const scope = `update:${id}`;
+      return withDashboardOperationKey(scope, () =>
+        patch<Dashboard>(`/api/web/v1/dashboards/${encodeURIComponent(id)}`, body, csrfToken, revision, dashboardOperationKey(scope)));
+    },
+    deleteDashboard: (id: string, csrfToken: string, revision: number) => {
+      const scope = `delete:${id}`;
+      return withDashboardOperationKey(scope, () =>
+        remove<{ deleted: boolean; revision: number }>(`/api/web/v1/dashboards/${encodeURIComponent(id)}`, csrfToken, revision, dashboardOperationKey(scope)));
+    },
+    exchangeStartupSecret: (secret: string) => post<{ ready: boolean }>('/api/web/v1/session/exchange', { secret }),
+    login: (username: string, password: string) => post<LoginResult>('/api/web/v1/session/login', { username, password }),
+    logout: (csrfToken: string) => fetch(`${baseUrl}/api/web/v1/session`, {
+      method: 'DELETE', credentials: 'include', headers: { 'X-CSRF-Token': csrfToken },
+    }).then(async (response) => {
+      if (!response.ok) throw await requestError(response);
+      return response.json() as Promise<{ authenticated: boolean }>;
+    }),
+  };
+}

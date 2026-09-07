@@ -139,6 +139,10 @@ def test_apply_unknown_category_400(client, auth_header):
         headers=auth_header,
     )
     assert r.status_code == 400
+    # Project error envelope with a stable code (services.commands message).
+    err = r.json()["error"]
+    assert err["code"] == "PROPOSAL_INVALID"
+    assert "nonexistent cat" in err["message"].lower()
 
 
 def test_apply_unsupported_type_422(client, auth_header):
@@ -148,6 +152,7 @@ def test_apply_unsupported_type_422(client, auth_header):
         headers=auth_header,
     )
     assert r.status_code == 422
+    assert r.json()["error"]["code"] == "UNSUPPORTED_PROPOSAL_TYPE"
 
 
 def test_apply_rate_limited(client, auth_header, test_user):

@@ -1,0 +1,472 @@
+import { describe, expect, it, vi } from 'vitest';
+import { createApiClient, type DashboardInput } from './client';
+
+describe('desktop API client', () => {
+  it('sends cookies and startup secret exchange payloads', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({ authenticated: false, user: null }), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({ ready: true }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const client = createApiClient('http://127.0.0.1:9000');
+
+    await client.session();
+    await client.exchangeStartupSecret('secret');
+
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ credentials: 'include' });
+    expect(fetchMock.mock.calls[1][1]).toMatchObject({
+      method: 'POST', credentials: 'include',
+      body: JSON.stringify({ secret: 'secret' }),
+    });
+  });
+
+  it('sends CSRF on logout', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ authenticated: false }), { status: 200 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    await createApiClient().logout('csrf');
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({
+      method: 'DELETE', credentials: 'include', headers: { 'X-CSRF-Token': 'csrf' },
+    });
+  });
+
+  it('sends CSRF and revision headers for dashboard edits', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ id: 'board/1', revision: 2 }), { status: 200 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    await createApiClient('http://127.0.0.1:9000').updateDashboard(
+      'board/1', { name: 'Updated' }, 'csrf', 1,
+    );
+    expect(fetchMock.mock.calls[0][0]).toBe('http://127.0.0.1:9000/api/web/v1/dashboards/board%2F1');
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({
+      method: 'PATCH', credentials: 'include',
+      headers: { 'X-CSRF-Token': 'csrf', 'If-Match': '1' },
+    });
+  });
+
+  it('requests a bounded, date-scoped Travel payload', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ as_of: '2026-08-30', trips: [] }), { status: 200 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    await createApiClient('http://127.0.0.1:9000').travel('2026-08-30', 10);
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      'http://127.0.0.1:9000/api/web/v1/travel?limit=10&as_of=2026-08-30',
+    );
+  });
+
+  it('sends CSRF without dashboard revision headers for Activity mutations', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({
+        changed: true, revision: 2, affected_ids: ['expense-1'],
+        undo_token: null, message: 'Expense added.',
+      }), { status: 200 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    await createApiClient('http://127.0.0.1:9000').createExpense(
+      { description: 'Coffee', amount_eur: 2.5 }, 'csrf',
+    );
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({
+      method: 'POST', credentials: 'include',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': 'csrf' },
+    });
+    expect(fetchMock.mock.calls[0][1].headers).not.toHaveProperty('If-Match');
+  });
+
+  it('sends the same-operation idempotency key for Activity mutations', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({
+        changed: true, revision: 2, affected_ids: ['expense-1'],
+        undo_token: null, message: 'Expense added.',
+      }), { status: 200 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    await createApiClient().createExpense(
+      { description: 'Coffee', amount_eur: 2.5 }, 'csrf', 'activity-create-1',
+    );
+    expect(fetchMock.mock.calls[0][1].headers).toMatchObject({
+      'X-CSRF-Token': 'csrf', 'Idempotency-Key': 'activity-create-1',
+    });
+  });
+
+  it('sends an idempotency key for dashboard creation and reuses it while retrying', async () => {
+    const fetchMock = vi.fn()
+      .mockRejectedValueOnce(new TypeError('network down'))
+      .mockResolvedValue(new Response(JSON.stringify({ id: 'board-1', revision: 1 }), { status: 201 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const client = createApiClient('http://127.0.0.1:9000');
+    const body: DashboardInput = {
+      name: 'Board', scope: 'PERSONAL',
+      definition_json: { schema_version: 1, panels: [] },
+      definition_version: 1, is_default: false,
+    };
+    await expect(client.createDashboard(body, 'csrf')).rejects.toBeInstanceOf(TypeError);
+    await client.createDashboard(body, 'csrf');
+    const firstHeaders = fetchMock.mock.calls[0][1].headers as Record<string, string>;
+    const retryHeaders = fetchMock.mock.calls[1][1].headers as Record<string, string>;
+    expect(firstHeaders['Idempotency-Key']).toBeTruthy();
+    expect(retryHeaders['Idempotency-Key']).toBe(firstHeaders['Idempotency-Key']);
+  });
+
+  it('releases the dashboard key on a received rejection so a corrected payload can succeed', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        error: { code: 'DASHBOARD_NAME_EXISTS', message: 'Dashboard name already exists' },
+      }), { status: 409 }))
+      .mockImplementation(() =>
+        Promise.resolve(new Response(JSON.stringify({ id: 'board-1', revision: 1 }), { status: 201 })));
+    vi.stubGlobal('fetch', fetchMock);
+    const client = createApiClient('http://127.0.0.1:9000');
+    const body: DashboardInput = {
+      name: 'Taken', scope: 'PERSONAL',
+      definition_json: { schema_version: 1, panels: [] },
+      definition_version: 1, is_default: false,
+    };
+    await expect(client.createDashboard(body, 'csrf')).rejects.toMatchObject({ status: 409 });
+    const corrected = await client.createDashboard({ ...body, name: 'Free' }, 'csrf');
+    expect(corrected).toMatchObject({ id: 'board-1' });
+    const rejectedKey = (fetchMock.mock.calls[0][1].headers as Record<string, string>)['Idempotency-Key'];
+    const correctedKey = (fetchMock.mock.calls[1][1].headers as Record<string, string>)['Idempotency-Key'];
+    expect(rejectedKey).toBeTruthy();
+    expect(correctedKey).not.toBe(rejectedKey);
+  });
+
+  it('starts a fresh idempotency key once a dashboard creation succeeded', async () => {
+    const fetchMock = vi.fn().mockImplementation(() =>
+      Promise.resolve(new Response(JSON.stringify({ id: 'board-1', revision: 1 }), { status: 201 })),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const client = createApiClient('http://127.0.0.1:9000');
+    const body: DashboardInput = {
+      name: 'Board', scope: 'PERSONAL',
+      definition_json: { schema_version: 1, panels: [] },
+      definition_version: 1, is_default: false,
+    };
+    await client.createDashboard(body, 'csrf');
+    await client.createDashboard({ ...body, name: 'Second' }, 'csrf');
+    const firstKey = (fetchMock.mock.calls[0][1].headers as Record<string, string>)['Idempotency-Key'];
+    const secondKey = (fetchMock.mock.calls[1][1].headers as Record<string, string>)['Idempotency-Key'];
+    expect(secondKey).toBeTruthy();
+    expect(secondKey).not.toBe(firstKey);
+  });
+
+  it('sends stable per-dashboard idempotency keys for dashboard update and delete', async () => {
+    const ok = () =>
+      Promise.resolve(new Response(JSON.stringify({ id: 'b1', revision: 2 }), { status: 200 }));
+    const fetchMock = vi.fn()
+      .mockRejectedValueOnce(new TypeError('network down'))
+      .mockImplementation(ok);
+    vi.stubGlobal('fetch', fetchMock);
+    const client = createApiClient('http://127.0.0.1:9000');
+    await expect(client.updateDashboard('b1', { name: 'X' }, 'csrf', 1)).rejects.toBeInstanceOf(TypeError);
+    await client.updateDashboard('b1', { name: 'X' }, 'csrf', 1);
+    await client.updateDashboard('b1', { name: 'Y' }, 'csrf', 2);
+    await client.deleteDashboard('b1', 'csrf', 2);
+    const retryHeaders = fetchMock.mock.calls[1][1].headers as Record<string, string>;
+    const nextActionHeaders = fetchMock.mock.calls[2][1].headers as Record<string, string>;
+    const deleteHeaders = fetchMock.mock.calls[3][1].headers as Record<string, string>;
+    expect(retryHeaders['Idempotency-Key']).toBeTruthy();
+    expect(nextActionHeaders['Idempotency-Key']).not.toBe(retryHeaders['Idempotency-Key']);
+    expect(deleteHeaders['Idempotency-Key']).toBeTruthy();
+  });
+
+  it('requests a bounded Plan period', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ period: { start: '2026-08-01', end_exclusive: '2026-09-01' } }), { status: 200 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    await createApiClient('http://127.0.0.1:9000').plan('2026-08', 10);
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      'http://127.0.0.1:9000/api/web/v1/plan?period=2026-08&limit=10',
+    );
+  });
+
+  it('requests plan budget rows with optional year and month query params', async () => {
+    const fetchMock = vi.fn().mockImplementation(
+      () => Promise.resolve(new Response(JSON.stringify({ rows: [] }), { status: 200 })),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const client = createApiClient('http://127.0.0.1:9000');
+    await client.planBudgets(2026, 9);
+    await client.planBudgets();
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      'http://127.0.0.1:9000/api/web/v1/plan/budgets?year=2026&month=9',
+    );
+    expect(fetchMock.mock.calls[1][0]).toBe('http://127.0.0.1:9000/api/web/v1/plan/budgets');
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ credentials: 'include' });
+  });
+
+  it('upserts plan budgets with CSRF and only sends an Idempotency-Key when provided', async () => {
+    const fetchMock = vi.fn().mockImplementation(() =>
+      Promise.resolve(new Response(JSON.stringify({
+        changed: true, revision: 4, affected_ids: ['2026-9:Groceries:'],
+        undo_token: null, message: 'Budget saved.',
+      }), { status: 200 })));
+    vi.stubGlobal('fetch', fetchMock);
+    const client = createApiClient('http://127.0.0.1:9000');
+    const body = { year: 2026, month: 9, category: 'Groceries', subcategory: '', amount: 150, currency: 'EUR' };
+    await client.upsertBudget(body, 'csrf');
+    await client.upsertBudget(body, 'csrf', 'plan-upsert-1');
+    const [withoutKey, withKey] = fetchMock.mock.calls;
+    expect(withoutKey[0]).toBe('http://127.0.0.1:9000/api/web/v1/plan/budgets');
+    expect(withoutKey[1]).toMatchObject({ method: 'POST', credentials: 'include' });
+    expect((withoutKey[1].headers as Record<string, string>)['Idempotency-Key']).toBeUndefined();
+    expect(withKey[0]).toBe('http://127.0.0.1:9000/api/web/v1/plan/budgets');
+    expect(withKey[1].headers).toMatchObject({
+      'Content-Type': 'application/json', 'X-CSRF-Token': 'csrf', 'Idempotency-Key': 'plan-upsert-1',
+    });
+    expect(JSON.parse(String(withKey[1].body))).toEqual(body);
+  });
+
+  it('parses the BUDGET_NOT_FOUND envelope and carries CSRF on budget deletes', async () => {
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        error: { code: 'BUDGET_NOT_FOUND', message: 'Budget row not found' },
+      }), { status: 404 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        changed: true, revision: 5, affected_ids: [], undo_token: null, message: 'Budget deleted.',
+      }), { status: 200 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const client = createApiClient('http://127.0.0.1:9000');
+    await expect(client.deleteBudget(17, 'csrf', 'plan-delete-1')).rejects.toMatchObject({
+      status: 404, message: 'Budget row not found',
+    });
+    await client.deleteBudget(17, 'csrf', 'plan-delete-2');
+    const [failed, ok] = fetchMock.mock.calls;
+    expect(failed[0]).toBe('http://127.0.0.1:9000/api/web/v1/plan/budgets/17');
+    expect(failed[1]).toMatchObject({ method: 'DELETE', credentials: 'include' });
+    expect(failed[1].headers).toMatchObject({ 'X-CSRF-Token': 'csrf', 'Idempotency-Key': 'plan-delete-1' });
+    expect(ok[1].headers).toMatchObject({ 'Idempotency-Key': 'plan-delete-2' });
+  });
+
+  it('saves the overall monthly budget against the dedicated endpoint', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({
+        changed: true, revision: 6, affected_ids: [], undo_token: null, message: 'Overall budget saved.',
+      }), { status: 200 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    await createApiClient('http://127.0.0.1:9000').setOverallBudget({ amount: 2400, currency: 'EUR' }, 'csrf', 'overall-1');
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe('http://127.0.0.1:9000/api/web/v1/plan/budgets/overall');
+    expect(init).toMatchObject({ method: 'POST', credentials: 'include' });
+    expect(init.headers).toMatchObject({
+      'Content-Type': 'application/json', 'X-CSRF-Token': 'csrf', 'Idempotency-Key': 'overall-1',
+    });
+    expect(JSON.parse(String(init.body))).toEqual({ amount: 2400, currency: 'EUR' });
+  });
+
+  it('fetches the savings goals list from the pinned GET endpoint', async () => {
+    const goals = {
+      goals: [{
+        goal_name: 'House', balance_eur: 500, target_eur: 10000,
+        interest_rate_pct: 1.5, progress: 0.05, currency: 'EUR',
+      }],
+      total_balance_eur: 500, interest_total_eur: 0, unallocated_eur: 1200,
+    };
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify(goals), { status: 200 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const result = await createApiClient('http://127.0.0.1:9000').savingsGoals();
+    expect(fetchMock.mock.calls[0][0]).toBe('http://127.0.0.1:9000/api/web/v1/plan/savings/goals');
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ credentials: 'include' });
+    expect(result.total_balance_eur).toBe(500);
+    expect(result.goals[0]).toMatchObject({ goal_name: 'House', currency: 'EUR' });
+  });
+
+  it('creates savings goals with CSRF and only sends an Idempotency-Key when provided', async () => {
+    const fetchMock = vi.fn().mockImplementation(() =>
+      Promise.resolve(new Response(JSON.stringify({
+        changed: true, revision: 8, affected_ids: ['savings-1'],
+        undo_token: null, message: 'Savings goal created.',
+      }), { status: 200 })));
+    vi.stubGlobal('fetch', fetchMock);
+    const client = createApiClient('http://127.0.0.1:9000');
+    const body = {
+      goal_name: 'House', target_amount: 10000, currency: 'EUR', interest_rate_pct: 1.5,
+      initial_deposit: { amount: 500, currency: 'EUR', date: '2026-09-06' },
+    };
+    await client.createSavingsGoal(body, 'csrf');
+    await client.createSavingsGoal(body, 'csrf', 'savings-create-1');
+    const [withoutKey, withKey] = fetchMock.mock.calls;
+    expect(withoutKey[0]).toBe('http://127.0.0.1:9000/api/web/v1/plan/savings/goals');
+    expect(withoutKey[1]).toMatchObject({ method: 'POST', credentials: 'include' });
+    expect((withoutKey[1].headers as Record<string, string>)['Idempotency-Key']).toBeUndefined();
+    expect(withKey[0]).toBe('http://127.0.0.1:9000/api/web/v1/plan/savings/goals');
+    expect(withKey[1].headers).toMatchObject({
+      'Content-Type': 'application/json', 'X-CSRF-Token': 'csrf', 'Idempotency-Key': 'savings-create-1',
+    });
+    expect(JSON.parse(String(withKey[1].body))).toEqual(body);
+  });
+
+  it('surfaces the INSUFFICIENT_FUNDS envelope on a rejected deposit', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      new Response(JSON.stringify({
+        error: { code: 'INSUFFICIENT_FUNDS', message: 'Insufficient funds: need 250.00 EUR, have 120.00 EUR.' },
+      }), { status: 422 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const client = createApiClient('http://127.0.0.1:9000');
+    await expect(client.depositToSavings({ goal_name: 'House', amount: 250 }, 'csrf', 'sav-dep-1'))
+      .rejects.toMatchObject({
+        status: 422, code: 'INSUFFICIENT_FUNDS',
+        message: 'Insufficient funds: need 250.00 EUR, have 120.00 EUR.',
+      });
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe('http://127.0.0.1:9000/api/web/v1/plan/savings/deposit');
+    expect(init).toMatchObject({ method: 'POST', credentials: 'include' });
+    expect(init.headers).toMatchObject({
+      'Content-Type': 'application/json', 'X-CSRF-Token': 'csrf', 'Idempotency-Key': 'sav-dep-1',
+    });
+    expect(JSON.parse(String(init.body))).toEqual({ goal_name: 'House', amount: 250 });
+  });
+
+  it('sends the remaining savings mutations to their pinned endpoints', async () => {
+    const fetchMock = vi.fn().mockImplementation(() =>
+      Promise.resolve(new Response(JSON.stringify({
+        changed: true, revision: 9, affected_ids: [], undo_token: null, message: 'ok.',
+      }), { status: 200 })));
+    vi.stubGlobal('fetch', fetchMock);
+    const client = createApiClient('http://127.0.0.1:9000');
+    await client.renameSavingsGoal({ old_name: 'House', new_name: 'Home' }, 'csrf', 'sav-rename-1');
+    await client.archiveSavingsGoal({ goal_name: 'Home' }, 'csrf', 'sav-archive-1');
+    await client.withdrawFromSavings({ goal_name: 'Home', amount: 25, currency: 'EUR' }, 'csrf');
+    await client.restoreSavingsRow('row/9', 'csrf', 'sav-restore-1');
+    const [rename, archive, withdraw, restore] = fetchMock.mock.calls;
+    expect(rename[0]).toBe('http://127.0.0.1:9000/api/web/v1/plan/savings/goals/rename');
+    expect(JSON.parse(String(rename[1].body))).toEqual({ old_name: 'House', new_name: 'Home' });
+    expect(archive[0]).toBe('http://127.0.0.1:9000/api/web/v1/plan/savings/goals/archive');
+    expect(JSON.parse(String(archive[1].body))).toEqual({ goal_name: 'Home' });
+    expect(withdraw[0]).toBe('http://127.0.0.1:9000/api/web/v1/plan/savings/withdraw');
+    expect((withdraw[1].headers as Record<string, string>)['Idempotency-Key']).toBeUndefined();
+    expect(restore[0]).toBe('http://127.0.0.1:9000/api/web/v1/plan/savings/rows/row%2F9/restore');
+    for (const call of fetchMock.mock.calls) {
+      expect(call[1]).toMatchObject({ method: 'POST', credentials: 'include' });
+      expect(call[1].headers).toMatchObject({ 'X-CSRF-Token': 'csrf' });
+    }
+  });
+
+  it('uploads receipt images as multipart with CSRF and no JSON content type', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({ ok: true, engine: 'test', fields: {} }), { status: 200 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const file = new File(['bytes'], 'receipt.png', { type: 'image/png' });
+    await createApiClient('http://127.0.0.1:9000').analyzeReceipt(file, 'csrf');
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe('http://127.0.0.1:9000/api/web/v1/activity/receipts/analyze');
+    expect(init).toMatchObject({ method: 'POST', credentials: 'include' });
+    expect(init.body).toBeInstanceOf(FormData);
+    expect((init.body as FormData).get('image')).toBe(file);
+    expect(init.headers).toMatchObject({ 'X-CSRF-Token': 'csrf' });
+    expect(init.headers).not.toHaveProperty('Content-Type');
+    expect(init.headers).not.toHaveProperty('Idempotency-Key');
+  });
+
+  it('parses statements as multipart with the currency and sign options', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({
+        format: 'csv', statement_currency: 'USD', invert_sign: true, unknown_currencies: [],
+        rows: [], counts: { total: 0, importable: 0, duplicate: 0, invalid: 0 },
+      }), { status: 200 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const file = new File(['a,b'], 'statement.csv', { type: 'text/csv' });
+    await createApiClient('http://127.0.0.1:9000').parseImport(file, 'USD', true, 'csrf');
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe('http://127.0.0.1:9000/api/web/v1/activity/import/parse');
+    expect(init.body).toBeInstanceOf(FormData);
+    const form = init.body as FormData;
+    expect(form.get('file')).toBe(file);
+    expect(form.get('statement_currency')).toBe('USD');
+    expect(form.get('invert_sign')).toBe('true');
+    expect(init.headers).toMatchObject({ 'X-CSRF-Token': 'csrf' });
+  });
+
+  it('applies imports with an Idempotency-Key and surfaces the error envelope', async () => {
+    const fetchMock = vi.fn().mockResolvedValueOnce(
+      new Response(JSON.stringify({
+        error: { code: 'IDEMPOTENCY_KEY_REUSED', message: 'Idempotency key reused' },
+      }), { status: 409 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const body = {
+      rows: [{ date: '2026-09-01', description: 'Coop', amount: -12.4, currency: 'EUR', category: 'Groceries' }],
+      statement_currency: 'EUR',
+    };
+    const client = createApiClient('http://127.0.0.1:9000');
+    await expect(client.applyImport(body, 'csrf', 'import-1')).rejects.toMatchObject({
+      status: 409, message: 'Idempotency key reused',
+    });
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe('http://127.0.0.1:9000/api/web/v1/activity/import/apply');
+    expect(init).toMatchObject({ method: 'POST', credentials: 'include' });
+    expect(init.headers).toMatchObject({
+      'Content-Type': 'application/json', 'X-CSRF-Token': 'csrf', 'Idempotency-Key': 'import-1',
+    });
+    expect(JSON.parse(String(init.body))).toEqual(body);
+  });
+
+  it('saves receipt items with CSRF and the required Idempotency-Key', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({
+        changed: true, revision: 3, affected_ids: ['expense-3'], message: 'Saved 1 items from this receipt.',
+      }), { status: 200 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const body = {
+      items: [{ description: 'Milk', amount: 3.5, currency: 'EUR', category: 'Groceries' }],
+      source_total: 3.5, override_total_mismatch: false,
+    };
+    await createApiClient('http://127.0.0.1:9000').saveReceiptItems(body, 'csrf', 'receipt-1');
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe('http://127.0.0.1:9000/api/web/v1/activity/receipts/items');
+    expect(init.headers).toMatchObject({
+      'Content-Type': 'application/json', 'X-CSRF-Token': 'csrf', 'Idempotency-Key': 'receipt-1',
+    });
+    expect(JSON.parse(String(init.body))).toEqual(body);
+  });
+
+  it('requests home charts for a period and surfaces the PERIOD_INVALID envelope', async () => {
+    const charts = {
+      period: { start: '2026-09-01', end_exclusive: '2026-10-01' },
+      savings_target_pct: 10, savings_goal_pct: 20,
+      sparklines: { income: [1, 2], expenses: [3] },
+      category_totals: [{ category: 'Groceries', amount_eur: 12.5 }],
+      budget_vs_actual: [], monthly_trend: [], savings_balance: [], allocation: [], top_expenses: [],
+    };
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify(charts), { status: 200 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        error: { code: 'PERIOD_INVALID', message: 'Unknown period 2026-13' },
+      }), { status: 422 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const client = createApiClient('http://127.0.0.1:9000');
+
+    const result = await client.homeCharts();
+    expect(fetchMock.mock.calls[0][0]).toBe('http://127.0.0.1:9000/api/web/v1/home/charts?period=current');
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ credentials: 'include' });
+    expect(result.category_totals).toEqual([{ category: 'Groceries', amount_eur: 12.5 }]);
+
+    await expect(client.homeCharts('2026-13')).rejects.toMatchObject({
+      status: 422, message: 'Unknown period 2026-13',
+    });
+    expect(fetchMock.mock.calls[1][0]).toBe('http://127.0.0.1:9000/api/web/v1/home/charts?period=2026-13');
+  });
+
+  it('requests categorization suggestions with an encoded description', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({
+        description: 'Coop AG', source: 'keyword', category: 'Groceries', subcategory: '',
+        confidence: 1, subcategory_source: null, subcategory_confidence: null, model_version: null,
+      }), { status: 200 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    await createApiClient('http://127.0.0.1:9000').suggestCategory('Coop AG');
+    expect(fetchMock.mock.calls[0][0]).toBe(
+      'http://127.0.0.1:9000/api/web/v1/activity/categorization/suggest?description=Coop%20AG',
+    );
+  });
+});

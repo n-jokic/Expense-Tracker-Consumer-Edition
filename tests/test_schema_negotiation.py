@@ -1,5 +1,5 @@
 """
-Schema-version negotiation tests (Sync v3): legacy clients (no field)
+Schema-version negotiation tests (Sync v4): legacy clients (no field)
 keep working; a wrong schema_version gets 426 Upgrade Required; /health
 and /api/v2/bootstrap expose the protocol version.
 """
@@ -67,8 +67,26 @@ def test_wrong_version_upgrade_required(client, auth_headers):
                     json={'schema_version': PROTOCOL_VERSION + 1, 'changes': []},
                     headers=auth_headers)
     assert r.status_code == 426
-    detail = r.json()["detail"]
-    assert detail["required"] == PROTOCOL_VERSION
+    # Project error envelope: code + message + details (negotiation data
+    # lives INSIDE details so the 426 semantics survive the shape change).
+    err = r.json()["error"]
+    assert err["code"] == "SYNC_PROTOCOL_INCOMPATIBLE"
+    assert "schema version mismatch" in err["message"]
+    assert err["details"]["required"] == PROTOCOL_VERSION
+    assert err["details"]["received"] == PROTOCOL_VERSION + 1
+    assert err["details"]["supported_versions"] == [PROTOCOL_VERSION]
+
+
+def test_sync_contract_documents_v4_fields_and_upgrade_response():
+    operation = api.app.openapi()["paths"]["/api/v2/sync"]["post"]
+    schema = operation["requestBody"]["content"]["application/json"]["schema"]
+    assert schema == {"$ref": "#/components/schemas/SyncRequest"}
+    properties = api.app.openapi()["components"]["schemas"]["SyncRequest"]["properties"]
+    assert {"snapshot_page", "client_name"} <= set(properties)
+    incompatibility = operation["responses"]["426"]
+    example = incompatibility["content"]["application/json"]["example"]["error"]
+    assert example["code"] == "SYNC_PROTOCOL_INCOMPATIBLE"
+    assert example["details"]["supported_versions"] == [PROTOCOL_VERSION]
 
 
 def test_bootstrap_carries_version(client, auth_headers):

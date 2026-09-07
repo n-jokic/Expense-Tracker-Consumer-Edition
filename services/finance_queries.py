@@ -22,15 +22,25 @@ from __future__ import annotations
 
 import calendar
 import math
+import re
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 
 import pandas as pd
 
 import db
 import finance as fin
-from domain.periods import Period, month_bounds, month_weights, parse_date
+from domain.money import NEAR_LIMIT_THRESHOLD, SAVINGS_GOAL_PCT, SAVINGS_TARGET_PCT
+from domain.periods import (
+    Period,
+    month_bounds,
+    month_period,
+    month_weights,
+    parse_date,
+    quarter_period,
+    year_period,
+)
 
 # Inlined from utils.effective_category_budgets to keep this module
 # Streamlit-free (utils imports streamlit at top; R6 will move this to domain).
@@ -85,9 +95,12 @@ def effective_category_budgets_for_period(budgets: pd.DataFrame,
 #
 # Delete participation: income/expenses/savings/savings_accounts are soft-deleted
 # and read here EXPLICITLY excluding is_deleted rows (via db.get_* defaults).
-# loans/holdings have no soft delete — a hard-deleted loan removes its financing
-# inflow; a hard-deleted holding releases its cost basis (mistake-correction
-# semantics until the FIN-09 sale workflow lands).
+# loans/holdings are ALSO soft-deleted (db.delete_loan / db.delete_holding set
+# deleted_at): db.get_loans / db.get_holdings exclude those rows, so a
+# soft-deleted loan drops out of the financing inflow and a soft-deleted holding
+# releases its cost basis. The in-transaction validator
+# (commands._unallocated_eur_in_session) applies the same deleted_at filters,
+# so validation and the canonical read see the same snapshot.
 #
 # Money rules: Decimal cents internally, quantized to €0.01 at this boundary;
 # equality tolerance EUR_TOLERANCE (€0.01) — never 1e-6-style epsilons;
@@ -695,3 +708,265 @@ def compare_spending_periods(
                               difference_eur=round(diff, 2),
                               change_pct=round(pct, 2) if pct is not None else None,
                               transactions_a=n_a, transactions_b=n_b)
+
+
+# ── Home charts (Wave 5B-1 — GET /api/web/v1/home/charts) ────────────────────
+#
+# Ports of the legacy dashboard chart aggregations (app_pages/dashboard.py),
+# generalized from "the selected month" to an arbitrary half-open Period
+# ([start, end_exclusive), domain/periods.py:18-30). All functions are
+# Streamlit-free; rows come from db.get_* whose include_deleted=False default
+# excludes soft-deleted rows (same filter get_expense_summary relies on).
+# Scope is personal (user_id) only — household pooling is out of scope for
+# the charts endpoint. EUR floats are rounded to 2dp at this boundary; the
+# route in server/desktop/home_activity.py validates the orchestrator's dict
+# against HomeChartsResponse.
+
+_CHART_PERIOD_MESSAGE = ("period must be 'current', 'last', 'YYYY-MM', "
+                         "'YYYY-Q1'..'YYYY-Q4', or 'YYYY'")
+_QUARTER_PATTERN = re.compile(r"^(\d{4})-q([1-4])$")  # spec is lowercased first
+_YEAR_PATTERN = re.compile(r"^(\d{4})$")
+
+
+def parse_chart_period(spec: str | None) -> Period:
+    """Home-chart period grammar: 'current' | 'last' | 'YYYY-MM' | 'YYYY-Q[1-4]' | 'YYYY'.
+
+    Month forms delegate to month_period (domain/periods.py:49-62); quarters
+    and years use quarter_period / year_period (domain/periods.py:37-46).
+    Raises ValueError on anything else (the route maps that to 422
+    PERIOD_INVALID, mirroring _period() in server/desktop/home_activity.py).
+    """
+    text = (spec or "current").strip().lower()
+    quarter = _QUARTER_PATTERN.match(text)
+    if quarter:
+        return quarter_period(int(quarter.group(1)), int(quarter.group(2)))
+    year = _YEAR_PATTERN.match(text)
+    if year:
+        try:
+            return year_period(int(year.group(1)))
+        except ValueError as exc:
+            raise ValueError(_CHART_PERIOD_MESSAGE) from exc
+    try:
+        return month_period(text)
+    except (ValueError, OverflowError) as exc:
+        # OverflowError: month_period's end-of-month arithmetic
+        # (domain/periods.py:62) overflows date.max for e.g. "9999-12";
+        # convert to the stable ValueError the route maps to 422
+        # PERIOD_INVALID instead of leaking a 500 INTERNAL_ERROR.
+        raise ValueError(_CHART_PERIOD_MESSAGE) from exc
+
+
+def _as_date(value):
+    """Normalize pandas Timestamps/datetimes to a plain date."""
+    return value.date() if hasattr(value, "date") else value
+
+
+def _period_frame(df: pd.DataFrame, period: Period) -> pd.DataFrame:
+    """Half-open [start, end_exclusive) row filter.
+
+    Port of the legacy dashboard flt() (dashboard.py:646-650). NaT dates
+    never match, so they drop out like they do in list_expenses' _in_month.
+    """
+    if df is None or df.empty or "date" not in df.columns:
+        return df
+    return df[(df["date"] >= pd.Timestamp(period.start))
+              & (df["date"] < pd.Timestamp(period.end_exclusive))]
+
+
+def category_totals_for_period(expenses: pd.DataFrame, period: Period) -> list[dict]:
+    """Expenses in the period grouped by category, largest first.
+
+    Port of the C4 aggregation input (dashboard.py:1000-1001
+    ``exp.groupby("category")["amount_eur"].sum()``) over the flt() period
+    filter (dashboard.py:646-650). Ties break alphabetically for stability.
+    """
+    frame = _period_frame(expenses, period)
+    if frame is None or frame.empty or "category" not in frame.columns:
+        return []
+    totals = frame.groupby("category")["amount_eur"].sum()
+    ordered = sorted(totals.items(), key=lambda kv: (-float(kv[1]), str(kv[0])))
+    return [{"category": str(cat), "amount_eur": round(float(value), 2)}
+            for cat, value in ordered]
+
+
+def _calendar_months(period: Period) -> list[date]:
+    """First day of each calendar month intersecting the period, in order."""
+    months = []
+    cursor = period.start.replace(day=1)
+    while cursor < period.end_exclusive:
+        months.append(cursor)
+        cursor = (cursor.replace(day=28) + timedelta(days=4)).replace(day=1)
+    return months
+
+
+def _month_sum(frame: pd.DataFrame, col: str, month_start: date) -> float:
+    """Whole-calendar-month sum — port of mv() (dashboard.py:1041-1044)."""
+    if frame is None or frame.empty or col not in frame.columns:
+        return 0.0
+    month_end = (month_start.replace(day=28) + timedelta(days=4)).replace(day=1)
+    rows = frame[(frame["date"] >= pd.Timestamp(month_start))
+                 & (frame["date"] < pd.Timestamp(month_end))]
+    if rows.empty:
+        return 0.0
+    return round(float(pd.to_numeric(rows[col], errors="coerce").fillna(0.0).sum()), 2)
+
+
+def monthly_trend_for_period(income: pd.DataFrame, expenses: pd.DataFrame,
+                             savings: pd.DataFrame, period: Period) -> list[dict]:
+    """Income/expenses/savings per calendar month intersecting the period.
+
+    Port of the dashboard trend (dashboard.py:1036-1051): one bucket per
+    month in period_range(start, end_exclusive - 1 day, freq="M") with mv()'s
+    whole-calendar-month membership — partial edge months are included in
+    full. Frames are expected already period-filtered (legacy feeds it
+    flt()-masked frames), so edge-month rows outside the period never count.
+    Income sums actual_eur, expenses amount_eur, savings deposited_eur
+    (dashboard.py:1048-1050).
+    """
+    return [{"month": month.strftime("%Y-%m"),
+             "income_eur": _month_sum(income, "actual_eur", month),
+             "expenses_eur": _month_sum(expenses, "amount_eur", month),
+             "savings_eur": _month_sum(savings, "deposited_eur", month)}
+            for month in _calendar_months(period)]
+
+
+def savings_balance_series(savings: pd.DataFrame, period: Period) -> list[dict]:
+    """Period savings ledger rows grouped per goal for the balance chart.
+
+    Port of C9 (dashboard.py:1102-1114): flt()-filtered savings sorted by
+    date, one series per goal_name; each point carries that row's posted
+    balance_eur (db.get_savings recomputes the FIN-04 posted chain, so a
+    period point can include earlier out-of-period deposits).
+    """
+    frame = _period_frame(savings, period)
+    if frame is None or frame.empty or "goal_name" not in frame.columns:
+        return []
+    frame = frame.sort_values("date")
+    series = []
+    for goal in frame["goal_name"].dropna().unique():
+        rows = frame[frame["goal_name"] == goal]
+        series.append({"goal": str(goal), "series": [
+            {"date": _as_date(row["date"]),
+             "balance_eur": round(float(row["balance_eur"]) if pd.notna(row["balance_eur"]) else 0.0, 2)}
+            for _, row in rows.iterrows()]})
+    return series
+
+
+def weekly_sparklines(income: pd.DataFrame, expenses: pd.DataFrame,
+                      period: Period, today: date | None = None) -> dict[str, list[float]]:
+    """Daily EUR totals for the last <=7 days of the period on a weekly grid.
+
+    Faithful port of the KPI sparkline grid (dashboard.py:677-693): the grid
+    ends at min(today, period end - 1 day) but never before period.start,
+    spans the 7 days up to that end clipped to period.start, and each series
+    reindexes the daily sums of rows on/after the grid start with 0.0 fill.
+    Legacy returned None for an empty window (dashboard.py:685-690); the API
+    contract renders that state as an empty array.
+    """
+    today = today or date.today()
+    spark_end = max(period.start, min(today, period.end_exclusive - timedelta(days=1)))
+    week_days = [spark_end - timedelta(days=i) for i in range(6, -1, -1)
+                 if spark_end - timedelta(days=i) >= period.start]
+
+    def series(frame: pd.DataFrame, col: str) -> list[float]:
+        if frame is None or frame.empty or not week_days or col not in frame.columns:
+            return []
+        window = frame[frame["date"] >= pd.Timestamp(week_days[0])]
+        if window.empty:
+            return []
+        daily = window.groupby(window["date"].dt.date)[col].sum()
+        if daily.empty:
+            return []
+        return [round(float(value), 2)
+                for value in daily.reindex(week_days, fill_value=0.0)]
+
+    return {"income": series(income, "actual_eur"),
+            "expenses": series(expenses, "amount_eur")}
+
+
+def budget_vs_actual_for_period(budgets: pd.DataFrame, expenses: pd.DataFrame,
+                                period: Period) -> list[dict]:
+    """Day-prorated budgets vs period actuals with legacy status semantics.
+
+    Budgets come from effective_category_budgets_for_period (day-prorated
+    across partial calendar months, dashboard.py:663); actuals from
+    category_totals_for_period. Status ports dashboard.py:1009-1012: 'over'
+    when actual exceeds a positive budget, 'near' at or above
+    NEAR_LIMIT_THRESHOLD (legacy dashboard.py:1011 uses >=), else
+    'on_track' (zero-budget categories keep the
+    legacy 'On track' outcome because the legacy lambda requires
+    budgeted_eur > 0 before comparing). Rows are emitted for every budgeted
+    category plus every category with spend — mirroring the outer merge at
+    dashboard.py:1002-1008 — so budget-less categories surface only when
+    they actually have spend. Sorted by category for stable rendering.
+    """
+    prorated = effective_category_budgets_for_period(budgets, period)
+    actuals = {row["category"]: row["amount_eur"]
+               for row in category_totals_for_period(expenses, period)}
+    rows = []
+    for category in sorted(set(prorated) | {cat for cat, amount in actuals.items() if amount > 0}):
+        budget_eur = round(float(prorated.get(category, 0.0)), 2)
+        actual_eur = round(float(actuals.get(category, 0.0)), 2)
+        if budget_eur <= 0 and actual_eur <= 0:
+            continue
+        ratio = (actual_eur / budget_eur) if budget_eur > 0 else 0.0
+        if budget_eur > 0 and ratio > 1:
+            status = "over"
+        elif budget_eur > 0 and ratio >= NEAR_LIMIT_THRESHOLD:
+            status = "near"
+        else:
+            status = "on_track"
+        rows.append({"category": category, "budget_eur": budget_eur,
+                     "actual_eur": actual_eur, "status": status})
+    return rows
+
+
+def top_expenses_for_period(expenses: pd.DataFrame, period: Period,
+                            limit: int = 10) -> list[dict]:
+    """Largest period expenses — port of C10 (dashboard.py:1119-1121
+    ``exp.nlargest(10, "amount_eur")`` over the flt() filter), keeping the
+    legacy date/category/description/amount/currency/amount_eur columns."""
+    frame = _period_frame(expenses, period)
+    if frame is None or frame.empty:
+        return []
+    top = frame.nlargest(max(1, min(int(limit), 100)), "amount_eur")
+    rows = []
+    for _, row in top.iterrows():
+        if pd.isna(row.get("date")):
+            continue
+        rows.append({"date": _as_date(row["date"]),
+                     "description": str(row.get("description") or ""),
+                     "category": str(row.get("category") or ""),
+                     "amount": float(row.get("amount") or 0.0),
+                     "currency": str(row.get("currency") or "EUR"),
+                     "amount_eur": round(float(row.get("amount_eur") or 0.0), 2)})
+    return rows
+
+
+def home_chart_data(user_id: int, period: Period | str = "current") -> dict:
+    """Orchestrator for GET /api/web/v1/home/charts.
+
+    Reads fresh rows via db.get_expenses / db.get_income / db.get_savings /
+    db.get_budgets (soft-deleted rows excluded by the readers' defaults —
+    no raw ORM here), masks each frame once to the half-open period, and
+    assembles the plain dict the route validates against HomeChartsResponse.
+    ``allocation`` reuses allocation_donut_slices' all-time semantics as-is.
+    """
+    selected = period if isinstance(period, Period) else parse_chart_period(period)
+    expenses = _period_frame(db.get_expenses(user_id), selected)
+    income = _period_frame(db.get_income(user_id), selected)
+    savings = _period_frame(db.get_savings(user_id), selected)
+    budgets = db.get_budgets(user_id)
+    return {
+        "period": {"start": selected.start, "end_exclusive": selected.end_exclusive},
+        "savings_target_pct": float(SAVINGS_TARGET_PCT),
+        "savings_goal_pct": float(SAVINGS_GOAL_PCT),
+        "sparklines": weekly_sparklines(income, expenses, selected),
+        "category_totals": category_totals_for_period(expenses, selected),
+        "budget_vs_actual": budget_vs_actual_for_period(budgets, expenses, selected),
+        "monthly_trend": monthly_trend_for_period(income, expenses, savings, selected),
+        "savings_balance": savings_balance_series(savings, selected),
+        "allocation": [{"label": label, "amount_eur": round(float(amount), 2)}
+                       for label, amount in allocation_donut_slices(user_id)],
+        "top_expenses": top_expenses_for_period(expenses, selected, limit=10),
+    }

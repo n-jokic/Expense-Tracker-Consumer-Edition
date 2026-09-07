@@ -10,7 +10,8 @@ v2 (/api/v2/sync) is the secure protocol:
   cannot pass null/future timestamps to bypass conflict detection;
 - every change is validated against per-table field schemas (sync_core);
 - compare-and-update is atomic; payload sizes are capped.
-v1 (/api/sync) remains for compatibility and is deprecated.
+Schema-version negotiation (Sync v4) rides on top of it; the deprecated v1
+transport (/api/sync) has been removed — exactly one generation remains.
 
 EXPERIMENTAL: this API and the phone pairing flow are under active
 development — see README for the caveats.
@@ -24,17 +25,43 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import FastAPI, HTTPException, Header, Request
+from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, Field
+from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from db import (init_db, complete_pairing, device_by_token, touch_device_sync,
                 bump_data_revision, get_settings, effective_taxonomy,
-                get_data_revision,
+                get_data_revision, get_household_by_member,
                 get_sync_conflicts, resolve_sync_conflict_atomic)
 from utils import get_rates
 from ai.orchestrator import try_deterministic
 import sync_core
+from domain.errors import (
+    # Re-exported so this module's contract surface still names ErrorResponse
+    # (identity-pinned by tests/test_error_envelope.py).
+    ErrorResponse,
+    error_payload as _error,
+    error_responses as _error_responses,
+    http_error as _http_error,
+    unexpected_error as _unexpected_error,
+    validation_error as _validation_error,
+)
 
 app = FastAPI(title="Expense Tracker Sync API")
+
+
+# ── Project API error envelope ────────────────────────────────────────────────
+# AGENTS.md law: "All errors use the project API error schema. No ad-hoc error
+# shapes." Every failure on this API responds
+#   {"error": {"code": "...", "message": "...", "details": {...}|null}}
+# The envelope models and exception handlers are shared with the desktop API
+# via domain/errors.py, so both apps emit one contract (drift-guarded by
+# tests/test_error_envelope.py).
+
+app.add_exception_handler(RequestValidationError, _validation_error)
+app.add_exception_handler(HTTPException, _http_error)
+app.add_exception_handler(StarletteHTTPException, _http_error)
+app.add_exception_handler(Exception, _unexpected_error)
 
 
 # ── Pairing rate limiting (in-memory, per client IP) ─────────────────────────
@@ -71,6 +98,17 @@ def _pair_rate_limited(ip: str) -> bool:
         return False
 
 
+def _sync_api_port() -> int:
+    for name in ("EXPENSE_TRACKER_API_PORT", "EXPENSE_TRACKER_SYNC_PORT"):
+        try:
+            port = int(os.environ.get(name, ""))
+        except (TypeError, ValueError):
+            continue
+        if 1 <= port <= 65535:
+            return port
+    return 8502
+
+
 def sync_api_url() -> str:
     """Best-effort LAN URL of this sync API for QR pairing payloads.
 
@@ -90,11 +128,9 @@ def sync_api_url() -> str:
             s.close()
     except OSError:
         pass
-    try:
-        port = int(os.environ.get("EXPENSE_TRACKER_SYNC_PORT", "8502"))
-    except ValueError:
-        port = 8502
-    return f"http://{ip}:{port}"
+    port = _sync_api_port()
+    scheme = "https" if os.environ.get("EXPENSE_TRACKER_TLS") == "1" else "http"
+    return f"{scheme}://{ip}:{port}"
 
 
 # ── Request models ────────────────────────────────────────────────────────────
@@ -106,7 +142,7 @@ class PairRequest(BaseModel):
 
 class Change(BaseModel):
     table: str
-    id: str
+    id: Optional[str] = None
     fields: dict
 
 
@@ -117,6 +153,7 @@ class SyncRequest(BaseModel):
     # Schema-version negotiation (Sync v3): absent = legacy client, accepted
     # as current; a WRONG version gets 426 Upgrade Required.
     schema_version: Optional[int] = None
+    client_name: Optional[str] = Field(default=None, max_length=80)
     # Large snapshots are paged with a server-bounded integer. Page > 0 is
     # read-only: changes belong on page 0 and are never replayed.
     snapshot_page: int = Field(default=0, ge=0, le=1000)
@@ -124,11 +161,13 @@ class SyncRequest(BaseModel):
 
 def _auth(authorization: Optional[str]) -> dict:
     if not authorization or not authorization.startswith("Bearer "):
-        raise HTTPException(status_code=401, detail="Missing token")
+        raise HTTPException(status_code=401, detail={
+            "code": "UNAUTHORIZED", "message": "Missing token"})
     token = authorization.removeprefix("Bearer ").strip()
     dev = device_by_token(token)
     if not dev:
-        raise HTTPException(status_code=401, detail="Invalid or expired token")
+        raise HTTPException(status_code=401, detail={
+            "code": "UNAUTHORIZED", "message": "Invalid or expired token"})
     return dev
 
 
@@ -139,44 +178,36 @@ def health():
     return {"status": "ok", "protocol_version": sync_core.PROTOCOL_VERSION}
 
 
-def _check_schema_version(req_schema_version: Optional[int]) -> None:
-    """426 Upgrade Required when a client names a protocol we don't speak."""
+def _check_schema_version(req_schema_version: Optional[int], client_name: Optional[str] = None) -> None:
+    """Return a structured incompatibility for clients naming an old schema."""
     if req_schema_version is not None and req_schema_version != sync_core.PROTOCOL_VERSION:
+        # Negotiation semantics ride INSIDE details so clients can decide
+        # which side to upgrade (sync-transport.md rule 4).
         raise HTTPException(
             status_code=426,
-            detail={"message": "schema version mismatch — update the app",
-                    "required": sync_core.PROTOCOL_VERSION,
-                    "received": req_schema_version})
+            detail={"code": "SYNC_PROTOCOL_INCOMPATIBLE",
+                    "message": "schema version mismatch — update the app",
+                    "details": {"required": sync_core.PROTOCOL_VERSION,
+                                "received": req_schema_version,
+                                "client": client_name,
+                                "supported_versions": [sync_core.PROTOCOL_VERSION]}})
 
 
-@app.post("/api/pair")
+@app.post("/api/pair", responses=_error_responses(400, 422, 429))
 def pair(req: PairRequest, request: Request):
     init_db()
     ip = request.client.host if request.client else "unknown"
     if _pair_rate_limited(ip):
-        raise HTTPException(status_code=429,
-                            detail="Too many pairing attempts — try again in 10 minutes")
+        raise HTTPException(status_code=429, detail={
+            "code": "PAIRING_RATE_LIMITED",
+            "message": "Too many pairing attempts — try again in 10 minutes"})
     token = complete_pairing(req.code, req.device_name)
     if not token:
-        raise HTTPException(status_code=400, detail="Invalid or expired pairing code")
+        raise HTTPException(status_code=400, detail={
+            "code": "PAIRING_CODE_INVALID",
+            "message": "Invalid or expired pairing code"})
     dev = device_by_token(token)
     return {"token": token, "user_id": dev["user_id"]}
-
-
-@app.post("/api/sync", deprecated=True)
-def sync_v1(req: SyncRequest, authorization: Optional[str] = Header(default=None)):
-    """DEPRECATED: client-supplied `since` is not trusted going forward.
-    Use /api/v2/sync (server-issued cursor)."""
-    init_db()
-    dev = _auth(authorization)
-    since = sync_core.parse_since(req.since)
-    result = sync_core.apply_changes(dev["user_id"],
-                                     [c.model_dump() for c in req.changes], since)
-    _bump_after_sync(dev["user_id"], result)
-    touch_device_sync(dev["id"])
-    snap, _truncated = sync_core.snapshot(dev["user_id"], since)
-    return {"applied": result["applied"], "conflicts": result["conflicts"],
-            "snapshot": snap}
 
 
 def _bump_after_sync(user_id: int, result: dict) -> None:
@@ -186,14 +217,34 @@ def _bump_after_sync(user_id: int, result: dict) -> None:
         bump_data_revision(user_id, include_household=True)
 
 
-@app.post("/api/v2/sync")
+@app.post(
+    "/api/v2/sync",
+    responses={
+        426: {
+            "description": "The client requested an unsupported sync schema version.",
+            "content": {
+                "application/json": {
+                    "example": _error(
+                        "SYNC_PROTOCOL_INCOMPATIBLE",
+                        "schema version mismatch — update the app",
+                        {"required": sync_core.PROTOCOL_VERSION,
+                         "received": 3,
+                         "client": "mobile-v3",
+                         "supported_versions": [sync_core.PROTOCOL_VERSION]}),
+                }
+            },
+        },
+        **_error_responses(400, 401, 409, 422, 500),
+    },
+)
 def sync_v2(req: SyncRequest, authorization: Optional[str] = Header(default=None)):
     init_db()
-    _check_schema_version(req.schema_version)
+    _check_schema_version(req.schema_version, req.client_name)
     dev = _auth(authorization)
     if req.snapshot_page > 0 and req.changes:
-        raise HTTPException(status_code=400,
-                            detail="snapshot continuation pages cannot contain changes")
+        raise HTTPException(status_code=400, detail={
+            "code": "SNAPSHOT_PAGE_INVALID",
+            "message": "snapshot continuation pages cannot contain changes"})
     # Server-owned paging state prevents a client from forging the keyset
     # cursor and advancing its trusted conflict timestamp.
     with _snapshot_lock:
@@ -210,7 +261,9 @@ def sync_v2(req: SyncRequest, authorization: Optional[str] = Header(default=None
             if state is None or state["page"] != req.snapshot_page:
                 raise HTTPException(
                     status_code=409,
-                    detail="snapshot session expired or page is out of order; restart at page 0")
+                    detail={"code": "SNAPSHOT_SESSION_EXPIRED",
+                            "message": "snapshot session expired or page is "
+                                       "out of order; restart at page 0"})
         state = deepcopy(state)
     since = state["since"]
     result = sync_core.apply_changes(dev["user_id"],
@@ -220,8 +273,9 @@ def sync_v2(req: SyncRequest, authorization: Optional[str] = Header(default=None
         with _snapshot_lock:
             current = _snapshot_sessions.get(dev["id"])
             if current is None or current["page"] != 0:
-                raise HTTPException(status_code=409,
-                                    detail="snapshot session was replaced; restart at page 0")
+                raise HTTPException(status_code=409, detail={
+                    "code": "SNAPSHOT_SESSION_REPLACED",
+                    "message": "snapshot session was replaced; restart at page 0"})
             current["started_at"] = datetime.now(timezone.utc).replace(tzinfo=None)
             state = deepcopy(current)
     snap, truncated, next_after = sync_core.snapshot_page(
@@ -230,8 +284,9 @@ def sync_v2(req: SyncRequest, authorization: Optional[str] = Header(default=None
     with _snapshot_lock:
         current = _snapshot_sessions.get(dev["id"])
         if current is None or current["page"] != req.snapshot_page:
-            raise HTTPException(status_code=409,
-                                detail="snapshot session was replaced; restart at page 0")
+            raise HTTPException(status_code=409, detail={
+                "code": "SNAPSHOT_SESSION_REPLACED",
+                "message": "snapshot session was replaced; restart at page 0"})
         if truncated:
             current["after"] = next_after
             current["page"] += 1
@@ -244,9 +299,9 @@ def sync_v2(req: SyncRequest, authorization: Optional[str] = Header(default=None
             "truncated": truncated, "snapshot_page": req.snapshot_page}
 
 
-@app.get("/api/v2/bootstrap")
+@app.get("/api/v2/bootstrap", responses=_error_responses(401, 422, 500))
 def bootstrap(authorization: Optional[str] = Header(default=None)):
-    """One-shot pull for a freshly paired phone (Sync v3).
+    """One-shot pull for a freshly paired phone (Sync v4).
 
     Returns everything a client needs before its first delta sync: an
     explicit non-secret settings subset, the CANONICAL rates
@@ -260,8 +315,13 @@ def bootstrap(authorization: Optional[str] = Header(default=None)):
     settings = get_settings(uid)
     mobile_settings = {key: settings.get(key) for key in _MOBILE_SETTINGS_KEYS}
     cats, cats_dict = effective_taxonomy(uid)
+    household = get_household_by_member(uid)
+    membership_key = (f"{household['id']}:{household.get('membership_revision', 0)}"
+                      if household else "")
     return {
         "user_id": uid,
+        "household_id": int(household["id"]) if household else None,
+        "household_membership": membership_key,
         "protocol_version": sync_core.PROTOCOL_VERSION,
         "revision": get_data_revision(uid),
         "settings": mobile_settings,
@@ -276,10 +336,10 @@ class AskIn(BaseModel):
     question: str
 
 
-@app.post("/api/v2/ask")
+@app.post("/api/v2/ask", responses=_error_responses(401, 422, 500))
 def ask_question(req: AskIn,
                  authorization: Optional[str] = Header(default=None)):
-    """Deterministic Ask over Sync v3: mutation proposals (A7, never
+    """Deterministic Ask over Sync v4: mutation proposals (A7, never
     executed server-side) and fast-route tool answers computed against
     THIS user's data. Questions needing the local LLM return
     requires_local_model=true so the phone can say so honestly."""
@@ -308,7 +368,7 @@ class ApplyProposalIn(BaseModel):
     confirmed: bool = False
 
 
-@app.post("/api/v2/ask/apply")
+@app.post("/api/v2/ask/apply", responses=_error_responses(400, 401, 422, 429, 500))
 def apply_proposal(req: ApplyProposalIn,
                    authorization: Optional[str] = Header(default=None)):
     """Execute one CONFIRMED advisor proposal from the phone.
@@ -322,12 +382,14 @@ def apply_proposal(req: ApplyProposalIn,
     uid = dev["user_id"]
     from services import commands as _cmd
     if _cmd.mutation_rate_limited(uid):
-        raise HTTPException(status_code=429, detail=(
-            "agent mutation cap reached "
-            f"({_cmd.MAX_AGENT_MUTATIONS_PER_DAY}/24h)"))
+        raise HTTPException(status_code=429, detail={
+            "code": "AGENT_MUTATION_RATE_LIMITED",
+            "message": (f"agent mutation cap reached "
+                        f"({_cmd.MAX_AGENT_MUTATIONS_PER_DAY}/24h)")})
     if req.type != "budget_change":
-        raise HTTPException(status_code=422,
-                            detail="unsupported proposal type")
+        raise HTTPException(status_code=422, detail={
+            "code": "UNSUPPORTED_PROPOSAL_TYPE",
+            "message": "unsupported proposal type"})
     amount = float(req.amount_eur or 0)
     if not req.confirmed and _cmd.mutation_requires_confirmation(uid, amount):
         return {"applied": False,
@@ -338,7 +400,8 @@ def apply_proposal(req: ApplyProposalIn,
                               float(req.amount_eur or 0),
                               year=req.year, month=req.month)
     except _cmd.CommandError as exc:
-        raise HTTPException(status_code=400, detail=str(exc))
+        raise HTTPException(status_code=400, detail={
+            "code": "PROPOSAL_INVALID", "message": str(exc)})
     _cmd.record_agent_mutation(uid)
     return {"applied": True, "requires_confirmation": False,
             "revision": res.revision,
@@ -346,16 +409,16 @@ def apply_proposal(req: ApplyProposalIn,
 
 
 class ResolveRequest(BaseModel):
-    """Phone-side conflict resolution (Sync v3). "device" applies the
+    """Phone-side conflict resolution (Sync v4). "device" applies the
     device value to the server record; "server" keeps the PC version."""
     choice: str
 
 
-@app.get("/api/v2/conflicts")
+@app.get("/api/v2/conflicts", responses=_error_responses(401, 422, 500))
 def list_conflicts(resolved: bool = False,
                    authorization: Optional[str] = Header(default=None)):
     """Unresolved sync conflicts for this device's user (newest first),
-    capped at 100. Additive Sync v3 surface: until now only the desktop
+    capped at 100. Additive Sync v4 surface: until now only the desktop
     Settings UI could see these."""
     init_db()
     dev = _auth(authorization)
@@ -363,7 +426,8 @@ def list_conflicts(resolved: bool = False,
     return {"conflicts": rows, "count": len(rows)}
 
 
-@app.post("/api/v2/conflicts/{conflict_id}/resolve")
+@app.post("/api/v2/conflicts/{conflict_id}/resolve",
+          responses=_error_responses(401, 404, 409, 422, 500))
 def resolve_conflict(conflict_id: int, req: ResolveRequest,
                      authorization: Optional[str] = Header(default=None)):
     """Resolve one conflict. choice="device" writes the device value into
@@ -372,27 +436,30 @@ def resolve_conflict(conflict_id: int, req: ResolveRequest,
     init_db()
     dev = _auth(authorization)
     if req.choice not in ("device", "server"):
-        raise HTTPException(status_code=422, detail="choice must be device or server")
+        raise HTTPException(status_code=422, detail={
+            "code": "CONFLICT_CHOICE_INVALID",
+            "message": "choice must be device or server"})
     uid = dev["user_id"]
     try:
         result = resolve_sync_conflict_atomic(uid, conflict_id, req.choice)
     except ValueError as exc:
-        raise HTTPException(status_code=422, detail=str(exc))
+        raise HTTPException(status_code=422, detail={
+            "code": "CONFLICT_RESOLVE_INVALID", "message": str(exc)})
     if result is None:
-        raise HTTPException(status_code=404, detail="conflict not found")
+        raise HTTPException(status_code=404, detail={
+            "code": "CONFLICT_NOT_FOUND", "message": "conflict not found"})
     if not result["resolved"]:
-        raise HTTPException(status_code=409, detail="conflict already resolved")
+        raise HTTPException(status_code=409, detail={
+            "code": "CONFLICT_ALREADY_RESOLVED",
+            "message": "conflict already resolved"})
     return result
 
 
 if __name__ == "__main__":
     import uvicorn
-    kwargs = {"host": "0.0.0.0", "port": 8502}
+    kwargs = {"host": "0.0.0.0", "port": _sync_api_port()}
     if os.environ.get("EXPENSE_TRACKER_TLS") == "1":
-        from app_paths import state_dir
-        cert_dir = os.path.join(state_dir(), "certs")
-        cert = os.path.join(cert_dir, "cert.pem")
-        key = os.path.join(cert_dir, "key.pem")
-        if os.path.exists(cert) and os.path.exists(key):
-            kwargs.update(ssl_certfile=cert, ssl_keyfile=key)
+        from make_cert import ensure_cert
+        cert, key = ensure_cert()
+        kwargs.update(ssl_certfile=cert, ssl_keyfile=key)
     uvicorn.run(app, **kwargs)

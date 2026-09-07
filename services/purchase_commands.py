@@ -18,7 +18,8 @@ Locked financial-model decisions implemented here:
   reference (``BigPurchase.expense_id``); any failure rolls back every leg.
 * Refunds are explicit compensating commands that soft-delete the linked
   expense and the funding debit row (history preserved) and restore the
-  exact pre-buy status.
+  exact pre-buy status; the debit's settlement_ref is tombstoned so the
+  settlement slot frees for a re-buy.
 * The free status selector must never reach ``bought``: SELECTABLE_STATUSES
   excludes it, so the buy command is the only path to ``bought``.
 """
@@ -375,15 +376,20 @@ def _autorestore_goal_if_archived(s, user_id: int, goal_name: str | None,
         return False
     now = datetime.now(timezone.utc)
     n = na = 0
-    # Pre-buy, this purchase's own debit row did not exist — never resurrect it.
-    from sqlalchemy import or_
+    # Pre-buy, this purchase's own debit row did not exist — never resurrect
+    # it. The same goes for tombstoned debits of ANY purchase
+    # (``wishlist-buy:<id>:refunded:<row_id>`` — ":refunded:" is written only
+    # by refund_wishlist_item): an archive undo restores pre-existing goal
+    # deposits, never purchase debits, refunded or not. Non-tombstoned
+    # foreign settlement refs keep their pre-existing treatment.
     own_ref = buy_debit_ref(str(purchase_id))
     for obj in s.query(Savings).filter(
             Savings.user_id == user_id,
             Savings.goal_name == goal_name,
-            Savings.is_deleted.is_(True),
-            or_(Savings.settlement_ref.is_(None),
-                Savings.settlement_ref != own_ref)).all():
+            Savings.is_deleted.is_(True)).all():
+        ref = str(getattr(obj, "settlement_ref", None) or "")
+        if ref == own_ref or ":refunded:" in ref:
+            continue
         obj.is_deleted = False
         obj.deleted_at = None
         n += 1
@@ -538,9 +544,12 @@ def refund_wishlist_item(user_id: int, purchase_id: str) -> CommandResult:
     """Reverse a purchase exactly — ONE compensating transaction.
 
     Soft-deletes the linked expense and the goal debit row (both preserved
-    for audit history) and restores the exact pre-buy status. A second
-    refund attempt raises CommandError (nothing left to reverse). Legacy
-    items bought without links restore status only."""
+    for audit history) and restores the exact pre-buy status. The debit's
+    ``wishlist-buy:<id>`` settlement_ref is rewritten to a unique tombstone
+    (``...:refunded:<debit_row_id>``) so the slot frees for a future re-buy
+    of the restored item — the partial unique index ignores is_deleted. A
+    second refund attempt raises CommandError (nothing left to reverse).
+    Legacy items bought without links restore status only."""
     from datetime import datetime, timezone
     from db import BIG_STATUSES, BigPurchase, Expense, Savings, log_audit
     s = _session()
@@ -588,9 +597,19 @@ def refund_wishlist_item(user_id: int, purchase_id: str) -> CommandResult:
         debit_any = s.query(Savings).filter(
             Savings.user_id == user_id,
             Savings.settlement_ref == buy_debit_ref(str(purchase_id))).first()
-        if debit_any is not None and getattr(debit_any, "goal_name", None):
-            goal_auto_restored = _autorestore_goal_if_archived(
-                s, user_id, str(debit_any.goal_name), str(purchase_id))
+        if debit_any is not None:
+            if getattr(debit_any, "goal_name", None):
+                goal_auto_restored = _autorestore_goal_if_archived(
+                    s, user_id, str(debit_any.goal_name), str(purchase_id))
+            # The refund just made the item re-buyable, so the settlement
+            # slot must free too: uq_savings_settlement_ref ignores
+            # is_deleted, and the soft-deleted debit still holding the plain
+            # ``wishlist-buy:<id>`` ref would make the next buy's debit
+            # insert fail. Rewrite to a unique tombstone (original prefix +
+            # this row's id stay traceable) AFTER the auto-restore above,
+            # which still finds the own debit row by its exact ref.
+            debit_any.settlement_ref = (
+                f"{buy_debit_ref(str(purchase_id))}:refunded:{debit_any.id}")
 
         log_audit(s, user_id, "REFUND", "big_purchases", str(purchase_id),
                   {"restored_status": restore, "reversed": touched,

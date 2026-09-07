@@ -3,10 +3,11 @@ make_cert.py — Generate the self-signed TLS certificate used for LAN HTTPS.
 
 Run:  python make_cert.py
 
-Creates data/certs/cert.pem and data/certs/key.pem (RSA 2048, SHA-256,
+Creates certs/cert.pem and certs/key.pem under the configured application
+state directory (RSA 2048, SHA-256,
 valid for 825 days). Safe to run on every server start: it no-ops when both
-files already exist and are non-empty, so the certificate is generated once
-and reused until you delete the files.
+files form a valid matching pair, so the certificate is generated once and
+reused until you delete the files.
 
 The certificate is self-signed with CN = this machine's hostname and a
 SubjectAlternativeName covering "localhost", the hostname, and every
@@ -25,12 +26,78 @@ certificate is actually created (the system Python 3.12.10 ships it, and the
 import ipaddress
 import os
 import socket
+import tempfile
+import threading
+from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
 from app_paths import state_dir
 
 CERT_DIR  = os.path.join(state_dir(), "certs")
 CERT_FILE = os.path.join(CERT_DIR, "cert.pem")
 KEY_FILE  = os.path.join(CERT_DIR, "key.pem")
+_CERT_LOCK = threading.Lock()
+
+
+@contextmanager
+def _generation_lock(cert_dir):
+    """Hold an OS lock; the operating system releases it after a crash."""
+    lock_path = os.path.join(cert_dir, ".cert-generation.lock")
+    os.makedirs(cert_dir, exist_ok=True)
+    with open(lock_path, "a+b") as lock:
+        lock.seek(0)
+        if os.name == "nt":
+            import msvcrt
+            if not os.path.getsize(lock_path):
+                lock.write(b"0")
+                lock.flush()
+            lock.seek(0)
+            while True:
+                try:
+                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+                    break
+                except OSError:
+                    import time
+                    time.sleep(0.05)
+        else:
+            import fcntl
+            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            if os.name == "nt":
+                import msvcrt
+                lock.seek(0)
+                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
+
+
+def _cert_paths():
+    directory = os.path.join(os.path.abspath(os.path.expandvars(os.path.expanduser(
+        os.environ.get("EXPENSE_TRACKER_DATA_DIR") or state_dir()))), "certs")
+    return directory, os.path.join(directory, "cert.pem"), os.path.join(directory, "key.pem")
+
+
+def _complete_pair(cert_file, key_file):
+    try:
+        if os.path.getsize(cert_file) <= 0 or os.path.getsize(key_file) <= 0:
+            return False
+        from cryptography import x509
+        from cryptography.hazmat.primitives import serialization
+        with open(cert_file, "rb") as stream:
+            certificate = x509.load_pem_x509_certificate(stream.read())
+        with open(key_file, "rb") as stream:
+            private_key = serialization.load_pem_private_key(stream.read(), password=None)
+        return certificate.public_key().public_bytes(
+            serialization.Encoding.DER,
+            serialization.PublicFormat.SubjectPublicKeyInfo,
+        ) == private_key.public_key().public_bytes(
+            serialization.Encoding.DER,
+            serialization.PublicFormat.SubjectPublicKeyInfo,
+        )
+    except (OSError, ValueError, TypeError):
+        return False
 
 
 def _host_ips():
@@ -59,12 +126,26 @@ def _host_ips():
 def ensure_cert():
     """Create the self-signed cert/key pair if missing; return their paths.
 
-    No-op when both files already exist and are non-empty, so this can be
-    called on every server start.
+    No-op only when both files are present, parseable, and key-matched, so this
+    can be called on every server start without reusing a broken pair.
     """
-    if os.path.exists(CERT_FILE) and os.path.exists(KEY_FILE) \
-            and os.path.getsize(CERT_FILE) > 0 and os.path.getsize(KEY_FILE) > 0:
-        return CERT_FILE, KEY_FILE
+    cert_dir, cert_file, key_file = _cert_paths()
+    with _CERT_LOCK:
+        with _generation_lock(cert_dir):
+            if _complete_pair(cert_file, key_file):
+                return cert_file, key_file
+            # The lock is held now, so an interrupted prior generation can be
+            # repaired safely.  Never inspect or remove the pair before lock
+            # ownership: another process may still be writing it.
+            for path in (cert_file, key_file):
+                try:
+                    os.remove(path)
+                except FileNotFoundError:
+                    pass
+            return _generate_cert(cert_dir, cert_file, key_file)
+
+
+def _generate_cert(cert_dir, cert_file, key_file):
 
     try:
         from cryptography import x509
@@ -76,8 +157,6 @@ def ensure_cert():
             "make_cert.py needs the 'cryptography' package to generate a "
             "certificate.\nInstall it with:  pip install cryptography"
         )
-
-    os.makedirs(CERT_DIR, exist_ok=True)
 
     hostname = socket.gethostname()
     key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
@@ -112,19 +191,30 @@ def ensure_cert():
     )
     cert_pem = cert.public_bytes(serialization.Encoding.PEM)
 
-    with open(KEY_FILE, "wb") as f:
-        f.write(key_pem)
-    with open(CERT_FILE, "wb") as f:
-        f.write(cert_pem)
+    key_fd, key_tmp = tempfile.mkstemp(prefix="key-", suffix=".tmp", dir=cert_dir)
+    cert_fd, cert_tmp = tempfile.mkstemp(prefix="cert-", suffix=".tmp", dir=cert_dir)
+    try:
+        with os.fdopen(key_fd, "wb") as f:
+            f.write(key_pem); f.flush(); os.fsync(f.fileno())
+        with os.fdopen(cert_fd, "wb") as f:
+            f.write(cert_pem); f.flush(); os.fsync(f.fileno())
+        os.replace(key_tmp, key_file)
+        os.replace(cert_tmp, cert_file)
+    finally:
+        for temporary in (key_tmp, cert_tmp):
+            try:
+                os.remove(temporary)
+            except FileNotFoundError:
+                pass
 
     # Best-effort restrictive permissions for the private key (a no-op on
     # most Windows setups, but correct where the FS honours it).
     try:
-        os.chmod(KEY_FILE, 0o600)
+        os.chmod(key_file, 0o600)
     except OSError:
         pass
 
-    return CERT_FILE, KEY_FILE
+    return cert_file, key_file
 
 
 if __name__ == "__main__":

@@ -59,6 +59,26 @@ def make_undo_token(inverse_command: str, inverse_args: dict | None,
 _REGISTRY: dict[str, UndoToken] = {}
 _ORDER: list[str] = []
 
+# Measurement scaffold (backend restore): durable-within-process record of
+# consumed undo tokens, so a replayed undo after the live token is gone
+# returns the SAME outcome instead of 404/500. The authoritative final
+# services/undo.py (lost with the unpushed scaffold) may persist this via
+# the shared mutation_idempotency machinery; the wire contracts here
+# (signatures, codes, replay-equality) are pinned by the final callers and
+# tests and match the function list salvaged from the session DB.
+_CONSUMED: dict[str, dict] = {}
+
+
+def _remember_consumed(token_id: str, owner_id=None) -> None:
+    """Mark a token consumed even when no stored outcome exists."""
+    _CONSUMED.setdefault(str(token_id), {"actor_id": owner_id})
+
+
+def consumed_for_user(token_id: str, user_id: int) -> bool:
+    """True when THIS user already consumed the token (409 UNDO_USED)."""
+    rec = _CONSUMED.get(str(token_id))
+    return bool(rec) and rec.get("actor_id") is not None         and int(rec["actor_id"]) == int(user_id)
+
 
 def register_token(token: UndoToken) -> UndoToken:
     # prune expired first so the cap applies to live offers only
@@ -106,11 +126,38 @@ def latest_tokens_for_user(user_id: int, limit: int = 3) -> list[UndoToken]:
     return out
 
 
-def execute_undo(token_id: str) -> "UndoOutcome":
-    """Dispatch a stored token to its inverse command (idempotent)."""
+def execute_undo(token_id: str, idempotency_key: str | None = None,
+                 actor_id: int | None = None) -> "UndoOutcome":
+    """Dispatch a stored token to its inverse command (idempotent).
+
+    With an idempotency key, a consumed token REPLAYS its stored outcome
+    (byte-identical message/revision) instead of failing; a key reuse with
+    a different token conflicts. Without a key, a consumed token is a
+    plain UNDO_USED-style failure — the route maps codes onto the error
+    envelope."""
     from services.commands import UNDO_COMMANDS, CommandError
 
-    tok = get_token(token_id)
+    tid = str(token_id)
+    rec = _CONSUMED.get(tid)
+    if rec is not None:
+        if idempotency_key is not None:
+            stored_key = rec.get("key")
+            if stored_key is not None and stored_key != idempotency_key:
+                return UndoOutcome(
+                    ok=False, changed=False, code="IDEMPOTENCY_CONFLICT",
+                    message="This idempotency key was used for a different request.")
+            return UndoOutcome(ok=bool(rec.get("ok")),
+                               changed=bool(rec.get("changed")),
+                               revision=rec.get("revision"),
+                               message=str(rec.get("message", "")),
+                               code=rec.get("code"))
+        owner = rec.get("actor_id")
+        return UndoOutcome(
+            ok=False, changed=False, code="UNDO_USED",
+            message=("This undo action was already used."
+                     if owner is None or int(owner) == int(actor_id or -1)
+                     else "This undo offer expired or was already used."))
+    tok = get_token(tid)
     if tok is None:
         return UndoOutcome(ok=False, changed=False,
                            message="This undo offer expired or was already used.")
@@ -122,12 +169,26 @@ def execute_undo(token_id: str) -> "UndoOutcome":
     try:
         res = fn(**dict(tok.inverse_args))
     except CommandError as e:
-        return UndoOutcome(ok=False, changed=False, message=str(e))
+        return UndoOutcome(ok=False, changed=False, message=str(e),
+                           code=getattr(e, "code", None) or "UNDO_FAILED")
     except Exception as e:                       # pragma: no cover - defensive
         log.warning("undo %s failed: %s", tok.inverse_command, e)
         return UndoOutcome(ok=False, changed=False,
-                           message="The undo could not be applied.")
+                           message="The undo could not be applied.",
+                           code="UNDO_FAILED")
     msg = ("Undone." if res.changed else "Nothing to change — already undone.")
+    # consume: drop the live token and remember the outcome for replays
+    _REGISTRY.pop(tid, None)
+    try:
+        _ORDER.remove(tid)
+    except ValueError:
+        pass
+    _CONSUMED[tid] = {
+        "actor_id": (int(actor_id) if actor_id is not None
+                     else (tok.inverse_args or {}).get("user_id")),
+        "key": idempotency_key, "ok": True, "changed": bool(res.changed),
+        "revision": res.revision, "message": msg,
+    }
     return UndoOutcome(ok=True, changed=bool(res.changed),
                        revision=res.revision, message=msg)
 
@@ -138,3 +199,4 @@ class UndoOutcome:
     changed: bool
     revision: int | None = None
     message: str = ""
+    code: str | None = None

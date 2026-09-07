@@ -1,0 +1,259 @@
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
+import { EmptyState, ErrorState, LoadingState } from '../components/States';
+import {
+  createOperationKeys, withOperationKey,
+  type ApiClient, type Bootstrap, type ImportApplyResponse, type ImportParseResponse,
+} from '../api/client';
+
+type ImportRowState = {
+  row: ImportParseResponse['rows'][number];
+  description: string;
+  category: string;
+  subcategory: string;
+  include: boolean;
+};
+
+const CONFLICT_HINT = 'The operation may have already succeeded — check the Activity list before retrying.';
+
+function errorMessage(reason: unknown, fallback: string): string {
+  const message = reason instanceof Error ? reason.message : fallback;
+  if ((reason as { status?: number }).status === 409) return `${message} ${CONFLICT_HINT}`;
+  return message;
+}
+
+export function ImportPage({ client, live, csrfToken }: {
+  client: ApiClient;
+  live: boolean;
+  csrfToken: string | null;
+}) {
+  const [bootstrap, setBootstrap] = useState<Bootstrap | null>(null);
+  const [file, setFile] = useState<File | null>(null);
+  const [statementCurrency, setStatementCurrency] = useState('');
+  const [invertSign, setInvertSign] = useState(false);
+  const [preview, setPreview] = useState<ImportParseResponse | null>(null);
+  const [rows, setRows] = useState<ImportRowState[]>([]);
+  const [summary, setSummary] = useState<ImportApplyResponse | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [parsing, setParsing] = useState(false);
+  const [applying, setApplying] = useState(false);
+  const operationKeys = useMemo(() => createOperationKeys('import'), []);
+
+  useEffect(() => {
+    if (!live) return;
+    let active = true;
+    client.bootstrap().then((data) => {
+      if (active) setBootstrap(data);
+    }).catch((reason) => {
+      if (active) setError(reason instanceof Error ? reason.message : 'Could not load import settings');
+    });
+    return () => { active = false; };
+  }, [client, live]);
+
+  if (!live) return <main className="page" id="main-content"><p className="eyebrow">Expense Tracker 2.0</p><h1>Import</h1><EmptyState message="Import is ready for the native session." /></main>;
+  if (error && !bootstrap && !preview) return <main className="page" id="main-content"><ErrorState message={error} /></main>;
+  if (!bootstrap) return <main className="page" id="main-content"><LoadingState message="Loading import settings…" /></main>;
+
+  const includedRows = rows.filter((row) => row.include);
+
+  function categoryOptions(current: string): string[] {
+    const categories = bootstrap?.taxonomy.categories ?? [];
+    return !current || categories.includes(current) ? categories : [...categories, current];
+  }
+
+  function subcategoryOptions(category: string, current: string): string[] {
+    const subcategories = bootstrap?.taxonomy.subcategories[category] ?? [];
+    return !current || subcategories.includes(current) ? subcategories : [...subcategories, current];
+  }
+
+  async function parseStatement(event: FormEvent) {
+    event.preventDefault();
+    if (!file) return;
+    setParsing(true);
+    setError(null);
+    setSummary(null);
+    try {
+      const result = await client.parseImport(file, statementCurrency || undefined, invertSign, csrfToken ?? undefined);
+      setPreview(result);
+      setRows(result.rows.map((row) => ({
+        row,
+        description: row.description,
+        category: row.category,
+        subcategory: row.subcategory,
+        include: !row.duplicate,
+      })));
+    } catch (reason) {
+      setPreview(null);
+      setRows([]);
+      setError(errorMessage(reason, 'Could not parse the statement file.'));
+    } finally {
+      setParsing(false);
+    }
+  }
+
+  function setRow(index: number, patch: Partial<ImportRowState>) {
+    setRows((current) => current.map((row, position) => (position === index ? { ...row, ...patch } : row)));
+  }
+
+  function taxonomySubcategories(category: string): string[] {
+    return bootstrap?.taxonomy.subcategories[category] ?? [];
+  }
+
+  function changeRowCategory(index: number, category: string) {
+    const current = rows[index];
+    const keptSubcategory = taxonomySubcategories(category).includes(current.subcategory)
+      ? current.subcategory
+      : '';
+    setRow(index, { category, subcategory: keptSubcategory });
+  }
+
+  async function applyStatement(event: FormEvent) {
+    event.preventDefault();
+    if (!csrfToken || includedRows.length === 0) return;
+    setApplying(true);
+    setError(null);
+    const scope = 'import-apply';
+    try {
+      const result = await withOperationKey(operationKeys, scope, () => client.applyImport({
+        rows: includedRows.map(({ row, description, category, subcategory }) => ({
+          date: row.date,
+          description,
+          amount: row.amount,
+          currency: row.currency || null,
+          category: category || null,
+          subcategory: subcategory || null,
+        })),
+        statement_currency: preview?.statement_currency || statementCurrency || null,
+      }, csrfToken, operationKeys.key(scope)));
+      setSummary(result);
+    } catch (reason) {
+      setError(errorMessage(reason, 'Could not import the selected rows.'));
+    } finally {
+      setApplying(false);
+    }
+  }
+
+  return (
+    <main className="page" id="main-content">
+      <p className="eyebrow">Expense Tracker 2.0</p>
+      <h1>Import</h1>
+      <p className="muted">Review a bank statement before anything is written to your tracker.</p>
+      <form className="state-card activity-form" aria-label="Import statement" onSubmit={parseStatement}>
+        <h2>Statement file</h2>
+        <label htmlFor="import-file">Statement file (.csv or .pdf)</label>
+        <input id="import-file" type="file" accept=".csv,.pdf" onChange={(event) => {
+          setFile(event.target.files?.[0] ?? null);
+          setPreview(null);
+          setRows([]);
+          setSummary(null);
+        }} />
+        <label htmlFor="import-statement-currency">Statement currency</label>
+        <select id="import-statement-currency" value={statementCurrency} onChange={(event) => setStatementCurrency(event.target.value)}>
+          <option value="">Detect from statement</option>
+          {Object.keys(bootstrap.rates).sort().map((currency) => <option key={currency} value={currency}>{currency}</option>)}
+        </select>
+        <label htmlFor="import-invert-sign">
+          <input id="import-invert-sign" type="checkbox" checked={invertSign} onChange={(event) => setInvertSign(event.target.checked)} />
+          {' '}Invert amounts (statement signs are flipped)
+        </label>
+        <button type="submit" disabled={!file || parsing}>{parsing ? 'Parsing…' : 'Parse file'}</button>
+      </form>
+      {error && <ErrorState message={error} />}
+      {summary && (
+        <section className="state-card" role="status" aria-label="Import summary">
+          <strong>Import finished.</strong>
+          <p>
+            {`Imported ${summary.summary.imported} · Duplicates skipped ${summary.summary.skipped_duplicate}`
+              + ` · Invalid skipped ${summary.summary.skipped_invalid} · Failed ${summary.summary.failed}`}
+          </p>
+          {summary.message && <p className="muted">{summary.message}</p>}
+          <Link to="/activity">Back to Activity</Link>
+        </section>
+      )}
+      {preview && (
+        <section aria-label="Statement review">
+          <h2>Review {preview.counts.total} parsed row(s)</h2>
+          <p className="muted">
+            {preview.counts.importable} importable · {preview.counts.duplicate} duplicate · {preview.counts.invalid} invalid
+          </p>
+          {preview.unknown_currencies.length > 0 && (
+            <ErrorState message={`Unknown currency: ${preview.unknown_currencies.join(', ')}. Those rows have no euro value yet — check them before importing.`} />
+          )}
+          <div className="table-scroll">
+            <table aria-label="Import preview" className="import-table">
+              <thead>
+                <tr>
+                  <th scope="col">Include</th>
+                  <th scope="col">Date</th>
+                  <th scope="col">Description</th>
+                  <th scope="col">Category</th>
+                  <th scope="col">Subcategory</th>
+                  <th scope="col">Amount</th>
+                  <th scope="col">In EUR</th>
+                  <th scope="col">Checks</th>
+                </tr>
+              </thead>
+              <tbody>
+                {rows.map((row, index) => (
+                  <tr key={`${row.row.date}-${row.row.description}-${index}`}>
+                    <td>
+                      <input
+                        type="checkbox"
+                        aria-label={`Import row ${index + 1}`}
+                        checked={row.include}
+                        onChange={(event) => setRow(index, { include: event.target.checked })}
+                      />
+                    </td>
+                    <td>{row.row.date}</td>
+                    <td>
+                      <input
+                        aria-label={`Description for row ${index + 1}`}
+                        value={row.description}
+                        maxLength={240}
+                        onChange={(event) => setRow(index, { description: event.target.value })}
+                      />
+                    </td>
+                    <td>
+                      <select
+                        aria-label={`Category for row ${index + 1}`}
+                        value={row.category}
+                        onChange={(event) => changeRowCategory(index, event.target.value)}
+                      >
+                        {categoryOptions(row.category).map((category) => <option key={category} value={category}>{category}</option>)}
+                      </select>
+                    </td>
+                    <td>
+                      <select
+                        aria-label={`Subcategory for row ${index + 1}`}
+                        value={row.subcategory}
+                        onChange={(event) => setRow(index, { subcategory: event.target.value })}
+                      >
+                        <option value="">—</option>
+                        {subcategoryOptions(row.category, row.subcategory).map((subcategory) => <option key={subcategory} value={subcategory}>{subcategory}</option>)}
+                      </select>
+                    </td>
+                    <td>{row.row.amount.toFixed(2)} {row.row.currency}</td>
+                    <td>{row.row.amount_eur === null ? '—' : `€${row.row.amount_eur.toFixed(2)}`}</td>
+                    <td>
+                      {row.row.duplicate && <span className="duplicate-badge">Duplicate</span>}
+                      {row.row.issues.length > 0 && (
+                        <ul className="import-issues">
+                          {row.row.issues.map((issue) => <li key={issue}>{issue}</li>)}
+                        </ul>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+          <form className="inline-form" aria-label="Apply import" onSubmit={applyStatement}>
+            <button type="submit" disabled={!csrfToken || applying || includedRows.length === 0}>
+              {applying ? 'Importing…' : `Import ${includedRows.length} selected row${includedRows.length === 1 ? '' : 's'}`}
+            </button>
+          </form>
+        </section>
+      )}
+    </main>
+  );
+}

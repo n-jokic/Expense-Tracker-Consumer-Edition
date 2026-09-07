@@ -91,3 +91,89 @@ def make_model_info(
         dataset_fingerprint=dataset_fingerprint,
         metrics=dict(metrics),
     )
+
+
+# ── Recovery shim (2026-09-07 rebuild): cross-process persistence guard ──────
+# The final ml/registry.py defined _PERSIST_LOCK/_persist_guard for db.py's
+# _ml_lifecycle decorator. The full final implementation (Windows msvcrt retry
+# semantics, model_dir integration) belongs to the ml slice owner; this shim
+# implements the contract pinned by tests/test_ml_artifacts.py: reentrant
+# per-process, serialized across processes via models/.persist.lock whose
+# first byte is initialized to "0".
+import os as _os
+import threading as _threading
+import time as _time
+from contextlib import contextmanager as _contextmanager
+from pathlib import Path as _Path
+
+_PERSIST_LOCK = _threading.RLock()
+_PERSIST_LOCK_TIMEOUT_S = 600.0
+
+
+def _persist_lock_path() -> _Path:
+    try:
+        from ml import artifacts as _artifacts
+        return _Path(_artifacts.model_dir()) / ".persist.lock"
+    except Exception:
+        from app_paths import state_dir as _state_dir
+        return _Path(_state_dir()) / "ml" / ".persist.lock"
+
+
+@_contextmanager
+def _persist_guard():
+    """Serialize ML artifact persistence across threads and processes."""
+    with _PERSIST_LOCK:
+        path = _persist_lock_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        deadline = _time.monotonic() + _PERSIST_LOCK_TIMEOUT_S
+        f = None
+        while f is None:
+            try:
+                f = open(path, "a+b")
+                f.seek(0)
+                if not f.read(1):
+                    f.seek(0)
+                    f.write(b"0")
+                    f.flush()
+                    f.seek(0)
+                if _os.name == "nt":
+                    try:
+                        import msvcrt
+                    except ImportError:
+                        msvcrt = None
+                    if msvcrt is not None:
+                        f.seek(0)
+                        msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                else:
+                    import fcntl
+                    fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            except OSError:
+                if f is not None:
+                    try:
+                        f.close()
+                    except OSError:
+                        pass
+                    f = None
+                if _time.monotonic() >= deadline:
+                    raise
+                _time.sleep(0.05)
+        try:
+            yield
+        finally:
+            try:
+                if _os.name == "nt":
+                    try:
+                        import msvcrt
+                    except ImportError:
+                        msvcrt = None
+                    if msvcrt is not None:
+                        try:
+                            f.seek(0)
+                            msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+                        except OSError:
+                            pass
+                else:
+                    import fcntl
+                    fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+            finally:
+                f.close()

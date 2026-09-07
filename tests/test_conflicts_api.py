@@ -116,6 +116,7 @@ def test_invalid_device_value_rolls_back_claim_and_record(client, test_user,
     r = client.post(f"/api/v2/conflicts/{cid}/resolve",
                     json={"choice": "device"}, headers=H)
     assert r.status_code == 422
+    assert r.json()["error"]["code"] == "CONFLICT_RESOLVE_INVALID"
     assert get_expenses(test_user).iloc[0]["notes"] == "server edit"
     assert any(c["id"] == cid for c in __import__("db").get_sync_conflicts(
         test_user, resolved=False))
@@ -126,6 +127,7 @@ def test_resolve_unknown_id_404_and_bad_choice(client, auth_token):
     r = client.post("/api/v2/conflicts/999999/resolve",
                     json={"choice": "device"}, headers=H)
     assert r.status_code == 404
+    assert r.json()["error"]["code"] == "CONFLICT_NOT_FOUND"
     r2 = client.post("/api/v2/conflicts/1/resolve",
                      json={"choice": "banana"}, headers=H)
     # Unknown id short-circuits first; a known id with a bad choice would

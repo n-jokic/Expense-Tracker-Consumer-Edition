@@ -10,6 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import api
+from sync_core import PROTOCOL_VERSION
 from db import (
     init_db, create_user, delete_user_account, add_expense, get_expenses,
     get_sync_conflicts, update_expense, create_pairing_device,
@@ -60,10 +61,10 @@ def _expense(rid="e1", **fields):
 
 
 def test_health(client):
-    # v3 adds protocol_version to the health payload.
+    # The health payload advertises the active sync protocol.
     body = client.get("/health").json()
     assert body["status"] == "ok"
-    assert body["protocol_version"] == 3
+    assert body["protocol_version"] == PROTOCOL_VERSION
 
 
 def test_pair_success_and_invalid_code(client, test_user):
@@ -71,10 +72,14 @@ def test_pair_success_and_invalid_code(client, test_user):
     r = client.post("/api/pair", json={"code": code, "device_name": "Phone"})
     assert r.status_code == 200
     assert r.json()["user_id"] == test_user
-    # single-use code
-    assert client.post("/api/pair", json={"code": code}).status_code == 400
+    # single-use code — project error envelope, not a raw FastAPI detail
+    reused = client.post("/api/pair", json={"code": code})
+    assert reused.status_code == 400
+    assert reused.json()["error"]["code"] == "PAIRING_CODE_INVALID"
     # junk code
-    assert client.post("/api/pair", json={"code": "ZZZZZZ"}).status_code == 400
+    junk = client.post("/api/pair", json={"code": "ZZZZZZ"})
+    assert junk.status_code == 400
+    assert junk.json()["error"]["code"] == "PAIRING_CODE_INVALID"
 
 
 def test_pair_rate_limited(client, test_user):
@@ -82,13 +87,37 @@ def test_pair_rate_limited(client, test_user):
         client.post("/api/pair", json={"code": "ZZZZZZ"})
     r = client.post("/api/pair", json={"code": "ZZZZZZ"})
     assert r.status_code == 429
+    err = r.json()["error"]
+    assert err["code"] == "PAIRING_RATE_LIMITED"
+    assert "10 minutes" in err["message"]
 
 
 def test_sync_requires_valid_token(client):
-    assert client.post("/api/v2/sync", json={"changes": []}).status_code == 401
+    r = client.post("/api/v2/sync", json={"changes": []})
+    assert r.status_code == 401
+    body = r.json()
+    assert body["error"]["code"] == "UNAUTHORIZED"
+    assert body["error"]["message"]
+    assert "detail" not in body
     r = client.post("/api/v2/sync", json={"changes": []},
                     headers={"Authorization": "Bearer bogus"})
     assert r.status_code == 401
+    assert r.json()["error"]["code"] == "UNAUTHORIZED"
+
+
+def test_unknown_route_uses_error_envelope(client):
+    r = client.get("/api/definitely-not-a-route")
+    assert r.status_code == 404
+    assert r.json()["error"]["code"] == "ROUTE_NOT_FOUND"
+
+
+def test_deprecated_v1_sync_route_is_gone(client):
+    # Slice 8 retired the v1 transport: exactly one sync generation (v2)
+    # remains, so the old /api/sync path must fall through to the standard
+    # 404 error envelope, not a deprecated-but-live handler.
+    r = client.post("/api/sync", json={"changes": []})
+    assert r.status_code == 404
+    assert r.json()["error"]["code"] == "ROUTE_NOT_FOUND"
 
 
 def test_sync_creates_record_and_returns_snapshot(client, auth_token):
@@ -132,6 +161,10 @@ def test_payload_cap_rejects_oversized_changes(client, auth_token):
     r = client.post("/api/v2/sync", json={"changes": changes},
                     headers={"Authorization": f"Bearer {auth_token}"})
     assert r.status_code == 422
+    # Validation failures use the project envelope too (VALIDATION_ERROR).
+    err = r.json()["error"]
+    assert err["code"] == "VALIDATION_ERROR"
+    assert isinstance(err["details"], list) and err["details"]
 
 
 def test_snapshot_pages_hold_cursor_until_final_page(client, auth_token,
@@ -162,6 +195,8 @@ def test_snapshot_pages_hold_cursor_until_final_page(client, auth_token,
         json={"snapshot_page": 1, "changes": [_expense("must-not-apply")]},
         headers=headers)
     assert continuation_with_write.status_code == 400
+    assert (continuation_with_write.json()["error"]["code"]
+            == "SNAPSHOT_PAGE_INVALID")
 
     final = client.post("/api/v2/sync",
                         json={"changes": [], "snapshot_page": 1}, headers=headers)
@@ -178,6 +213,8 @@ def test_snapshot_continuation_requires_live_server_session(client, auth_token):
                            json={"changes": [], "snapshot_page": 1},
                            headers=headers)
     assert response.status_code == 409
+    assert (response.json()["error"]["code"]
+            == "SNAPSHOT_SESSION_EXPIRED")
 
 
 def test_bootstrap_exposes_only_mobile_safe_settings(client, test_user, auth_token):
@@ -210,6 +247,7 @@ def test_expired_token_rejected(client, test_user):
     r = client.post("/api/v2/sync", json={"changes": []},
                     headers={"Authorization": f"Bearer {token}"})
     assert r.status_code == 401
+    assert r.json()["error"]["code"] == "UNAUTHORIZED"
 
 
 def test_unknown_fields_rejected_via_api(client, auth_token):
@@ -221,3 +259,30 @@ def test_unknown_fields_rejected_via_api(client, auth_token):
     body = r.json()
     assert body["failed"] and "unknown field" in body["failed"][0]["error"]
     assert body["applied"] == []
+
+
+def test_http_mixed_batch_missing_and_malformed_ids_keeps_valid_sibling(client, auth_token):
+    missing_id = _expense("missing-id")
+    missing_id.pop("id")
+    response = client.post(
+        "/api/v2/sync",
+        json={"changes": [
+            missing_id,
+            {"table": "dashboards", "id": "not-a-uuid", "fields": {
+                "name": "Malformed", "definition_json": {
+                    "schema_version": 1, "panels": [],
+                },
+            }},
+            _expense("http-valid", description="Valid sibling"),
+        ]},
+        headers={"Authorization": f"Bearer {auth_token}"},
+    )
+    assert response.status_code == 200
+    body = response.json()
+    assert body["applied"] == [{
+        "id": "http-valid", "table": "expenses", "status": "created",
+    }]
+    assert {(item["id"], item["error"]) for item in body["failed"]} == {
+        ("", "unknown table or missing id"),
+        ("not-a-uuid", "dashboard id must be a valid UUID"),
+    }
