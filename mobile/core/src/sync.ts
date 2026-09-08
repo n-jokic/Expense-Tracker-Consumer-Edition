@@ -1,5 +1,5 @@
 /**
- * Sync client primitives (mobile Phase 2, Sync v3).
+ * Sync client primitives (mobile Phase 2, Sync v4).
  *
  * Pure functions only — no fetch, no storage. The RN shell owns transport
  * and token persistence; these builders/parsers are pinned against REAL
@@ -14,6 +14,8 @@
 
 export type BootstrapJson = {
   user_id: number;
+  household_id?: number | null;
+  household_membership?: string;
   protocol_version: number;
   revision: number;
   settings: Record<string, unknown>;
@@ -21,6 +23,8 @@ export type BootstrapJson = {
   taxonomy: { categories: string[]; subcategories: Record<string, string[]> };
   server_time: string;
 };
+
+export const MOBILE_PROTOCOL_VERSION = 4;
 
 export type ChangeInput = {
   table: string;
@@ -37,16 +41,24 @@ export type SyncRequestJson = {
 /** Strict-ish parse: throws with the missing key named. */
 export function parseBootstrap(raw: unknown): BootstrapJson {
   const b = (raw ?? {}) as Record<string, unknown>;
-  for (const k of ["user_id", "revision", "settings", "rates", "taxonomy", "server_time"]) {
+  for (const k of ["user_id", "protocol_version", "revision", "settings", "rates", "taxonomy", "server_time"]) {
     if (!(k in b)) throw new Error(`bootstrap missing ${k}`);
+  }
+  const protocolVersion = Number(b.protocol_version);
+  if (!Number.isInteger(protocolVersion) || protocolVersion !== MOBILE_PROTOCOL_VERSION) {
+    throw new Error(`bootstrap protocol_version mismatch: expected ${MOBILE_PROTOCOL_VERSION}, received ${String(b.protocol_version)}`);
   }
   const tax = b.taxonomy as { categories?: unknown; subcategories?: unknown };
   if (!Array.isArray(tax?.categories)) {
     throw new Error("bootstrap taxonomy.categories must be an array");
   }
-  return {
+  const householdId = b.household_id == null ? null : Number(b.household_id);
+  if (householdId !== null && (!Number.isInteger(householdId) || householdId <= 0)) {
+    throw new Error("bootstrap household_id must be a positive integer or null");
+  }
+  const parsed: BootstrapJson = {
     user_id: Number(b.user_id),
-    protocol_version: Number(b.protocol_version ?? 0),
+    protocol_version: protocolVersion,
     revision: Number(b.revision),
     settings: (b.settings ?? {}) as Record<string, unknown>,
     rates: (b.rates ?? {}) as Record<string, number>,
@@ -56,6 +68,11 @@ export function parseBootstrap(raw: unknown): BootstrapJson {
     },
     server_time: String(b.server_time),
   };
+  if ("household_id" in b) parsed.household_id = householdId;
+  if (typeof b.household_membership === "string") {
+    parsed.household_membership = b.household_membership;
+  }
+  return parsed;
 }
 
 /** Build a /api/v2/sync body. since=null means first sync. */

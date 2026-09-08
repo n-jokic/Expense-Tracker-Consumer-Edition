@@ -17,8 +17,28 @@ function num(v: unknown): number {
 function day(v: unknown): string {
   return typeof v === "string" && v.length >= 10 ? v.slice(0, 10) : "";
 }
+function nullableStr(v: unknown): string | null {
+  return typeof v === "string" && v.length > 0 ? v : null;
+}
+function nullableNum(v: unknown): number | null {
+  if (v == null) return null;
+  const n = typeof v === "number" ? v : Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+function boundedParticipants(v: unknown): string[] {
+  return Array.isArray(v) ? v.filter((p): p is string => typeof p === "string").slice(0, 100) : [];
+}
+function boundedChecklist(v: unknown): Array<{ text: string; done: boolean }> {
+  return Array.isArray(v)
+    ? v
+        .filter((c): c is { text: string; done: boolean } =>
+          typeof c === "object" && c !== null && typeof (c as { text?: unknown }).text === "string")
+        .map((c) => ({ text: c.text, done: c.done === true }))
+        .slice(0, 100)
+    : [];
+}
 
-export type ExpenseRow = { id: string; amountEur: number; currency: string; category: string; note: string; createdAt: string };
+export type ExpenseRow = { id: string; amountEur: number; currency: string; category: string; note: string; createdAt: string; tripId: string | null };
 export function rowToExpense(row: Record<string, unknown>): ExpenseRow {
   return {
     id: str(row.id),
@@ -27,6 +47,7 @@ export function rowToExpense(row: Record<string, unknown>): ExpenseRow {
     category: str(row.category),
     note: str(row.description),
     createdAt: str(row.date ?? row.created_at ?? "").slice(0, 10),
+    tripId: nullableStr(row.trip_id),
   };
 }
 
@@ -70,6 +91,30 @@ export function rowToTermAccount(row: Record<string, unknown>): TermAccountRow {
     annualRate: num(row.annual_rate),
     status: status === "closed" ? "closed" : "active",
   };
+}
+
+export type Trip = {
+  id: string;
+  name: string;
+  destination: string;
+  startDate: string | null;
+  endDate: string | null;
+  envelopeEur: number;
+  envelopeAmount: number | null;
+  envelopeCurrency: string | null;
+  envelopeRate: number | null;
+  destCurrency: string;
+  latitude: number | null;
+  longitude: number | null;
+  geocodedAt: string | null;
+  archivedAt: string | null;
+  deletedAt: string | null;
+  revision: number;
+  participants: string[];
+  checklist: Array<{ text: string; done: boolean }>;
+};
+export function rowToTrip(row: Record<string, unknown>): Trip {
+  return { id: str(row.id), name: str(row.name), destination: str(row.destination), startDate: nullableStr(row.start_date), endDate: nullableStr(row.end_date), envelopeEur: num(row.envelope_eur), envelopeAmount: nullableNum(row.envelope_amount), envelopeCurrency: nullableStr(row.envelope_currency), envelopeRate: nullableNum(row.envelope_rate), destCurrency: str(row.dest_currency, "EUR"), latitude: nullableNum(row.latitude), longitude: nullableNum(row.longitude), geocodedAt: nullableStr(row.geocoded_at), archivedAt: nullableStr(row.archived_at), deletedAt: nullableStr(row.deleted_at), revision: Math.max(0, Math.trunc(num(row.revision))), participants: boundedParticipants(row.participants_json), checklist: boundedChecklist(row.checklist_json) };
 }
 
 export type SnapshotStore = {

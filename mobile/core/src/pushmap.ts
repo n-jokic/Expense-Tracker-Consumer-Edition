@@ -9,12 +9,24 @@
  * not retain desktop quantity, original currency, or original-currency basis.
  */
 
-export type ExpenseLike = { amountEur: number; category: string; note?: string | null; createdAt: string };
+export type ExpenseLike = { amountEur: number; category: string; note?: string | null; createdAt: string; tripId?: string | null };
 export type IncomeLike = { source: string; amountEur: number; createdAt: string };
 export type SavingsEntryLike = { goalName: string; amountEur: number; createdAt: string };
 export type TermAccountLike = { goalName: string; amountEur: number; annualRate?: number; status: string };
 export type LoanLike = { name: string; principalEur: number };
 export type HoldingLike = { symbol: string; costEur: number };
+export type TripLike = { name: string; destination?: string; startDate?: string | null; endDate?: string | null; envelopeEur?: number; envelopeAmount?: number | null; envelopeCurrency?: string | null; envelopeRate?: number | null; destCurrency?: string; latitude?: number | null; longitude?: number | null; geocodedAt?: string | null; archivedAt?: string | null; participants?: string[]; checklist?: Array<{ text: string; done: boolean }> };
+
+export function tripToFields(t: TripLike): Record<string, unknown> {
+  return { name: t.name, destination: t.destination ?? "", start_date: t.startDate ?? null, end_date: t.endDate ?? null, envelope_eur: t.envelopeEur ?? 0, envelope_amount: t.envelopeAmount ?? null, envelope_currency: t.envelopeCurrency ?? null, envelope_rate: t.envelopeRate ?? null, dest_currency: t.destCurrency ?? "EUR", latitude: t.latitude ?? null, longitude: t.longitude ?? null, geocoded_at: t.geocodedAt ?? null, archived_at: t.archivedAt ?? null, participants_json: (t.participants ?? []).slice(0, 100), checklist_json: (t.checklist ?? []).slice(0, 100) };
+}
+
+/** Trips tombstone: the trips schema has NO is_deleted column — deletion is
+ *  deleted_at only (sync_core.py soft-delete cascade keys off deleted_at;
+ *  an is_deleted field would be rejected as unknown and strand the outbox). */
+export function tripDeletionFields(deletedAtIso: string): Record<string, unknown> {
+  return { deleted_at: deletedAtIso };
+}
 
 export function expenseToFields(e: ExpenseLike): Record<string, unknown> {
   return {
@@ -26,6 +38,7 @@ export function expenseToFields(e: ExpenseLike): Record<string, unknown> {
     currency: "EUR",
     amount_eur: e.amountEur,
     is_deleted: false,
+    ...(e.tripId ? { trip_id: e.tripId } : {}),
   };
 }
 

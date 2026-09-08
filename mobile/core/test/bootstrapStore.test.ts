@@ -5,7 +5,7 @@ import { makeBootstrapStore, makeSyncStateStore, MemoryKV } from "../../src/pers
 
 const bootstrap = {
   user_id: 7,
-  protocol_version: 3,
+  protocol_version: 4,
   revision: 42,
   settings: { default_currency: "EUR" },
   rates: { EUR: 1, USD: 1.2 },
