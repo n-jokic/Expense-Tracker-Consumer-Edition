@@ -74,6 +74,8 @@ PASS, security-auditor 1 Required [R3 — now verified fixed]).
 | 34 | Pre-5E: extract `run_idempotent` orchestration helper in services/idempotency.py (4th copy looms in 5E terms/interest; extends to undo path) | Optional | filed 2026-09-08 (architecture-reviewer, 5D) |
 | 35 | Pin posted-only `interest_total_eur` + 1M-vs-10M target-cap product stances with accrual-fixture tests | Optional | filed 2026-09-08 |
 | 36 | Restoration single-source files (unverifiable, rebuilt-to-contract): services/undo.py tail, UNDO_COMMANDS trio, ml/registry.py, README v1.2.1 sections, desktop_ui Travel/Wealth/Settings pages + tests, index.html | — | standing risk register |
+| 37 | Term EDIT deliberately not exposed on the 5E wire: legacy raw-edit (app_pages/savings.py:327-379 via db.update_savings_account) can change the locked amount without the goal debit = zero-sum break. Design a safe-edit (rename/date/notes only, or amount-with-debit) before ever porting | Required-if-ported | filed 2026-09-08 (5E discovery) |
+| 38 | REQUIRED-B-class sync findings (5E scope): open_term_from_goal goal debit and settle_term_account principal credit write EUR into the native `deposited` field with non-EUR currency (inconsistent triples; sync _recompute_derived_eur rewrites) — add optional `deposited` params, legacy-default byte-identical, new surface passes native | Required (5E) | filed 2026-09-08 (5E discovery); fixes pinned in STATE.md 5E contract |
 
 ## Pre-5D reviewer Optionals (filed pre-incident, still open)
 

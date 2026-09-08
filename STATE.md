@@ -26,22 +26,74 @@ when their surfaces come up (5E–5G will exercise several).
 
 ## Next step
 
-1. **User action items:** (a) push `restore/main` to origin — two attempts hung on an
-   interactive credential prompt; run `git push origin restore/main` after `gh auth login`
-   or via GitHub Desktop. NOTHING is safe until pushed. (b) Admin investigation of the
-   deleter (vssadmin shadows, Defender quarantine, USN journal) — it also swept `~/.zcode`.
-2. **Resume the program:** slices 5E–5G (terms/interest; recurring/loans/big-purchases;
-   Wealth, Household, Settings + ask/audit_log/rewards/log_income homes) per the
-   parity ledger in IMPLEMENTATION_STATUS.md; then Wave 3 formal gate, Wave 6,
-   Waves 7–10, 8 physical iscc cells.
-3. Backlog batch (see ledger #30+): restoration-flagged Optionals + the verifier's
-   missing-test pins (archive-seam, resurrect-parity, racing same-key, FX rate-change
-   replay, cross-scope key namespace).
-4. 5D savings slice is COMPLETE incl. rework verification; its reviewer Optionals
-   (pre-5E `run_idempotent` extraction — EXTENDS to the undo path too; posted-accrual
-   interest pin; 1M-vs-10M target-cap + posted-only interest_total ledger notes;
-   read-helper placement; legacy inconsistent-triple compat note; rename crash-window
-   docstring) are filed, not done.
+**Slice 5E (terms/interest) — DISCOVERY COMPLETE (2026-09-08); pinned contract below.
+Premise corrections: portfolio.py has NO term views (legacy surface = app_pages/savings.py
+only; read-only term list already lives in wealth.py + WealthPage); the "2-month
+settlement lag" memory is UNSOURCED — settlement is immediate; the only lag is the
+interest-posting default asof = end of previous month. Treat code+suite as truth.**
+
+**Coordinator decisions on the discovery's flags:** (a) open under unknown goal →
+404 GOAL_NOT_FOUND (mirrors 5D rename/archive; INSUFFICIENT_FUNDS only for a KNOWN
+goal with insufficient principal); (b) 5E open payload has NO early_annual_rate —
+legacy leaves it NULL; early withdrawal is principal-only unless a rate was agreed
+out-of-band (document in UI); (c) term EDIT is deferred off the wire entirely (legacy
+raw-edit can change the locked amount without the goal debit = zero-sum break; file
+safe-edit design as backlog); (d) open/settle bump-after-commit → mirror the rename
+crash-window posture: post-commit failures must NOT release the claim (retry = 409
+IDEMPOTENCY_UNKNOWN_OUTCOME, never double-write).
+
+**Pinned 5E contract (implementer brief; full detail in the discovery record):**
+Service wrappers NEW in services/savings_commands.py mirroring 5D conventions
+(scopes `plan.savings_term_open/_settle/_archive`, `savings_term_restore`,
+`plan.savings_interest_post`; claim-first engine; hash excludes FX-derived EUR;
+MAX_DEPOSIT_EUR cap after conversion; consistent native triples): `open_term`
+(→ commands.open_term_from_goal; add optional `deposited` param, default None =
+legacy byte-identical, new path passes −q2(native) — REQUIRED-B sync fix #1),
+`settle_term` (payout via calculate_term_payout, kind matured/early/no_dates mirroring
+savings.py:269-294; → settle_term_account with realized_interest_eur; its principal
+credit gets the same optional `deposited` fix — REQUIRED-B sync fix #2),
+`archive_term` (→ soft_delete_account_checked, exact guard message),
+`restore_term` (→ restore_savings_account_checked, exact guard messages),
+`post_interest` (→ post_monthly_interest, asof default end-of-prev-month; naturally
+idempotent via accrual_key), `list_terms` (read-only; get_savings_accounts +
+accrued_value/maturity_value + get_locked_savings parity finance_queries.py:471-484).
+Wire (server/desktop/plan.py, 5D conventions, ids-only in paths, CSRF + optional
+Idempotency-Key, `_SAVINGS_MUTATION_ERROR_RESPONSES`): GET `/plan/savings/terms`
+(?limit 1..100; TermsResponse{terms[TermItem], locked_eur, count}); POST
+`/plan/savings/terms` {goal_name,name,amount,currency,annual_rate_pct,start_date,
+maturity_date,notes} → "Term deposit opened." (404 GOAL_NOT_FOUND per decision (a);
+422 MUTATION_REJECTED/UNSUPPORTED_CURRENCY/INSUFFICIENT_FUNDS exact messages);
+POST `.../terms/{id}/settle` {} → "Term deposit settled." / changed=false no-op
+parity; POST `.../terms/{id}/archive` {} → "Term deposit archived." / 422 exact
+guard; POST `.../terms/{id}/restore` {} → "Term deposit restored." / guards exact;
+POST `/plan/savings/interest/post` {asof?} → "Interest posted." / "No interest due."
+(changed=false branching precedented). UI: client.ts methods + pinned types;
+PlanPage "Term deposits" section (KPI Locked (term), open form rate default 3.0
+maturity default +1y, table w/ Settle+Archive, busy scopes term-*). Tests: NEW
+tests/test_desktop_plan_terms.py (transport validation; zero-sum open; non-EUR
+consistent triple pin; INSUFFICIENT_FUNDS exact + nothing-written; inverted dates/
+rate/name exact 422s; settle matured/early/no-early-rate payout math per
+test_term_payout.py:48-91; settle replay no double credit; archive/restore guards;
+interest-post €3.10 acceptance + rerun no-op + two-user goal-name isolation over
+HTTP; GET goals stays posted-only == 0.10 pin) + PlanPage/client vitest + e2e
+extend savings.e2e.ts or terms.e2e.ts (create 600 → open CD-12 400 @3% → zero-sum
+asserts → settle → balance 400 closed → interest post → posted-only total).
+5G = Wealth page (+ regenerate lost test_desktop_wealth.py there), Household,
+Settings, ask/audit_log/rewards/log_income homes.
+
+1. **5E-0 (#34 extraction) IN FLIGHT** — when it lands: full gates (verifier +
+   code-reviewer + architecture + security) before commit, then dispatch 5E-1
+   against this contract.
+2. **Mobile restoration IN FLIGHT** — closes the `cd mobile && npm run test`
+   validation gap + sync_fixtures --check.
+3. After 5E: 5F/5G per parity ledger; Wave 3 formal gate once the tree stabilizes;
+   backlog batch #30–#36 + the new term-edit-deferral item.
+
+## User action items (standing)
+
+(a) `git push origin restore/main` — blocked on credentials (gh auth login or
+GitHub Desktop); nothing is safe until pushed. (b) Admin-level deleter
+investigation (vssadmin shadows, Defender quarantine, USN journal).
 
 ## Gate status
 
