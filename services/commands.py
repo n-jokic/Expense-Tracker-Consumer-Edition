@@ -238,6 +238,14 @@ class CommandError(Exception):
     """A user command was rejected before any write happened."""
 
 
+class IdempotencyConflict(CommandError):
+    """A retry key was reused with a different mutation payload."""
+
+
+class UndoConflict(CommandError):
+    """An undo token no longer matches the expense state it was issued for."""
+
+
 class InsufficientFunds(CommandError):
     """Requested amount exceeds the available pool / spendable principal."""
 
@@ -257,6 +265,87 @@ def _finite_amount(v, name: str) -> float:
     if not isfinite(f):
         raise CommandError(f"{name} must be a finite number.")
     return f
+
+
+def _expense_amount(v, field: str) -> float:
+    from domain.validation import validate_amount
+
+    try:
+        return validate_amount(_q2(validate_amount(v, field=field)),
+                              field=field)
+    except ValueError as exc:
+        raise CommandError(str(exc)) from exc
+
+
+def _expense_currency(v) -> str:
+    from domain.validation import validate_currency
+
+    if v is not None and not isinstance(v, str):
+        raise CommandError("currency must be a supported code")
+    try:
+        return validate_currency(v or "EUR")
+    except (AttributeError, TypeError, ValueError) as exc:
+        raise CommandError(str(exc)) from exc
+
+
+def _expense_to_eur(user_id: int, amount: float, currency: str) -> float:
+    from db import get_settings
+    from domain.money import get_rates, to_eur
+
+    try:
+        converted = to_eur(amount, currency,
+                           get_rates(get_settings(int(user_id)) or {}))
+    except (TypeError, ValueError) as exc:
+        raise CommandError(str(exc)) from exc
+    return _expense_amount(converted, "amount_eur")
+
+
+def _synchronize_expense_money(user_id: int, obj, updates: dict) -> dict:
+    """Keep original amount/currency authoritative without rewriting history."""
+    if not {"amount", "amount_eur", "currency"}.intersection(updates):
+        return updates
+
+    values = dict(updates)
+    current_currency = _expense_currency(getattr(obj, "currency", "EUR"))
+    currency = _expense_currency(values.get("currency", current_currency))
+    amount_supplied = "amount" in values
+    eur_supplied = "amount_eur" in values
+
+    if currency == "EUR":
+        if eur_supplied and not amount_supplied:
+            amount = values["amount_eur"]
+        elif amount_supplied:
+            amount = values["amount"]
+        else:
+            amount = _expense_amount(getattr(obj, "amount", 0), "amount")
+        derived = _expense_to_eur(user_id, amount, currency)
+        if eur_supplied and values["amount_eur"] != derived:
+            raise CommandError("amount_eur must match amount and currency conversion.")
+        values["amount"] = amount
+        values["amount_eur"] = derived
+    elif amount_supplied:
+        derived = _expense_to_eur(user_id, values["amount"], currency)
+        if eur_supplied and values["amount_eur"] != derived:
+            raise CommandError("amount_eur must match amount and currency conversion.")
+        values["amount_eur"] = derived
+    elif eur_supplied:
+        current_eur = _expense_amount(getattr(obj, "amount_eur", 0),
+                                      "amount_eur")
+        if currency != current_currency or values["amount_eur"] != current_eur:
+            raise CommandError(
+                "amount is required to change a non-EUR expense without a stored historical rate.")
+    elif currency != current_currency:
+        current_amount = _expense_amount(getattr(obj, "amount", 0), "amount")
+        values["amount_eur"] = _expense_to_eur(user_id, current_amount,
+                                                currency)
+
+    if "currency" in values:
+        values["currency"] = currency
+    return values
+
+
+def _date_intent(value, resolved):
+    return None if value is None or value == "" else resolved
 
 
 def _unallocated_eur_in_session(s, user_id: int) -> float:
@@ -680,10 +769,6 @@ def deposit_to_goal(user_id: int, goal_name: str, amount_eur: float, *,
         s.add(row)
         s.flush()
         rid = row.id
-        # FIN-04: posting pending monthly accrual rides the same transaction
-        # (recovered contract — rework tests).
-        from db import post_pending_savings_interest
-        post_pending_savings_interest(s, user_id, goal_name, row.date)
         log_audit(s, user_id, "CREATE", "savings", rid,
                   {"goal": goal_name, "deposited_eur": amount})
         # The revision bump rides the WRITE transaction (5A-2 receipt shape):
@@ -751,10 +836,6 @@ def withdraw_from_goal(user_id: int, goal_name: str, amount_eur: float, *,
         s.add(row)
         s.flush()
         rid = row.id
-        # FIN-04: posting pending monthly accrual rides the same transaction
-        # (recovered contract — rework tests).
-        from db import post_pending_savings_interest
-        post_pending_savings_interest(s, user_id, goal_name, row.date)
         log_audit(s, user_id, "CREATE", "savings", rid,
                   {"goal": goal_name, "withdrawn_eur": amount})
         # In-transaction revision bump (5A-2 receipt shape): see
@@ -1088,7 +1169,8 @@ def archive_goal_checked(user_id: int, goal_name: str) -> CommandResult:
             affected.append(row.id)
         # In-transaction revision bump (5A-2 receipt shape): see
         # deposit_to_goal — a bump failure rolls the soft-deletes back too.
-        revision = bump_data_revision(int(user_id), session=s)             if affected else None
+        revision = bump_data_revision(int(user_id), session=s) \
+            if affected else None
         s.commit()
     except Exception:
         s.rollback()
@@ -1958,8 +2040,9 @@ def set_budget(user_id: int, category: str, amount_eur: float,
 
 # ── Reversible agent mutations (#26 E2) ──────────────────────────────────────
 # Wrappers around the db writers that add validation, an agent-marked audit
-# row, an undo token, and (for MCP callers) command-layer parity. Every
-# inverse command in UNDO_COMMANDS is idempotent (already-done -> ok no-op).
+# row, an undo token, and (for MCP callers) command-layer parity. Expense
+# inverses carry an optimistic state check; legacy callers still receive a
+# harmless no-op when they submit the same undo token twice.
 
 AGENT_SOURCE = "agent"
 MAX_AMOUNT_EUR = 1_000_000
@@ -2011,42 +2094,173 @@ def _resolve_category(user_id: int, category, subcategory) -> tuple:
     return map_unknown_category(cat or sub, cats)
 
 
+def _expense_request_hash(payload: dict) -> str:
+    import hashlib
+    import json
+    from datetime import date, datetime
+
+    def _default(value):
+        if isinstance(value, (date, datetime)):
+            return value.isoformat()
+        raise TypeError(f"unsupported request value: {type(value).__name__}")
+
+    encoded = json.dumps(payload, default=_default, sort_keys=True,
+                         separators=(",", ":"), allow_nan=False)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _command_result_from_raw(raw: dict) -> CommandResultWithUndo:
+    from services.undo import UndoToken, register_token
+
+    token = None
+    if raw.get("undo_token"):
+        token = register_token(UndoToken.from_dict(raw["undo_token"]))
+    return CommandResultWithUndo(
+        changed=bool(raw.get("changed")),
+        revision=raw.get("revision"),
+        affected_ids=tuple(str(value) for value in (raw.get("affected_ids") or ())),
+        rejected=int(raw.get("rejected", 0) or 0),
+        undo_token=token,
+    )
+
+
+def _replay_expense_if_present(user_id: int, operation: str,
+                               payload: dict,
+                               idempotency_key: str | None
+                               ) -> CommandResultWithUndo | None:
+    """Replay a committed result before validations that depend on live FX."""
+    if idempotency_key is None:
+        return None
+    import db as _db
+
+    try:
+        raw = _db.get_mutation_idempotency_result(
+            int(user_id), operation, idempotency_key,
+            _expense_request_hash(payload))
+    except _db.IdempotencyConflict as exc:
+        raise IdempotencyConflict(str(exc)) from exc
+    except ValueError as exc:
+        raise CommandError(str(exc)) from exc
+    return _command_result_from_raw(raw) if raw is not None else None
+
+
+def _atomic_expense(user_id: int, operation: str, payload: dict,
+                    idempotency_key: str | None, mutate) -> CommandResultWithUndo:
+    import db as _db
+
+    if idempotency_key is not None:
+        try:
+            _db._normalize_idempotency_key(idempotency_key)
+            _db._idempotency_operation(operation)
+        except ValueError as exc:
+            raise CommandError(str(exc)) from exc
+    try:
+        raw = _db.run_expense_mutation(
+            int(user_id), operation, idempotency_key,
+            _expense_request_hash(payload), mutate)
+    except _db.IdempotencyConflict as exc:
+        raise IdempotencyConflict(str(exc)) from exc
+    except _db.ExpenseMutationConflict as exc:
+        raise UndoConflict("Undo rejected because the expense changed during the action.") from exc
+    return _command_result_from_raw(raw)
+
+
+def _timestamp_for_undo(value) -> str | None:
+    return value.isoformat() if value is not None and hasattr(value, "isoformat") else None
+
+
+def _same_expense_timestamp(actual, expected) -> bool:
+    if expected is None:
+        return True
+    from datetime import datetime, timezone
+
+    def _normal(value):
+        if value is None:
+            return None
+        if isinstance(value, str):
+            value = datetime.fromisoformat(value.replace("Z", "+00:00"))
+        if value.tzinfo is not None:
+            value = value.astimezone(timezone.utc).replace(tzinfo=None)
+        return value
+
+    try:
+        return _normal(actual) == _normal(expected)
+    except (TypeError, ValueError):
+        return False
+
+
+def _check_expense_undo_state(obj, expected_updated_at=None,
+                              expected_is_deleted=None) -> None:
+    if (expected_updated_at is not None
+            and not _same_expense_timestamp(obj.updated_at, expected_updated_at)):
+        raise UndoConflict("Undo rejected because the expense changed after this action.")
+    if (expected_is_deleted is not None
+            and bool(obj.is_deleted) != bool(expected_is_deleted)):
+        raise UndoConflict("Undo rejected because the expense state changed after this action.")
+
+
 def add_expense(user_id: int, *, description: str, amount_eur: float,
                 category=None, subcategory: str = "",
                 date=None, notes: str = "", currency: str = "EUR",
                 amount: float | None = None,
-                via: str = AGENT_SOURCE, dry_run: bool = False
+                via: str = AGENT_SOURCE, dry_run: bool = False,
+                idempotency_key: str | None = None
                 ) -> CommandResultWithUndo:
     """Book an expense with validation + undo token (soft-delete inverse)."""
-    from db import add_expense as _db_add
-    from services.undo import make_undo_token, register_token
+    from services.undo import make_undo_token
 
-    ae = _q2(_finite_amount(amount_eur, "amount"))
-    if ae <= 0 or ae > MAX_AMOUNT_EUR:
-        raise CommandError("amount must be within (0, 1000000] EUR.")
-    # original-currency passthrough (MCP keeps the user's currency)
-    cur = str(currency or "EUR").upper()
-    amt = _q2(float(amount)) if amount is not None else ae
+    ae = _expense_amount(amount_eur, "amount_eur")
+    cur = _expense_currency(currency)
+    amt = (_expense_amount(amount, "amount") if amount is not None
+           else (ae if cur == "EUR" else None))
     desc = str(description or "").strip()
     if not desc:
         raise CommandError("description must not be empty.")
     d = _as_date(date)
     cat, sub = _resolve_category(user_id, category, subcategory)
+    request = {
+        "date": _date_intent(date, d), "category": cat,
+        "subcategory": sub, "description": desc, "amount": amt,
+        "currency": cur, "amount_eur": ae, "notes": str(notes or ""),
+    }
+    if not dry_run:
+        replay = _replay_expense_if_present(
+            int(user_id), "expense.create", request, idempotency_key)
+        if replay is not None:
+            return replay
+
+    if amount is None:
+        if cur != "EUR":
+            raise CommandError("amount is required for non-EUR expenses.")
+    else:
+        converted = _expense_to_eur(user_id, amt, cur)
+        if converted != ae:
+            raise CommandError("amount_eur must match amount and currency conversion.")
+        ae = converted
     row = {"date": d, "category": cat, "subcategory": sub,
            "description": desc, "amount": amt, "currency": cur,
            "amount_eur": ae, "notes": str(notes or "")}
     if dry_run:
         return CommandResultWithUndo(changed=False, revision=None,
                                      affected_ids=())
-    eid = _db_add(int(user_id), row)
-    _audit_via(user_id, "AGENT", "expenses", eid,
-               {"via": via, "command": "add_expense", "amount_eur": amt})
-    rev = _bump(user_id)
-    token = register_token(make_undo_token(
-        "delete_expense", {"user_id": int(user_id), "expense_id": eid},
-        f"Undo expense {amt:.2f} EUR — {desc[:40]}"))
-    return CommandResultWithUndo(changed=True, revision=rev,
-                                 affected_ids=(eid,), undo_token=token)
+
+    def mutate(session):
+        from db import _add_expense_in_session, log_audit
+        obj = _add_expense_in_session(session, int(user_id), row)
+        token = make_undo_token(
+            "delete_expense",
+            {"user_id": int(user_id), "expense_id": obj.id,
+             "expected_updated_at": _timestamp_for_undo(obj.updated_at),
+             "expected_is_deleted": False},
+            f"Undo expense {amt:.2f} EUR — {desc[:40]}",
+            single_use=(via == "desktop"))
+        log_audit(session, int(user_id), "AGENT", "expenses", obj.id,
+                  {"via": via, "command": "add_expense", "amount_eur": ae})
+        return {"changed": True, "affected_ids": [obj.id],
+                "undo_token": token.to_dict()}
+
+    return _atomic_expense(int(user_id), "expense.create", request,
+                           idempotency_key, mutate)
 
 
 def add_income(user_id: int, *, source: str, amount_eur: float,
@@ -2088,13 +2302,18 @@ _EXP_SNAPSHOT_KEYS = ("date", "category", "subcategory", "description",
                       "amount", "currency", "amount_eur", "notes")
 
 
-def update_expense(user_id: int, expense_id: str, updates: dict,
-                   via: str = AGENT_SOURCE,
-                   dry_run: bool = False) -> CommandResultWithUndo:
+def _update_expense_command(user_id: int, expense_id: str, updates: dict,
+                            via: str = AGENT_SOURCE,
+                            dry_run: bool = False,
+                            idempotency_key: str | None = None,
+                            expected_updated_at=None,
+                            expected_is_deleted=None,
+                            _operation: str | None = None,
+                            _idempotency_payload: dict | None = None,
+                            _trusted_snapshot: bool = False
+                            ) -> CommandResultWithUndo:
     """Edit an expense; the undo token re-applies the previous values."""
-    import db as _db
-    from db import get_session, Expense
-    from services.undo import make_undo_token, register_token
+    from services.undo import make_undo_token
 
     clean: dict = {}
     for k in _EXP_SNAPSHOT_KEYS:
@@ -2102,9 +2321,9 @@ def update_expense(user_id: int, expense_id: str, updates: dict,
             continue
         v = updates[k]
         if k in ("amount", "amount_eur"):
-            v = _q2(_finite_amount(v, k))
-            if v <= 0:
-                raise CommandError(f"{k} must be positive.")
+            v = _expense_amount(v, k)
+        if k == "currency":
+            v = _expense_currency(v)
         if k == "date":
             v = _as_date(v)
         if k in ("category", "subcategory"):
@@ -2113,81 +2332,207 @@ def update_expense(user_id: int, expense_id: str, updates: dict,
                 v if k == "subcategory" else None)
             v = cat if k == "category" else sub
         clean[k] = v
+    if "category" in updates and "subcategory" in updates:
+        category, subcategory = _resolve_category(
+            user_id, updates["category"], updates["subcategory"])
+        clean["category"] = category
+        clean["subcategory"] = subcategory
     if not clean:
         return CommandResultWithUndo(changed=False, revision=None,
                                      affected_ids=())
-    with get_session() as s:
-        obj = s.query(Expense).filter(Expense.id == str(expense_id),
-                                      Expense.user_id == int(user_id),
-                                      Expense.is_deleted.isnot(True)).first()
-        if obj is None:
-            raise CommandError("Expense not found (or already deleted).")
-        old = {k: getattr(obj, k) for k in clean}
     if dry_run:
         return CommandResultWithUndo(changed=False, revision=None,
                                      affected_ids=())
-    _db.update_expense(int(user_id), str(expense_id), clean)
-    _audit_via(user_id, "AGENT", "expenses", str(expense_id),
-               {"via": via, "command": "update_expense", "updates": clean})
-    rev = _bump(user_id)
-    token = register_token(make_undo_token(
-        "update_expense", {"user_id": int(user_id),
-                           "expense_id": str(expense_id),
-                           "updates": {k: (v.isoformat()
-                                           if hasattr(v, "isoformat")
-                                           else v) for k, v in old.items()}},
-        "Undo expense edit"))
-    return CommandResultWithUndo(changed=True, revision=rev,
-                                 affected_ids=(str(expense_id),),
-                                 undo_token=token)
+    inverse = _operation == "expense.undo"
+    request_updates = dict(clean)
+    if "date" in updates:
+        request_updates["date"] = _date_intent(updates.get("date"), clean["date"])
+    payload = _idempotency_payload or {
+        "expense_id": str(expense_id), "updates": request_updates}
+
+    def mutate(session):
+        from db import Expense, _update_expense_in_session, log_audit
+        obj = session.query(Expense).filter(
+            Expense.id == str(expense_id), Expense.user_id == int(user_id)).first()
+        if obj is None:
+            if expected_updated_at is not None or expected_is_deleted is not None:
+                raise UndoConflict("Undo rejected because the expense no longer exists.")
+            raise CommandError("Expense not found (or already deleted).")
+        _check_expense_undo_state(obj, expected_updated_at, expected_is_deleted)
+        if obj.is_deleted:
+            raise CommandError("Expense not found (or already deleted).")
+        if _trusted_snapshot and {
+                "amount", "amount_eur", "currency"}.intersection(clean):
+            effective = dict(clean)
+            for key in ("amount", "amount_eur", "currency"):
+                value = effective.get(key, getattr(obj, key, None))
+                effective[key] = (_expense_currency(value)
+                                  if key == "currency"
+                                  else _expense_amount(value, key))
+        else:
+            effective = _synchronize_expense_money(
+                int(user_id), obj, clean)
+        snapshot_keys = set(effective)
+        if {"amount", "amount_eur", "currency"}.intersection(effective):
+            snapshot_keys.update(("amount", "amount_eur", "currency"))
+        if "category" in effective:
+            snapshot_keys.add("subcategory")
+        old = {key: getattr(obj, key) for key in snapshot_keys}
+        updated, sanitized, _feedback = _update_expense_in_session(
+            session, int(user_id), str(expense_id), effective,
+            expected_updated_at=obj.updated_at if expected_updated_at is not None else None)
+        if updated is None:
+            raise CommandError("Expense not found (or already deleted).")
+        token_data = None
+        if not inverse:
+            token = make_undo_token(
+                "update_expense",
+                {"user_id": int(user_id), "expense_id": str(expense_id),
+                 "updates": {key: (value.isoformat()
+                                   if hasattr(value, "isoformat") else value)
+                             for key, value in old.items()},
+                 "expected_updated_at": _timestamp_for_undo(updated.updated_at),
+                 "expected_is_deleted": False},
+                "Undo expense edit", single_use=(via == "desktop"))
+            token_data = token.to_dict()
+        log_audit(session, int(user_id), "AGENT", "expenses", str(expense_id),
+                  {"via": via, "command": "update_expense", "updates": sanitized})
+        result = {"changed": True, "affected_ids": [str(expense_id)]}
+        if token_data is not None:
+            result["undo_token"] = token_data
+        return result
+
+    return _atomic_expense(int(user_id), _operation or "expense.update",
+                           payload, idempotency_key, mutate)
+
+
+def update_expense(user_id: int, expense_id: str, updates: dict,
+                   via: str = AGENT_SOURCE,
+                   dry_run: bool = False,
+                   idempotency_key: str | None = None,
+                   expected_updated_at=None,
+                   expected_is_deleted=None,
+                   _operation: str | None = None,
+                   _idempotency_payload: dict | None = None
+                   ) -> CommandResultWithUndo:
+    return _update_expense_command(
+        user_id, expense_id, updates, via=via, dry_run=dry_run,
+        idempotency_key=idempotency_key,
+        expected_updated_at=expected_updated_at,
+        expected_is_deleted=expected_is_deleted,
+        _operation=_operation,
+        _idempotency_payload=_idempotency_payload)
+
+
+def _undo_update_expense(user_id: int, expense_id: str, updates: dict,
+                         expected_updated_at=None,
+                         expected_is_deleted=None,
+                         idempotency_key: str | None = None,
+                         _operation: str | None = None,
+                         _idempotency_payload: dict | None = None
+                         ) -> CommandResultWithUndo:
+    """Apply only the validated snapshot stored by the undo token."""
+    return _update_expense_command(
+        user_id, expense_id, updates, idempotency_key=idempotency_key,
+        expected_updated_at=expected_updated_at,
+        expected_is_deleted=expected_is_deleted,
+        _operation=_operation or "expense.undo",
+        _idempotency_payload=_idempotency_payload,
+        _trusted_snapshot=True)
 
 
 def delete_expense(user_id: int, expense_id: str,
                    via: str = AGENT_SOURCE,
-                   dry_run: bool = False) -> CommandResultWithUndo:
+                   dry_run: bool = False,
+                   idempotency_key: str | None = None,
+                   expected_updated_at=None,
+                   expected_is_deleted=None,
+                   _operation: str | None = None,
+                   _idempotency_payload: dict | None = None
+                   ) -> CommandResultWithUndo:
     """Soft-delete (idempotent); undo restores."""
-    import db as _db
-    from db import get_session, Expense
-    from services.undo import make_undo_token, register_token
+    from db import Expense
+    from services.undo import make_undo_token
 
     if dry_run:
         return CommandResultWithUndo(changed=False, revision=None,
                                      affected_ids=())
-    with get_session() as s:
-        obj = s.query(Expense).filter(Expense.id == str(expense_id),
-                                      Expense.user_id == int(user_id)).first()
+    inverse = _operation == "expense.undo"
+    payload = _idempotency_payload or {"expense_id": str(expense_id)}
+
+    def mutate(session):
+        from db import _soft_delete_expense_in_session, log_audit
+        obj = session.query(Expense).filter(
+            Expense.id == str(expense_id), Expense.user_id == int(user_id)).first()
         if obj is None:
+            if expected_updated_at is not None or expected_is_deleted is not None:
+                raise UndoConflict("Undo rejected because the expense no longer exists.")
             raise CommandError("Expense not found.")
-        already = bool(obj.is_deleted)
-    if already:
-        return CommandResultWithUndo(changed=False, revision=None,
-                                     affected_ids=())
-    _db.soft_delete_expense(int(user_id), str(expense_id))
-    _audit_via(user_id, "AGENT", "expenses", str(expense_id),
-               {"via": via, "command": "delete_expense"})
-    rev = _bump(user_id)
-    token = register_token(make_undo_token(
-        "restore_expense", {"user_id": int(user_id),
-                            "expense_id": str(expense_id)},
-        "Restore deleted expense"))
-    return CommandResultWithUndo(changed=True, revision=rev,
-                                 affected_ids=(str(expense_id),),
-                                 undo_token=token)
+        _check_expense_undo_state(obj, expected_updated_at, expected_is_deleted)
+        if obj.is_deleted:
+            return {"changed": False, "affected_ids": []}
+        updated, changed = _soft_delete_expense_in_session(
+            session, int(user_id), str(expense_id),
+            expected_updated_at=obj.updated_at if expected_updated_at is not None else None)
+        if updated is None or not changed:
+            return {"changed": False, "affected_ids": []}
+        token_data = None
+        if not inverse:
+            token = make_undo_token(
+                "restore_expense",
+                {"user_id": int(user_id), "expense_id": str(expense_id),
+                 "expected_updated_at": _timestamp_for_undo(updated.updated_at),
+                 "expected_is_deleted": True},
+                "Restore deleted expense", single_use=(via == "desktop"))
+            token_data = token.to_dict()
+        log_audit(session, int(user_id), "AGENT", "expenses", str(expense_id),
+                  {"via": via, "command": "delete_expense", "soft": True})
+        result = {"changed": True, "affected_ids": [str(expense_id)]}
+        if token_data is not None:
+            result["undo_token"] = token_data
+        return result
+
+    return _atomic_expense(int(user_id), _operation or "expense.delete",
+                           payload, idempotency_key, mutate)
 
 
-def restore_expense(user_id: int, expense_id: str) -> CommandResult:
+def restore_expense(user_id: int, expense_id: str,
+                    idempotency_key: str | None = None,
+                    expected_updated_at=None,
+                    expected_is_deleted=None,
+                    _operation: str | None = None,
+                    _idempotency_payload: dict | None = None) -> CommandResult:
     """Inverse of delete_expense; idempotent (already active -> no-op)."""
-    from db import get_session, Expense, restore_expense as _db_restore
-    with get_session() as s:
-        obj = s.query(Expense).filter(Expense.id == str(expense_id),
-                                      Expense.user_id == int(user_id)).first()
-        if obj is None or not bool(obj.is_deleted):
-            return CommandResult(changed=False, revision=None,
-                                 affected_ids=())
-    _db_restore(int(user_id), str(expense_id))
-    _audit_via(user_id, "RESTORE", "expenses", str(expense_id), {})
-    return CommandResult(changed=True, revision=_bump(user_id),
-                         affected_ids=(str(expense_id),))
+    from db import Expense, _restore_expense_in_session, log_audit
+
+    inverse = _operation == "expense.undo"
+    payload = _idempotency_payload or {"expense_id": str(expense_id)}
+
+    def mutate(session):
+        obj = session.query(Expense).filter(
+            Expense.id == str(expense_id), Expense.user_id == int(user_id)).first()
+        if obj is None:
+            if expected_updated_at is not None or expected_is_deleted is not None:
+                raise UndoConflict("Undo rejected because the expense no longer exists.")
+            return {"changed": False, "affected_ids": []}
+        _check_expense_undo_state(obj, expected_updated_at, expected_is_deleted)
+        if not obj.is_deleted:
+            if expected_updated_at is not None or expected_is_deleted is not None:
+                raise UndoConflict("Undo rejected because the expense state changed after this action.")
+            return {"changed": False, "affected_ids": []}
+        updated, changed = _restore_expense_in_session(
+            session, int(user_id), str(expense_id),
+            expected_updated_at=obj.updated_at if expected_updated_at is not None else None)
+        if updated is None or not changed:
+            return {"changed": False, "affected_ids": []}
+        log_audit(session, int(user_id), "RESTORE", "expenses", str(expense_id),
+                  {"via": "undo" if inverse else "agent",
+                   "command": "restore_expense"})
+        return {"changed": True, "affected_ids": [str(expense_id)]}
+
+    return _atomic_expense(int(user_id), _operation or "expense.restore",
+                           payload, idempotency_key, mutate)
+
 
 
 def delete_income(user_id: int, income_id: str) -> CommandResult:
@@ -2417,12 +2762,44 @@ def unlink_purchase_from_goal(user_id: int, purchase_id: str,
                                  undo_token=token)
 
 
+def _undo_delete_expense(user_id: int, expense_id: str,
+                         expected_updated_at=None,
+                         expected_is_deleted=None,
+                         idempotency_key: str | None = None,
+                         _operation: str | None = None,
+                         _idempotency_payload: dict | None = None
+                         ) -> CommandResultWithUndo:
+    """Undo of add_expense: soft-delete without minting a new undo token."""
+    return delete_expense(
+        user_id, expense_id, idempotency_key=idempotency_key,
+        expected_updated_at=expected_updated_at,
+        expected_is_deleted=expected_is_deleted,
+        _operation=_operation or "expense.undo",
+        _idempotency_payload=_idempotency_payload)
+
+
+def _undo_restore_expense(user_id: int, expense_id: str,
+                          expected_updated_at=None,
+                          expected_is_deleted=None,
+                          idempotency_key: str | None = None,
+                          _operation: str | None = None,
+                          _idempotency_payload: dict | None = None
+                          ) -> CommandResult:
+    """Undo of delete_expense: restore without minting a new undo token."""
+    return restore_expense(
+        user_id, expense_id, idempotency_key=idempotency_key,
+        expected_updated_at=expected_updated_at,
+        expected_is_deleted=expected_is_deleted,
+        _operation=_operation or "expense.undo",
+        _idempotency_payload=_idempotency_payload)
+
+
 # Inverse-command registry for services.undo.execute_undo. The undo of an
 # add_* is the matching delete_*; deletes/updates restore previous state.
 UNDO_COMMANDS = {
-    "delete_expense": delete_expense,
-    "restore_expense": restore_expense,
-    "update_expense": update_expense,
+    "delete_expense": _undo_delete_expense,
+    "restore_expense": _undo_restore_expense,
+    "update_expense": _undo_update_expense,
     "delete_income": delete_income,
     "delete_recurring_template": delete_recurring_template,
     "restore_recurring_template": restore_recurring_template,

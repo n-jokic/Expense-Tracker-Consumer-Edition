@@ -1,4 +1,4 @@
-# 💰 Expense Tracker — Consumer Edition (v1.2.0)
+# 💰 Expense Tracker — Consumer Edition (v1.2.1)
 
 A personal finance app with expense/income/savings logging, budgets, forecasting,
 auto-insights, gamification, bank-statement import, households, email alerts, a
@@ -11,7 +11,32 @@ the same database, so there is nothing to sync and no conflicts.
 
 ---
 
-## What's new in 1.2.0
+## What's new in 1.2.1
+
+This is a reliability and hardening release for the packaged desktop app:
+
+- **Reliable packaged startup** — the Windows launchers validate a
+  repo-local interpreter before starting, the packaged executable reports
+  diagnostics (`--smoke`, `--ocr-smoke`), and the single-instance /
+  clean-upgrade guards keep older launcher instances from fighting the new
+  release.
+- **Explicit receipt OCR policy** — the receipt page keeps calling the
+  service-owned RapidOCR pipeline directly and discloses the typed local
+  fallback in the review UI; receipt images are never uploaded.
+- **Safer upgrades** — the installer preserves user data under
+  `%LOCALAPPDATA%\ExpenseTracker`, never deletes user data on
+  uninstall/install, detects the WebView2 Evergreen runtime through the
+  official registry keys, and only then downloads the evergreen
+  bootstrapper with an explicit offline failure path.
+- **Sync v4 groundwork** — the sync service and protocol contract move to
+  the v4 document shape with golden-fixture drift gates.
+- The application remains Streamlit-based in 1.2.1 — no framework rewrite;
+  the release focuses on packaged startup, upgrades, and protocol hardening.
+
+<details>
+<summary>What's new in 1.2.0</summary>
+
+
 
 This is the corrected visible feature release. It makes the desktop app feel
 like one product while keeping the local services that already have coverage:
@@ -35,6 +60,8 @@ like one product while keeping the local services that already have coverage:
 
 Upgrade preserves user data under `%LOCALAPPDATA%\ExpenseTracker`; reinstalling
 the application package does not remove that database or its backups.
+
+</details>
 
 Streamlit was kept because it reuses the tested local Python finance/ML
 services and keeps the desktop/server and companion workflows aligned. We will
@@ -254,8 +281,8 @@ live.
 > run the verified source build, or sign the release artifacts with a publisher
 > certificate trusted by that policy before distributing them.
 
-> The desktop launcher always serves **plain HTTP** on your home network.
-> Want HTTPS instead? Use `run_server.bat` / `run_server.ps1` with
+> The desktop launcher serves **plain HTTP** on your home network by
+> default. Want HTTPS instead? Use `run_server.bat` / `run_server.ps1` with
 > `EXPENSE_TRACKER_TLS=1` set — the script generates a self-signed
 > certificate in `data/certs/` (once) and serves the app and the sync API
 > over HTTPS. Your browser/phone will ask you to accept the self-signed
@@ -861,7 +888,7 @@ app with a one-time code (Settings → Sync) and accepts device changes with
 conflict detection: records edited on both sides since the last sync are
 parked in Settings → Sync for manual resolution (keep device / keep server).
 
-The Sync v3 protocol is security-hardened:
+The Sync v4 protocol is security-hardened:
 
 - every change is validated against **per-table field schemas** (unknown
   fields, protected fields, wrong types, and oversized strings are rejected);

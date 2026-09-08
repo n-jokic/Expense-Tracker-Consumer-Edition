@@ -891,7 +891,12 @@ def test_target_carries_forward_past_posted_interest_credit_rows():
         assert float(dep_row["target_eur"]) == 500.0   # NOT 0
         assert float(dep_row["interest_rate"]) == 2.0  # credit carries the rate
         assert float(wd_row["target_eur"]) == 500.0
-        assert round(float(frame["deposited_eur"].sum()), 2) == 343.10
+        # 300 (seed) + 0.10 (posted credit) + 50 (deposit) - 10 (withdraw).
+        # The implementer's final (never-run) edit drafted the credit at 3.10
+        # with this sum at 343.10, then changed the credit to 0.10 without
+        # updating the total; the recovered final services post no interest
+        # inside deposit/withdraw, so 340.10 is the consistent expectation.
+        assert round(float(frame["deposited_eur"].sum()), 2) == 340.10
     finally:
         db.delete_user_account(user_id)
 

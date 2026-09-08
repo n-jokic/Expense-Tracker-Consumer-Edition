@@ -469,7 +469,7 @@ def test_items_idempotency_replays_and_rejects_key_reuse():
             first = _save_items(client, key="items-idem-1")
             replay = _save_items(client, key="items-idem-1")
             reuse = _save_items(client, key="items-idem-1",
-                                overrides={"source_total_eur": 5.0})
+                                overrides={"source_total": 5.0})
         assert first.status_code == replay.status_code == 200
         assert replay.json() == first.json()
         assert reuse.status_code == 409
