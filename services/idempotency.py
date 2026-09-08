@@ -33,6 +33,11 @@ parameterized by the only real variances between the former copies:
   back) vs NEVER_RELEASE_ON_UNKNOWN (a crash-window claim stays claimed;
   only the owning transaction can remove it — enforced: an external
   release on a CALLER_TXN engine is refused, never silently performed).
+  Since 5E-0b, RELEASE_ON_FAILURE applies ONLY to PRE-commit failures:
+  run_idempotent latches the POST-COMMIT phase (the first WRITE-CARRYING
+  transaction any execute body commits, or its successful return — see
+  _PostCommitGuard) and a failure past that latch never releases — the
+  retry replays as UNKNOWN, never re-executes.
 
 db.run_expense_mutation stays untouched (db-level, different shape). Law:
 service-owned writes — the engine only ever persists through the existing
@@ -41,9 +46,11 @@ db helpers; handlers never see sessions or db internals.
 
 from __future__ import annotations
 
+import contextlib
 import enum
 import hashlib
 import json
+import threading
 from dataclasses import dataclass
 from typing import Callable
 
@@ -109,6 +116,125 @@ def store_result_on_marker(marker, cache: dict) -> None:
     if marker is None:
         return
     marker.response_json = encode_stored_result(cache)
+
+
+class _PostCommitGuard:
+    """Latches the moment a run_idempotent attempt enters the POST-COMMIT
+    phase — the phase in which a failure has an UNKNOWN outcome (the write
+    may already have landed) and must NEVER release the claim (5E-0b, the
+    backlog-#43 probe: a released claim after a committed deposit let a
+    same-key retry double-write the money).
+
+    Two latches, both fail-safe (they can only widen the non-release phase,
+    never shrink it):
+
+    * **write-commit tripwire** — while the execute body runs, the guard
+      latches only on a COMMITTED transaction that carried ORM writes,
+      using a three-event handshake on the session:
+      ``before_flush`` marks the session (it fires only when tracked ORM
+      state is actually flushed — this codebase's money delegates all
+      flush explicitly before their commit, and a commit-flush covers the
+      rest); ``after_commit`` latches ONLY if that session had flushed
+      writes; ``after_rollback`` clears the mark, so a flushed-but-rolled-
+      back write (the 5A-2 in-txn bump failure) is demoted back to
+      burn-safe. A raise AFTER a write-carrying commit — including from
+      inside the delegate's post-commit return path — is therefore
+      classified post-commit, never release-eligible. A SELECT-only
+      session's clean exit also commits (its read transaction), but never
+      flushed and must NOT latch: deterministic rejections after a read
+      (db.delete_budget's not-found path → BudgetNotFound) stay PRE-commit
+      and release-eligible (pinned: keyed budget-delete retry = the
+      documented 404, never a burned 409).
+    * **execute-return latch** — a successful ``execute`` return latches
+      the guard: outcome/store_result failures are post-commit by
+      definition.
+
+    The listeners are registered ONCE per process on the ``Session`` CLASS
+    (fired by every sessionmaker-subclass session — including FOREIGN
+    session factories, whose write-carrying commits latch too) and record
+    into a THREAD-LOCAL, so concurrent attempts on other threads cannot
+    trip each other's guard.
+
+    FORBIDDEN delegate patterns (blind spots of this tripwire — an execute
+    body whose money write relies on either leaves post-commit failures
+    release-eligible; ORM-tracked writes are the law):
+    * bulk-only writes via ``query.update()`` / ``query.delete()`` — they
+      bypass the unit of work entirely, so no flush fires for them;
+    * Core/raw ``engine.begin()`` commits — no ORM Session event fires;
+    * savepoint-wrapped writes — a ``begin_nested()`` rollback fires
+      ``after_rollback`` and clears the mark, so a subsequent outer-transaction
+      write can commit unlatched (verified by event trace). bank-import's
+      savepoint design is CALLER_TXN and never enters this scaffold for
+      exactly this class of reason.
+
+    In-transaction failures (validation, deterministic guards, the 5A-2
+    in-txn bump class: the flushed write rolled back, never committed)
+    leave the guard unlatched and the claim releasable — the burn-safe
+    semantics, unchanged. A spuriously latched guard degrades safely: the
+    retry gets 409 UNKNOWN instead of a re-execution — never a double
+    write.
+    """
+
+    _tls = threading.local()
+    _registered = False
+    _register_lock = threading.Lock()
+    # session.info key marking "this session flushed ORM writes".
+    _WROTE_KEY = "_expense_idempotency_wrote"
+
+    def __init__(self) -> None:
+        self.tripped = False
+
+    @classmethod
+    def _ensure_listener(cls) -> None:
+        if cls._registered:
+            return
+        with cls._register_lock:
+            if cls._registered:
+                return
+            from sqlalchemy import event
+            from sqlalchemy.orm import Session
+            event.listen(Session, "before_flush", cls._on_before_flush)
+            event.listen(Session, "after_commit", cls._on_after_commit)
+            event.listen(Session, "after_rollback", cls._on_after_rollback)
+            cls._registered = True
+
+    @classmethod
+    def _on_before_flush(cls, session, _flush_context, _instances) -> None:
+        # before_flush fires ONLY for a session with tracked ORM state to
+        # write (a read-only transaction's commit never flushes). Mark the
+        # session; only a COMMIT of this session may then latch the guard.
+        if getattr(cls._tls, "active", None) is not None:
+            session.info[cls._WROTE_KEY] = True
+
+    @classmethod
+    def _on_after_commit(cls, session) -> None:
+        guard = getattr(cls._tls, "active", None)
+        if guard is not None and session.info.pop(cls._WROTE_KEY, False):
+            # A transaction carrying flushed ORM writes committed while the
+            # execute body ran: everything after this point is post-commit.
+            guard.tripped = True
+        session.info.pop(cls._WROTE_KEY, None)
+
+    @classmethod
+    def _on_after_rollback(cls, session) -> None:
+        # The flushed writes never made it out: back to burn-safe.
+        session.info.pop(cls._WROTE_KEY, None)
+
+    @contextlib.contextmanager
+    def watching(self):
+        """Arm the write-commit tripwire for the calling thread's execute
+        body."""
+        self._ensure_listener()
+        previous = getattr(type(self)._tls, "active", None)
+        type(self)._tls.active = self
+        try:
+            yield self
+        finally:
+            type(self)._tls.active = previous
+
+    def mark(self) -> None:
+        """Latch unconditionally (a successful execute return)."""
+        self.tripped = True
 
 
 @dataclass(frozen=True)
@@ -371,10 +497,20 @@ def run_idempotent(
       5. claim (claim BEFORE any side effect) + decode-replay of a
          concurrent/crash-window winner; decoding happens OUTSIDE the
          release path so an undecodable claim STAYS claimed (UNKNOWN)
-      6. ``execute(validated)`` — the ONLY side-effecting step
-      7. on failure: release per policy, then ``on_error(exc)`` — a truthy
-         return is raised ``from exc`` (typed wire error), ``None`` re-raises
-         the original exception raw
+      6. ``execute(validated)`` — the ONLY side-effecting step; ANY
+         WRITE-CARRYING transaction it commits — or its successful return —
+         latches the attempt's POST-COMMIT phase (``_PostCommitGuard``;
+         read-only clean-exit commits never latch, and bulk/Core-only
+         writes are forbidden delegate patterns — see the guard)
+      7. on failure: a POST-COMMIT failure (raised after a commit inside the
+         attempt, or after a successful execute return — outcome phase and
+         store_result crashes included) propagates RAW and NEVER releases:
+         the claim stays result-less so the same-key retry replays as the
+         typed UNKNOWN instead of re-executing against moved state. A
+         PRE-commit failure (validation, deterministic guards, in-transaction
+         bumps — no commit fired) releases per policy, then ``on_error(exc)``
+         — a truthy return is raised ``from exc`` (typed wire error),
+         ``None`` re-raises the original exception raw
       8. ``outcome(result) -> (final, cache)``; ``cache`` is stored under
          the claim (only when a key exists) and ``final`` returned
 
@@ -394,10 +530,11 @@ def run_idempotent(
     * ``on_error`` — maps the command-layer exception to the typed wire
       error inside the release path (CommandError → MUTATION_REJECTED
       families); None releases and re-raises raw (budget db writes).
-    * ``release_on_error`` — False for the one command whose write commits
-      in db's OWN session (savings rename_goal): a failure after the commit
-      seam must KEEP the claim (the retry replays as UNKNOWN, never re-runs
-      against moved state); that command releases itself pre-write.
+    * ``release_on_error`` — applies to PRE-commit execute failures only;
+      the POST-COMMIT phase never releases regardless of this flag (see
+      step 7). False additionally keeps the claim on pre-commit failures —
+      used by the one command whose write commits in db's OWN session
+      (savings rename_goal), which releases itself pre-write.
 
     SEPARATE_TXN only. The CALLER_TXN consumers (dashboard/bank-import
     commands) keep their own orchestration by design: their claim rides the
@@ -420,16 +557,32 @@ def run_idempotent(
             # stay in place (the outcome is unknown; the key must not be
             # silently reused).
             return (decode or engine.decode_stored)(replay)
+    post_commit = _PostCommitGuard()
     try:
-        result = execute(validated)
+        with post_commit.watching():
+            # Any transaction the execute body commits latches the guard:
+            # from that moment the write may have landed, so the attempt's
+            # remaining failures are UNKNOWN-outcome, never release-eligible.
+            result = execute(validated)
+        post_commit.mark()  # a successful execute return is post-commit too
+        final, cache = outcome(result)
+        if key:
+            engine.store_result(int(user_id), key, req_hash, cache)
+        return final
     except Exception as exc:
+        if post_commit.tripped:
+            # POST-COMMIT failure of ANY origin (a post-commit raise inside
+            # execute, the outcome phase, a store_result crash): the write
+            # moved at most once, so releasing the claim here would let a
+            # same-key retry re-execute against moved state (the probed
+            # double money write). The claim stays result-less — the retry
+            # replays as the typed UNKNOWN; a NEW key is the new intent.
+            # The original exception propagates raw, exactly as the
+            # outcome/store phases always have.
+            raise
         if key and release_on_error:
             engine.release_on_failure(int(user_id), key)
         mapped = on_error(exc) if on_error is not None else None
         if mapped is None:
             raise
         raise mapped from exc
-    final, cache = outcome(result)
-    if key:
-        engine.store_result(int(user_id), key, req_hash, cache)
-    return final

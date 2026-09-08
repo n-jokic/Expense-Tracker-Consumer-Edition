@@ -15,6 +15,7 @@ release-on-failure stays burn-safe.
 
 from datetime import date
 
+import pytest
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.testclient import TestClient
@@ -707,3 +708,176 @@ def test_get_budget_rows_scope_filter_sort_and_rounding():
     finally:
         db.delete_user_account(first)
         db.delete_user_account(second)
+
+
+# ── 5E-0b rework: POST-COMMIT failures keep the claim; PRE-write rejections
+#    (read-only not-found paths) must RELEASE it ──────────────────────────────
+
+def _fail_first_bump(monkeypatch) -> dict:
+    """db.bump_data_revision raises ONCE (the forced post-write failure),
+    then behaves — mirroring the savings suite's crash-window helper."""
+    real_bump = db.bump_data_revision
+    state = {"calls": 0}
+
+    def flaky_bump(user_id, *args, **kwargs):
+        state["calls"] += 1
+        if state["calls"] == 1:
+            raise RuntimeError("revision store exploded")
+        return real_bump(user_id, *args, **kwargs)
+
+    monkeypatch.setattr(db, "bump_data_revision", flaky_bump)
+    return state
+
+
+def _claim_row(user_id: int, operation: str, key: str):
+    """Fresh-session read of a durable claim row (None = no claim)."""
+    with db.get_session() as session:
+        return session.query(db.MutationIdempotency).filter(
+            db.MutationIdempotency.actor_id == int(user_id),
+            db.MutationIdempotency.operation == operation,
+            db.MutationIdempotency.key == key,
+        ).one_or_none()
+
+
+def test_upsert_post_write_bump_failure_keeps_claim_never_reexecutes(
+        monkeypatch):
+    """REQUIRED (5E-0b rework F2): db.add_budget commits the row, then the
+    service's own bump_data_revision raises — a POST-COMMIT failure. The
+    claim must stay (result-less) and the same-key retry must surface 409
+    BudgetIdempotencyUnknownOutcome; add_budget is NEVER re-executed (the
+    row count is unchanged by the retry)."""
+    db.init_db()
+    user_id = _user("pc-upsert")
+    try:
+        with _client(user_id) as client:
+            state = _fail_first_bump(monkeypatch)
+            real_add = db.add_budget
+            add_calls = {"count": 0}
+
+            def counting_add(*args, **kwargs):
+                add_calls["count"] += 1
+                return real_add(*args, **kwargs)
+
+            monkeypatch.setattr(db, "add_budget", counting_add)
+            headers = {"X-CSRF-Token": "t", "Idempotency-Key": "pc-up-1"}
+            payload = {"year": 2026, "month": 8, "category": "Groceries",
+                       "subcategory": "", "amount": 250.0}
+            with pytest.raises(RuntimeError):
+                client.post("/api/web/v1/plan/budgets", headers=headers,
+                            json=payload)
+            assert state["calls"] == 1
+            assert add_calls["count"] == 1            # the write ran once
+            assert len(db.get_budgets(user_id)) == 1  # and committed
+            # the claim was NOT released by the post-commit failure
+            from services import budget_commands as bc
+            assert _claim_row(user_id, bc.UPSERT_OPERATION,
+                              "pc-up-1") is not None
+            retry = client.post("/api/web/v1/plan/budgets", headers=headers,
+                                json=payload)
+        assert retry.status_code == 409, retry.json()
+        assert (retry.json()["detail"]["code"]
+                == "IDEMPOTENCY_UNKNOWN_OUTCOME")
+        assert add_calls["count"] == 1                # NEVER re-executed
+        assert len(db.get_budgets(user_id)) == 1
+    finally:
+        db.delete_user_account(user_id)
+
+
+def test_overall_budget_post_write_bump_failure_keeps_claim(monkeypatch):
+    """REQUIRED (5E-0b rework F2): save_settings commits the overall budget,
+    then the post-write bump raises — the same-key retry must replay 409
+    BudgetIdempotencyUnknownOutcome, never re-run save_settings."""
+    db.init_db()
+    user_id = _user("pc-overall")
+    try:
+        with _client(user_id) as client:
+            state = _fail_first_bump(monkeypatch)
+            real_save = db.save_settings
+            save_calls = {"count": 0}
+
+            def counting_save(*args, **kwargs):
+                save_calls["count"] += 1
+                return real_save(*args, **kwargs)
+
+            monkeypatch.setattr(db, "save_settings", counting_save)
+            headers = {"X-CSRF-Token": "t", "Idempotency-Key": "pc-ovr-1"}
+            with pytest.raises(RuntimeError):
+                client.post("/api/web/v1/plan/budgets/overall",
+                            headers=headers,
+                            json={"amount": 900.0, "currency": "EUR"})
+            assert state["calls"] == 1
+            assert save_calls["count"] == 1
+            assert round(float(db.get_settings(user_id)["monthly_budget"]
+                               or 0.0), 2) == 900.0   # the write committed
+            retry = client.post("/api/web/v1/plan/budgets/overall",
+                                headers=headers,
+                                json={"amount": 900.0, "currency": "EUR"})
+        assert retry.status_code == 409, retry.json()
+        assert (retry.json()["detail"]["code"]
+                == "IDEMPOTENCY_UNKNOWN_OUTCOME")
+        assert save_calls["count"] == 1               # NEVER re-executed
+        assert round(float(db.get_settings(user_id)["monthly_budget"]
+                           or 0.0), 2) == 900.0
+    finally:
+        db.delete_user_account(user_id)
+
+
+def test_delete_budget_not_found_releases_claim_same_key_retries_404():
+    """PIN (5E-0b rework R1): a keyed delete of an ALREADY-ABSENT budget is
+    a deterministic PRE-write rejection — delete_budget's not-found path
+    only reads (no write-carrying commit), so the claim must be RELEASED
+    and the same-key retry must see the documented 404 again (never a 409
+    IDEMPOTENCY_UNKNOWN_OUTCOME that permanently burns the key)."""
+    from services import budget_commands as bc
+    db.init_db()
+    user_id = _user("pc-del404")
+    try:
+        with _client(user_id) as client:
+            budget_id = _created_id(client, year=2026, month=8,
+                                    category="Groceries", subcategory="",
+                                    amount=100.0)
+            # remove it keylessly first: the keyed delete below targets an
+            # already-absent budget
+            assert client.delete(
+                f"/api/web/v1/plan/budgets/{budget_id}",
+                headers={"X-CSRF-Token": "t"}).status_code == 200
+
+            headers = {"X-CSRF-Token": "t", "Idempotency-Key": "pc-del-1"}
+            first = client.delete(f"/api/web/v1/plan/budgets/{budget_id}",
+                                  headers=headers)
+            assert first.status_code == 404, first.json()
+            assert first.json()["detail"]["code"] == "BUDGET_NOT_FOUND"
+            # the claim was RELEASED — no result-less row left behind
+            assert _claim_row(user_id, bc.DELETE_OPERATION,
+                              "pc-del-1") is None
+            # the same-key retry: the documented 404 again
+            retry = client.delete(f"/api/web/v1/plan/budgets/{budget_id}",
+                                  headers=headers)
+        assert retry.status_code == 404, retry.json()
+        assert retry.json()["detail"]["code"] == "BUDGET_NOT_FOUND"
+        assert "possibly already deleted" in retry.json()["detail"]["message"]
+    finally:
+        db.delete_user_account(user_id)
+
+
+def test_delete_budget_not_found_releases_claim_at_service_level():
+    """PIN (5E-0b rework R1, service level): the same contract through
+    delete_budget_checked — the first attempt raises BudgetNotFound with
+    the claim released, and the SAME key raises BudgetNotFound again
+    (never BudgetIdempotencyUnknownOutcome)."""
+    from services import budget_commands as bc
+    db.init_db()
+    user_id = _user("pc-delsvc")
+    try:
+        with pytest.raises(bc.BudgetNotFound) as first:
+            bc.delete_budget_checked(int(user_id), 999_999,
+                                     idempotency_key="pc-delsvc-1")
+        assert first.value.status == 404
+        assert _claim_row(user_id, bc.DELETE_OPERATION,
+                          "pc-delsvc-1") is None      # released
+        with pytest.raises(bc.BudgetNotFound) as retry:
+            bc.delete_budget_checked(int(user_id), 999_999,
+                                     idempotency_key="pc-delsvc-1")
+        assert retry.value.status == 404              # same key, same 404
+    finally:
+        db.delete_user_account(user_id)

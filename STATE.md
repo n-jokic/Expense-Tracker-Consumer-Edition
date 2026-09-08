@@ -39,15 +39,21 @@ legacy leaves it NULL; early withdrawal is principal-only unless a rate was agre
 out-of-band (document in UI); (c) term EDIT is deferred off the wire entirely (legacy
 raw-edit can change the locked amount without the goal debit = zero-sum break; file
 safe-edit design as backlog); (d) ALL FIVE mutating 5E delegates bump AFTER commit (open :905/:911, settle
-:974/:980, post_interest :1069/:1075, archive :1208/:1214, restore :1484+) — every
-wrapper takes the rename crash-window posture: post-commit failures must NOT release
-the claim (retry = 409 IDEMPOTENCY_UNKNOWN_OUTCOME, never double-write). DETERMINISTIC
-guards raised inside the delegate AFTER the claim (e.g. open_term's InsufficientFunds)
-must use the rename in-execute-release pattern (release before raising inside execute)
-so the pinned 422 — not a leaked result-less claim / 409 — is what a same-key retry
-sees; pin each in tests/test_desktop_plan_terms.py. archive/restore re-runs converge
-via changed=False so default release is safe-but-divergent — pick a posture explicitly
-and pin it.
+:974/:980, post_interest :1069/:1075, archive :1208/:1214, restore :1484+) — since
+5E-0b this is an ENGINE INVARIANT, not a wrapper obligation: all six 5E wrappers
+take the DEFAULT release_on_error=True; the `_PostCommitGuard` write-carrying
+commit handshake (before_flush marks → after_commit latches if marked →
+after_rollback demotes)
+automatically keeps the claim on any post-commit failure (retry = 409
+IDEMPOTENCY_UNKNOWN_OUTCOME, never double-write). Do NOT copy rename's
+release_on_error=False (would turn benign pre-commit 422s into 409s). The
+in-execute-release pattern is needed ONLY for deterministic rejections that surface
+AFTER a commit inside execute (rename's taken-path shape; none of the five 5E
+delegates has it — open_term's InsufficientFunds raises in-session pre-commit →
+unlatched → default release → same-key retry re-executes and sees the pinned 422).
+5E-1 test pins: per-wrapper same-key-retry-after-deterministic-rejection → same 422;
+per-wrapper post-commit bump-failure → 409 UNKNOWN (precedent
+test_rename_bump_failure_replays_unknown_outcome_never_404).
 
 **Pinned 5E contract (implementer brief; full detail in the discovery record):**
 Service wrappers NEW in services/savings_commands.py mirroring 5D conventions

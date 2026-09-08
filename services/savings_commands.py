@@ -9,8 +9,12 @@ services/receipt_commands.py), so the HTTP layer never touches sessions, ORM
 rows, or db internals (service-owned-writes law): claim-first durable
 idempotency via services/idempotency.py, SEPARATE_TXN claims,
 RELEASE_ON_FAILURE (every delegated command is all-or-nothing — it validates
-before writing and rolls back on failure — so a failed attempt gives the key
-back burn-safely).
+before writing and rolls back on failure — so a PRE-commit failed attempt
+gives the key back burn-safely; since 5E-0b the engine latches the
+POST-COMMIT phase — the delegate's write commit, or execute's successful
+return — and a failure past that latch NEVER releases: the same-key retry
+replays as 409 IDEMPOTENCY_UNKNOWN_OUTCOME instead of re-moving money,
+backlog #43).
 
 FX truth stays server-side: the CLIENT payload (native amount + currency
 code) is hashed (allow_nan=False), the EUR values are converted here with
@@ -148,7 +152,8 @@ def _session_factory():
 def _engine(operation: str) -> IdempotencyEngine:
     """Engine bound to one savings operation scope (SEPARATE_TXN claim +
     release-on-failure: every delegated command below is all-or-nothing, so
-    a failed attempt is always burn-safe)."""
+    a failed attempt is always burn-safe — PRE-commit failures release;
+    POST-commit failures keep the claim per the engine's 5E-0b latch)."""
     return IdempotencyEngine(
         operation=operation, errors=_ENGINE_ERRORS, mode=ClaimMode.SEPARATE_TXN,
         release_policy=ReleasePolicy.RELEASE_ON_FAILURE, hash_allow_nan=False,

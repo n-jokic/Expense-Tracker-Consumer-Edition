@@ -32,7 +32,7 @@ from services import dashboard_commands as dc
 from services import receipt_commands as rc
 from services.idempotency import (ChangedOutcome, ClaimMode, ErrorMap,
                                   IdempotencyEngine, ReleasePolicy,
-                                  canonical_request_hash,
+                                  canonical_request_hash, run_idempotent,
                                   store_result_on_marker)
 
 
@@ -607,4 +607,325 @@ def test_claim_commit_failure_propagates_raw(monkeypatch):
         marker, replay = eng.claim(user_id, "cfk", req_hash)
         assert marker is not None and replay is None
     finally:
+        db.delete_user_account(user_id)
+
+
+# ── 5E-0b: run_idempotent's post-commit phase never releases the claim ────────
+#
+# Backlog #43 (security-auditor probe): run_idempotent's failure path used to
+# release the claim on ANY execute exception — including one raised AFTER the
+# execute body had committed its write (the probed double-money-write). The
+# post-commit law: once a transaction has committed inside the attempt (or
+# execute returned), ANY failure — outcome-phase, store_result crash, or a
+# post-commit raise inside execute, of ANY origin — must KEEP the claim so the
+# same-key retry replays as the typed UNKNOWN instead of re-executing.
+
+
+def _outcome_passthrough(result):
+    """Identity outcome: the result doubles as the cached shape."""
+    return result, dict(result)
+
+
+def test_run_idempotent_post_commit_execute_failure_keeps_claim():
+    """RED (backlog #43 probe, helper level): execute COMMITS a write and
+    then raises — the failure is post-commit, so the claim must stay
+    (result-less) and the same-key retry must replay as typed UNKNOWN,
+    never re-execute the already-committed work."""
+    db.init_db()
+    user_id = _user("pcexec")
+    operation = "test.op.pcexec"
+    eng = _engine(operation=operation)
+    req_hash = eng.request_hash({"pc": 1})
+    calls = {"execute": 0, "committed_writes": 0}
+
+    def execute(_validated):
+        calls["execute"] += 1
+        if calls["execute"] == 1:
+            # the "delegate" commits its write, THEN raises (the probed
+            # commit-then-raise window)
+            with db.get_session() as session:
+                session.add(db.MutationIdempotency(
+                    actor_id=user_id, operation="test.op.pcexec_side",
+                    key="side-write", request_hash="h", response_json="{}"))
+            calls["committed_writes"] += 1
+            raise RuntimeError("post-commit explosion")
+        return {"changed": True, "revision": 1, "affected_ids": ["a"]}
+
+    try:
+        with pytest.raises(RuntimeError, match="post-commit"):
+            run_idempotent(eng, int(user_id), {"pc": 1}, "pck",
+                           execute=execute, outcome=_outcome_passthrough)
+        assert calls["committed_writes"] == 1     # the write landed exactly once
+        # the claim was NOT released by the post-commit failure
+        assert _claim_response(user_id, operation, "pck") == "{}"
+
+        # same-key retry: typed UNKNOWN; execute never runs again
+        with pytest.raises(EngineUnknown):
+            run_idempotent(eng, int(user_id), {"pc": 1}, "pck",
+                           execute=execute, outcome=_outcome_passthrough)
+        assert calls["execute"] == 1              # NEVER re-executed
+        assert calls["committed_writes"] == 1     # side write exactly once
+    finally:
+        db.delete_user_account(user_id)
+
+
+def test_run_idempotent_outcome_phase_failure_keeps_claim():
+    """A failure in the outcome phase (after a successful execute return) is
+    post-commit of a non-store origin: the claim stays and the same-key
+    retry replays as typed UNKNOWN — of ANY origin, never releasing."""
+    db.init_db()
+    user_id = _user("pcout")
+    operation = "test.op.pcout"
+    eng = _engine(operation=operation)
+    calls = {"execute": 0}
+
+    def execute(_validated):
+        calls["execute"] += 1
+        return {"changed": True, "revision": 2, "affected_ids": ["b"]}
+
+    def outcome(_result):
+        raise RuntimeError("outcome explosion")
+
+    try:
+        with pytest.raises(RuntimeError, match="outcome"):
+            run_idempotent(eng, int(user_id), {"pc": 2}, "pok",
+                           execute=execute, outcome=outcome)
+        assert calls["execute"] == 1
+        assert _claim_response(user_id, operation, "pok") == "{}"
+        with pytest.raises(EngineUnknown):
+            run_idempotent(eng, int(user_id), {"pc": 2}, "pok",
+                           execute=execute, outcome=_outcome_passthrough)
+        assert calls["execute"] == 1              # NEVER re-executed
+    finally:
+        db.delete_user_account(user_id)
+
+
+def test_run_idempotent_store_failure_keeps_claim_and_replays_unknown(
+        monkeypatch):
+    """A store_result crash after a successful execute is post-commit: the
+    claim stays result-less ('{}') and the same-key retry gets the typed
+    UNKNOWN — never a fabricated success, never a re-execution."""
+    db.init_db()
+    user_id = _user("pcstore")
+    operation = "test.op.pcstore"
+    eng = _engine(operation=operation)
+    calls = {"execute": 0, "store": 0}
+
+    def execute(_validated):
+        calls["execute"] += 1
+        return {"changed": False, "revision": None, "affected_ids": []}
+
+    def exploding_store(_self, *_args, **_kwargs):
+        calls["store"] += 1
+        raise RuntimeError("store explosion")
+
+    monkeypatch.setattr(IdempotencyEngine, "store_result", exploding_store)
+    try:
+        with pytest.raises(RuntimeError, match="store"):
+            run_idempotent(eng, int(user_id), {"pc": 3}, "psk",
+                           execute=execute, outcome=_outcome_passthrough)
+        assert calls["execute"] == 1 and calls["store"] == 1
+        assert _claim_response(user_id, operation, "psk") == "{}"
+        monkeypatch.undo()
+        with pytest.raises(EngineUnknown):
+            run_idempotent(eng, int(user_id), {"pc": 3}, "psk",
+                           execute=execute, outcome=_outcome_passthrough)
+        assert calls["execute"] == 1              # NEVER re-executed
+    finally:
+        db.delete_user_account(user_id)
+
+
+def test_run_idempotent_pre_commit_failure_releases_claim():
+    """R3 equivalence at helper level: an execute failure with NO committed
+    transaction (validation/guard/in-transaction bump class) keeps today's
+    release-on-failure semantics — the claim is given back and the same-key
+    retry re-executes cleanly."""
+    db.init_db()
+    user_id = _user("pcpre")
+    operation = "test.op.pcpre"
+    eng = _engine(operation=operation)
+    calls = {"execute": 0}
+
+    def execute(_validated):
+        calls["execute"] += 1
+        if calls["execute"] == 1:
+            raise RuntimeError("pre-commit explosion")
+        return {"changed": True, "revision": 3, "affected_ids": ["c"]}
+
+    try:
+        with pytest.raises(RuntimeError, match="pre-commit"):
+            run_idempotent(eng, int(user_id), {"pc": 4}, "ppk",
+                           execute=execute, outcome=_outcome_passthrough)
+        assert calls["execute"] == 1
+        # release-on-failure: the claim is GONE
+        assert _claim_response(user_id, operation, "ppk") is None
+        # the same-key retry re-executes and succeeds
+        replayed = run_idempotent(eng, int(user_id), {"pc": 4}, "ppk",
+                                  execute=execute, outcome=_outcome_passthrough)
+        assert replayed == {"changed": True, "revision": 3,
+                            "affected_ids": ["c"]}
+        assert calls["execute"] == 2
+    finally:
+        db.delete_user_account(user_id)
+
+
+def test_run_idempotent_flushed_then_rolled_back_failure_releases_claim():
+    """R3 mechanism pin (5A-2 in-txn bump class): the execute body FLUSHES
+    ORM writes and then rolls back (a later in-transaction step fails) —
+    the flushed-but-uncommitted write is demoted by the guard's rollback
+    handshake, so the claim is released and the same-key retry
+    re-executes cleanly."""
+    db.init_db()
+    user_id = _user("pcflush")
+    operation = "test.op.pcflush"
+    eng = _engine(operation=operation)
+    calls = {"execute": 0}
+
+    def execute(_validated):
+        calls["execute"] += 1
+        if calls["execute"] == 1:
+            with db.get_session() as session:
+                session.add(db.MutationIdempotency(
+                    actor_id=user_id, operation="test.op.pcflush_side",
+                    key="flush-write", request_hash="h", response_json="{}"))
+                session.flush()              # the write-carrying flush...
+                raise RuntimeError("in-txn explosion")   # ...rolled back
+        return {"changed": True, "revision": 6, "affected_ids": ["f"]}
+
+    try:
+        with pytest.raises(RuntimeError, match="in-txn"):
+            run_idempotent(eng, int(user_id), {"pc": 9}, "pfl",
+                           execute=execute, outcome=_outcome_passthrough)
+        assert calls["execute"] == 1
+        # the write rolled back AND the claim was RELEASED
+        assert _claim_response(user_id, operation, "pfl") is None
+        with db.get_session() as session:
+            assert session.query(db.MutationIdempotency).filter_by(
+                actor_id=user_id,
+                operation="test.op.pcflush_side").one_or_none() is None
+        replayed = run_idempotent(eng, int(user_id), {"pc": 9}, "pfl",
+                                  execute=execute, outcome=_outcome_passthrough)
+        assert replayed == {"changed": True, "revision": 6,
+                            "affected_ids": ["f"]}
+        assert calls["execute"] == 2
+    finally:
+        db.delete_user_account(user_id)
+
+
+def test_run_idempotent_validation_failure_leaves_key_reusable():
+    """validate() runs BEFORE the claim: a rejected input never claims and
+    never releases, so the same key stays reusable with a different payload."""
+    db.init_db()
+    user_id = _user("pcval")
+    operation = "test.op.pcval"
+    eng = _engine(operation=operation)
+
+    def validate():
+        raise ValueError("rejected input")
+
+    def execute(_validated):
+        return {"changed": True, "revision": 4, "affected_ids": ["d"]}
+
+    try:
+        with pytest.raises(ValueError, match="rejected"):
+            run_idempotent(eng, int(user_id), {"pc": 5}, "pvk",
+                           execute=execute, outcome=_outcome_passthrough,
+                           validate=validate)
+        # no claim was created for the rejected attempt
+        assert _claim_response(user_id, operation, "pvk") is None
+        # the SAME key is reusable with a different payload (no conflict)
+        result = run_idempotent(eng, int(user_id), {"pc": 6}, "pvk",
+                                execute=execute, outcome=_outcome_passthrough)
+        assert result == {"changed": True, "revision": 4,
+                          "affected_ids": ["d"]}
+    finally:
+        db.delete_user_account(user_id)
+
+
+def test_run_idempotent_foreign_write_session_commit_trips_guard():
+    """(a) The write-commit tripwire is CLASS-level: a write-carrying ORM
+    session from a FOREIGN session factory (a plain sessionmaker product,
+    NOT db.get_session) latches the guard while execute runs, so a
+    post-commit raise keeps the claim — the retry replays UNKNOWN."""
+    db.init_db()
+    user_id = _user("pcforeign")
+    operation = "test.op.pcforeign"
+    eng = _engine(operation=operation)
+    calls = {"execute": 0, "foreign_writes": 0}
+
+    def execute(_validated):
+        calls["execute"] += 1
+        if calls["execute"] == 1:
+            from db import get_engine
+            from sqlalchemy.orm import sessionmaker
+            foreign = sessionmaker(bind=get_engine(),
+                                   expire_on_commit=False)()
+            try:
+                foreign.add(db.MutationIdempotency(
+                    actor_id=user_id, operation="test.op.pcforeign_side",
+                    key="foreign-write", request_hash="h",
+                    response_json="{}"))
+                foreign.commit()          # WRITE-CARRYING foreign commit
+                calls["foreign_writes"] += 1
+            finally:
+                foreign.close()
+            raise RuntimeError("post-commit explosion")
+        return {"changed": True, "revision": 5, "affected_ids": ["e"]}
+
+    try:
+        with pytest.raises(RuntimeError, match="post-commit"):
+            run_idempotent(eng, int(user_id), {"pc": 7}, "pfk",
+                           execute=execute, outcome=_outcome_passthrough)
+        assert calls["foreign_writes"] == 1
+        # LATCHED: the claim was NOT released by the post-commit failure
+        assert _claim_response(user_id, operation, "pfk") == "{}"
+        with pytest.raises(EngineUnknown):
+            run_idempotent(eng, int(user_id), {"pc": 7}, "pfk",
+                           execute=execute, outcome=_outcome_passthrough)
+        assert calls["execute"] == 1              # NEVER re-executed
+    finally:
+        db.delete_user_account(user_id)
+
+
+def test_run_idempotent_core_engine_begin_commit_does_not_trip_guard():
+    """(b) Blind-spot boundary pin: Core/raw ``engine.begin()`` commits fire
+    NO ORM Session event, so the guard does NOT latch — a post-commit
+    failure after a Core-only write stays release-eligible (the retry
+    re-executes). This asserts the CURRENT latent behavior; the
+    _PostCommitGuard docstring declares Core-only money writes a FORBIDDEN
+    delegate pattern — if this pin ever flips, the tripwire semantics (or a
+    delegate) drifted across the documented boundary."""
+    db.init_db()
+    user_id = _user("pccore")
+    operation = "test.op.pccore"
+    eng = _engine(operation=operation)
+    calls = {"execute": 0}
+
+    def execute(_validated):
+        calls["execute"] += 1
+        from db import get_engine
+        from sqlalchemy import text
+        with get_engine().begin() as conn:
+            conn.execute(text(
+                "CREATE TABLE IF NOT EXISTS core_probe_5e0b (id INTEGER)"))
+            conn.execute(text(
+                "INSERT INTO core_probe_5e0b (id) VALUES (1)"))
+        raise RuntimeError("post-core-commit explosion")
+
+    try:
+        with pytest.raises(RuntimeError, match="core-commit explosion"):
+            run_idempotent(eng, int(user_id), {"pc": 8}, "pcore",
+                           execute=execute, outcome=_outcome_passthrough)
+        # NOT latched (the documented Core blind spot): the claim was
+        # released and the same-key retry re-executes
+        assert _claim_response(user_id, operation, "pcore") is None
+        with pytest.raises(RuntimeError, match="core-commit explosion"):
+            run_idempotent(eng, int(user_id), {"pc": 8}, "pcore",
+                           execute=execute, outcome=_outcome_passthrough)
+        assert calls["execute"] == 2              # re-executed (release path)
+    finally:
+        from db import get_engine
+        from sqlalchemy import text
+        with get_engine().begin() as conn:
+            conn.execute(text("DROP TABLE IF EXISTS core_probe_5e0b"))
         db.delete_user_account(user_id)

@@ -25,6 +25,7 @@ import services.commands as cmd
 import services.purchase_commands as pc
 from auth import hash_password
 from domain.errors import validation_error as _validation_error
+from services.idempotency import IdempotencyEngine
 
 JAN1 = date(2026, 1, 1)
 
@@ -1034,6 +1035,195 @@ def test_rename_bump_failure_replays_unknown_outcome_never_404(monkeypatch):
         assert set(_rows(user_id)["goal_name"]) == {"H"}   # renamed once only
         audit = db.get_audit_log(user_id)
         assert len(audit[audit["action"] == "RENAME"]) == 1
+    finally:
+        db.delete_user_account(user_id)
+
+
+# ── 5E-0b: a POST-COMMIT failure keeps the claim (never double-moves money) ───
+
+def _fail_delegate_after_commit(monkeypatch, delegate_name) -> dict:
+    """services.commands.<delegate_name> runs the REAL delegate (the money
+    write COMMITS) and then raises ONCE — the probed commit-then-raise
+    window of backlog #43 — then behaves for any later call."""
+    real = getattr(cmd, delegate_name)
+    state = {"calls": 0}
+
+    def flaky_delegate(*args, **kwargs):
+        result = real(*args, **kwargs)     # the write COMMITS here
+        state["calls"] += 1
+        if state["calls"] == 1:
+            raise RuntimeError("post-commit explosion")
+        return result
+
+    monkeypatch.setattr(cmd, delegate_name, flaky_delegate)
+    return state
+
+
+def test_deposit_post_commit_failure_keeps_claim_never_double_writes(
+        monkeypatch):
+    """REQUIRED (backlog #43 probe, deposit): the delegate commits the
+    deposit and THEN execute fails — the failure is POST-COMMIT, so the
+    claim must stay and the same-key retry must surface 409
+    IDEMPOTENCY_UNKNOWN_OUTCOME. The retry never re-executes: exactly ONE
+    50.0 row, goal sum unchanged."""
+    db.init_db()
+    user_id = _user("pc-dep")
+    try:
+        _income(user_id, 1000.0)
+        with _client(user_id) as client:
+            assert _create(client, goal_name="G",
+                           deposit_amount=100.0).status_code == 200
+            state = _fail_delegate_after_commit(monkeypatch, "deposit_to_goal")
+            headers = {"X-CSRF-Token": "t", "Idempotency-Key": "pc-dep-1"}
+            with pytest.raises(RuntimeError):
+                client.post("/api/web/v1/plan/savings/deposit",
+                            headers=headers,
+                            json={"goal_name": "G", "amount": 50.0})
+            # the deposit itself moved the money exactly once
+            assert round(float(_rows(user_id)["deposited_eur"].sum()),
+                         2) == 150.0
+            retry = client.post("/api/web/v1/plan/savings/deposit",
+                                headers=headers,
+                                json={"goal_name": "G", "amount": 50.0})
+        assert retry.status_code == 409, retry.json()
+        assert retry.json()["detail"]["code"] == "IDEMPOTENCY_UNKNOWN_OUTCOME"
+        frame = _rows(user_id)
+        assert len(frame) == 2                        # never a second 50.0 row
+        assert round(float(frame["deposited_eur"].sum()), 2) == 150.0
+    finally:
+        db.delete_user_account(user_id)
+
+
+def test_withdraw_post_commit_failure_keeps_claim_never_double_writes(
+        monkeypatch):
+    """REQUIRED (backlog #43, withdraw): same post-commit crash window on
+    the withdrawal — committed exactly once, same-key retry = 409
+    IDEMPOTENCY_UNKNOWN_OUTCOME, sum unchanged by the retry."""
+    db.init_db()
+    user_id = _user("pc-wd")
+    try:
+        _income(user_id, 1000.0)
+        with _client(user_id) as client:
+            assert _create(client, goal_name="G",
+                           deposit_amount=100.0).status_code == 200
+            state = _fail_delegate_after_commit(monkeypatch,
+                                                "withdraw_from_goal")
+            headers = {"X-CSRF-Token": "t", "Idempotency-Key": "pc-wd-1"}
+            with pytest.raises(RuntimeError):
+                client.post("/api/web/v1/plan/savings/withdraw",
+                            headers=headers,
+                            json={"goal_name": "G", "amount": 25.0})
+            assert round(float(_rows(user_id)["deposited_eur"].sum()),
+                         2) == 75.0                # withdrawn exactly once
+            retry = client.post("/api/web/v1/plan/savings/withdraw",
+                                headers=headers,
+                                json={"goal_name": "G", "amount": 25.0})
+        assert retry.status_code == 409, retry.json()
+        assert retry.json()["detail"]["code"] == "IDEMPOTENCY_UNKNOWN_OUTCOME"
+        frame = _rows(user_id)
+        assert len(frame) == 2
+        assert round(float(frame["deposited_eur"].sum()), 2) == 75.0
+    finally:
+        db.delete_user_account(user_id)
+
+
+def test_create_goal_post_commit_failure_keeps_claim_never_double_writes(
+        monkeypatch):
+    """REQUIRED (backlog #43, create-by-first-deposit): the auditor's exact
+    probe — a forced post-commit raise must never leave room for a same-key
+    retry to produce TWO 50.0 rows."""
+    db.init_db()
+    user_id = _user("pc-create")
+    try:
+        _income(user_id, 1000.0)
+        with _client(user_id) as client:
+            state = _fail_delegate_after_commit(monkeypatch, "deposit_to_goal")
+            headers = {"X-CSRF-Token": "t", "Idempotency-Key": "pc-create-1"}
+            payload = {"goal_name": "PC", "target_amount": 500.0,
+                       "initial_deposit": {"amount": 50.0}}
+            with pytest.raises(RuntimeError):
+                client.post("/api/web/v1/plan/savings/goals",
+                            headers=headers, json=payload)
+            assert len(_rows(user_id)) == 1            # goal created once
+            retry = client.post("/api/web/v1/plan/savings/goals",
+                                headers=headers, json=payload)
+        assert retry.status_code == 409, retry.json()
+        assert retry.json()["detail"]["code"] == "IDEMPOTENCY_UNKNOWN_OUTCOME"
+        frame = _rows(user_id)
+        assert len(frame) == 1                         # never TWO 50.0 rows
+        assert round(float(frame["deposited_eur"].sum()), 2) == 50.0
+    finally:
+        db.delete_user_account(user_id)
+
+
+def test_deposit_store_failure_keeps_claim_and_replays_unknown(monkeypatch):
+    """REQUIRED (5E-0b): a store_result crash AFTER the deposit committed is
+    a post-commit failure — the claim stays result-less and the same-key
+    retry surfaces 409 IDEMPOTENCY_UNKNOWN_OUTCOME with exactly ONE deposit
+    row; a NEW key is a legitimate new intent."""
+    db.init_db()
+    user_id = _user("pc-store")
+    try:
+        _income(user_id, 1000.0)
+        with _client(user_id) as client:
+            assert _create(client, goal_name="G",
+                           deposit_amount=100.0).status_code == 200
+
+            real_store = IdempotencyEngine.store_result
+            state = {"calls": 0}
+
+            def exploding_store(self, *args, **kwargs):
+                state["calls"] += 1
+                if state["calls"] == 1:
+                    raise RuntimeError("store explosion")
+                return real_store(self, *args, **kwargs)
+
+            monkeypatch.setattr(IdempotencyEngine, "store_result",
+                                exploding_store)
+            headers = {"X-CSRF-Token": "t", "Idempotency-Key": "pc-store-1"}
+            with pytest.raises(RuntimeError):
+                client.post("/api/web/v1/plan/savings/deposit",
+                            headers=headers,
+                            json={"goal_name": "G", "amount": 50.0})
+            assert state["calls"] == 1
+            retry = client.post("/api/web/v1/plan/savings/deposit",
+                                headers=headers,
+                                json={"goal_name": "G", "amount": 50.0})
+        assert retry.status_code == 409, retry.json()
+        assert retry.json()["detail"]["code"] == "IDEMPOTENCY_UNKNOWN_OUTCOME"
+        frame = _rows(user_id)
+        assert len(frame) == 2                         # exactly one deposit
+        assert round(float(frame["deposited_eur"].sum()), 2) == 150.0
+    finally:
+        db.delete_user_account(user_id)
+
+
+def test_deposit_validation_failure_leaves_key_reusable():
+    """PIN (5E-0b counterweight): a PRE-claim validation failure claims
+    nothing and releases nothing — the same key is reusable with a different
+    payload (no IDEMPOTENCY_KEY_REUSED)."""
+    db.init_db()
+    user_id = _user("pc-val")
+    try:
+        _income(user_id, 1000.0)
+        with _client(user_id) as client:
+            assert _create(client, goal_name="G",
+                           deposit_amount=100.0).status_code == 200
+            headers = {"X-CSRF-Token": "t", "Idempotency-Key": "pc-val-1"}
+            bad = client.post("/api/web/v1/plan/savings/deposit",
+                              headers=headers,
+                              json={"goal_name": "G", "amount": 25.0,
+                                    "currency": "XXX"})
+            assert bad.status_code == 422
+            assert bad.json()["detail"]["code"] == "UNSUPPORTED_CURRENCY"
+            # the SAME key with a DIFFERENT payload is accepted
+            good = client.post("/api/web/v1/plan/savings/deposit",
+                               headers=headers,
+                               json={"goal_name": "G", "amount": 25.0})
+        assert good.status_code == 200, good.json()
+        frame = _rows(user_id)
+        assert len(frame) == 2
+        assert round(float(frame["deposited_eur"].sum()), 2) == 125.0
     finally:
         db.delete_user_account(user_id)
 
