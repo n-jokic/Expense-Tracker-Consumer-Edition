@@ -1,0 +1,93 @@
+# IMPLEMENTATION_STATUS.md — objective progress ledger
+
+> **Post-incident reconstruction (2026-09-08).** The original ledger was lost in the
+> 2026-09-07 external deletion event and existed in no recoverable source. This file
+> was rewritten by the coordinator from session records; per-slice detail rows from
+> the pre-incident ledger are summarized, not reproduced verbatim. Git history for
+> the program's commits (S1…5D) was also lost (never pushed); the restored tree
+> carries the work as two restoration commits (`03d7206`, `5b2e3b8`) on `restore/main`
+> over origin `9b84441`.
+
+Legend: `verified` (runtime evidence) · `partial` (gaps listed) · `unverified` · `missing`
+
+## Evidence baseline (2026-09-08, post-restoration)
+
+- `.venv\Scripts\python.exe -m pytest tests -q` → **1,525 passed / 0 failed / 3 skipped**
+  (~206s). Skips: `test_launcher_smoke` (no PyInstaller build — env-gated),
+  `test_ml_artifacts.py:363,378` (symlink-env, benign, pre-existing).
+- `cd desktop_ui && npm run typecheck` clean; `npm test` **101 passed**;
+  `npx playwright test` **5 passed** (activity, import, home, plan, savings).
+- Pre-incident baseline was 1,593/0/2. The **67-test gap = 8 test files** that existed
+  only in the two lost unpushed scaffold commits and in no recoverable source:
+  `tests/test_2_foundation_schema.py`, `test_desktop_dashboard.py`,
+  `test_desktop_dashboard_definition.py`, `test_desktop_dashboard_drafts.py`,
+  `test_desktop_household.py`, `test_desktop_insights.py`, `test_desktop_travel.py`,
+  `test_desktop_wealth.py`. Regenerate as slices when their surfaces come up.
+- Restoration verification: test-verifier PASS (claims reproduced + 55 money-safety
+  probes); code-reviewer "No Critical or Required findings"; independent bytecode
+  re-verification 1.000 for all salvaged root-module pycs.
+
+## Parity ledger (legacy Streamlit → new frontend)
+
+Legacy inventory: 19 modules in `app_pages/`. All rows deletion-safe = **no**.
+Post-restoration caveat: legacy pages were recovered from session-DB reads; parity
+claims below reflect pre-incident review state.
+
+| Legacy capability | New equivalent | Status (pre-incident reviews) |
+|---|---|---|
+| Dashboard (KPIs, attention, recent, charts) | Home route `/` | partial — KPIs/attention/recent + charts (5B); blockers: legacy writes, AI entries, custom panels, household view |
+| Log expense | Activity route `/activity` | near-full (5A) |
+| Bank import view | Import route `/import` (5A e2e-proven) | partial |
+| Budgets | Plan route `/plan` (5C mutations) | partial |
+| Savings | Plan route savings section (5D complete incl. verified rework) | partial — terms/interest = 5E |
+| Recurring/loans/big purchases | Plan route (read-only) | partial read-only |
+| Travel / Portfolio+terms / Insights+forecast / Household / Settings+AI | respective routes | partial read-only / scaffold |
+| ask, audit_log, rewards, log_income | none yet | missing |
+| Dashboards (new 2.0 capability) | `/dashboards` full CRUD | never a deletion basis |
+
+## Accepted slices (pre-incident; work survives in the restored tree)
+
+Wave 0 audit + ledger (0.3/0.4); S1 golden regen; S2 concurrent-seed race fix
+(`ensure_user_taxonomy_seeded`); #2 api.py error envelope + 18 stable codes;
+#18 soft-deleted loans; launcher N1/N2; B/D1/D2 accept-reviews; E money-safety
+review (rejected → fixes); desktop API/sync v4/frontend/mobile/records/tooling/E1+E2
+in-tree commits; 5A Activity review parity ×5 units (bank import, receipts OCR,
+suggest, duplicates; double-write + sync-divergence fixes); 5B Home charts ×2
+(hand-rolled SVG); 5C budget mutations ×2 (incl. pre-existing db.py household-bump
+crash fix); 5D-0 idempotency engine extraction; **5D savings money flows** —
+implemented, reworked (R1 response-cap, R2 target carry, R3 in-transaction bumps +
+rename no-release), and post-restoration gate-verified (verifier PASS incl. money
+probes; code-reviewer clean; earlier pre-rework gates: architecture clean, verifier
+PASS, security-auditor 1 Required [R3 — now verified fixed]).
+
+## Required findings backlog
+
+| # | Finding | Severity | Status |
+|---|---|---|---|
+| 1 | dashboard_api direct DB writes (service-owned-writes law) | Required | RESOLVED pre-incident (dashboard_commands) |
+| 2 | api.py raw HTTPException vs envelope; SPA static 404s | Required | api.py RESOLVED; 404s remainder → #22 |
+| 8–29 | (pre-incident backlog: launcher/port polish #21, errors-module extraction #22, resource caps #23–#25, architecture Wave-6 candidates #26 [engine extraction RESOLVED by 5D-0]–#29, CSRF-fallback footgun #28) | mixed | reconstructed summary; originals lost with the ledger |
+| 30 | undo.py keyed-conflict check consulted only for consumed tokens — same key vs different still-live token dispatches both | Optional | filed 2026-09-08 (code-reviewer, restoration) |
+| 31 | archive_goal_checked releases principal of UNCONFIGURED goals to unallocated on archive — deliberate seam; document so neither side gets "fixed" | Optional | filed 2026-09-08 |
+| 32 | legacy (MCP) update-undo tokens lack stale protection (`expected_*` stripped) — documented legacy contract; revision law enforced on desktop surface only | Optional | filed 2026-09-08 |
+| 33 | Missing savings tests: archive-seam conservation pin; resurrect-parity (target 0.0 + re-stamp); racing same-key double-spend; FX rate-change replay; cross-scope key-namespace doc test | Optional | filed 2026-09-08 (test-verifier) |
+| 34 | Pre-5E: extract `run_idempotent` orchestration helper in services/idempotency.py (4th copy looms in 5E terms/interest; extends to undo path) | Optional | filed 2026-09-08 (architecture-reviewer, 5D) |
+| 35 | Pin posted-only `interest_total_eur` + 1M-vs-10M target-cap product stances with accrual-fixture tests | Optional | filed 2026-09-08 |
+| 36 | Restoration single-source files (unverifiable, rebuilt-to-contract): services/undo.py tail, UNDO_COMMANDS trio, ml/registry.py, README v1.2.1 sections, desktop_ui Travel/Wealth/Settings pages + tests, index.html | — | standing risk register |
+
+## Pre-5D reviewer Optionals (filed pre-incident, still open)
+
+read-helper placement for savings ORM reads; legacy inconsistent-triple compat-matrix
+note; rename crash-window docstring sentence; e2e mirrored-constants convention;
+oversized-key 400 + unbounded notes cap on savings bodies (security-auditor).
+
+## Incident record
+
+2026-09-07 ~22:56–23:04: external process deleted workspace, `.git` (never pushed),
+`.venv`, and `~/.zcode` agent transcripts. Recycle Bin empty; no Defender detections
+in visible window; Volsnap shadow-copy deletions at 22:50; no admin access to
+investigate further. Salvage: `Temp\zcode_5d_salvage_full` (136 MB — disk survivors,
+3 rollout transcripts, session DB, artifacts). Recovery workspace:
+`Temp\zcode_5d_rebuild` (event extraction + reconstruction scripts + probes).
+**User action items: push `restore/main` to origin (auth pending); admin-level
+deleter investigation.**
