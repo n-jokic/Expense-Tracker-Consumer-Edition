@@ -51,7 +51,8 @@ from datetime import date
 from domain.money import (MAX_AMOUNT, SUPPORTED_CURRENCIES, get_rates,
                           to_eur)
 from services.idempotency import (ClaimMode, ErrorMap, IdempotencyEngine,
-                                  ReleasePolicy, canonical_request_hash)
+                                  ReleasePolicy, canonical_request_hash,
+                                  run_idempotent)
 
 # Shared operation scopes inside mutation_idempotency (one per wire
 # endpoint, mirroring budget_commands' three scopes).
@@ -181,18 +182,6 @@ def _decode_stored(raw) -> SavingsOutcome:
     return SavingsOutcome(changed=decoded.changed,
                           revision=decoded.revision,
                           affected_ids=decoded.affected_ids)
-
-
-def _pre_validation_replay(user_id: int, key: str | None, req_hash: str,
-                           operation: str) -> SavingsOutcome | None:
-    """Replay/conflict decision BEFORE any validation (receipt ordering).
-    An undecodable stored result maps to UNKNOWN OUTCOME, never a raw error."""
-    if not key:
-        return None
-    raw = _engine(operation).lookup_committed(int(user_id), key, req_hash)
-    if raw is not None:
-        return _decode_stored(raw)
-    return None
 
 
 def _user_rates(user_id: int) -> dict:
@@ -340,18 +329,43 @@ def _outcome(result) -> SavingsOutcome:
                                              for rid in result.affected_ids))
 
 
-def _store(operation: str, user_id: int, key: str | None, req_hash: str,
-           outcome: SavingsOutcome) -> None:
-    if key:
-        _engine(operation).store_result(
-            int(user_id), key, req_hash,
-            {"changed": outcome.changed, "revision": outcome.revision,
-             "affected_ids": list(outcome.affected_ids)})
+def _outcome_and_cache(result) -> tuple[SavingsOutcome, dict]:
+    """Detached outcome + its replayable ``response_json`` cache dict."""
+    outcome = _outcome(result)
+    return outcome, {"changed": outcome.changed, "revision": outcome.revision,
+                     "affected_ids": list(outcome.affected_ids)}
 
 
 def _release(operation: str, user_id: int, key: str | None) -> None:
     if key:
         _engine(operation).release_on_failure(int(user_id), key)
+
+
+def _map_or_none(exc: Exception) -> Exception | None:
+    """FIN-04 CommandErrors → wire-ready typed rejections (exact messages);
+    anything else re-raises raw (the scaffold's release still applies)."""
+    from services import commands
+    if isinstance(exc, commands.CommandError):
+        return _map_command_error(exc)
+    return None
+
+
+def _archive_or_none(exc: Exception) -> Exception | None:
+    """archive_goal_checked CommandError → GOAL_NOT_EMPTY (exact message)."""
+    from services import commands
+    if isinstance(exc, commands.CommandError):
+        return GoalNotEmpty({
+            "code": "GOAL_NOT_EMPTY", "message": str(exc)})
+    return None
+
+
+def _restore_or_none(exc: Exception) -> Exception | None:
+    """restore_savings_row_checked CommandError → MUTATION_REJECTED."""
+    from services import commands
+    if isinstance(exc, commands.CommandError):
+        return SavingsRejected({
+            "code": "MUTATION_REJECTED", "message": str(exc)})
+    return None
 
 
 # ── Commands ──────────────────────────────────────────────────────────────────
@@ -377,58 +391,48 @@ def create_goal(user_id: int, *, goal_name: str, initial_amount: float,
                                    "currency": initial_currency,
                                    "date": initial_date,
                                    "notes": initial_notes}}
-    req_hash = request_hash(payload)
-    replayed = _pre_validation_replay(user_id, idempotency_key, req_hash,
-                                      CREATE_OPERATION)
-    if replayed is not None:
-        return replayed
 
-    from services import commands
-    code = _validate_currency(currency)
-    name = _validate_goal_name(goal_name)
-    try:
-        rate_pct = float(interest_rate_pct)
-    except (TypeError, ValueError) as exc:
-        raise SavingsRejected({
-            "code": "MUTATION_REJECTED",
-            "message": "Interest rate must be numeric."}) from exc
-    if not math.isfinite(rate_pct) or not 0.0 <= rate_pct <= 100.0:
-        raise SavingsRejected({
-            "code": "MUTATION_REJECTED",
-            "message": "Interest rate must be within 0..100 %."})
-    dep_code = _validate_currency(initial_currency) \
-        if initial_currency else code
-    amount_eur = _converted_eur(user_id, initial_amount, dep_code,
-                                MAX_DEPOSIT_EUR, "Deposit")
-    target_eur = _converted_eur(user_id, target_amount, code,
-                                MAX_GOAL_TARGET_EUR, "Target") \
-        if target_amount is not None else 0.0
-    if _goal_name_taken(user_id, name):
-        raise GoalNameTaken({
-            "code": "GOAL_NAME_TAKEN",
-            "message": f"A goal named {name} already exists"})
+    def _validate():
+        code = _validate_currency(currency)
+        name = _validate_goal_name(goal_name)
+        try:
+            rate_pct = float(interest_rate_pct)
+        except (TypeError, ValueError) as exc:
+            raise SavingsRejected({
+                "code": "MUTATION_REJECTED",
+                "message": "Interest rate must be numeric."}) from exc
+        if not math.isfinite(rate_pct) or not 0.0 <= rate_pct <= 100.0:
+            raise SavingsRejected({
+                "code": "MUTATION_REJECTED",
+                "message": "Interest rate must be within 0..100 %."})
+        dep_code = _validate_currency(initial_currency) \
+            if initial_currency else code
+        amount_eur = _converted_eur(user_id, initial_amount, dep_code,
+                                    MAX_DEPOSIT_EUR, "Deposit")
+        target_eur = _converted_eur(user_id, target_amount, code,
+                                    MAX_GOAL_TARGET_EUR, "Target") \
+            if target_amount is not None else 0.0
+        if _goal_name_taken(user_id, name):
+            raise GoalNameTaken({
+                "code": "GOAL_NAME_TAKEN",
+                "message": f"A goal named {name} already exists"})
+        return name, amount_eur, target_eur, dep_code, rate_pct
 
-    _marker, replay = _engine(CREATE_OPERATION).claim(
-        int(user_id), idempotency_key, req_hash) \
-        if idempotency_key else (None, None)
-    if replay is not None:
-        return _decode_stored(replay)
-
-    try:
-        result = commands.deposit_to_goal(
+    def _execute(validated):
+        from services import commands
+        name, amount_eur, target_eur, dep_code, rate_pct = validated
+        return commands.deposit_to_goal(
             int(user_id), name, amount_eur, entry_date=initial_date,
             target_eur=target_eur, deposited=_q2(float(initial_amount)),
             currency=dep_code, interest_rate=rate_pct,
             notes=initial_notes or "")
-    except commands.CommandError as exc:
-        _release(CREATE_OPERATION, user_id, idempotency_key)
-        raise _map_command_error(exc) from exc
-    except Exception:
-        _release(CREATE_OPERATION, user_id, idempotency_key)
-        raise
-    outcome = _outcome(result)
-    _store(CREATE_OPERATION, user_id, idempotency_key, req_hash, outcome)
-    return outcome
+
+    return run_idempotent(
+        _engine(CREATE_OPERATION), int(user_id), payload, idempotency_key,
+        validate=_validate, execute=_execute,
+        outcome=_outcome_and_cache, decode=_decode_stored,
+        on_error=_map_or_none,
+    )
 
 
 def deposit(user_id: int, *, goal_name: str, amount: float,
@@ -449,44 +453,34 @@ def deposit(user_id: int, *, goal_name: str, amount: float,
     payload = {"goal_name": goal_name, "amount": amount, "currency": currency,
                "date": entry_date, "notes": notes,
                "target_amount": target_amount}
-    req_hash = request_hash(payload)
-    replayed = _pre_validation_replay(user_id, idempotency_key, req_hash,
-                                      DEPOSIT_OPERATION)
-    if replayed is not None:
-        return replayed
 
-    from services import commands
-    code = _validate_currency(currency)
-    name = _validate_goal_name(goal_name)
-    amount_eur = _converted_eur(user_id, amount, code, MAX_DEPOSIT_EUR,
-                                "Deposit")
-    if target_amount is not None:
-        target_eur = _converted_eur(user_id, target_amount, code,
-                                    MAX_GOAL_TARGET_EUR, "Target")
-        _target, rate = _goal_target_and_rate(user_id, name)
-    else:
-        target_eur, rate = _goal_target_and_rate(user_id, name)
+    def _validate():
+        code = _validate_currency(currency)
+        name = _validate_goal_name(goal_name)
+        amount_eur = _converted_eur(user_id, amount, code, MAX_DEPOSIT_EUR,
+                                    "Deposit")
+        if target_amount is not None:
+            target_eur = _converted_eur(user_id, target_amount, code,
+                                        MAX_GOAL_TARGET_EUR, "Target")
+            _target, rate = _goal_target_and_rate(user_id, name)
+        else:
+            target_eur, rate = _goal_target_and_rate(user_id, name)
+        return code, name, amount_eur, target_eur, rate
 
-    _marker, replay = _engine(DEPOSIT_OPERATION).claim(
-        int(user_id), idempotency_key, req_hash) \
-        if idempotency_key else (None, None)
-    if replay is not None:
-        return _decode_stored(replay)
-
-    try:
-        result = commands.deposit_to_goal(
+    def _execute(validated):
+        from services import commands
+        code, name, amount_eur, target_eur, rate = validated
+        return commands.deposit_to_goal(
             int(user_id), name, amount_eur, entry_date=entry_date,
             target_eur=target_eur, deposited=_q2(float(amount)),
             currency=code, interest_rate=rate, notes=notes or "")
-    except commands.CommandError as exc:
-        _release(DEPOSIT_OPERATION, user_id, idempotency_key)
-        raise _map_command_error(exc) from exc
-    except Exception:
-        _release(DEPOSIT_OPERATION, user_id, idempotency_key)
-        raise
-    outcome = _outcome(result)
-    _store(DEPOSIT_OPERATION, user_id, idempotency_key, req_hash, outcome)
-    return outcome
+
+    return run_idempotent(
+        _engine(DEPOSIT_OPERATION), int(user_id), payload, idempotency_key,
+        validate=_validate, execute=_execute,
+        outcome=_outcome_and_cache, decode=_decode_stored,
+        on_error=_map_or_none,
+    )
 
 
 def withdraw(user_id: int, *, goal_name: str, amount: float,
@@ -502,39 +496,29 @@ def withdraw(user_id: int, *, goal_name: str, amount: float,
     target is carried forward like the legacy dialogs do."""
     payload = {"goal_name": goal_name, "amount": amount, "currency": currency,
                "date": entry_date, "notes": notes}
-    req_hash = request_hash(payload)
-    replayed = _pre_validation_replay(user_id, idempotency_key, req_hash,
-                                      WITHDRAW_OPERATION)
-    if replayed is not None:
-        return replayed
 
-    from services import commands
-    code = _validate_currency(currency)
-    name = _validate_goal_name(goal_name)
-    amount_eur = _converted_eur(user_id, amount, code, MAX_DEPOSIT_EUR,
-                                "Withdrawal")
-    target_eur, _rate = _goal_target_and_rate(user_id, name)
+    def _validate():
+        code = _validate_currency(currency)
+        name = _validate_goal_name(goal_name)
+        amount_eur = _converted_eur(user_id, amount, code, MAX_DEPOSIT_EUR,
+                                    "Withdrawal")
+        target_eur, _rate = _goal_target_and_rate(user_id, name)
+        return code, name, amount_eur, target_eur
 
-    _marker, replay = _engine(WITHDRAW_OPERATION).claim(
-        int(user_id), idempotency_key, req_hash) \
-        if idempotency_key else (None, None)
-    if replay is not None:
-        return _decode_stored(replay)
-
-    try:
-        result = commands.withdraw_from_goal(
+    def _execute(validated):
+        from services import commands
+        code, name, amount_eur, target_eur = validated
+        return commands.withdraw_from_goal(
             int(user_id), name, amount_eur, entry_date=entry_date,
             target_eur=target_eur, currency=code, notes=notes or "",
             deposited=-_q2(float(amount)))
-    except commands.CommandError as exc:
-        _release(WITHDRAW_OPERATION, user_id, idempotency_key)
-        raise _map_command_error(exc) from exc
-    except Exception:
-        _release(WITHDRAW_OPERATION, user_id, idempotency_key)
-        raise
-    outcome = _outcome(result)
-    _store(WITHDRAW_OPERATION, user_id, idempotency_key, req_hash, outcome)
-    return outcome
+
+    return run_idempotent(
+        _engine(WITHDRAW_OPERATION), int(user_id), payload, idempotency_key,
+        validate=_validate, execute=_execute,
+        outcome=_outcome_and_cache, decode=_decode_stored,
+        on_error=_map_or_none,
+    )
 
 
 def rename_goal(user_id: int, *, old_name: str, new_name: str,
@@ -553,31 +537,23 @@ def rename_goal(user_id: int, *, old_name: str, new_name: str,
     IDEMPOTENCY_UNKNOWN_OUTCOME (the pre-validation lookup finds the
     result-less claim), never a re-run against moved state."""
     payload = {"old_name": old_name, "new_name": new_name}
-    req_hash = request_hash(payload)
-    replayed = _pre_validation_replay(user_id, idempotency_key, req_hash,
-                                      RENAME_OPERATION)
-    if replayed is not None:
-        return replayed
 
-    import db as db_module
-    old = _validate_goal_name(old_name)
-    new = _validate_goal_name(new_name)
-    if new == old:
-        raise SavingsRejected({
-            "code": "MUTATION_REJECTED",
-            "message": "New goal name is unchanged."})
-    if not _goal_has_live_rows(user_id, old):
-        raise GoalNotFound({
-            "code": "GOAL_NOT_FOUND",
-            "message": f"Goal {old!r} not found."})
+    def _validate():
+        old = _validate_goal_name(old_name)
+        new = _validate_goal_name(new_name)
+        if new == old:
+            raise SavingsRejected({
+                "code": "MUTATION_REJECTED",
+                "message": "New goal name is unchanged."})
+        if not _goal_has_live_rows(user_id, old):
+            raise GoalNotFound({
+                "code": "GOAL_NOT_FOUND",
+                "message": f"Goal {old!r} not found."})
+        return old, new
 
-    _marker, replay = _engine(RENAME_OPERATION).claim(
-        int(user_id), idempotency_key, req_hash) \
-        if idempotency_key else (None, None)
-    if replay is not None:
-        return _decode_stored(replay)
-
-    try:
+    def _execute(validated):
+        import db as db_module
+        old, new = validated
         renamed = int(db_module.rename_savings_goal(int(user_id), old, new))
         if not renamed:
             # taken (or clash-blocked) — pre-write, release is burn-safe
@@ -585,18 +561,23 @@ def rename_goal(user_id: int, *, old_name: str, new_name: str,
             raise GoalNameTaken({
                 "code": "GOAL_NAME_TAKEN",
                 "message": f"A goal named {new} already exists"})
-        revision = int(db_module.bump_data_revision(int(user_id)))
-    except SavingsCommandError:
-        raise
-    except Exception:
-        # Post-commit seam: the rename (and its audit) may already be
-        # committed in db's own session, so releasing here would let a
-        # same-key retry re-run against moved state. KEEP the claim: the
-        # retry replays as 409 IDEMPOTENCY_UNKNOWN_OUTCOME.
-        raise
-    outcome = SavingsOutcome(changed=True, revision=revision, affected_ids=())
-    _store(RENAME_OPERATION, user_id, idempotency_key, req_hash, outcome)
-    return outcome
+        return int(db_module.bump_data_revision(int(user_id)))
+
+    # release_on_error=False is the 5D rework fix, preserved: the rename
+    # commits inside db's OWN session, so a failure AFTER the write (bump,
+    # store) must NEVER release — the same-key retry replays as the
+    # pinned-safe 409 IDEMPOTENCY_UNKNOWN_OUTCOME instead of re-running
+    # against moved state. The pre-write taken-release stays INSIDE
+    # execute, before the raise.
+    return run_idempotent(
+        _engine(RENAME_OPERATION), int(user_id), payload, idempotency_key,
+        validate=_validate, execute=_execute,
+        outcome=lambda revision: (
+            SavingsOutcome(changed=True, revision=revision, affected_ids=()),
+            {"changed": True, "revision": revision, "affected_ids": []}),
+        decode=_decode_stored,
+        release_on_error=False,
+    )
 
 
 def archive_goal(user_id: int, *, goal_name: str,
@@ -606,37 +587,25 @@ def archive_goal(user_id: int, *, goal_name: str,
     GOAL_NOT_EMPTY with the exact service message; unknown or fully-trashed
     goals → GOAL_NOT_FOUND. The service bumps the shared revision itself."""
     payload = {"goal_name": goal_name}
-    req_hash = request_hash(payload)
-    replayed = _pre_validation_replay(user_id, idempotency_key, req_hash,
-                                      ARCHIVE_OPERATION)
-    if replayed is not None:
-        return replayed
 
-    from services import commands
-    name = _validate_goal_name(goal_name)
-    if not _goal_has_live_rows(user_id, name):
-        raise GoalNotFound({
-            "code": "GOAL_NOT_FOUND",
-            "message": f"Goal {name!r} not found."})
+    def _validate():
+        name = _validate_goal_name(goal_name)
+        if not _goal_has_live_rows(user_id, name):
+            raise GoalNotFound({
+                "code": "GOAL_NOT_FOUND",
+                "message": f"Goal {name!r} not found."})
+        return name
 
-    _marker, replay = _engine(ARCHIVE_OPERATION).claim(
-        int(user_id), idempotency_key, req_hash) \
-        if idempotency_key else (None, None)
-    if replay is not None:
-        return _decode_stored(replay)
+    def _execute(name):
+        from services import commands
+        return commands.archive_goal_checked(int(user_id), name)
 
-    try:
-        result = commands.archive_goal_checked(int(user_id), name)
-    except commands.CommandError as exc:
-        _release(ARCHIVE_OPERATION, user_id, idempotency_key)
-        raise GoalNotEmpty({
-            "code": "GOAL_NOT_EMPTY", "message": str(exc)}) from exc
-    except Exception:
-        _release(ARCHIVE_OPERATION, user_id, idempotency_key)
-        raise
-    outcome = _outcome(result)
-    _store(ARCHIVE_OPERATION, user_id, idempotency_key, req_hash, outcome)
-    return outcome
+    return run_idempotent(
+        _engine(ARCHIVE_OPERATION), int(user_id), payload, idempotency_key,
+        validate=_validate, execute=_execute,
+        outcome=_outcome_and_cache, decode=_decode_stored,
+        on_error=_archive_or_none,
+    )
 
 
 def restore_row(user_id: int, savings_id: str,
@@ -648,32 +617,18 @@ def restore_row(user_id: int, savings_id: str,
     burn-safe: the guard is deterministic, so a same-key retry gets the same
     rejection."""
     payload = {"savings_id": str(savings_id)}
-    req_hash = request_hash(payload)
-    replayed = _pre_validation_replay(user_id, idempotency_key, req_hash,
-                                      RESTORE_OPERATION)
-    if replayed is not None:
-        return replayed
 
-    from services import commands
-    _marker, replay = _engine(RESTORE_OPERATION).claim(
-        int(user_id), idempotency_key, req_hash) \
-        if idempotency_key else (None, None)
-    if replay is not None:
-        return _decode_stored(replay)
+    def _execute(_validated):
+        from services import commands
+        return commands.restore_savings_row_checked(int(user_id),
+                                                    str(savings_id))
 
-    try:
-        result = commands.restore_savings_row_checked(int(user_id),
-                                                      str(savings_id))
-    except commands.CommandError as exc:
-        _release(RESTORE_OPERATION, user_id, idempotency_key)
-        raise SavingsRejected({
-            "code": "MUTATION_REJECTED", "message": str(exc)}) from exc
-    except Exception:
-        _release(RESTORE_OPERATION, user_id, idempotency_key)
-        raise
-    outcome = _outcome(result)
-    _store(RESTORE_OPERATION, user_id, idempotency_key, req_hash, outcome)
-    return outcome
+    return run_idempotent(
+        _engine(RESTORE_OPERATION), int(user_id), payload, idempotency_key,
+        execute=_execute,
+        outcome=_outcome_and_cache, decode=_decode_stored,
+        on_error=_restore_or_none,
+    )
 
 
 # ── Reads ─────────────────────────────────────────────────────────────────────

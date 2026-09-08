@@ -180,6 +180,16 @@ def _claim(session, user_id: int, operation: str, idempotency_key: str | None,
     replay for an exact retry, and a typed conflict when the same key carries
     a different payload. Returns ``(marker, replay)``; both None when no key
     was supplied.
+
+    5E-0 decision — NOT migrated onto idempotency.run_idempotent: that
+    scaffold is the SEPARATE_TXN lifecycle (claim commits alone before the
+    write; result stored post-success; release on failure). Here the claim
+    rides the CALLER's transaction (ClaimMode.CALLER_TXN): the snapshot is
+    attached to the marker pre-commit, commit/rollback of the command's own
+    session IS the arbitration (there is nothing to release), and the cached
+    payload is a full dashboard record, not the shared outcome shape. Forcing
+    that through the SEPARATE_TXN scaffold would change the claim/store
+    lifecycle, not simplify it.
     """
     return _engine(operation).claim_on_session(
         session, int(user_id), idempotency_key, request_hash)

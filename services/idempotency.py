@@ -338,3 +338,98 @@ class IdempotencyEngine:
                 "IdempotencyEngine.session_factory is required for "
                 "SEPARATE_TXN steps")
         return self.session_factory()
+
+
+def run_idempotent(
+        engine: IdempotencyEngine, user_id: int, payload: dict,
+        key: str | None, *,
+        execute: Callable[[object], object],
+        outcome: Callable[[object], tuple[object, dict]],
+        validate: Callable[[], object] | None = None,
+        decode: Callable[[object], object] | None = None,
+        on_error: Callable[[Exception], Exception | None] | None = None,
+        key_required: Callable[[], Exception] | None = None,
+        release_on_error: bool = True):
+    """The ONE per-command idempotency ORCHESTRATION (slice 5E-0).
+
+    Before this helper, every SEPARATE_TXN consumer (receipts, budgets,
+    savings) hand-rolled the same ~25-line scaffold around the engine —
+    hash → pre-validation replay → validate → claim → decode-replay →
+    execute → release-on-failure → outcome → store-result. This function is
+    that scaffold, extracted ONCE. The lifecycle order is load-bearing and
+    FIXED here (money-safety law):
+
+      1. required-key gate            (before hashing — receipts)
+      2. ``engine.request_hash(payload)`` (always, even keyless: the
+         receipts/budgets/savings ``allow_nan=False`` composition must
+         reject a non-finite amount BEFORE any validation, exactly as the
+         former hand-rolled copies did)
+      3. pre-validation replay via ``engine.lookup_committed`` — a committed
+         retry replays and key reuse conflicts BEFORE any validation runs
+      4. ``validate()``               (optional; BEFORE the claim so a
+         rejected input never claims and never releases)
+      5. claim (claim BEFORE any side effect) + decode-replay of a
+         concurrent/crash-window winner; decoding happens OUTSIDE the
+         release path so an undecodable claim STAYS claimed (UNKNOWN)
+      6. ``execute(validated)`` — the ONLY side-effecting step
+      7. on failure: release per policy, then ``on_error(exc)`` — a truthy
+         return is raised ``from exc`` (typed wire error), ``None`` re-raises
+         the original exception raw
+      8. ``outcome(result) -> (final, cache)``; ``cache`` is stored under
+         the claim (only when a key exists) and ``final`` returned
+
+    Parameterized variances (exactly the ones that differ between the
+    former copies — nothing else):
+
+    * ``key_required`` — zero-arg factory raising the typed error when a
+      key is MANDATORY (receipts); None keeps the key optional (budgets/
+      savings run the write keylessly without any idempotency state).
+    * ``validate`` — endpoint validation between replay and claim; its
+      return value is handed to ``execute`` so derived values (converted
+      EUR, resolved names) cross the seam without recomputation.
+    * ``decode`` — replay decoder; defaults to ``engine.decode_stored``
+      (the shared ``{"changed","revision","affected_ids"}`` shape mapped to
+      the UNKNOWN error); consumers with their own outcome dataclass pass
+      their wrapper so the public return type is preserved.
+    * ``on_error`` — maps the command-layer exception to the typed wire
+      error inside the release path (CommandError → MUTATION_REJECTED
+      families); None releases and re-raises raw (budget db writes).
+    * ``release_on_error`` — False for the one command whose write commits
+      in db's OWN session (savings rename_goal): a failure after the commit
+      seam must KEEP the claim (the retry replays as UNKNOWN, never re-runs
+      against moved state); that command releases itself pre-write.
+
+    SEPARATE_TXN only. The CALLER_TXN consumers (dashboard/bank-import
+    commands) keep their own orchestration by design: their claim rides the
+    command's session, the result snapshot is attached pre-commit
+    (``store_result_on_marker``), commit/rollback IS the arbitration, and
+    their cached payloads are richer than the shared outcome shape.
+    """
+    if not key and key_required is not None:
+        raise key_required()
+    req_hash = engine.request_hash(payload)
+    if key:
+        raw = engine.lookup_committed(int(user_id), key, req_hash)
+        if raw is not None:
+            return (decode or engine.decode_stored)(raw)
+    validated = validate() if validate is not None else None
+    if key:
+        _marker, replay = engine.claim(int(user_id), key, req_hash)
+        if replay is not None:
+            # Decode OUTSIDE the release path: an undecodable claim must
+            # stay in place (the outcome is unknown; the key must not be
+            # silently reused).
+            return (decode or engine.decode_stored)(replay)
+    try:
+        result = execute(validated)
+    except Exception as exc:
+        if key and release_on_error:
+            engine.release_on_failure(int(user_id), key)
+        mapped = on_error(exc) if on_error is not None else None
+        if mapped is None:
+            raise
+        raise mapped from exc
+    final, cache = outcome(result)
+    if key:
+        engine.store_result(int(user_id), key, req_hash, cache)
+    return final

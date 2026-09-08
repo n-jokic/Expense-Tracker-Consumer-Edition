@@ -907,6 +907,14 @@ def apply_bank_import(user_id: int, rows, idempotency_key=None,
     client) and every duplicate key is re-checked against the ledger and the
     batch. With an Idempotency-Key an exact retry replays the stored response;
     key reuse with a different payload raises commands.IdempotencyConflict.
+
+    5E-0 decision — NOT migrated onto idempotency.run_idempotent: that
+    scaffold is the SEPARATE_TXN lifecycle; this command is CALLER_TXN
+    (claim on the command's own session via claim_on_session, response
+    attached to the marker pre-commit, commit/rollback IS the arbitration —
+    nothing to release) with a richer cached payload than the shared outcome
+    shape and post-commit ML feedback after the session closes. Same
+    rationale as dashboard_commands._claim.
     """
     from db import (Expense, _add_expense_in_session, get_engine,
                     get_settings, log_audit)

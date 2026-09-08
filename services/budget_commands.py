@@ -64,7 +64,8 @@ from datetime import date
 
 from domain.money import MAX_SAVINGS_TARGET, SUPPORTED_CURRENCIES, get_rates, to_eur
 from services.idempotency import (ClaimMode, ErrorMap, IdempotencyEngine,
-                                  ReleasePolicy, canonical_request_hash)
+                                  ReleasePolicy, canonical_request_hash,
+                                  run_idempotent)
 
 # Shared operation scopes inside mutation_idempotency (one per wire
 # endpoint, mirroring receipt_commands.OPERATION / 5A-1 import saves).
@@ -177,14 +178,13 @@ def _decode_stored(raw) -> BudgetSaveOutcome:
                              affected_ids=decoded.affected_ids)
 
 
-def _pre_validation_replay(user_id: int, key: str, req_hash: str,
-                           operation: str) -> BudgetSaveOutcome | None:
-    """Replay/conflict decision BEFORE any validation (receipt ordering).
-    An undecodable stored result maps to UNKNOWN OUTCOME, never a raw error."""
-    raw = _engine(operation).lookup_committed(int(user_id), key, req_hash)
-    if raw is not None:
-        return _decode_stored(raw)
-    return None
+def _outcome_and_cache(changed: bool, revision,
+                       affected_ids: tuple) -> tuple[BudgetSaveOutcome, dict]:
+    """Detached outcome + its replayable ``response_json`` cache dict."""
+    outcome = BudgetSaveOutcome(changed=changed, revision=revision,
+                                affected_ids=affected_ids)
+    return outcome, {"changed": outcome.changed, "revision": outcome.revision,
+                     "affected_ids": list(outcome.affected_ids)}
 
 
 def _user_rates(user_id: int) -> dict:
@@ -261,62 +261,42 @@ def upsert_budget(user_id: int, *, year: int, month: int, category: str,
     payload = {"year": year, "month": month, "category": category,
                "subcategory": subcategory, "amount": amount,
                "currency": currency}
-    req_hash = request_hash(payload)
-    replayed = _pre_validation_replay(user_id, idempotency_key, req_hash,
-                                      UPSERT_OPERATION) \
-        if idempotency_key else None
-    if replayed is not None:
-        return replayed
 
-    code = _validate_currency(currency)
-    yr, mo = _validate_period(year, month)
-    cat = str(category or "").strip()
-    sub = str(subcategory or "").strip()
-    from db import effective_taxonomy
-    categories, subcategories = effective_taxonomy(int(user_id))
-    if cat not in categories:
-        raise BudgetRejected({
-            "code": "MUTATION_REJECTED",
-            "message": f"Unknown budget category: {cat!r}"})
-    if sub and sub not in (subcategories.get(cat) or []):
-        raise BudgetRejected({
-            "code": "MUTATION_REJECTED",
-            "message": f"Unknown subcategory {sub!r} for category {cat!r}"})
-    budgeted_eur = _converted_eur(user_id, amount, code, MAX_BUDGET_EUR)
+    def _validate():
+        code = _validate_currency(currency)
+        yr, mo = _validate_period(year, month)
+        cat = str(category or "").strip()
+        sub = str(subcategory or "").strip()
+        from db import effective_taxonomy
+        categories, subcategories = effective_taxonomy(int(user_id))
+        if cat not in categories:
+            raise BudgetRejected({
+                "code": "MUTATION_REJECTED",
+                "message": f"Unknown budget category: {cat!r}"})
+        if sub and sub not in (subcategories.get(cat) or []):
+            raise BudgetRejected({
+                "code": "MUTATION_REJECTED",
+                "message": f"Unknown subcategory {sub!r} for category {cat!r}"})
+        budgeted_eur = _converted_eur(user_id, amount, code, MAX_BUDGET_EUR)
+        return yr, mo, cat, sub, budgeted_eur
 
-    _marker, replay = _engine(UPSERT_OPERATION).claim(
-        int(user_id), idempotency_key, req_hash) \
-        if idempotency_key else (None, None)
-    if replay is not None:
-        # Decoding happens OUTSIDE the release path: an undecodable claim
-        # must stay in place (the outcome is unknown; the key must not be
-        # silently reused).
-        return _decode_stored(replay)
-
-    try:
+    def _execute(validated):
+        yr, mo, cat, sub, budgeted_eur = validated
         import db as db_module
         row_id = db_module.add_budget(int(user_id), {
             "year": yr, "month": mo, "category": cat, "subcategory": sub,
             "budgeted_eur": budgeted_eur,
         })
-        revision = db_module.bump_data_revision(int(user_id))
-    except Exception:
-        # ANY failure means the command committed NOTHING durable that a
-        # retry would duplicate: add_budget is an upsert-by-scope and the
-        # bump is a single statement — release so the SAME key can retry.
-        if idempotency_key:
-            _engine(UPSERT_OPERATION).release_on_failure(
-                int(user_id), idempotency_key)
-        raise
+        return row_id, int(db_module.bump_data_revision(int(user_id)))
 
-    outcome = BudgetSaveOutcome(changed=True, revision=int(revision),
-                                affected_ids=(str(int(row_id)),))
-    if idempotency_key:
-        _engine(UPSERT_OPERATION).store_result(
-            int(user_id), idempotency_key, req_hash,
-            {"changed": outcome.changed, "revision": outcome.revision,
-             "affected_ids": list(outcome.affected_ids)})
-    return outcome
+    return run_idempotent(
+        _engine(UPSERT_OPERATION), int(user_id), payload, idempotency_key,
+        validate=_validate,
+        execute=_execute,
+        outcome=lambda result: _outcome_and_cache(
+            True, result[1], (str(int(result[0])),)),
+        decode=_decode_stored,
+    )
 
 
 def delete_budget_checked(user_id: int, budget_id: int,
@@ -336,48 +316,26 @@ def delete_budget_checked(user_id: int, budget_id: int,
     double write).
     """
     payload = {"budget_id": int(budget_id)}
-    req_hash = request_hash(payload)
-    replayed = _pre_validation_replay(user_id, idempotency_key, req_hash,
-                                      DELETE_OPERATION) \
-        if idempotency_key else None
-    if replayed is not None:
-        return replayed
 
-    _marker, replay = _engine(DELETE_OPERATION).claim(
-        int(user_id), idempotency_key, req_hash) \
-        if idempotency_key else (None, None)
-    if replay is not None:
-        # A claim without a decodable stored result stays UNKNOWN — the
-        # prior delete may or may not have committed.
-        return _decode_stored(replay)
-
-    try:
+    def _execute(_validated):
         import db as db_module
         deleted = bool(db_module.delete_budget(int(user_id), int(budget_id)))
         if not deleted:
-            if idempotency_key:
-                _engine(DELETE_OPERATION).release_on_failure(
-                    int(user_id), idempotency_key)
+            # The claim is released for this pre-write rejection (the hard
+            # delete is idempotent: a retry gets the same 404) — the shared
+            # scaffold's release-on-error covers it.
             raise BudgetNotFound({
                 "code": "BUDGET_NOT_FOUND",
                 "message": "Budget not found (possibly already deleted)."})
-        revision = int(db_module.bump_data_revision(int(user_id)))
-    except BudgetCommandError:
-        raise
-    except Exception:
-        if idempotency_key:
-            _engine(DELETE_OPERATION).release_on_failure(
-                int(user_id), idempotency_key)
-        raise
+        return int(db_module.bump_data_revision(int(user_id)))
 
-    outcome = BudgetSaveOutcome(changed=True, revision=revision,
-                                affected_ids=(str(int(budget_id)),))
-    if idempotency_key:
-        _engine(DELETE_OPERATION).store_result(
-            int(user_id), idempotency_key, req_hash,
-            {"changed": outcome.changed, "revision": outcome.revision,
-             "affected_ids": list(outcome.affected_ids)})
-    return outcome
+    return run_idempotent(
+        _engine(DELETE_OPERATION), int(user_id), payload, idempotency_key,
+        execute=_execute,
+        outcome=lambda revision: _outcome_and_cache(
+            True, revision, (str(int(budget_id)),)),
+        decode=_decode_stored,
+    )
 
 
 def set_overall_budget(user_id: int, *, amount: float,
@@ -399,53 +357,34 @@ def set_overall_budget(user_id: int, *, amount: float,
     failure and the same key can retry.
     """
     payload = {"amount": amount, "currency": currency}
-    req_hash = request_hash(payload)
-    replayed = _pre_validation_replay(user_id, idempotency_key, req_hash,
-                                      OVERALL_OPERATION) \
-        if idempotency_key else None
-    if replayed is not None:
-        return replayed
 
-    try:
-        value = float(amount)
-    except (TypeError, ValueError) as exc:
-        raise BudgetRejected({
-            "code": "MUTATION_REJECTED",
-            "message": "Budget amount must be numeric."}) from exc
-    if math.isfinite(value) and value == 0.0:
-        # Clear ("no overall budget"): currency is not consulted and the
-        # cap does not apply to the clear (legacy parity, budgets.py:82-95).
-        monthly_budget = 0.0
-    else:
+    def _validate():
+        try:
+            value = float(amount)
+        except (TypeError, ValueError) as exc:
+            raise BudgetRejected({
+                "code": "MUTATION_REJECTED",
+                "message": "Budget amount must be numeric."}) from exc
+        if math.isfinite(value) and value == 0.0:
+            # Clear ("no overall budget"): currency is not consulted and the
+            # cap does not apply to the clear (legacy parity, budgets.py:82-95).
+            return 0.0
         code = _validate_currency(currency)
-        monthly_budget = _converted_eur(user_id, value, code,
-                                        MAX_OVERALL_BUDGET_EUR)
+        return _converted_eur(user_id, value, code, MAX_OVERALL_BUDGET_EUR)
 
-    _marker, replay = _engine(OVERALL_OPERATION).claim(
-        int(user_id), idempotency_key, req_hash) \
-        if idempotency_key else (None, None)
-    if replay is not None:
-        return _decode_stored(replay)
-
-    try:
+    def _execute(monthly_budget):
         import db as db_module
         db_module.save_settings(int(user_id),
                                 {"monthly_budget": monthly_budget})
-        revision = int(db_module.bump_data_revision(int(user_id)))
-    except Exception:
-        if idempotency_key:
-            _engine(OVERALL_OPERATION).release_on_failure(
-                int(user_id), idempotency_key)
-        raise
+        return int(db_module.bump_data_revision(int(user_id)))
 
-    outcome = BudgetSaveOutcome(changed=True, revision=revision,
-                                affected_ids=())
-    if idempotency_key:
-        _engine(OVERALL_OPERATION).store_result(
-            int(user_id), idempotency_key, req_hash,
-            {"changed": outcome.changed, "revision": outcome.revision,
-             "affected_ids": list(outcome.affected_ids)})
-    return outcome
+    return run_idempotent(
+        _engine(OVERALL_OPERATION), int(user_id), payload, idempotency_key,
+        validate=_validate,
+        execute=_execute,
+        outcome=lambda revision: _outcome_and_cache(True, revision, ()),
+        decode=_decode_stored,
+    )
 
 
 def list_budget_rows(user_id: int, year: int | None = None,

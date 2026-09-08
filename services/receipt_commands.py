@@ -35,7 +35,7 @@ from dataclasses import dataclass
 
 from services import commands
 from services.idempotency import (ClaimMode, ErrorMap, IdempotencyEngine,
-                                  ReleasePolicy)
+                                  ReleasePolicy, run_idempotent)
 
 # Shared operation scope inside mutation_idempotency (mirrors 5A-1 import
 # saves being a distinct operation from expense CRUD).
@@ -137,6 +137,24 @@ def _pre_validation_replay(user_id: int, key: str, req_hash: str
     return None
 
 
+def _outcome_and_cache(result) -> tuple[ReceiptSaveOutcome, dict]:
+    """Detached outcome + its replayable ``response_json`` cache dict."""
+    outcome = ReceiptSaveOutcome(
+        changed=bool(result.changed), revision=result.revision,
+        affected_ids=tuple(str(value) for value in result.affected_ids))
+    return outcome, {"changed": outcome.changed, "revision": outcome.revision,
+                     "affected_ids": list(outcome.affected_ids)}
+
+
+def _map_save_error(exc: Exception) -> Exception | None:
+    """save_receipt_items CommandError → ReceiptItemsRejected (422
+    MUTATION_REJECTED); anything else re-raises raw (release still applies)."""
+    if isinstance(exc, commands.CommandError):
+        return ReceiptItemsRejected({
+            "code": "MUTATION_REJECTED", "message": str(exc)})
+    return None
+
+
 def pre_validation_replay(user_id: int, items_payload: dict,
                           idempotency_key: str | None) -> ReceiptSaveOutcome | None:
     """Public replay/conflict decision for HTTP layers: MUST run before any
@@ -161,48 +179,23 @@ def save_receipt_items_idempotent(
     ``items_payload`` is the client-shaped request (hashed for the claim);
     ``item_rows`` are the server-computed amount_eur rows handed to the
     atomic service save. All idempotency state lives in the shared
-    mutation_idempotency table.
+    mutation_idempotency table. Orchestration (replay → claim → execute →
+    release-on-failure → store) is the shared ``run_idempotent`` scaffold;
+    the key is REQUIRED here and validation lives inside
+    save_receipt_items, so no ``validate`` step sits between replay and
+    claim (identical ordering to the former hand-rolled copy).
     """
-    if not idempotency_key:
-        raise ReceiptIdempotencyInvalid({
+    return run_idempotent(
+        _ENGINE, int(user_id), items_payload, idempotency_key,
+        key_required=lambda: ReceiptIdempotencyInvalid({
             "code": "IDEMPOTENCY_KEY_REQUIRED",
             "message": "An Idempotency-Key header is required to save "
-                       "receipt items."})
-    req_hash = request_hash(items_payload)
-
-    replayed = _pre_validation_replay(user_id, idempotency_key, req_hash)
-    if replayed is not None:
-        return replayed
-
-    _marker, replay = _ENGINE.claim(int(user_id), idempotency_key, req_hash)
-    if replay is not None:
-        # Decoding happens OUTSIDE the release path: an undecodable claim
-        # must stay in place (the outcome is unknown; the key must not be
-        # silently reused).
-        return _decode_stored(replay)
-
-    try:
-        result = commands.save_receipt_items(
+                       "receipt items."}),
+        execute=lambda _validated: commands.save_receipt_items(
             int(user_id), item_rows, entry_date=entry_date,
             currency=currency, category=category, subcategory=subcategory,
-            notes=notes, source_total_eur=source_total_eur, merchant=merchant)
-    except commands.CommandError as exc:
-        _ENGINE.release_on_failure(int(user_id), idempotency_key)
-        raise ReceiptItemsRejected({
-            "code": "MUTATION_REJECTED", "message": str(exc)}) from exc
-    except Exception:
-        # ANY failure (validation, disk, revision-bump — the bump runs
-        # INSIDE save_receipt_items' transaction) means the save committed
-        # NOTHING: rows, audit and revision roll back together. The claim is
-        # therefore safe to release so the client can retry the SAME key.
-        _ENGINE.release_on_failure(int(user_id), idempotency_key)
-        raise
-
-    outcome = ReceiptSaveOutcome(
-        changed=bool(result.changed), revision=result.revision,
-        affected_ids=tuple(str(value) for value in result.affected_ids))
-    _ENGINE.store_result(
-        int(user_id), idempotency_key, req_hash,
-        {"changed": outcome.changed, "revision": outcome.revision,
-         "affected_ids": list(outcome.affected_ids)})
-    return outcome
+            notes=notes, source_total_eur=source_total_eur, merchant=merchant),
+        outcome=_outcome_and_cache,
+        decode=_decode_stored,
+        on_error=_map_save_error,
+    )
