@@ -38,9 +38,16 @@ goal with insufficient principal); (b) 5E open payload has NO early_annual_rate 
 legacy leaves it NULL; early withdrawal is principal-only unless a rate was agreed
 out-of-band (document in UI); (c) term EDIT is deferred off the wire entirely (legacy
 raw-edit can change the locked amount without the goal debit = zero-sum break; file
-safe-edit design as backlog); (d) open/settle bump-after-commit → mirror the rename
-crash-window posture: post-commit failures must NOT release the claim (retry = 409
-IDEMPOTENCY_UNKNOWN_OUTCOME, never double-write).
+safe-edit design as backlog); (d) ALL FIVE mutating 5E delegates bump AFTER commit (open :905/:911, settle
+:974/:980, post_interest :1069/:1075, archive :1208/:1214, restore :1484+) — every
+wrapper takes the rename crash-window posture: post-commit failures must NOT release
+the claim (retry = 409 IDEMPOTENCY_UNKNOWN_OUTCOME, never double-write). DETERMINISTIC
+guards raised inside the delegate AFTER the claim (e.g. open_term's InsufficientFunds)
+must use the rename in-execute-release pattern (release before raising inside execute)
+so the pinned 422 — not a leaked result-less claim / 409 — is what a same-key retry
+sees; pin each in tests/test_desktop_plan_terms.py. archive/restore re-runs converge
+via changed=False so default release is safe-but-divergent — pick a posture explicitly
+and pin it.
 
 **Pinned 5E contract (implementer brief; full detail in the discovery record):**
 Service wrappers NEW in services/savings_commands.py mirroring 5D conventions
