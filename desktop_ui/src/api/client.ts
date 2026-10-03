@@ -173,6 +173,30 @@ export type SavingsDepositInput = {
 export type SavingsWithdrawInput = Omit<SavingsDepositInput, 'target_amount'>;
 export type SavingsRenameInput = { old_name: string; new_name: string };
 export type SavingsArchiveInput = { goal_name: string };
+// Pinned contracts for the Plan savings term-deposit + interest endpoints
+// (Wave 5E-2). Term rows mirror the backend's TermItem exactly: ids-only in
+// paths, native currency alongside the EUR amount, the legacy term card's
+// value math (current_value_eur compounds monthly up to min(maturity,
+// today); maturity_value_eur projects to maturity; days_left/matured come
+// from the same read).
+export type SavingsTermRow = {
+  id: string; goal_name: string; name: string;
+  amount_eur: number; currency: string; annual_rate: number;
+  current_value_eur: number; maturity_value_eur: number;
+  days_left: number | null; matured: boolean;
+  status: string;
+  start_date: string | null; maturity_date: string | null;
+};
+export type PlanSavingsTermsResponse = {
+  terms: SavingsTermRow[];
+  locked_eur: number; count: number;
+};
+export type SavingsTermOpenInput = {
+  goal_name: string; name: string; amount: number; currency: string;
+  annual_rate_pct: number; start_date: string; maturity_date: string;
+  notes?: string;
+};
+export type SavingsInterestPostInput = { asof?: string };
 export type InsightsResponse = {
   period: { start: string; end_exclusive: string };
   trend: { current_eur: number; previous_eur: number; change_pct: number; direction: string };
@@ -452,6 +476,17 @@ export function createApiClient(baseUrl = '') {
       post<MutationResponse>('/api/web/v1/plan/savings/withdraw', body, csrfToken, idempotencyKey),
     restoreSavingsRow: (savingsId: string, csrfToken: string, idempotencyKey?: string) =>
       post<MutationResponse>(`/api/web/v1/plan/savings/rows/${encodeURIComponent(savingsId)}/restore`, {}, csrfToken, idempotencyKey),
+    savingsTerms: () => get<PlanSavingsTermsResponse>('/api/web/v1/plan/savings/terms'),
+    openSavingsTerm: (body: SavingsTermOpenInput, csrfToken: string, idempotencyKey?: string) =>
+      post<MutationResponse>('/api/web/v1/plan/savings/terms', body, csrfToken, idempotencyKey),
+    settleSavingsTerm: (termId: string, csrfToken: string, idempotencyKey?: string) =>
+      post<MutationResponse>(`/api/web/v1/plan/savings/terms/${encodeURIComponent(termId)}/settle`, {}, csrfToken, idempotencyKey),
+    archiveSavingsTerm: (termId: string, csrfToken: string, idempotencyKey?: string) =>
+      post<MutationResponse>(`/api/web/v1/plan/savings/terms/${encodeURIComponent(termId)}/archive`, {}, csrfToken, idempotencyKey),
+    restoreSavingsTerm: (termId: string, csrfToken: string, idempotencyKey?: string) =>
+      post<MutationResponse>(`/api/web/v1/plan/savings/terms/${encodeURIComponent(termId)}/restore`, {}, csrfToken, idempotencyKey),
+    postSavingsInterest: (body: SavingsInterestPostInput, csrfToken: string, idempotencyKey?: string) =>
+      post<MutationResponse>('/api/web/v1/plan/savings/interest/post', body, csrfToken, idempotencyKey),
     insights: (period = 'current', limit = 5) => {
       const params = new URLSearchParams({ period, limit: String(limit) });
       return get<InsightsResponse>('/api/web/v1/insights?' + params.toString());

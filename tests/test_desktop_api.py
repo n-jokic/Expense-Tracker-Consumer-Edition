@@ -271,6 +271,11 @@ def test_openapi_contains_only_the_desktop_slice() -> None:
                 "/api/web/v1/plan/savings/deposit",
                 "/api/web/v1/plan/savings/withdraw",
                 "/api/web/v1/plan/savings/rows/{savings_id}/restore",
+                "/api/web/v1/plan/savings/terms",
+                "/api/web/v1/plan/savings/terms/{account_id}/settle",
+                "/api/web/v1/plan/savings/terms/{account_id}/archive",
+                "/api/web/v1/plan/savings/terms/{account_id}/restore",
+                "/api/web/v1/plan/savings/interest/post",
         }
     for path, operation in ((path, operation) for path, item in paths.items() for operation in item.values() if isinstance(operation, dict)):
         if path.startswith("/api/web/v1/dashboard"):
@@ -302,6 +307,11 @@ _PLAN_SAVINGS_POST_PATHS = (
     "/api/web/v1/plan/savings/deposit",
     "/api/web/v1/plan/savings/withdraw",
     "/api/web/v1/plan/savings/rows/00000000-0000-0000-0000-000000000001/restore",
+    "/api/web/v1/plan/savings/terms",
+    "/api/web/v1/plan/savings/terms/00000000-0000-0000-0000-000000000002/settle",
+    "/api/web/v1/plan/savings/terms/00000000-0000-0000-0000-000000000003/archive",
+    "/api/web/v1/plan/savings/terms/00000000-0000-0000-0000-000000000004/restore",
+    "/api/web/v1/plan/savings/interest/post",
 )
 
 
@@ -396,9 +406,11 @@ def test_plan_budget_mutations_require_csrf(tmp_path) -> None:
 
 def test_plan_savings_routes_require_authentication() -> None:
     with TestClient(app) as client:
-        unauth_get = client.get("/api/web/v1/plan/savings/goals")
-        assert unauth_get.status_code == 401
-        assert unauth_get.json() == _UNAUTHENTICATED
+        for path in ("/api/web/v1/plan/savings/goals",
+                     "/api/web/v1/plan/savings/terms"):
+            unauth_get = client.get(path)
+            assert unauth_get.status_code == 401, path
+            assert unauth_get.json() == _UNAUTHENTICATED
         for path in _PLAN_SAVINGS_POST_PATHS:
             response = client.post(path, json={})
             assert response.status_code == 401, path
@@ -408,8 +420,10 @@ def test_plan_savings_routes_require_authentication() -> None:
 def test_plan_savings_mutations_require_csrf(tmp_path) -> None:
     client, csrf_token = _web_session_client(tmp_path)
     try:
-        get_response = client.get("/api/web/v1/plan/savings/goals")
-        assert get_response.status_code == 200       # read control: auth passed
+        for path in ("/api/web/v1/plan/savings/goals",
+                     "/api/web/v1/plan/savings/terms"):
+            get_response = client.get(path)
+            assert get_response.status_code == 200   # read control: auth passed
         for path in _PLAN_SAVINGS_POST_PATHS:
             response = client.post(path, json={})
             assert response.status_code == 403, path
@@ -424,5 +438,12 @@ def test_plan_savings_mutations_require_csrf(tmp_path) -> None:
                                json={"goal_name": "NoPool", "amount": 10.0})
         assert positive.status_code == 422
         assert positive.json()["error"]["code"] == "INSUFFICIENT_FUNDS"
+        # 5E-1 positive control: the interest posting reaches the service
+        # and reports the nothing-due no-op (changed=false).
+        interest = client.post("/api/web/v1/plan/savings/interest/post",
+                               headers=headers, json={})
+        assert interest.status_code == 200, interest.json()
+        assert interest.json()["message"] == "No interest due."
+        assert interest.json()["changed"] is False
     finally:
         client.close()

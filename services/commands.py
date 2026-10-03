@@ -855,12 +855,18 @@ def open_term_from_goal(user_id: int, goal_name: str, name: str,
                         start_date, maturity_date, *,
                         currency: str = "EUR", amount: float | None = None,
                         target_eur: float = 0.0, interest_rate: float = 0.0,
-                        notes: str = "") -> CommandResult:
+                        notes: str = "",
+                        deposited: float | None = None) -> CommandResult:
     """Open a fixed-term deposit funded FROM a goal — zero-sum in one txn.
 
     Writes BOTH legs atomically: the active SavingsAccount row and the
     matching negative goal debit row. Rejects when the goal principal is too
-    small, dates are inverted, or rate/name invalid."""
+    small, dates are inverted, or rate/name invalid.
+    deposited defaults to None = legacy behavior (the debit stores -amount_eur
+    in the NATIVE field); callers moving NATIVE money pass deposited=-native
+    so the goal debit's (deposited, currency, deposited_eur) triple stays
+    consistent for sync (REQUIRED-B, backlog #38 fix #1 — savings
+    (deposited, deposited_eur) is a _DERIVED_PAIRS entry)."""
     from db import Savings, SavingsAccount, log_audit
     if not str(name or "").strip():
         raise CommandError("The term account needs a name.")
@@ -891,7 +897,8 @@ def open_term_from_goal(user_id: int, goal_name: str, name: str,
         debit = Savings(
             user_id=user_id, goal_name=goal_name,
             date=start_date, target_eur=float(target_eur or 0.0),
-            deposited=-amt, currency=currency, deposited_eur=-amt,
+            deposited=float(deposited if deposited is not None else -amt),
+            currency=currency, deposited_eur=-amt,
             interest_rate=float(interest_rate or 0.0),
             balance_eur=0.0,
             notes=f"Term opened: {str(name).strip()} ({acc.id[:8]})",
@@ -913,14 +920,20 @@ def open_term_from_goal(user_id: int, goal_name: str, name: str,
 
 def settle_term_account(user_id: int, account_id: str, *,
                         realized_interest_eur: float,
-                        payout_date=None) -> CommandResult:
+                        payout_date=None,
+                        deposited: float | None = None) -> CommandResult:
     """Withdraw a term deposit into its goal — principal + realized interest,
     exactly once, in ONE transaction.
 
     Legs (all same txn): credit principal to goal, book realized interest as
     an income row (source 'Term interest'), credit the interest to the goal,
     close the account. Idempotent: a retry finds the settlement_ref rows and
-    returns changed=False instead of re-crediting."""
+    returns changed=False instead of re-crediting.
+    deposited defaults to None = legacy behavior (the principal credit stores
+    amount_eur in the NATIVE field); callers moving NATIVE money pass
+    deposited=native_principal so the credit's (deposited, currency,
+    deposited_eur) triple stays consistent for sync (REQUIRED-B, backlog #38
+    fix #2)."""
     from datetime import date as _date
     from db import Savings, SavingsAccount, Income, log_audit
     interest = _q2(max(_finite_amount(realized_interest_eur, "Realized interest"), 0.0))
@@ -946,7 +959,8 @@ def settle_term_account(user_id: int, account_id: str, *,
 
         principal_credit = Savings(
             user_id=user_id, goal_name=goal, date=pay_day,
-            deposited=principal, currency=str(acc.currency or "EUR"),
+            deposited=float(deposited if deposited is not None else principal),
+            currency=str(acc.currency or "EUR"),
             deposited_eur=principal, interest_rate=float(acc.annual_rate or 0.0),
             balance_eur=0.0, notes=f"Term settlement: {acc.name}",
             settlement_ref=f"{ref}:p",

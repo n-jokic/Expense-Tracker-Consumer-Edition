@@ -3,8 +3,9 @@ import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import {
   createOperationKeys, withOperationKey,
   type ApiClient, type Bootstrap, type BudgetRow, type BudgetUpsertInput,
-  type PlanResponse, type PlanSavingsGoalsResponse, type SavingsCreateInput,
-  type SavingsDepositInput, type SavingsGoalRow,
+  type PlanResponse, type PlanSavingsGoalsResponse, type PlanSavingsTermsResponse,
+  type SavingsCreateInput, type SavingsDepositInput, type SavingsGoalRow,
+  type SavingsTermOpenInput, type SavingsTermRow,
 } from '../api/client';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June',
@@ -40,6 +41,14 @@ function savingsActionErrorMessage(reason: unknown, fallback: string): string {
 function todayIso(): string {
   const now = new Date();
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
+}
+
+// Term-deposit maturity default: one calendar year out. The Date constructor
+// rolls Feb 29 over to Mar 1 in non-leap target years.
+function plusOneYearIso(): string {
+  const now = new Date();
+  const next = new Date(now.getFullYear() + 1, now.getMonth(), now.getDate());
+  return `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, '0')}-${String(next.getDate()).padStart(2, '0')}`;
 }
 
 export function PlanPage({ client, live, csrfToken }: {
@@ -81,6 +90,18 @@ export function PlanPage({ client, live, csrfToken }: {
   const [movementDate, setMovementDate] = useState(todayIso());
   const [movementNotes, setMovementNotes] = useState('');
   const [renameName, setRenameName] = useState('');
+  // ── Savings term deposits (Wave 5E-2) ──────────────────────────────────────
+  const [terms, setTerms] = useState<PlanSavingsTermsResponse | null>(null);
+  const [termsError, setTermsError] = useState<string | null>(null);
+  const [termBusyScope, setTermBusyScope] = useState<string | null>(null);
+  const [termGoal, setTermGoal] = useState('');
+  const [termName, setTermName] = useState('');
+  const [termAmount, setTermAmount] = useState('');
+  const [termCurrency, setTermCurrency] = useState('EUR');
+  const [termRate, setTermRate] = useState('3.0');
+  const [termStart, setTermStart] = useState(todayIso());
+  const [termMaturity, setTermMaturity] = useState(plusOneYearIso());
+  const [termNotes, setTermNotes] = useState('');
   const operationKeys = useMemo(() => createOperationKeys('plan'), []);
 
   function operationKey(scope: string) {
@@ -121,6 +142,15 @@ export function PlanPage({ client, live, csrfToken }: {
     }
   }
 
+  async function refreshSavingsTerms() {
+    try {
+      setTerms(await client.savingsTerms());
+      setTermsError(null);
+    } catch (reason) {
+      setTermsError(reason instanceof Error ? reason.message : 'Could not load term deposits');
+    }
+  }
+
   useEffect(() => {
     if (!live) return;
     let active = true;
@@ -138,11 +168,13 @@ export function PlanPage({ client, live, csrfToken }: {
       setCurrency((current) => current || fallbackCurrency);
       setOverallCurrency((current) => current || fallbackCurrency);
       setGoalCurrency((current) => current || fallbackCurrency);
+      setTermCurrency((current) => current || fallbackCurrency);
     }).catch((reason) => {
       if (active) setFormError(reason instanceof Error ? reason.message : 'Could not load categories');
     });
     void refreshBudgetRows();
     void refreshSavingsGoals();
+    void refreshSavingsTerms();
     return () => { active = false; };
   }, [client, live]);
 
@@ -367,6 +399,95 @@ export function PlanPage({ client, live, csrfToken }: {
       setFormError(savingsActionErrorMessage(reason, 'Could not archive the savings goal.'));
     } finally {
       setSavingsBusyScope(null);
+    }
+  }
+
+  // ── Savings term deposits (Wave 5E-2) ──────────────────────────────────────
+  // Per decision (c) there is deliberately NO term edit: the legacy raw-edit
+  // could change the locked amount without the goal debit (a zero-sum break).
+  // Settle (goal payout) and Archive (record-keeping trash for settled terms)
+  // are the only row actions. Restore stays a client capability, not a page
+  // control, mirroring the savings-row restore.
+
+  function termOpenReady(): boolean {
+    return Boolean(csrfToken) && termGoal !== '' && termName.trim() !== '' && Number(termAmount) > 0;
+  }
+
+  async function openTerm(event: FormEvent) {
+    event.preventDefault();
+    if (!termOpenReady()) return;
+    const csrf = csrfToken as string;
+    const scope = 'term-open';
+    setTermBusyScope(scope);
+    setFormError(null);
+    setSavedMessage(null);
+    const body: SavingsTermOpenInput = {
+      goal_name: termGoal,
+      name: termName.trim(),
+      amount: Number(termAmount),
+      currency: termCurrency,
+      annual_rate_pct: Number(termRate),
+      start_date: termStart,
+      maturity_date: termMaturity,
+      ...(termNotes.trim() === '' ? {} : { notes: termNotes.trim() }),
+    };
+    try {
+      const result = await withOperationKey(operationKeys, scope, () =>
+        client.openSavingsTerm(body, csrf, operationKey(scope)));
+      setSavedMessage(result?.message || `Term deposit ${body.name} opened.`);
+      setTermName('');
+      setTermAmount('');
+      setTermNotes('');
+      setTermStart(todayIso());
+      setTermMaturity(plusOneYearIso());
+      await Promise.all([refreshSavingsTerms(), refreshSavingsGoals(), refreshPlanSummary()]);
+      releaseOperationKey(scope);
+    } catch (reason) {
+      // INSUFFICIENT_FUNDS (known goal, short principal) and GOAL_NOT_FOUND
+      // (404, unknown goal) both carry their amounts in the server message —
+      // surfaced verbatim, no replay hint appended.
+      setFormError(savingsActionErrorMessage(reason, 'Could not open the term deposit.'));
+    } finally {
+      setTermBusyScope(null);
+    }
+  }
+
+  async function settleTerm(term: SavingsTermRow) {
+    if (!csrfToken) return;
+    const scope = `term-settle:${term.id}`;
+    setTermBusyScope(scope);
+    setFormError(null);
+    setSavedMessage(null);
+    try {
+      const result = await withOperationKey(operationKeys, scope, () =>
+        client.settleSavingsTerm(term.id, csrfToken, operationKey(scope)));
+      setSavedMessage(result.message || `Term deposit ${term.name} settled.`);
+      await Promise.all([refreshSavingsTerms(), refreshSavingsGoals(), refreshPlanSummary()]);
+      releaseOperationKey(scope);
+    } catch (reason) {
+      setFormError(savingsActionErrorMessage(reason, 'Could not settle the term deposit.'));
+    } finally {
+      setTermBusyScope(null);
+    }
+  }
+
+  async function archiveTerm(term: SavingsTermRow) {
+    if (!csrfToken) return;
+    const scope = `term-archive:${term.id}`;
+    setTermBusyScope(scope);
+    setFormError(null);
+    setSavedMessage(null);
+    try {
+      const result = await withOperationKey(operationKeys, scope, () =>
+        client.archiveSavingsTerm(term.id, csrfToken, operationKey(scope)));
+      setSavedMessage(result.message || `Term deposit ${term.name} archived.`);
+      await Promise.all([refreshSavingsTerms(), refreshPlanSummary()]);
+      releaseOperationKey(scope);
+    } catch (reason) {
+      // The active-term guard (422) names the blocked amount in its message.
+      setFormError(savingsActionErrorMessage(reason, 'Could not archive the term deposit.'));
+    } finally {
+      setTermBusyScope(null);
     }
   }
 
@@ -632,6 +753,112 @@ export function PlanPage({ client, live, csrfToken }: {
                         </tr>
                       )}
                     </Fragment>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+      </section>
+      <section>
+        <h2>Term deposits</h2>
+        {terms && (
+          <div className="kpi-grid">
+            <section className="state-card"><p className="muted">Locked (term)</p><strong className="kpi-value">€{terms.locked_eur.toFixed(2)}</strong></section>
+          </div>
+        )}
+        <form className="state-card activity-form" aria-label="Open term deposit" onSubmit={openTerm}>
+          <h3>Open term deposit</h3>
+          <label htmlFor="term-goal">Funded from goal</label>
+          <select id="term-goal" value={termGoal} required onChange={(event) => setTermGoal(event.target.value)}>
+            <option value="">Select a goal</option>
+            {(savings?.goals ?? []).map((goal) => <option key={goal.goal_name} value={goal.goal_name}>{goal.goal_name}</option>)}
+          </select>
+          <label htmlFor="term-name">Term name</label>
+          <input id="term-name" value={termName} onChange={(event) => setTermName(event.target.value)} required />
+          <div className="inline-form">
+            <div>
+              <label htmlFor="term-amount">Amount</label>
+              <input id="term-amount" type="number" min="0.01" step="0.01" value={termAmount} onChange={(event) => setTermAmount(event.target.value)} required />
+            </div>
+            <div>
+              <label htmlFor="term-currency">Currency</label>
+              <select id="term-currency" value={termCurrency} onChange={(event) => setTermCurrency(event.target.value)}>
+                {currencyOptions(termCurrency).map((option) => <option key={option} value={option}>{option}</option>)}
+              </select>
+            </div>
+          </div>
+          <div className="inline-form">
+            <div>
+              <label htmlFor="term-rate">Annual rate (%)</label>
+              <input id="term-rate" type="number" min="0" max="100" step="0.01" value={termRate} onChange={(event) => setTermRate(event.target.value)} />
+            </div>
+            <div>
+              <label htmlFor="term-start">Start date</label>
+              <input id="term-start" type="date" value={termStart} onChange={(event) => setTermStart(event.target.value)} />
+            </div>
+            <div>
+              <label htmlFor="term-maturity">Maturity date</label>
+              <input id="term-maturity" type="date" value={termMaturity} onChange={(event) => setTermMaturity(event.target.value)} />
+            </div>
+          </div>
+          <label htmlFor="term-notes">Notes</label>
+          <input id="term-notes" value={termNotes} onChange={(event) => setTermNotes(event.target.value)} />
+          <p className="muted">Locking moves money from the goal into the term — the goal balance drops by the amount. Early withdrawal before maturity pays principal only, no interest, unless an early rate was agreed with the bank separately.</p>
+          <button type="submit" disabled={!termOpenReady() || termBusyScope === 'term-open'}>
+            {termBusyScope === 'term-open' ? 'Opening…' : 'Open term'}
+          </button>
+        </form>
+        {termsError && <ErrorState message={termsError} />}
+        {termsError !== null
+          ? null
+          : (terms?.terms.length ?? 0) === 0
+            ? <EmptyState message="No term deposits yet." />
+            : terms === null ? null : (
+            <div className="table-scroll">
+              <table aria-label="Term deposits" className="import-table">
+                <thead>
+                  <tr>
+                    <th scope="col">Goal</th>
+                    <th scope="col">Name</th>
+                    <th scope="col">Deposited (EUR)</th>
+                    <th scope="col">Now (EUR)</th>
+                    <th scope="col">At maturity (EUR)</th>
+                    <th scope="col">Rate</th>
+                    <th scope="col">Matures</th>
+                    <th scope="col">Status</th>
+                    <th scope="col">Actions</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {(terms?.terms ?? []).map((term) => (
+                    <tr key={term.id}>
+                      <td>{term.goal_name}</td>
+                      <td>{term.name}</td>
+                      <td>{`€${term.amount_eur.toFixed(2)}`}</td>
+                      <td>{`€${term.current_value_eur.toFixed(2)}`}</td>
+                      <td>{`€${term.maturity_value_eur.toFixed(2)}`}</td>
+                      <td>{`${term.annual_rate}%`}</td>
+                      <td>{term.maturity_date ?? '—'}</td>
+                      <td>{term.status}</td>
+                      <td>
+                        <button
+                          type="button"
+                          disabled={termBusyScope === `term-settle:${term.id}`}
+                          onClick={() => void settleTerm(term)}
+                          aria-label={`Settle ${term.name}`}
+                        >
+                          {termBusyScope === `term-settle:${term.id}` ? 'Settling…' : 'Settle'}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={termBusyScope === `term-archive:${term.id}`}
+                          onClick={() => void archiveTerm(term)}
+                          aria-label={`Archive ${term.name}`}
+                        >
+                          {termBusyScope === `term-archive:${term.id}` ? 'Archiving…' : 'Archive'}
+                        </button>
+                      </td>
+                    </tr>
                   ))}
                 </tbody>
               </table>

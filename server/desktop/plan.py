@@ -1,8 +1,9 @@
 """Plan surface for the native desktop client: the read-only Plan summary
 plus Wave 5C-1 bounded budget entry (list / upsert / delete per-category
-budget rows and the overall monthly budget setting) and Wave 5D-1 savings
+budget rows and the overall monthly budget setting), Wave 5D-1 savings
 core money flows (goal list, create-by-first-deposit, rename, archive,
-deposit, withdraw, row restore).
+deposit, withdraw, row restore) and Wave 5E-1 savings terms & interest
+(term list, open, settle, archive, restore, monthly interest posting).
 
 Mutations are CSRF-guarded, accept an OPTIONAL Idempotency-Key and
 delegate to services/budget_commands.py / services/savings_commands.py,
@@ -90,6 +91,39 @@ class SavingsGoalsResponse(BaseModel):
     total_balance_eur: float
     interest_total_eur: float
     unallocated_eur: float
+
+
+class TermItem(BaseModel):
+    """One term deposit in GET /plan/savings/terms — the legacy term card's
+    value math (accrued/maturity values, days left, matured flag) over the
+    ordered db.get_savings_accounts frame."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    id: str = Field(min_length=1, max_length=64)
+    goal_name: str = Field(max_length=120)
+    name: str = Field(max_length=120)
+    amount_eur: float
+    currency: str = Field(max_length=12)
+    annual_rate: float
+    current_value_eur: float
+    maturity_value_eur: float
+    days_left: int | None = None
+    matured: bool
+    status: str = Field(max_length=24)
+    start_date: date | None = None
+    maturity_date: date | None = None
+
+
+class TermsResponse(BaseModel):
+    """GET /plan/savings/terms — terms plus the Locked (term) KPI
+    (finance_queries.get_locked_savings parity)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    terms: list[TermItem] = Field(max_length=100)
+    locked_eur: float
+    count: int = Field(ge=0)
 
 
 class RecurringItem(BaseModel):
@@ -232,6 +266,43 @@ class SavingsArchiveRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     goal_name: str = _SAVINGS_NAME_FIELD
+
+
+# ── Wave 5E-1: savings terms & interest request bodies ────────────────────────
+# Same transport-only philosophy as the 5D bodies above: bounds decidable
+# without the user's rates live here, everything else is SERVICE-level with
+# the delegate's exact messages. Decision (b): NO early_annual_rate field —
+# legacy leaves it NULL (extra="forbid" makes any attempt a VALIDATION_ERROR).
+# Decision (c): there is NO term-edit endpoint at all.
+
+class TermOpenRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    goal_name: str = _SAVINGS_NAME_FIELD
+    # Emptiness is SERVICE-level so the FIN-04 exact message surfaces
+    # ("The term account needs a name."); only the display cap lives here.
+    name: str = Field(max_length=120)
+    amount: float = Field(gt=0)
+    currency: str = Field(default="EUR", min_length=1, max_length=12)
+    annual_rate_pct: float
+    start_date: _iso_date
+    maturity_date: _iso_date
+    notes: str = ""
+
+
+class TermActionRequest(BaseModel):
+    """Empty marker body for the settle/archive/restore actions ({}): the
+    account id travels in the path (ids-only, 5D conventions)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class InterestPostRequest(BaseModel):
+    """asof omitted = the delegate's default (end of the previous month)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    asof: _iso_date | None = None
 
 
 class PlanResponse(BaseModel):
@@ -592,5 +663,116 @@ def register_plan_routes(
         except savings_commands.SavingsCommandError as exc:
             raise _savings_error(exc) from exc
         return _mutation_response(outcome, "Row restored.")
+
+    # ── Wave 5E-1: savings terms & interest ────────────────────────────────
+    # Thin handlers, same 5D conventions: the service wrappers own the
+    # ENTIRE idempotency lifecycle (claim-first, default release-on-error,
+    # 5E-0b post-commit latch) and every durable write. Account ids travel
+    # in the path; FX never enters an idempotency hash.
+
+    @router.get("/plan/savings/terms", response_model=TermsResponse,
+                responses=_ERROR_RESPONSES)
+    def savings_terms(
+        limit: int = Query(100, ge=1, le=100),
+        user: dict[str, Any] = Depends(current_user),
+    ) -> TermsResponse:
+        data = savings_commands.list_terms(int(user["user_id"]), limit=limit)
+        return TermsResponse(
+            terms=[TermItem(**term) for term in data["terms"]],
+            locked_eur=data["locked_eur"],
+            count=data["count"],
+        )
+
+    @router.post("/plan/savings/terms", response_model=MutationResponse,
+                 responses=_SAVINGS_MUTATION_ERROR_RESPONSES)
+    def open_savings_term(
+        body: TermOpenRequest,
+        idempotency_key: str | None = Header(
+            default=None, alias="Idempotency-Key"),
+        user: dict[str, Any] = Depends(csrf_guard),
+    ) -> MutationResponse:
+        try:
+            outcome = savings_commands.open_term(
+                int(user["user_id"]), goal_name=body.goal_name,
+                name=body.name, amount=body.amount, currency=body.currency,
+                annual_rate_pct=body.annual_rate_pct,
+                start_date=body.start_date, maturity_date=body.maturity_date,
+                notes=body.notes, idempotency_key=idempotency_key)
+        except savings_commands.SavingsCommandError as exc:
+            raise _savings_error(exc) from exc
+        return _mutation_response(outcome, "Term deposit opened.")
+
+    @router.post("/plan/savings/terms/{account_id}/settle",
+                 response_model=MutationResponse,
+                 responses=_SAVINGS_MUTATION_ERROR_RESPONSES)
+    def settle_savings_term(
+        account_id: str,
+        body: TermActionRequest,
+        idempotency_key: str | None = Header(
+            default=None, alias="Idempotency-Key"),
+        user: dict[str, Any] = Depends(csrf_guard),
+    ) -> MutationResponse:
+        try:
+            outcome = savings_commands.settle_term(
+                int(user["user_id"]), account_id,
+                idempotency_key=idempotency_key)
+        except savings_commands.SavingsCommandError as exc:
+            raise _savings_error(exc) from exc
+        return _mutation_response(outcome, "Term deposit settled.")
+
+    @router.post("/plan/savings/terms/{account_id}/archive",
+                 response_model=MutationResponse,
+                 responses=_SAVINGS_MUTATION_ERROR_RESPONSES)
+    def archive_savings_term(
+        account_id: str,
+        body: TermActionRequest,
+        idempotency_key: str | None = Header(
+            default=None, alias="Idempotency-Key"),
+        user: dict[str, Any] = Depends(csrf_guard),
+    ) -> MutationResponse:
+        try:
+            outcome = savings_commands.archive_term(
+                int(user["user_id"]), account_id,
+                idempotency_key=idempotency_key)
+        except savings_commands.SavingsCommandError as exc:
+            raise _savings_error(exc) from exc
+        return _mutation_response(outcome, "Term deposit archived.")
+
+    @router.post("/plan/savings/terms/{account_id}/restore",
+                 response_model=MutationResponse,
+                 responses=_SAVINGS_MUTATION_ERROR_RESPONSES)
+    def restore_savings_term(
+        account_id: str,
+        body: TermActionRequest,
+        idempotency_key: str | None = Header(
+            default=None, alias="Idempotency-Key"),
+        user: dict[str, Any] = Depends(csrf_guard),
+    ) -> MutationResponse:
+        try:
+            outcome = savings_commands.restore_term(
+                int(user["user_id"]), account_id,
+                idempotency_key=idempotency_key)
+        except savings_commands.SavingsCommandError as exc:
+            raise _savings_error(exc) from exc
+        return _mutation_response(outcome, "Term deposit restored.")
+
+    @router.post("/plan/savings/interest/post", response_model=MutationResponse,
+                 responses=_SAVINGS_MUTATION_ERROR_RESPONSES)
+    def post_savings_interest(
+        body: InterestPostRequest,
+        idempotency_key: str | None = Header(
+            default=None, alias="Idempotency-Key"),
+        user: dict[str, Any] = Depends(csrf_guard),
+    ) -> MutationResponse:
+        try:
+            outcome = savings_commands.post_interest(
+                int(user["user_id"]), asof=body.asof,
+                idempotency_key=idempotency_key)
+        except savings_commands.SavingsCommandError as exc:
+            raise _savings_error(exc) from exc
+        # The client branches on these messages (posted vs nothing due); a
+        # replay of the same payload lands in the same branch.
+        message = "Interest posted." if outcome.changed else "No interest due."
+        return _mutation_response(outcome, message)
 
     api.include_router(router)

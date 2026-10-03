@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { PlanPage } from './PlanPage';
 import type {
   ApiClient, Bootstrap, PlanBudgetsResponse, PlanResponse,
-  PlanSavingsGoalsResponse,
+  PlanSavingsGoalsResponse, PlanSavingsTermsResponse,
 } from '../api/client';
 
 afterEach(cleanup);
@@ -46,6 +46,17 @@ const savingsData: PlanSavingsGoalsResponse = {
   total_balance_eur: 500, interest_total_eur: 0, unallocated_eur: 1200,
 };
 
+const termsData: PlanSavingsTermsResponse = {
+  terms: [{
+    id: 'term-1', goal_name: 'Renovation', name: 'CD-12',
+    amount_eur: 400, currency: 'EUR', annual_rate: 3,
+    current_value_eur: 403.25, maturity_value_eur: 412.18,
+    days_left: 334, matured: false, status: 'active',
+    start_date: '2026-09-01', maturity_date: '2027-09-01',
+  }],
+  locked_eur: 402.5, count: 1,
+};
+
 function emptyBudgets(): PlanBudgetsResponse {
   return { rows: [] };
 }
@@ -60,6 +71,7 @@ function baseClient(overrides: Partial<Record<keyof ApiClient, unknown>> = {}) {
     bootstrap: vi.fn().mockResolvedValue(bootstrap),
     planBudgets: vi.fn().mockResolvedValue(emptyBudgets()),
     savingsGoals: vi.fn().mockResolvedValue(savingsData),
+    savingsTerms: vi.fn().mockResolvedValue(termsData),
     ...overrides,
   } as unknown as ApiClient;
 }
@@ -84,7 +96,10 @@ describe('PlanPage', () => {
     renderPlanPage(client);
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Budgets' })).toBeInTheDocument());
     expect(screen.getByText('Food')).toBeInTheDocument();
-    expect(screen.getByText('Emergency')).toBeInTheDocument();
+    // Scoped to the goals table: the term open form's goal select also lists
+    // the goal name as an <option>, so a page-wide text query is ambiguous.
+    const savingsTable = screen.getByRole('table', { name: 'Savings goals' });
+    expect(within(savingsTable).getByText('Emergency')).toBeInTheDocument();
     expect(screen.getByText('Internet')).toBeInTheDocument();
     expect(client.planBudgets).toHaveBeenCalledWith();
   });
@@ -280,6 +295,12 @@ function todayIso(): string {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
 }
 
+function plusOneYearIso(): string {
+  const now = new Date();
+  const next = new Date(now.getFullYear() + 1, now.getMonth(), now.getDate());
+  return `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, '0')}-${String(next.getDate()).padStart(2, '0')}`;
+}
+
 describe('PlanPage savings money-flow', () => {
   it('renders the goals table and totals from the savings GET endpoint', async () => {
     const client = baseClient();
@@ -466,5 +487,177 @@ describe('PlanPage savings money-flow', () => {
     renderPlanPage(client);
     expect(await screen.findByRole('alert', { name: 'Savings offline' })).toBeInTheDocument();
     expect(screen.queryByRole('table', { name: 'Savings goals' })).toBeNull();
+  });
+});
+
+describe('PlanPage term deposits', () => {
+  it('renders the term table and the locked KPI from the terms GET payload', async () => {
+    const client = baseClient();
+    renderPlanPage(client);
+
+    await screen.findByRole('table', { name: 'Term deposits' });
+    expect(client.savingsTerms).toHaveBeenCalledWith();
+    const row = screen.getByRole('row', { name: /CD-12/ });
+    expect(row).toHaveTextContent('Renovation');
+    expect(row).toHaveTextContent('€400.00');
+    expect(row).toHaveTextContent('€403.25');
+    expect(row).toHaveTextContent('€412.18');
+    expect(row).toHaveTextContent('3%');
+    expect(row).toHaveTextContent('2027-09-01');
+    expect(row).toHaveTextContent('active');
+    expect(screen.getByRole('button', { name: 'Settle CD-12' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Archive CD-12' })).toBeInTheDocument();
+    // Decision (c): term edit is deliberately not exposed on the page.
+    expect(screen.queryByRole('button', { name: /Edit CD-12/ })).toBeNull();
+    // The locked KPI comes straight from the GET payload.
+    expect(screen.getByText('Locked (term)')).toBeInTheDocument();
+    expect(screen.getByText('€402.50')).toBeInTheDocument();
+  });
+
+  it('offers the savings goals as the term funding source', async () => {
+    const client = baseClient();
+    await openPlanPage(client);
+    await screen.findByRole('table', { name: 'Savings goals' });
+
+    const goalSelect = screen.getByLabelText('Funded from goal');
+    expect(within(goalSelect).getAllByRole('option').map((option) => option.textContent))
+      .toEqual(['Select a goal', 'Emergency']);
+  });
+
+  it('opens a term with the pinned body, CSRF, an idempotency key, and the pinned defaults', async () => {
+    const openSavingsTerm = vi.fn().mockResolvedValue({
+      changed: true, revision: 17, affected_ids: ['term-2'],
+      undo_token: null, message: 'Term deposit opened.',
+    });
+    const client = baseClient({ openSavingsTerm });
+    await openPlanPage(client);
+    await screen.findByRole('table', { name: 'Term deposits' });
+
+    expect(screen.getByLabelText('Annual rate (%)')).toHaveValue(3);
+    expect(screen.getByLabelText('Start date')).toHaveValue(todayIso());
+    expect(screen.getByLabelText('Maturity date')).toHaveValue(plusOneYearIso());
+
+    fireEvent.change(screen.getByLabelText('Funded from goal'), { target: { value: 'Emergency' } });
+    fireEvent.change(screen.getByLabelText('Term name'), { target: { value: 'CD-12' } });
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '400' } });
+    fireEvent.change(screen.getByLabelText('Notes'), { target: { value: 'bank CD' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Open term' }));
+
+    await waitFor(() => expect(openSavingsTerm).toHaveBeenCalledWith({
+      goal_name: 'Emergency', name: 'CD-12', amount: 400, currency: 'EUR',
+      annual_rate_pct: 3, start_date: todayIso(), maturity_date: plusOneYearIso(),
+      notes: 'bank CD',
+    }, 'csrf-token', expect.any(String)));
+    expect(await screen.findByText('Term deposit opened.')).toBeInTheDocument();
+    await waitFor(() => expect(client.savingsTerms).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(client.savingsGoals).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(client.plan).toHaveBeenCalledTimes(2));
+    // The form resets its identity fields but keeps the pinned defaults.
+    expect((screen.getByLabelText('Term name') as HTMLInputElement).value).toBe('');
+    expect((screen.getByLabelText('Amount') as HTMLInputElement).value).toBe('');
+    expect(screen.getByLabelText('Maturity date')).toHaveValue(plusOneYearIso());
+  });
+
+  it('requires a goal, a name, and a positive amount before opening', async () => {
+    const openSavingsTerm = vi.fn();
+    const client = baseClient({ openSavingsTerm });
+    await openPlanPage(client);
+    await screen.findByRole('table', { name: 'Term deposits' });
+
+    const openButton = screen.getByRole('button', { name: 'Open term' });
+    expect(openButton).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Funded from goal'), { target: { value: 'Emergency' } });
+    expect(openButton).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Term name'), { target: { value: 'CD-12' } });
+    expect(openButton).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '0' } });
+    expect(openButton).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '400' } });
+    expect(openButton).toBeEnabled();
+
+    fireEvent.click(openButton);
+    await waitFor(() => expect(client.savingsTerms).toHaveBeenCalledTimes(2));
+    expect(openSavingsTerm).toHaveBeenCalledTimes(1);
+  });
+
+  it('surfaces INSUFFICIENT_FUNDS and GOAL_NOT_FOUND verbatim without the replay hint', async () => {
+    const fundsMessage = "Goal 'Emergency' holds 200.00 € — cannot lock 400.00 € into a term deposit.";
+    const notFoundMessage = "Unknown savings goal 'Renovation'.";
+    const openSavingsTerm = vi.fn()
+      .mockRejectedValueOnce(Object.assign(new Error(fundsMessage), { status: 422, code: 'INSUFFICIENT_FUNDS' }))
+      .mockRejectedValueOnce(Object.assign(new Error(notFoundMessage), { status: 404, code: 'GOAL_NOT_FOUND' }));
+    const client = baseClient({ openSavingsTerm });
+    await openPlanPage(client);
+    await screen.findByRole('table', { name: 'Term deposits' });
+
+    const fillForm = () => {
+      fireEvent.change(screen.getByLabelText('Funded from goal'), { target: { value: 'Emergency' } });
+      fireEvent.change(screen.getByLabelText('Term name'), { target: { value: 'CD-12' } });
+      fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '400' } });
+    };
+    fillForm();
+    fireEvent.click(screen.getByRole('button', { name: 'Open term' }));
+    await waitFor(() => expect(screen.getByRole('alert', { name: fundsMessage })).toBeInTheDocument());
+    expect(screen.queryByText(/may have already succeeded/)).toBeNull();
+
+    fillForm();
+    fireEvent.click(screen.getByRole('button', { name: 'Open term' }));
+    await waitFor(() => expect(screen.getByRole('alert', { name: notFoundMessage })).toBeInTheDocument());
+    expect(screen.queryByText(/may have already succeeded/)).toBeNull();
+    expect(client.savingsTerms).toHaveBeenCalledTimes(1);
+  });
+
+  it('settles a term with its own scope, busy state, and a full refresh', async () => {
+    let releaseSettle: (value: unknown) => void = () => {};
+    const settleSavingsTerm = vi.fn().mockImplementation(
+      () => new Promise((resolve) => { releaseSettle = resolve; }),
+    );
+    const client = baseClient({ settleSavingsTerm });
+    await openPlanPage(client);
+    await screen.findByRole('table', { name: 'Term deposits' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Settle CD-12' }));
+    const inFlight = screen.getByRole('button', { name: 'Settle CD-12' });
+    expect(inFlight).toBeDisabled();
+    expect(screen.getByText('Settling…')).toBeInTheDocument();
+
+    releaseSettle({
+      changed: true, revision: 18, affected_ids: ['term-1'],
+      undo_token: null, message: 'Term deposit settled.',
+    });
+    await waitFor(() => expect(settleSavingsTerm).toHaveBeenCalledWith('term-1', 'csrf-token', expect.any(String)));
+    expect(await screen.findByText('Term deposit settled.')).toBeInTheDocument();
+    await waitFor(() => expect(client.savingsTerms).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(client.savingsGoals).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(client.plan).toHaveBeenCalledTimes(2));
+  });
+
+  it('archives a term and surfaces the active-term guard message verbatim', async () => {
+    const blocker = "'CD-12' is an active term holding 400.00 €. Withdraw (settle) it first — deleting it would lose track of the money.";
+    const archiveSavingsTerm = vi.fn()
+      .mockRejectedValueOnce(Object.assign(new Error(blocker), { status: 422, code: 'MUTATION_REJECTED' }))
+      .mockResolvedValueOnce({
+        changed: true, revision: 19, affected_ids: ['term-1'],
+        undo_token: null, message: 'Term deposit archived.',
+      });
+    const client = baseClient({ archiveSavingsTerm });
+    await openPlanPage(client);
+    await screen.findByRole('table', { name: 'Term deposits' });
+
+    fireEvent.click(screen.getByRole('button', { name: 'Archive CD-12' }));
+    await waitFor(() => expect(archiveSavingsTerm).toHaveBeenCalledWith('term-1', 'csrf-token', expect.any(String)));
+    await waitFor(() => expect(screen.getByRole('alert', { name: blocker })).toBeInTheDocument());
+    expect(screen.queryByText(/may have already succeeded/)).toBeNull();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Archive CD-12' }));
+    expect(await screen.findByText('Term deposit archived.')).toBeInTheDocument();
+    await waitFor(() => expect(client.savingsTerms).toHaveBeenCalledTimes(2));
+  });
+
+  it('shows an error state when the terms list fails to load', async () => {
+    const client = baseClient({ savingsTerms: vi.fn().mockRejectedValue(new Error('Terms offline')) });
+    renderPlanPage(client);
+    expect(await screen.findByRole('alert', { name: 'Terms offline' })).toBeInTheDocument();
+    expect(screen.queryByRole('table', { name: 'Term deposits' })).toBeNull();
   });
 });

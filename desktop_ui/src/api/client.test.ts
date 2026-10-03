@@ -348,6 +348,120 @@ describe('desktop API client', () => {
     }
   });
 
+  it('fetches the savings term list from the pinned GET endpoint', async () => {
+    const terms = {
+      terms: [{
+        id: 'term-1', goal_name: 'House', name: 'CD-12',
+        amount_eur: 400, currency: 'EUR', annual_rate: 3,
+        current_value_eur: 402.0, maturity_value_eur: 412.18,
+        days_left: 365, matured: false,
+        status: 'active', start_date: '2026-09-01', maturity_date: '2027-09-01',
+      }],
+      locked_eur: 402.0, count: 1,
+    };
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify(terms), { status: 200 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const result = await createApiClient('http://127.0.0.1:9000').savingsTerms();
+    expect(fetchMock.mock.calls[0][0]).toBe('http://127.0.0.1:9000/api/web/v1/plan/savings/terms');
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ credentials: 'include' });
+    expect(result.locked_eur).toBe(402.0);
+    expect(result.count).toBe(1);
+    expect(result.terms[0]).toMatchObject({ id: 'term-1', name: 'CD-12', status: 'active' });
+  });
+
+  it('opens a term deposit with the pinned payload, CSRF, and idempotency key', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({
+        changed: true, revision: 14, affected_ids: ['term-1'],
+        undo_token: null, message: 'Term deposit opened.',
+      }), { status: 200 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const body = {
+      goal_name: 'House', name: 'CD-12', amount: 400, currency: 'EUR',
+      annual_rate_pct: 3, start_date: '2026-09-01', maturity_date: '2027-09-01',
+      notes: 'bank CD',
+    };
+    await createApiClient('http://127.0.0.1:9000').openSavingsTerm(body, 'csrf', 'term-open-1');
+    const [url, init] = fetchMock.mock.calls[0];
+    expect(url).toBe('http://127.0.0.1:9000/api/web/v1/plan/savings/terms');
+    expect(init).toMatchObject({ method: 'POST', credentials: 'include' });
+    expect(init.headers).toMatchObject({
+      'Content-Type': 'application/json', 'X-CSRF-Token': 'csrf', 'Idempotency-Key': 'term-open-1',
+    });
+    expect(JSON.parse(String(init.body))).toEqual(body);
+  });
+
+  it('surfaces INSUFFICIENT_FUNDS and GOAL_NOT_FOUND envelopes verbatim on a term open', async () => {
+    const fundsMessage = "Goal 'House' holds 200.00 € — cannot lock 400.00 € into a term deposit.";
+    const notFoundMessage = "Unknown savings goal 'Renovation'.";
+    const fetchMock = vi.fn()
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        error: { code: 'INSUFFICIENT_FUNDS', message: fundsMessage },
+      }), { status: 422 }))
+      .mockResolvedValueOnce(new Response(JSON.stringify({
+        error: { code: 'GOAL_NOT_FOUND', message: notFoundMessage },
+      }), { status: 404 }));
+    vi.stubGlobal('fetch', fetchMock);
+    const client = createApiClient('http://127.0.0.1:9000');
+    const body = {
+      goal_name: 'House', name: 'CD-12', amount: 400, currency: 'EUR',
+      annual_rate_pct: 3, start_date: '2026-09-01', maturity_date: '2027-09-01',
+    };
+    await expect(client.openSavingsTerm(body, 'csrf', 'term-open-1')).rejects.toMatchObject({
+      status: 422, code: 'INSUFFICIENT_FUNDS', message: fundsMessage,
+    });
+    await expect(client.openSavingsTerm({ ...body, goal_name: 'Renovation' }, 'csrf', 'term-open-2'))
+      .rejects.toMatchObject({
+        status: 404, code: 'GOAL_NOT_FOUND', message: notFoundMessage,
+      });
+  });
+
+  it('sends the term lifecycle mutations to their pinned endpoints', async () => {
+    const fetchMock = vi.fn().mockImplementation(() =>
+      Promise.resolve(new Response(JSON.stringify({
+        changed: true, revision: 15, affected_ids: ['term/9'],
+        undo_token: null, message: 'ok.',
+      }), { status: 200 })));
+    vi.stubGlobal('fetch', fetchMock);
+    const client = createApiClient('http://127.0.0.1:9000');
+    await client.settleSavingsTerm('term/9', 'csrf', 'term-settle-1');
+    await client.archiveSavingsTerm('term/9', 'csrf', 'term-archive-1');
+    await client.restoreSavingsTerm('term/9', 'csrf', 'term-restore-1');
+    const [settle, archive, restore] = fetchMock.mock.calls;
+    expect(settle[0]).toBe('http://127.0.0.1:9000/api/web/v1/plan/savings/terms/term%2F9/settle');
+    expect(archive[0]).toBe('http://127.0.0.1:9000/api/web/v1/plan/savings/terms/term%2F9/archive');
+    expect(restore[0]).toBe('http://127.0.0.1:9000/api/web/v1/plan/savings/terms/term%2F9/restore');
+    for (const call of fetchMock.mock.calls) {
+      expect(call[1]).toMatchObject({ method: 'POST', credentials: 'include' });
+      expect(call[1].headers).toMatchObject({ 'X-CSRF-Token': 'csrf' });
+      expect(JSON.parse(String(call[1].body))).toEqual({});
+    }
+  });
+
+  it('posts monthly interest with an explicit asof or an empty body', async () => {
+    const fetchMock = vi.fn().mockImplementation(() =>
+      Promise.resolve(new Response(JSON.stringify({
+        changed: true, revision: 16, affected_ids: ['sav-int-1'],
+        undo_token: null, message: 'Interest posted.',
+      }), { status: 200 })));
+    vi.stubGlobal('fetch', fetchMock);
+    const client = createApiClient('http://127.0.0.1:9000');
+    await client.postSavingsInterest({ asof: '2026-09-30' }, 'csrf', 'interest-1');
+    await client.postSavingsInterest({}, 'csrf', 'interest-2');
+    const [withAsof, withoutAsof] = fetchMock.mock.calls;
+    for (const call of fetchMock.mock.calls) {
+      expect(call[0]).toBe('http://127.0.0.1:9000/api/web/v1/plan/savings/interest/post');
+      expect(call[1]).toMatchObject({ method: 'POST', credentials: 'include' });
+      expect(call[1].headers).toMatchObject({ 'X-CSRF-Token': 'csrf' });
+    }
+    expect((withAsof[1].headers as Record<string, string>)['Idempotency-Key']).toBe('interest-1');
+    expect(JSON.parse(String(withAsof[1].body))).toEqual({ asof: '2026-09-30' });
+    expect(JSON.parse(String(withoutAsof[1].body))).toEqual({});
+  });
+
   it('uploads receipt images as multipart with CSRF and no JSON content type', async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({ ok: true, engine: 'test', fields: {} }), { status: 200 }),

@@ -66,6 +66,12 @@ ARCHIVE_OPERATION = "plan.savings_archive"
 DEPOSIT_OPERATION = "plan.savings_deposit"
 WITHDRAW_OPERATION = "plan.savings_withdraw"
 RESTORE_OPERATION = "plan.savings_restore"
+# Wave 5E-1 (terms & interest) — five mutating + one read-only surface.
+TERM_OPEN_OPERATION = "plan.savings_term_open"
+TERM_SETTLE_OPERATION = "plan.savings_term_settle"
+TERM_ARCHIVE_OPERATION = "plan.savings_term_archive"
+TERM_RESTORE_OPERATION = "savings_term_restore"
+INTEREST_POST_OPERATION = "plan.savings_interest_post"
 
 # Per-row money ceiling (commands.py rejects beyond the pool anyway; this is
 # the MAX_AMOUNT wire cap the legacy number inputs enforce) and the goal
@@ -636,6 +642,225 @@ def restore_row(user_id: int, savings_id: str,
     )
 
 
+# ── Wave 5E-1: term deposits & monthly interest ───────────────────────────────
+#
+# All five mutating wrappers take run_idempotent's DEFAULT
+# release_on_error=True: every deterministic rejection below raises
+# in-session PRE-commit (open's InsufficientFunds validates the goal
+# principal before any write; the archive/restore guards raise before their
+# first flush), so a failed attempt releases the claim burn-safely and a
+# same-key retry re-executes into the SAME rejection. The 5E-0b
+# _PostCommitGuard latches every write-carrying commit the delegates make
+# (they all bump AFTER commit), so a POST-commit failure keeps the claim and
+# the retry replays as 409 IDEMPOTENCY_UNKNOWN_OUTCOME — an engine
+# invariant, not a wrapper obligation (decision (d); rename's
+# release_on_error=False shape is deliberately NOT copied).
+
+def _term_snapshot(user_id: int, account_id: str):
+    """Detached live read of ONE term account (None when unknown/trashed)."""
+    from db import SavingsAccount, get_session
+    with get_session() as s:
+        acc = s.query(SavingsAccount).filter(
+            SavingsAccount.id == str(account_id),
+            SavingsAccount.user_id == int(user_id),
+            SavingsAccount.is_deleted.is_not(True)).first()
+        if acc is None:
+            return None
+        return {
+            "id": str(acc.id),
+            "goal_name": str(acc.goal_name or ""),
+            "name": str(acc.name or ""),
+            "amount": float(acc.amount if acc.amount is not None
+                            else acc.amount_eur or 0.0),
+            "currency": str(acc.currency or "EUR"),
+            "amount_eur": float(acc.amount_eur or 0.0),
+            "annual_rate": float(acc.annual_rate or 0.0),
+            "early_annual_rate": (None if acc.early_annual_rate is None
+                                  else float(acc.early_annual_rate)),
+            "start_date": acc.start_date,
+            "maturity_date": acc.maturity_date,
+            "status": str(acc.status or "active"),
+        }
+
+
+def open_term(user_id: int, *, goal_name: str, name: str, amount: float,
+              currency: str = "EUR", annual_rate_pct: float = 0.0,
+              start_date: date | None = None,
+              maturity_date: date | None = None, notes: str = "",
+              idempotency_key: str | None = None) -> SavingsOutcome:
+    """Open a fixed-term deposit funded FROM a goal — zero-sum in one
+    transaction (commands.open_term_from_goal). Coordinator decision (a): an
+    unknown goal is GOAL_NOT_FOUND (mirroring rename/archive);
+    INSUFFICIENT_FUNDS — with the exact FIN-04 message — is reserved for a
+    KNOWN goal whose posted principal is too small (it raises in-session
+    pre-commit, so a keyed failed attempt releases and retries into the same
+    422). Decision (b): NO early_annual_rate on this surface — legacy leaves
+    it NULL; an early withdrawal pays principal only unless a rate was
+    agreed out-of-band (settle still honors a stored one).
+
+    REQUIRED-B sync fix #1 (backlog #38): the goal debit stores the
+    CONSISTENT native triple (deposited=-q2(native)) via open_term_from_goal's
+    optional ``deposited`` param — the legacy caller keeps its byte-identical
+    default. The debit's target/rate stay 0.0 exactly as the legacy dialog
+    writes them (open_term_from_goal defaults)."""
+    payload = {"goal_name": goal_name, "name": name, "amount": amount,
+               "currency": currency, "annual_rate_pct": annual_rate_pct,
+               "start_date": start_date, "maturity_date": maturity_date,
+               "notes": notes}
+
+    def _validate():
+        code = _validate_currency(currency)
+        goal = _validate_goal_name(goal_name)
+        native = _q2(float(amount))
+        amount_eur = _converted_eur(user_id, amount, code, MAX_DEPOSIT_EUR,
+                                    "Term amount")
+        if not _goal_has_live_rows(user_id, goal):
+            raise GoalNotFound({
+                "code": "GOAL_NOT_FOUND",
+                "message": f"Goal {goal!r} not found."})
+        # name/dates/rate guards keep the DELEGATE's exact messages
+        # ("The term account needs a name." / "Maturity date must be after
+        # the start date." / "Annual rate must be between 0 and 100.") —
+        # all deterministic pre-commit rejections.
+        return code, goal, amount_eur, native
+
+    def _execute(validated):
+        from services import commands
+        code, goal, amount_eur, native = validated
+        return commands.open_term_from_goal(
+            int(user_id), goal, str(name), amount_eur,
+            float(annual_rate_pct), start_date, maturity_date,
+            currency=code, amount=native, deposited=-native,
+            notes=notes or "")
+
+    return run_idempotent(
+        _engine(TERM_OPEN_OPERATION), int(user_id), payload, idempotency_key,
+        validate=_validate, execute=_execute,
+        outcome=_outcome_and_cache, decode=_decode_stored,
+        on_error=_map_or_none,
+    )
+
+
+def settle_term(user_id: int, account_id: str,
+                idempotency_key: str | None = None) -> SavingsOutcome:
+    """Settle (withdraw) a term deposit into its goal — principal + realized
+    interest, exactly once, in one transaction. The payout mirrors the
+    legacy dialog (app_pages/savings.py:283-294): matured pays the full term
+    value (monthly compounding, payout dated at maturity); early pays the
+    agreed early rate (simple ACT/365) when one exists, principal only
+    otherwise (decision (b)); accounts without dates are principal only.
+    Unknown or already-settled accounts are the delegate's changed=False
+    no-op (replay/no-op parity — never a double credit).
+
+    REQUIRED-B sync fix #2 (backlog #38): the principal credit stores the
+    CONSISTENT native triple (deposited=+q2(native), the account's currency)
+    via settle_term_account's optional ``deposited`` param."""
+    payload = {"account_id": str(account_id)}
+
+    def _execute(_validated):
+        from datetime import date as _date
+
+        from finance import calculate_term_payout
+        from services import commands
+        snapshot = _term_snapshot(user_id, account_id)
+        if snapshot is None:
+            return commands.settle_term_account(
+                int(user_id), str(account_id), realized_interest_eur=0.0)
+        today = _date.today()
+        start = snapshot["start_date"]
+        maturity = snapshot["maturity_date"]
+        has_dates = start is not None and maturity is not None
+        matured = has_dates and maturity <= today
+        payout_date = maturity if matured else today
+        payout = calculate_term_payout(
+            snapshot["amount_eur"], snapshot["annual_rate"],
+            start if has_dates else None, payout_date,
+            maturity_date=maturity if has_dates else None,
+            early_annual_rate_pct=snapshot["early_annual_rate"],
+            withdrawal_kind=("matured" if matured
+                             else ("early" if has_dates else "no_dates")))
+        return commands.settle_term_account(
+            int(user_id), str(account_id),
+            realized_interest_eur=payout["interest_eur"],
+            payout_date=payout_date,
+            deposited=_q2(snapshot["amount"]))
+
+    return run_idempotent(
+        _engine(TERM_SETTLE_OPERATION), int(user_id), payload, idempotency_key,
+        execute=_execute,
+        outcome=_outcome_and_cache, decode=_decode_stored,
+        on_error=_map_or_none,
+    )
+
+
+def archive_term(user_id: int, account_id: str,
+                 idempotency_key: str | None = None) -> SavingsOutcome:
+    """Soft-delete a term account (commands.soft_delete_account_checked,
+    exact guard message): an ACTIVE account holding value must be settled
+    first — deleting it would lose track of the money. Unknown ids are the
+    delegate's changed=False no-op."""
+    payload = {"account_id": str(account_id)}
+
+    def _execute(_validated):
+        from services import commands
+        return commands.soft_delete_account_checked(int(user_id),
+                                                    str(account_id))
+
+    return run_idempotent(
+        _engine(TERM_ARCHIVE_OPERATION), int(user_id), payload,
+        idempotency_key,
+        execute=_execute,
+        outcome=_outcome_and_cache, decode=_decode_stored,
+        on_error=_map_or_none,
+    )
+
+
+def restore_term(user_id: int, account_id: str,
+                 idempotency_key: str | None = None) -> SavingsOutcome:
+    """Restore ONE trashed term account (commands.restore_savings_account_
+    checked, exact guard messages): refuses when the linked goal no longer
+    exists (the money would be orphaned) and when an ACTIVE account with
+    value sits in the trash (restoring would re-lock money its goal already
+    released). Unknown / not-trashed ids are changed=False no-ops."""
+    payload = {"account_id": str(account_id)}
+
+    def _execute(_validated):
+        from services import commands
+        return commands.restore_savings_account_checked(int(user_id),
+                                                        str(account_id))
+
+    return run_idempotent(
+        _engine(TERM_RESTORE_OPERATION), int(user_id), payload,
+        idempotency_key,
+        execute=_execute,
+        outcome=_outcome_and_cache, decode=_decode_stored,
+        on_error=_map_or_none,
+    )
+
+
+def post_interest(user_id: int, *, asof: date | None = None,
+                  idempotency_key: str | None = None) -> SavingsOutcome:
+    """Post accrued savings interest for every goal up to ``asof``
+    (commands.post_monthly_interest; default = end of the previous month,
+    resolved INSIDE the delegate). Naturally idempotent per goal via the
+    user-scoped accrual marker (unique index) — reruns are changed=False
+    no-ops — so this runs keylessly unless a key is supplied; the hashed
+    payload carries only the CLIENT-supplied asof (None = the default)."""
+    payload = {"asof": asof}
+
+    def _execute(_validated):
+        from services import commands
+        return commands.post_monthly_interest(int(user_id), asof=asof)
+
+    return run_idempotent(
+        _engine(INTEREST_POST_OPERATION), int(user_id), payload,
+        idempotency_key,
+        execute=_execute,
+        outcome=_outcome_and_cache, decode=_decode_stored,
+        on_error=_map_or_none,
+    )
+
+
 # ── Reads ─────────────────────────────────────────────────────────────────────
 
 def list_goals(user_id: int, limit: int = 100) -> dict:
@@ -684,4 +909,64 @@ def list_goals(user_id: int, limit: int = 100) -> dict:
                                          or 0.0), 2),
         "interest_total_eur": round(interest_total, 2),
         "unallocated_eur": round(float(finance.unallocated_funds_eur(int(user_id))), 2),
+    }
+
+
+def list_terms(user_id: int, limit: int = 100) -> dict:
+    """User-scoped term-account list for the desktop Plan — read-only, no
+    bump. Value math mirrors the legacy term card (app_pages/savings.py:
+    637-651) and the locked KPI (services/finance_queries.py:471-484):
+    current value compounds monthly up to min(maturity, today), maturity
+    value projects to maturity, no-date accounts count at principal with no
+    accrual, and ``locked_eur`` is exactly finance_queries.get_locked_savings
+    (open accounts only — settled/trashed never lock). Ordering parity:
+    db.get_savings_accounts (maturity ASC nullslast, created_at ASC)."""
+    import pandas as pd
+
+    from finance import accrued_value, maturity_value
+    from db import get_savings_accounts
+    from services import finance_queries as finance
+    today = date.today()
+    frame = get_savings_accounts(int(user_id))
+    terms: list[dict] = []
+    if frame is not None and not frame.empty:
+        for _, row in frame.head(max(1, int(limit))).iterrows():
+            start = (row["start_date"].date()
+                     if pd.notna(row["start_date"]) else None)
+            maturity = (row["maturity_date"].date()
+                        if pd.notna(row["maturity_date"]) else None)
+            has_dates = start is not None and maturity is not None
+            amount_eur = float(row["amount_eur"] or 0.0)
+            rate = float(row["annual_rate"] or 0.0)
+            status = str(row["status"] or "active")
+            if has_dates:
+                end = maturity if maturity < today else today
+                current_value = accrued_value(amount_eur, rate, start, end)
+                maturity_value_eur = maturity_value(amount_eur, rate,
+                                                    start, maturity)
+                days_left = (maturity - today).days
+            else:
+                current_value = amount_eur
+                maturity_value_eur = amount_eur
+                days_left = None
+            terms.append({
+                "id": str(row["id"]),
+                "goal_name": str(row["goal_name"] or ""),
+                "name": str(row["name"] or ""),
+                "amount_eur": round(amount_eur, 2),
+                "currency": str(row["currency"] or "EUR"),
+                "annual_rate": rate,
+                "current_value_eur": round(float(current_value), 2),
+                "maturity_value_eur": round(float(maturity_value_eur), 2),
+                "days_left": days_left,
+                "matured": bool(status == "active" and has_dates
+                                and maturity <= today),
+                "status": status,
+                "start_date": start,
+                "maturity_date": maturity,
+            })
+    return {
+        "terms": terms,
+        "locked_eur": round(float(finance.get_locked_savings(int(user_id))), 2),
+        "count": len(terms),
     }

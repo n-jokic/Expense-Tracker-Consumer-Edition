@@ -61,6 +61,17 @@ E2E_SAVINGS_PASSWORD = "e2e-savings-password-1234"
 E2E_SAVINGS_DISPLAY_NAME = "E2E Savings User"
 E2E_SAVINGS_INCOME_EUR = 1000.0
 
+# Kept in sync with desktop_ui/e2e/terms.e2e.ts: the term-deposit spec needs
+# its OWN income-backed identity because savings.e2e.ts consumes €550 of the
+# savings user's unallocated pool in the same server boot (alphabetical spec
+# order: savings runs first) — a third user keeps the terms arithmetic
+# (goal 600 → term 400 → settle → interest post) independent of which specs
+# ran before it.
+E2E_TERMS_USERNAME = "e2e_terms_user"
+E2E_TERMS_PASSWORD = "e2e-terms-password-1234"
+E2E_TERMS_DISPLAY_NAME = "E2E Terms User"
+E2E_TERMS_INCOME_EUR = 1000.0
+
 
 def _configure_environment(db_dir: Path) -> None:
     """Point db/crypto at a throwaway plain-SQLite DB before they are imported.
@@ -91,29 +102,44 @@ def _seed_user() -> int:
     return user_id
 
 
-def _seed_savings_user() -> int:
-    """Second harness identity for desktop_ui/e2e/savings.e2e.ts: same seed
-    recipe as _seed_user plus one realized income row, because savings
-    movements draw on the canonical unallocated pool."""
+def _seed_income_user(username: str, password: str, display_name: str,
+                      income_eur: float, notes: str) -> int:
+    """Income-backed harness identity: same seed recipe as _seed_user plus
+    one realized income row, because savings/term movements draw on the
+    canonical unallocated pool."""
     import db
     from auth import hash_password
 
-    if db.username_exists(E2E_SAVINGS_USERNAME):
-        db.delete_user_account(
-            db.get_user_by_username(E2E_SAVINGS_USERNAME)["id"])
+    if db.username_exists(username):
+        db.delete_user_account(db.get_user_by_username(username)["id"])
     user_id = int(db.create_user(
-        E2E_SAVINGS_USERNAME, f"{E2E_SAVINGS_USERNAME}@example.test",
-        hash_password(E2E_SAVINGS_PASSWORD), E2E_SAVINGS_DISPLAY_NAME))
+        username, f"{username}@example.test",
+        hash_password(password), display_name))
     db.add_income(user_id, {
         "date": date(2026, 1, 15), "source": "Salary",
         "income_type": "Salary",
-        "budgeted": E2E_SAVINGS_INCOME_EUR,
-        "budgeted_eur": E2E_SAVINGS_INCOME_EUR,
-        "actual": E2E_SAVINGS_INCOME_EUR,
-        "actual_eur": E2E_SAVINGS_INCOME_EUR,
-        "currency": "EUR", "notes": "e2e savings seed",
+        "budgeted": income_eur,
+        "budgeted_eur": income_eur,
+        "actual": income_eur,
+        "actual_eur": income_eur,
+        "currency": "EUR", "notes": notes,
     })
     return user_id
+
+
+def _seed_savings_user() -> int:
+    """Second harness identity for desktop_ui/e2e/savings.e2e.ts."""
+    return _seed_income_user(E2E_SAVINGS_USERNAME, E2E_SAVINGS_PASSWORD,
+                             E2E_SAVINGS_DISPLAY_NAME, E2E_SAVINGS_INCOME_EUR,
+                             "e2e savings seed")
+
+
+def _seed_terms_user() -> int:
+    """Third harness identity for desktop_ui/e2e/terms.e2e.ts (dedicated so
+    the spec's zero-sum arithmetic never depends on sibling specs)."""
+    return _seed_income_user(E2E_TERMS_USERNAME, E2E_TERMS_PASSWORD,
+                             E2E_TERMS_DISPLAY_NAME, E2E_TERMS_INCOME_EUR,
+                             "e2e terms seed")
 
 
 def _register_state_probe(api, user_id: int) -> None:
@@ -196,6 +222,7 @@ def main() -> int:
 
     user_id = _seed_user()
     _seed_savings_user()
+    _seed_terms_user()
     application = create_app(
         session_store=DesktopSessionStore(startup_secret=E2E_SECRET),
         assets_root=assets_root,
