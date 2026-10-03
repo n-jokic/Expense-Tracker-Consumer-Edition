@@ -9,22 +9,24 @@
 
 ## Current step
 
-**Slice 5E IMPLEMENTED, GATES BLOCKED ON ACCOUNT USAGE LIMIT (2026-10-03 19:45).
-5E-1 backend + 5E-2 UI are complete in the WORKING TREE (uncommitted — only reviewed
-slices are committed): 91 focused / 1,574 full-suite / 0 failed / 3 skipped;
-typecheck clean + 114 vitest + 6/6 playwright incl. the live terms vertical
-(re-confirmed 2026-10-03 post-AGENTS.md commit). All four gate dispatches
-(verifier + code-reviewer + security [money, mandatory] + architecture) FAILED on
-"[1308] Usage limit reached for 5 hour — resets 2026-10-04 00:18:14".
-RESUME AT RESET: re-dispatch the four gate briefs on general-purpose agents
-(read-only-by-instruction; the custom reviewer agent types vanished from the roster
-and their ~/.zcode/agents/ definitions are a restoration candidate). Clean sweep →
-commit 5E (services/commands.py, savings_commands.py, plan.py, test_desktop_plan_terms.py,
-test_desktop_api.py, client.ts+test, PlanPage.tsx+test, terms.e2e.ts, e2e_server.py)
-→ parity-row + ledger updates → dispatch 5G.**
+**PAUSED (goal marker) mid-5E-gates — everything durable, nothing lost. Slice 5E
+IMPLEMENTED + 3 of 4 gates CLEAN; awaiting ONLY the security-auditor (mandatory
+money gate; dispatched, in flight). On its clean verdict (goal resumed): commit 5E
+(files: services/commands.py, services/savings_commands.py, server/desktop/plan.py,
+tests/test_desktop_plan_terms.py, tests/test_desktop_api.py, desktop_ui client.ts+test,
+PlanPage.tsx+test, e2e/terms.e2e.ts, tools/e2e_server.py) → file the round's
+Optionals/Nits (see ledger) → parity-row update → dispatch 5G (Wealth consumes
+savingsTerms() per arch guidance + regenerate lost test_desktop_wealth.py +
+Household/Settings homes). Required findings → one consolidated rework round first.
 
-Environment notes: the Implementer model (GLM-5.3-Flash) weekly quota also exhausted
-until 2026-09-13 (elapsed); general-purpose agents are the working fallback.
+Gate results so far (2026-10-03/04): test-verifier PASS (91/1574/0-fail + typecheck
++ 114 vitest + 6 playwright reproduced; 93 probe checks incl. real-app raw-DB replay
+of the full terms flow); code-reviewer CLEAN (all four disclosed deviations accepted;
+UI arithmetic correction verified vs the locked model; scoped assertion judged
+strengthening; nits: scope-prefix cosmetic, None-dates signature seam, rate-cap
+transport asymmetry vs 5D, settle docstring wording, one test name); architecture
+CLEAN (idiomatic run_idempotent consumption ×11 sites; Wealth-reuse guidance for 5G;
+count-above-cap semantics decision needed; do-NOT-rename scope-string warning).**
 
 Prior state (superseded): RESTORATION COMPLETE AND GATE-VERIFIED (2026-09-08, HEAD
 5b2e3b8; verifier PASS + code-reviewer clean incl. 55 money probes; baseline then
