@@ -9,14 +9,26 @@
 
 ## Current step
 
-**RESTORATION COMPLETE AND GATE-VERIFIED (2026-09-08).** Tree at the canonical
-workspace path, HEAD `5b2e3b8` on `restore/main`. New baseline:
-**pytest 1,525 passed / 0 failed / 3 skipped** (3rd skip env-gated: no PyInstaller
-build); desktop_ui typecheck clean + **101 vitest** + **5/5 playwright** specs.
-Restoration gates: test-verifier **PASS** (all claims reproduced + 55 money-safety
-probes green, incl. the three never-executed 5D rework fixes R1/R2/R3 — no
-double-moves under bump-failure monkeypatching) and code-reviewer **"No Critical or
-Required findings"** (independent bytecode re-verification 1.000 across root modules).
+**Slice 5E IMPLEMENTED, GATES BLOCKED ON ACCOUNT USAGE LIMIT (2026-10-03 19:45).
+5E-1 backend + 5E-2 UI are complete in the WORKING TREE (uncommitted — only reviewed
+slices are committed): 91 focused / 1,574 full-suite / 0 failed / 3 skipped;
+typecheck clean + 114 vitest + 6/6 playwright incl. the live terms vertical
+(re-confirmed 2026-10-03 post-AGENTS.md commit). All four gate dispatches
+(verifier + code-reviewer + security [money, mandatory] + architecture) FAILED on
+"[1308] Usage limit reached for 5 hour — resets 2026-10-04 00:18:14".
+RESUME AT RESET: re-dispatch the four gate briefs on general-purpose agents
+(read-only-by-instruction; the custom reviewer agent types vanished from the roster
+and their ~/.zcode/agents/ definitions are a restoration candidate). Clean sweep →
+commit 5E (services/commands.py, savings_commands.py, plan.py, test_desktop_plan_terms.py,
+test_desktop_api.py, client.ts+test, PlanPage.tsx+test, terms.e2e.ts, e2e_server.py)
+→ parity-row + ledger updates → dispatch 5G.**
+
+Environment notes: the Implementer model (GLM-5.3-Flash) weekly quota also exhausted
+until 2026-09-13 (elapsed); general-purpose agents are the working fallback.
+
+Prior state (superseded): RESTORATION COMPLETE AND GATE-VERIFIED (2026-09-08, HEAD
+5b2e3b8; verifier PASS + code-reviewer clean incl. 55 money probes; baseline then
+1,525/0/3).
 
 **The 67-test gap vs the pre-incident 1,593:** 8 test files existed only in the two
 lost unpushed scaffold commits and in NO recoverable source — `test_2_foundation_schema`,
