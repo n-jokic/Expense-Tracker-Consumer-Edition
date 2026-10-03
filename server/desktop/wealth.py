@@ -1,4 +1,12 @@
-"""Read-only Wealth summary for the native desktop client."""
+"""Read-only Wealth summary for the native desktop client.
+
+Term deposits are NOT duplicated here: the canonical term read is
+GET /api/web/v1/plan/savings/terms (slice 5E), which carries the legacy
+term-card value math (current/maturity values, days left, matured flag).
+The Wealth surface serves the net-worth KPIs plus the holdings rows with
+their EUR value, so the page shows Value/Gain like the legacy portfolio
+table (app_pages/portfolio.py:286-300).
+"""
 
 from __future__ import annotations
 
@@ -29,20 +37,10 @@ class HoldingItem(BaseModel):
     cost_eur: float
     last_price: float
     last_price_date: Date | None = None
-
-
-class TermAccountItem(BaseModel):
-    model_config = ConfigDict(extra="forbid")
-
-    id: str = Field(min_length=1, max_length=64)
-    goal_name: str = Field(max_length=120)
-    name: str = Field(default="", max_length=120)
-    amount_eur: float
-    currency: str = Field(max_length=12)
-    annual_rate: float
-    start_date: Date | None = None
-    maturity_date: Date | None = None
-    status: str = Field(max_length=24)
+    # quantity * last_price converted to EUR with the SAME rates conversion
+    # as finance_queries.get_portfolio_metrics — the legacy portfolio table's
+    # Value column (Gain = value_eur - cost_eur is client-side).
+    value_eur: float
 
 
 class WealthResponse(BaseModel):
@@ -55,7 +53,6 @@ class WealthResponse(BaseModel):
     portfolio_eur: float
     debt_eur: float
     holdings: list[HoldingItem] = Field(max_length=100)
-    term_accounts: list[TermAccountItem] = Field(max_length=100)
 
 
 def _number(value: Any, default: float = 0.0) -> float:
@@ -72,6 +69,17 @@ def _date(value: Any) -> Date | None:
     return value.date() if hasattr(value, "date") else value
 
 
+def _holding_value_eur(row: Any, rates: dict[str, float]) -> float:
+    """quantity * last_price-in-EUR — the legacy portfolio Value column."""
+    currency = str(row.get("currency") or "EUR")
+    price = _number(row.get("last_price"))
+    price_eur = price
+    if currency != "EUR" and price > 0:
+        rate = rates.get(currency, 1.0) or 1.0
+        price_eur = price / rate
+    return _number(row.get("quantity")) * price_eur
+
+
 def register_wealth_routes(api, current_user: Callable[..., dict[str, Any]]) -> None:
     router = APIRouter(prefix="/api/web/v1")
 
@@ -85,7 +93,11 @@ def register_wealth_routes(api, current_user: Callable[..., dict[str, Any]]) -> 
         selected = as_of or Date.today()
         net_worth = finance.get_net_worth(uid, selected)
         holdings = db.get_holdings(uid)
-        terms = db.get_savings_accounts(uid)
+        # Same conversion as finance_queries.get_portfolio_metrics (643-663):
+        # utils.get_rates over the user's settings, last_price / rate for
+        # non-EUR rows with a live price.
+        from utils import get_rates  # keep near call site to limit import coupling
+        rates = get_rates(db.get_settings(uid))
         holding_rows = [] if holdings is None or holdings.empty else [
             HoldingItem(
                 id=str(row.get("id") or ""),
@@ -96,22 +108,9 @@ def register_wealth_routes(api, current_user: Callable[..., dict[str, Any]]) -> 
                 cost_eur=_number(row.get("cost_eur")),
                 last_price=_number(row.get("last_price")),
                 last_price_date=_date(row.get("last_price_date")),
+                value_eur=_holding_value_eur(row, rates),
             )
             for _, row in holdings.head(limit).iterrows()
-        ]
-        term_rows = [] if terms is None or terms.empty else [
-            TermAccountItem(
-                id=str(row.get("id") or ""),
-                goal_name=str(row.get("goal_name") or ""),
-                name=str(row.get("name") or ""),
-                amount_eur=_number(row.get("amount_eur")),
-                currency=str(row.get("currency") or "EUR"),
-                annual_rate=_number(row.get("annual_rate")),
-                start_date=_date(row.get("start_date")),
-                maturity_date=_date(row.get("maturity_date")),
-                status=str(row.get("status") or ""),
-            )
-            for _, row in terms.head(limit).iterrows()
         ]
         return WealthResponse(
             as_of=selected,
@@ -121,7 +120,6 @@ def register_wealth_routes(api, current_user: Callable[..., dict[str, Any]]) -> 
             portfolio_eur=_number(net_worth.get("portfolio_eur")),
             debt_eur=_number(net_worth.get("debt_eur")),
             holdings=holding_rows,
-            term_accounts=term_rows,
         )
 
     api.include_router(router)

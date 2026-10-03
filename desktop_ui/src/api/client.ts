@@ -205,10 +205,14 @@ export type InsightsResponse = {
   forecast: { total_eur: number | null; lower_eur: number | null; upper_eur: number | null; fallback: boolean; history_months: number; selected_model: string; selection_reason: string };
   anomalies: Array<{ date: string | null; description: string; category: string; amount_eur: number; anomaly_score: number; severity: string; reasons: string[] }>;
 };
+// Pinned contract for GET /api/web/v1/wealth (Wave 5G, unit G1). Term
+// deposits are NOT part of this response — the canonical term read is
+// PlanSavingsTermsResponse (GET /plan/savings/terms); each holding carries
+// value_eur (quantity * last_price converted to EUR, the legacy portfolio
+// Value column) so the page derives Gain = value_eur - cost_eur.
 export type WealthResponse = {
   as_of: string; net_worth_eur: number; savings_eur: number; locked_eur: number; portfolio_eur: number; debt_eur: number;
-  holdings: Array<{ id: string; symbol: string; name: string; quantity: number; currency: string; cost_eur: number; last_price: number; last_price_date: string | null }>;
-  term_accounts: Array<{ id: string; goal_name: string; name: string; amount_eur: number; currency: string; annual_rate: number; start_date: string | null; maturity_date: string | null; status: string }>;
+  holdings: Array<{ id: string; symbol: string; name: string; quantity: number; currency: string; cost_eur: number; last_price: number; last_price_date: string | null; value_eur: number }>;
 };
 export type HouseholdResponse = {
   household: { id: number; name: string; membership_revision: number; members: Array<{ id: number; display_name: string }> } | null;
