@@ -37,6 +37,29 @@ when their surfaces come up (5E–5G will exercise several).
 
 ## Next step
 
+**5G contract PINNED (2026-10-04 discovery). Coordinator decisions on the 8 flags:
+(1) Wealth = Option A — remove term_accounts from /wealth; WealthPage consumes
+client.savingsTerms(); optional HoldingItem.value_eur enrichment allowed. (2) count
+== post-cap length, STAYS — document in TermsResponse docstring + pin test. (3)
+GET /household EXPOSES invite_code to members (membership-gated; legacy parity) —
+deliberate update of the test_desktop_api allowlist pin. (4) HouseholdMutationResponse
+= MutationResponse + invite_code. (5) Settings PATCH = currency + rates + display-name
+ONLY; password/account/data-export/categories/sync/ML/settings_ai writes DEFERRED
+(named risks in ledger). (6) AuditLogPage + RewardsPage as separate nav routes
+(parallelism > nav compactness). (7) rates-refresh failure = 200 changed=false
+("Couldn't reach the rate service — keeping your last known rates."). (8) NO
+household e2e in 5G (no money moves; second-identity harness = stretch).
+
+**Unit order: G1 (Wealth read + test_desktop_wealth.py regen) + G6 (regen
+test_desktop_insights.py — zero overlap) PARALLEL NOW → G4 (audit_log home) →
+G2 (Household mutations, full 4-gate team) → G3 (Settings) → G5 (Rewards read).
+ask = Gate 8 territory; log_income = dedicated 5H-class slice (auto-allocation ×
+5D engine interplay). Shared-file discipline: client.ts / App.tsx /
+tests/test_desktop_api.py / server/desktop/app.py hunks land one unit at a time.
+Lost-file map: wealth→G1, household→G2, insights→G6; travel/dashboard*/foundation
+→ waves 7/6/hardening. Full contract detail in the 5G discovery record (session
+DB) — implementer briefs below carry everything needed per unit.**
+
 **Slice 5E (terms/interest) — DISCOVERY COMPLETE (2026-09-08); pinned contract below.
 Premise corrections: portfolio.py has NO term views (legacy surface = app_pages/savings.py
 only; read-only term list already lives in wealth.py + WealthPage); the "2-month
