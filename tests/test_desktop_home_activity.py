@@ -15,6 +15,7 @@ from server.desktop.home_activity import (
     HomeChartsResponse,
     register_home_activity_routes,
 )
+from server.desktop.insights import register_insights_routes
 
 
 @pytest.fixture()
@@ -41,6 +42,10 @@ def _client(user_id: int) -> TestClient:
     app.add_exception_handler(StarletteHTTPException, http_error)
     app.add_exception_handler(Exception, unexpected_error)
     register_home_activity_routes(app, lambda: {"user_id": user_id})
+    # /insights shares _period() with the routes above; its period-overflow
+    # regression lives here because tests/test_desktop_insights.py belongs to
+    # another in-flight slice (backlog #50).
+    register_insights_routes(app, lambda: {"user_id": user_id})
     return TestClient(app)
 
 
@@ -105,6 +110,44 @@ def test_invalid_period_uses_envelope_code_and_keeps_the_reason(users):
         assert body["error"]["code"] == "PERIOD_INVALID"
         assert body["error"]["message"]
         assert body["error"]["details"] is None
+
+
+# ── period overflow at date.max (backlog #50) ────────────────────────────────
+
+# "9999-12" is the only month grammar whose end-of-month arithmetic
+# (domain/periods.py:62) crosses date.max and raises OverflowError instead of
+# ValueError; the whitespace-padded variant proves the rejection survives
+# month_period's strip/lower normalization. "9999-Q4" is the chart grammar's
+# date.max boundary (quarter_period builds date(10000, 1, 1) -> ValueError).
+_DATE_MAX_OVERFLOW_CASES = [
+    ("/api/web/v1/insights", "9999-12"),
+    ("/api/web/v1/insights", " 9999-12 "),
+    ("/api/web/v1/home", "9999-12"),
+    ("/api/web/v1/home", " 9999-12 "),
+    ("/api/web/v1/activity/expenses", "9999-12"),
+    ("/api/web/v1/activity/expenses", " 9999-12 "),
+    # /home/charts already converts the overflow inside parse_chart_period
+    # (services/finance_queries.py:751-756) — pinned here for parity across
+    # every period-taking route.
+    ("/api/web/v1/home/charts", "9999-12"),
+    ("/api/web/v1/home/charts", " 9999-12 "),
+    ("/api/web/v1/home/charts", "9999-Q4"),
+]
+
+
+@pytest.mark.parametrize(("route", "period"), _DATE_MAX_OVERFLOW_CASES)
+def test_period_overflow_at_date_max_maps_to_period_invalid(users, route, period):
+    # Backlog #50: month_bounds("9999-12") raises OverflowError, which _period
+    # used to let leak as a 500 INTERNAL_ERROR on every route sharing it.
+    # All of them must return the 422 PERIOD_INVALID envelope instead (R1).
+    with _client(users[0]) as client:
+        response = client.get(route, params={"period": period})
+
+    assert response.status_code == 422, response.text
+    body = response.json()
+    assert body["error"]["code"] == "PERIOD_INVALID"
+    assert body["error"]["message"]
+    assert body["error"]["details"] is None
 
 
 # ── GET /api/web/v1/home/charts (Wave 5B-1) ──────────────────────────────────

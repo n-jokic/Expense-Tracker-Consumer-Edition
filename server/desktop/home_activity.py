@@ -149,9 +149,14 @@ class HomeChartsResponse(BaseModel):
 def _period(month: str) -> PeriodResponse:
     try:
         start, end = finance.month_bounds(month)
-    except ValueError as exc:
+    except (ValueError, OverflowError) as exc:
         # Structured detail so the envelope handler surfaces a stable code
         # (and the reason) instead of the generic HTTP_ERROR fallback.
+        # OverflowError: month_period's end-of-month arithmetic
+        # (domain/periods.py:62) overflows date.max for e.g. "9999-12";
+        # converted here — same shape as parse_chart_period
+        # (services/finance_queries.py:751-756) — so every route sharing
+        # _period returns 422 PERIOD_INVALID instead of leaking a 500.
         raise HTTPException(status_code=422, detail={
             "code": "PERIOD_INVALID", "message": str(exc)}) from exc
     return PeriodResponse(start=start, end_exclusive=end)
