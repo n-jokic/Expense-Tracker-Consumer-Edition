@@ -39,7 +39,7 @@ claims below reflect pre-incident review state.
 | Log expense | Activity route `/activity` | near-full (5A) |
 | Bank import view | Import route `/import` (5A e2e-proven) | partial |
 | Budgets | Plan route `/plan` (5C mutations) | partial |
-| Savings | Plan route savings section (5D complete incl. verified rework) | partial — terms/interest = 5E |
+| Savings | Plan route savings section (5D complete incl. verified rework) + terms & interest (5E complete: open/settle/archive/restore + monthly interest post; PlanPage term section; terms e2e) | partial — remaining: legacy term-edit deliberately deferred (#37); Wealth-page term display = 5G |
 | Recurring/loans/big purchases | Plan route (read-only) | partial read-only |
 | Travel / Portfolio+terms / Insights+forecast / Household / Settings+AI | respective routes | partial read-only / scaffold |
 | ask, audit_log, rewards, log_income | none yet | missing |
@@ -83,6 +83,10 @@ PASS, security-auditor 1 Required [R3 — now verified fixed]).
 | 43 | Savings deposit/withdraw/create commit-then-raise seam: a failure AFTER a successful commit (e.g. store_result) releases the key and a same-key retry double-executes (security-auditor probe: two 50.0 rows). Pre-existing from 5D, unchanged by 5E-0 | Required (money) | **RESOLVED by 5E-0b**: `_PostCommitGuard` write-carrying commit handshake in services/idempotency.py (before_flush mark → after_commit latch → after_rollback demote); post-commit failures keep the claim (retry 409 UNKNOWN, never double-write); read-only commits don't latch (budget-delete 404-retry contract restored + pinned). 2 gate rounds: round-1 Required (over-broad latch, 3 gates independently) fixed by the narrowed handshake; all four gates clean. Suite 1542/0/3 (+17 pins) |
 | 44 | Mobile: sqliteStore drops ExpenseRow.tripId at storage boundary (no trip_id column); rowToTrip omits envelope_rate_at round-trip; applySnapshotRows silent-drop of un-storable tables needs a comment; boundedChecklist cap lacks a direct test | Optional | filed 2026-09-09 (mobile review) |
 | 45 | Guard hardening (all latent, no production path): savepoint-wrapped writes can commit unlatched (documented in FORBIDDEN list; consider savepoint-aware latch); module-reload mark steal via constant `_WROTE_KEY` (version the key per registration); stale session.info mark across session.close() reuse (clear on after_begin); receipts-side F2 post-commit pin for pin-matrix symmetry | Optional | filed 2026-09-09 (5E-0b verifier + security + code-reviewer) |
+| 46 | Term/savings bodies: `notes` uncapped on the wire (200k chars accepted/persisted) — add Field(max_length=500); note the 5D savings bodies share the class | Optional | filed 2026-10-04 (5E security audit) |
+| 47 | post_interest accepts future `asof` → books unearned interest as realized income (self-inflicted inflation; ledger identity holds) — reject asof > today() with typed envelope | Optional | filed 2026-10-04 (5E security audit) |
+| 48 | settle_term_account ignores is_deleted: wire can settle a trashed (≤€0.005) account, closing it with a principal-only credit AND the legacy inconsistent-triple shape (#38-class) — no-op on trashed accounts | Optional | filed 2026-10-04 (5E security audit) |
+| 49 | 5E review nits: TERM_RESTORE_OPERATION lacks plan. prefix (DO NOT rename — pinned contract, would orphan stored claims); open_term signature allows None dates (route-gated; tighten); annual_rate_pct lacks transport ge/le (deliberate for exact delegate message — consistency note vs 5D); settle docstring trashed-active wording; one test name overpromises; count == post-cap length (decide semantics before 5G builds on it); 5G: Wealth should consume savingsTerms()/list_terms, not duplicate term value math in wealth.py | Optional/Nit | filed 2026-10-04 (5E code-reviewer + architecture + verifier) |
 
 ## Pre-5D reviewer Optionals (filed pre-incident, still open)
 
