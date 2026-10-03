@@ -9,24 +9,21 @@
 
 ## Current step
 
-**PAUSED (goal marker) mid-5E-gates — everything durable, nothing lost. Slice 5E
-IMPLEMENTED + 3 of 4 gates CLEAN; awaiting ONLY the security-auditor (mandatory
-money gate; dispatched, in flight). On its clean verdict (goal resumed): commit 5E
-(files: services/commands.py, services/savings_commands.py, server/desktop/plan.py,
-tests/test_desktop_plan_terms.py, tests/test_desktop_api.py, desktop_ui client.ts+test,
-PlanPage.tsx+test, e2e/terms.e2e.ts, tools/e2e_server.py) → file the round's
-Optionals/Nits (see ledger) → parity-row update → dispatch 5G (Wealth consumes
-savingsTerms() per arch guidance + regenerate lost test_desktop_wealth.py +
-Household/Settings homes). Required findings → one consolidated rework round first.
-
-Gate results so far (2026-10-03/04): test-verifier PASS (91/1574/0-fail + typecheck
-+ 114 vitest + 6 playwright reproduced; 93 probe checks incl. real-app raw-DB replay
-of the full terms flow); code-reviewer CLEAN (all four disclosed deviations accepted;
-UI arithmetic correction verified vs the locked model; scoped assertion judged
-strengthening; nits: scope-prefix cosmetic, None-dates signature seam, rate-cap
-transport asymmetry vs 5D, settle docstring wording, one test name); architecture
-CLEAN (idiomatic run_idempotent consumption ×11 sites; Wealth-reuse guidance for 5G;
-count-above-cap semantics decision needed; do-NOT-rename scope-string warning).**
+**SLICE 5E: ALL FOUR GATES CLEAN (2026-10-04) — awaiting goal resume to COMMIT.
+test-verifier PASS (93 checks incl. real-app raw-DB replay) · code-reviewer CLEAN ·
+architecture CLEAN · security-auditor CLEAN (190 adversarial probes: settle-TOCTOU
+unique-index arbitration proven; conservation exact across 100× open/settle; all
+replay/failure windows correct; auth/scoping/hostile-input matrices green).
+ON RESUME (single action): `git add` the 5E file set (services/commands.py,
+services/savings_commands.py, server/desktop/plan.py, tests/test_desktop_plan_terms.py,
+tests/test_desktop_api.py, desktop_ui client.ts+client.test.ts, PlanPage.tsx+test,
+e2e/terms.e2e.ts, tools/e2e_server.py) → commit "feat: savings terms & interest
+(slice 5E)" → ledger Optionals #46-#48 + parity-row update → dispatch 5G (Wealth
+consumes savingsTerms() per arch guidance; regenerate lost test_desktop_wealth.py;
+Household/Settings homes). New security Optionals: #46 notes max_length 500 on the
+savings/term bodies (shared class); #47 reject asof > today in post_interest;
+#48 settle-through-trash no-op guard (delegate ignores is_deleted — wire-reachable
+only for ≤€0.005 accounts; also restores the inconsistent-triple shape on that path).**
 
 Prior state (superseded): RESTORATION COMPLETE AND GATE-VERIFIED (2026-09-08, HEAD
 5b2e3b8; verifier PASS + code-reviewer clean incl. 55 money probes; baseline then
