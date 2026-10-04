@@ -19,11 +19,17 @@ dashboards, import, travel. Remaining legacy-only surfaces: ask (Gate 8),
 log_income (5H-class), travel/dashboard datasets (waves 6/7), custom-milestone
 mutations + deferred settings writes (password/account/export/categories/sync/
 ML/settings_ai — named risks in ledger).
-NEXT: **Wave 3 formal security gate** (tree now stable) — per plan, the
-security-auditor owns the Wave 3 gate style: full-surface adversarial pass over
-sessions/CSRF/authz/error-envelope/secrets/idempotency across server/desktop +
-services. Then Wave 6 (dashboard engine + regenerate lost dashboard*/travel
-tests) and backlog batches #21-#55.
+NEXT: **Wave 3 formal security gate ✅ PASSED (2026-10-04, ledger #56)** — two
+parallel auditors (sessions/CSRF/transport + authz/secrets/envelope/idempotency/
+injection), both "No Critical or Required findings"; the old Wave-2.5 api.py
+envelope finding confirmed RESOLVED in-tree; 8 gate Optionals filed #56.
+**NOW: Wave 6** — regenerate the lost dashboard test files
+(test_desktop_dashboard{,_definition,_drafts}.py; characterization pins on the
+existing /dashboards CRUD + drafts + definitions + data surfaces, G6-insights
+style) and test_desktop_travel.py (existing /travel read surface); any real
+behavior gaps found become fix slices. Two units, disjoint files, may run in
+parallel. Then: Wave 7 (travel parity deeper + sync v4 wave), backlog batches,
+Waves 8-10, iscc cells.
 Baseline: pytest 1659/0/3 · typecheck clean · vitest 150 · OpenAPI closed-set
 green. NOTE: git identity repo-local.**
 
@@ -149,7 +155,7 @@ investigation (vssadmin shadows, Defender quarantine, USN journal).
 | 0 — reality audit recorded | passed pre-incident; ledger reconstructed post-incident |
 | 1 — executable Windows baseline | code done pre-incident; 8 physical installer cells pending (needs iscc + real Windows) |
 | 2 — contracts frozen | error contract frozen pre-incident; #22 remainder open |
-| 3 — security kernel | open |
+| 3 — security kernel | **PASSED 2026-10-04** — formal 2-auditor gate clean (route matrix 36/36 CSRF+auth; 62 cross-user authz probes; secrets canaries zero-leak; envelope incl. old api.py finding resolved; idempotency + injection clean); Optionals #56 |
 | 4 — vertical slice proven | passed pre-incident (Playwright against real backend) |
 | 5 — UI parity | 5A–5D accepted (5D rework gate-verified post-restoration); 5E–5G open |
 | 6 — dashboard engine | open |
