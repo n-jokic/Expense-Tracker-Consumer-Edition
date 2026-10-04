@@ -22,16 +22,18 @@ is no services-level trip command on this surface. These tests pin:
 - oldest-start-first ordering with undated (NULL start_date) trips LAST;
 - spend aggregation counts ONLY trip-linked, non-deleted expenses;
 - remaining_eur = round(envelope - spent, 2) (can go negative);
-- totals are computed over the LIMIT-CAPPED head of trips, not all trips;
+- totals are HEADLINE numbers over ALL of the user's trips regardless of
+  limit (legacy parity: app_pages/travel.py renders every trip —
+  `trips.iterrows()`, no cap); limit caps only the returned rows;
 - status is derived from the as_of QUERY param (not the wall clock):
   end < as_of -> PAST, start > as_of -> UPCOMING, else ACTIVE; undated
   trips are ACTIVE for every as_of;
 - checklist_done/total count only dict items of checklist_json;
 - limit/as_of 422 envelopes, 405 for every write method, 401 on the real app;
-- KNOWN QUIRK (reported, not fixed here): a trip stored with a NULL
-  envelope_currency (what the legacy Streamlit dialog creates) is rendered as
-  the literal string "nan" because NaN is truthy in the reader's
-  `str(value or "EUR")` fallback.
+- a trip stored with a NULL envelope_currency (what the legacy Streamlit
+  dialog creates) renders as "EUR": the reader null-guards pandas NaN
+  (the audit_log._text idiom) before the "EUR" fallback, because the
+  envelope is EUR-denominated in the legacy dialog.
 """
 
 from datetime import date, datetime, timedelta
@@ -290,16 +292,17 @@ def test_travel_optional_fields_and_revision_round_trip(users):
     assert tokyo["latitude"] == 35.6762
     assert tokyo["longitude"] == 139.6503
     assert tokyo["geocoded_at"] == "2026-01-15T10:30:00"
-    # Quirk (reported): NULL envelope_currency — what the legacy Streamlit
-    # dialog writes — surfaces as the literal string "nan", not "EUR",
-    # because NaN is truthy in the reader's `value or "EUR"` fallback.
-    assert by_name["Rome v2"]["envelope_currency"] == "nan"
+    # NULL envelope_currency — what the legacy Streamlit dialog writes
+    # (app_pages/travel.py new-trip form never passes the key; db.add_trip
+    # stores None) — falls back to "EUR": the envelope is EUR-denominated
+    # there, and the reader null-guards pandas NaN before the fallback.
+    assert by_name["Rome v2"]["envelope_currency"] == "EUR"
     assert by_name["Rome v2"]["envelope_amount"] is None
 
 
-# ── limit caps rows AND totals ───────────────────────────────────────────────
+# ── limit caps ONLY the returned rows, never the totals ──────────────────────
 
-def test_travel_limit_caps_rows_and_totals(users):
+def test_travel_limit_caps_rows_not_totals(users):
     uid = users[0]
     _seed_portfolio(uid)                                # Rome < Lisbon < Tokyo
 
@@ -309,10 +312,13 @@ def test_travel_limit_caps_rows_and_totals(users):
         default = client.get(_TRAVEL).json()
 
     assert [t["name"] for t in one["trips"]] == ["Rome"]
-    assert one["total_envelope_eur"] == 500.0           # only the RETURNED head
-    assert one["total_spent_eur"] == 300.05
+    # Headline totals cover ALL the user's trips (legacy parity:
+    # app_pages/travel.py renders `trips.iterrows()` with no cap) —
+    # 500 + 1000 + round(2000.555) envelope, 300.05 + 2.10 spent.
+    assert one["total_envelope_eur"] == 3500.56
+    assert one["total_spent_eur"] == 302.15
     assert [t["name"] for t in two["trips"]] == ["Rome", "Lisbon"]
-    assert two["total_envelope_eur"] == 1500.0
+    assert two["total_envelope_eur"] == 3500.56
     assert two["total_spent_eur"] == 302.15
     assert len(default["trips"]) == 3                   # default limit is 50
 

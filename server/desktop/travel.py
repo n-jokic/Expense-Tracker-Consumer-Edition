@@ -75,6 +75,16 @@ def _optional_number(value: Any) -> float | None:
     return _number(value)
 
 
+def _currency(value: Any) -> str:
+    """NULL/NaN-safe currency fallback (same idiom as audit_log._text):
+    NULL envelope_currency — what the legacy Streamlit new-trip dialog
+    writes — would stringify as "nan" because NaN is truthy, so guard it
+    first; the envelope is EUR-denominated there, hence the fallback."""
+    if value is None or (not isinstance(value, str) and pd.isna(value)):
+        return "EUR"
+    return str(value)
+
+
 def _status(start: date | None, end: date | None, as_of: date) -> Literal["ACTIVE", "UPCOMING", "PAST"]:
     if end is not None and end < as_of:
         return "PAST"
@@ -115,16 +125,19 @@ def register_travel_routes(api, current_user: Callable[..., dict[str, Any]]) -> 
         trips = db.get_trips(uid)
         expenses = db.get_expenses(uid)
         spend = _spend_by_trip(expenses)
-        result: list[TravelTrip] = []
+        # Legacy parity (app_pages/travel.py): the Streamlit page renders
+        # every trip (`trips.iterrows()`, no cap), so headline totals are
+        # computed over ALL trips; `limit` only pages the returned rows.
+        all_trips: list[TravelTrip] = []
         if trips is not None and not trips.empty:
-            for _, row in trips.head(limit).iterrows():
+            for _, row in trips.iterrows():
                 trip_id = str(row.get("id") or "")
                 start = _as_date(row.get("start_date"))
                 end = _as_date(row.get("end_date"))
                 spent = _number(spend.get(trip_id))
                 envelope = _number(row.get("envelope_eur"))
                 done, total = _checklist_counts(row.get("checklist_json"))
-                result.append(TravelTrip(
+                all_trips.append(TravelTrip(
                     id=trip_id,
                     name=str(row.get("name") or ""),
                     destination=str(row.get("destination") or ""),
@@ -132,7 +145,7 @@ def register_travel_routes(api, current_user: Callable[..., dict[str, Any]]) -> 
                     end_date=end,
                     envelope_eur=envelope,
                     envelope_amount=_optional_number(row.get("envelope_amount")),
-                    envelope_currency=str(row.get("envelope_currency") or "EUR"),
+                    envelope_currency=_currency(row.get("envelope_currency")),
                     dest_currency=str(row.get("dest_currency") or "EUR"),
                     spent_eur=spent,
                     remaining_eur=round(envelope - spent, 2),
@@ -144,11 +157,12 @@ def register_travel_routes(api, current_user: Callable[..., dict[str, Any]]) -> 
                     checklist_done=done,
                     checklist_total=total,
                 ))
+        result = all_trips[:limit]
         return TravelResponse(
             as_of=selected_date,
             trips=result,
-            total_envelope_eur=round(sum(item.envelope_eur for item in result), 2),
-            total_spent_eur=round(sum(item.spent_eur for item in result), 2),
+            total_envelope_eur=round(sum(item.envelope_eur for item in all_trips), 2),
+            total_spent_eur=round(sum(item.spent_eur for item in all_trips), 2),
         )
 
     api.include_router(router)
