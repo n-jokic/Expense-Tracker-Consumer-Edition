@@ -10,17 +10,21 @@
 ## Current step
 
 **5G IN PROGRESS — G1 ✅ (b77ab23) · G6 ✅ (80fcbc1) · #50 ✅ (ff293a1) ·
-G4 audit-log home ✅ COMMITTED @5033db5 (2026-10-04; verifier PASS with live
-probes — window-then-filter, case-sensitivity, NULL/unicode details, two-user
-isolation; code-reviewer clean, Optionals → ledger #52). Note: the first G4
-dispatch died on the 5-hour usage limit leaving a nearly complete tree; an
-Explore audit + finishing implementer (App.tsx wiring + repair of 7 never-green
-AuditLogPage tests left by the dead agent) closed it. Git identity re-pinned
-repo-local (Nikita Jokic <nikita@local>) after the shell env lost it.
-NEXT UNIT: G2 Household mutations — full 4-gate team (verifier + code-reviewer +
-architecture + security; mutations + invite codes = security-mandatory) per the
-pinned contract below (esp. decisions 3, 4, 8). Then G3 Settings, G5 Rewards.
-Baseline: pytest 1621/0/3 · typecheck clean · vitest 126.**
+G4 audit-log home ✅ (5033db5) · **G2 Household mutations ✅ COMMITTED @ea190e7
+(2026-10-04; full 4-gate team clean: verifier PASS 90/90 live probes, code + arch
+clean, security 57/57 probes with ONE Required — no client-supplied revision —
+resolved by coordinator decision 9: CAS waived for household per dashboards-only
+precedent, delegates bump membership_revision in-txn, deferral + trigger ledgered
+#53; share prefs = household-level owner-only per delegate truth; join-while-member
+= switch, pinned). NOTE for shell: git identity now repo-local.**
+NEXT UNIT: G3 Settings (minimal: currency + rates + display-name PATCH only;
+GET allowlisted superset of _BOOTSTRAP_KEYS NEVER exposing secrets — settings is
+the secrets surface (*_enc, alert_email, smtp_*, gh_token_enc, imap_app_password_enc
+excluded), so G3 ALSO gets the full 4-gate team; rates-refresh failure = 200
+changed=false decision 7; NEW services/settings_commands.py — queries.save_settings
+is Streamlit-coupled, use db.save_settings + own bump). Then G5 Rewards read-only
+(2 gates).
+Baseline: pytest 1637/0/3 · typecheck clean · vitest 137.**
 
 Prior state (superseded): 5E terms/interest all four gates clean and committed
 (285cd17, a2a111c, 6e6fe3b, 317ac2a); restoration 2026-09-08 verified at 1,525/0/3.
