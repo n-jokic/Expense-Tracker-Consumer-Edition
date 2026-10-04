@@ -9,25 +9,21 @@
 
 ## Current step
 
-**SLICE 5E: ALL FOUR GATES CLEAN (2026-10-04) — awaiting goal resume to COMMIT.
-test-verifier PASS (93 checks incl. real-app raw-DB replay) · code-reviewer CLEAN ·
-architecture CLEAN · security-auditor CLEAN (190 adversarial probes: settle-TOCTOU
-unique-index arbitration proven; conservation exact across 100× open/settle; all
-replay/failure windows correct; auth/scoping/hostile-input matrices green).
-ON RESUME (single action): `git add` the 5E file set (services/commands.py,
-services/savings_commands.py, server/desktop/plan.py, tests/test_desktop_plan_terms.py,
-tests/test_desktop_api.py, desktop_ui client.ts+client.test.ts, PlanPage.tsx+test,
-e2e/terms.e2e.ts, tools/e2e_server.py) → commit "feat: savings terms & interest
-(slice 5E)" → ledger Optionals #46-#48 + parity-row update → dispatch 5G (Wealth
-consumes savingsTerms() per arch guidance; regenerate lost test_desktop_wealth.py;
-Household/Settings homes). New security Optionals: #46 notes max_length 500 on the
-savings/term bodies (shared class); #47 reject asof > today in post_interest;
-#48 settle-through-trash no-op guard (delegate ignores is_deleted — wire-reachable
-only for ≤€0.005 accounts; also restores the inconsistent-triple shape on that path).**
+**5G IN PROGRESS — G1 ✅ (b77ab23) · G6 ✅ (80fcbc1) · #50 ✅ (ff293a1) ·
+G4 audit-log home ✅ COMMITTED @5033db5 (2026-10-04; verifier PASS with live
+probes — window-then-filter, case-sensitivity, NULL/unicode details, two-user
+isolation; code-reviewer clean, Optionals → ledger #52). Note: the first G4
+dispatch died on the 5-hour usage limit leaving a nearly complete tree; an
+Explore audit + finishing implementer (App.tsx wiring + repair of 7 never-green
+AuditLogPage tests left by the dead agent) closed it. Git identity re-pinned
+repo-local (Nikita Jokic <nikita@local>) after the shell env lost it.
+NEXT UNIT: G2 Household mutations — full 4-gate team (verifier + code-reviewer +
+architecture + security; mutations + invite codes = security-mandatory) per the
+pinned contract below (esp. decisions 3, 4, 8). Then G3 Settings, G5 Rewards.
+Baseline: pytest 1621/0/3 · typecheck clean · vitest 126.**
 
-Prior state (superseded): RESTORATION COMPLETE AND GATE-VERIFIED (2026-09-08, HEAD
-5b2e3b8; verifier PASS + code-reviewer clean incl. 55 money probes; baseline then
-1,525/0/3).
+Prior state (superseded): 5E terms/interest all four gates clean and committed
+(285cd17, a2a111c, 6e6fe3b, 317ac2a); restoration 2026-09-08 verified at 1,525/0/3.
 
 **The 67-test gap vs the pre-incident 1,593:** 8 test files existed only in the two
 lost unpushed scaffold commits and in NO recoverable source — `test_2_foundation_schema`,
@@ -50,9 +46,8 @@ ONLY; password/account/data-export/categories/sync/ML/settings_ai writes DEFERRE
 ("Couldn't reach the rate service — keeping your last known rates."). (8) NO
 household e2e in 5G (no money moves; second-identity harness = stretch).
 
-**Unit order: G1 (Wealth read + test_desktop_wealth.py regen) + G6 (regen
-test_desktop_insights.py — zero overlap) PARALLEL NOW → G4 (audit_log home) →
-G2 (Household mutations, full 4-gate team) → G3 (Settings) → G5 (Rewards read).
+**Unit order: G1 ✅ · G6 ✅ · G4 ✅ (audit_log home) → **G2 NOW (Household
+mutations, full 4-gate team)** → G3 (Settings) → G5 (Rewards read).
 ask = Gate 8 territory; log_income = dedicated 5H-class slice (auto-allocation ×
 5D engine interplay). Shared-file discipline: client.ts / App.tsx /
 tests/test_desktop_api.py / server/desktop/app.py hunks land one unit at a time.
@@ -164,3 +159,4 @@ investigation (vssadmin shadows, Defender quarantine, USN journal).
 |---|---|
 | 2026-09-07 | **INCIDENT.** External deletion (~22:56–23:04) destroyed workspace + `.git` (never pushed) + `~/.zcode` agent dirs. All survivors + session DB + rollouts + artifacts salvaged to `Temp\zcode_5d_salvage_full` (136 MB). No clean backup existed (no Proton sync root, single drive, empty Recycle Bin). |
 | 2026-09-08 | **RESTORATION.** 5 agents (backend, UI, root-modules, integration+finishing, verification) rebuilt the tree from origin @`9b84441` + session-DB tool records + exec logs + final bytecode + disk survivors. Root modules bytecode-exact (11/13 value-equal, launcher/make_cert byte-exact). 5D rework (R1 affected_ids cap, R2 target carry, R3 in-txn bumps + rename no-release) restored and verified green for the first time. Focused 54/0; integrated suite driven 1,313/159 → **1,525/0/3**; UI 101 vitest + 5 playwright. Commits `03d7206` (checkpoint), `5b2e3b8` (finishing). Gates: verifier PASS (55 probes), code-reviewer clean. Disclosed rebuilds (single-source, unverifiable): `services/undo.py` tail, `UNDO_COMMANDS` trio, `ml/registry.py`, README v1.2.1 sections, desktop_ui Travel/Wealth/Settings pages + index.html; one test arithmetic fix (340.10) forced by the recovered final edit. 8 unrecoverable test files documented above. The workspace dir was overlay-restored in place (rename blocked by locked cache dirs); inert locked junk remains at `.pytest_cache_local`, `.tmp/pytest-cache`, `data/_pytest_tmp`; recovery sources remain in `Temp\zcode_5d_salvage_full` + `Temp\zcode_5d_rebuild`. Push to origin PENDING user auth. |
+| 2026-10-04 | **5E terms/interest + 5G G1/G6/#50/G4.** 5E committed and gate-clean (285cd17, a2a111c, 6e6fe3b, 317ac2a + ledger 822d233-lineage; #43 resolved by 5E-0b post-commit guard). G1 Wealth Option A (b77ab23), G6 insights pins (80fcbc1), #50 period-overflow fix (ff293a1), ledger (822d233). G4 audit-log home (5033db5): first dispatch died on the 5-hour usage limit with a near-complete tree; Explore audit found only App.tsx wiring missing; finishing implementer closed it + repaired 7 never-green page tests. Verifier PASS (full 5-cmd re-run + live probes), code-reviewer clean → Optionals #52. Baseline now **1621/0/3 · typecheck · vitest 126**. |
