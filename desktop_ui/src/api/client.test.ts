@@ -583,4 +583,40 @@ describe('desktop API client', () => {
       'http://127.0.0.1:9000/api/web/v1/activity/categorization/suggest?description=Coop%20AG',
     );
   });
+
+  it('sends the household mutations to their pinned endpoints (Wave 5G-G2)', async () => {
+    const fetchMock = vi.fn().mockImplementation(() =>
+      Promise.resolve(new Response(JSON.stringify({
+        changed: true, revision: null, affected_ids: ['1'],
+        undo_token: null, message: 'ok.', invite_code: 'AB12CD34',
+      }), { status: 200 })));
+    vi.stubGlobal('fetch', fetchMock);
+    const client = createApiClient('http://127.0.0.1:9000');
+    await client.createHousehold({ name: 'The Smiths' }, 'csrf', 'hh-1');
+    await client.joinHousehold({ invite_code: 'AB12CD34' }, 'csrf', 'hh-2');
+    await client.leaveHousehold('csrf', 'hh-3');
+    await client.kickHouseholdMember(8, 'csrf', 'hh-4');
+    await client.saveHouseholdSharePrefs({ prefs: { budgets: 'visible' } }, 'csrf', 'hh-5');
+    await client.regenerateHouseholdInvite('csrf', 'hh-6');
+    const [create, join, leave, kick, prefs, regen] = fetchMock.mock.calls;
+    expect(create[0]).toBe('http://127.0.0.1:9000/api/web/v1/household');
+    expect(join[0]).toBe('http://127.0.0.1:9000/api/web/v1/household/join');
+    expect(leave[0]).toBe('http://127.0.0.1:9000/api/web/v1/household/leave');
+    expect(kick[0]).toBe('http://127.0.0.1:9000/api/web/v1/household/members/8/kick');
+    expect(prefs[0]).toBe('http://127.0.0.1:9000/api/web/v1/household/share-prefs');
+    expect(regen[0]).toBe('http://127.0.0.1:9000/api/web/v1/household/invite/regenerate');
+    expect(JSON.parse(String(create[1].body))).toEqual({ name: 'The Smiths' });
+    expect(JSON.parse(String(join[1].body))).toEqual({ invite_code: 'AB12CD34' });
+    expect(JSON.parse(String(prefs[1].body))).toEqual({ prefs: { budgets: 'visible' } });
+    for (const call of fetchMock.mock.calls) {
+      expect(call[1]).toMatchObject({ method: 'POST', credentials: 'include' });
+      expect(call[1].headers).toMatchObject({
+        'X-CSRF-Token': 'csrf', 'Content-Type': 'application/json',
+      });
+      expect((call[1].headers as Record<string, string>)['Idempotency-Key']).toBeTruthy();
+    }
+    expect(JSON.parse(String(leave[1].body))).toEqual({});
+    expect(JSON.parse(String(kick[1].body))).toEqual({});
+    expect(JSON.parse(String(regen[1].body))).toEqual({});
+  });
 });

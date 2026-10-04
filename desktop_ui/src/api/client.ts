@@ -214,9 +214,23 @@ export type WealthResponse = {
   as_of: string; net_worth_eur: number; savings_eur: number; locked_eur: number; portfolio_eur: number; debt_eur: number;
   holdings: Array<{ id: string; symbol: string; name: string; quantity: number; currency: string; cost_eur: number; last_price: number; last_price_date: string | null; value_eur: number }>;
 };
+// Pinned contracts for the Household endpoints (Wave 5G, unit G2). GET
+// /household exposes owner_id, invite_code (legacy parity: visible to ALL
+// members so it can be re-shared) and the household-level share config
+// (share prefs are owner-only and household-wide, not per-member).
+export type ShareLevel = 'hidden' | 'visible' | 'editable';
 export type HouseholdResponse = {
-  household: { id: number; name: string; membership_revision: number; members: Array<{ id: number; display_name: string }> } | null;
+  household: {
+    id: number; name: string; membership_revision: number;
+    owner_id: number | null; invite_code: string | null;
+    share_prefs: Record<string, ShareLevel | string>;
+    members: Array<{ id: number; display_name: string }>;
+  } | null;
 };
+export type HouseholdMutationResponse = MutationResponse & { invite_code: string | null };
+export type HouseholdCreateInput = { name: string };
+export type HouseholdJoinInput = { invite_code: string };
+export type HouseholdSharePrefsInput = { prefs: Record<string, string> };
 // Pinned contract for GET /api/web/v1/audit-log (Wave 5G, unit G4). The
 // window is the latest `limit` entries (default 200, cap 1000); action is
 // an exact-match filter and agent_only keeps rows whose action is AGENT or
@@ -513,6 +527,18 @@ export function createApiClient(baseUrl = '') {
       return get<WealthResponse>('/api/web/v1/wealth?' + params.toString());
     },
     household: () => get<HouseholdResponse>('/api/web/v1/household'),
+    createHousehold: (body: HouseholdCreateInput, csrfToken: string, idempotencyKey?: string) =>
+      post<HouseholdMutationResponse>('/api/web/v1/household', body, csrfToken, idempotencyKey),
+    joinHousehold: (body: HouseholdJoinInput, csrfToken: string, idempotencyKey?: string) =>
+      post<HouseholdMutationResponse>('/api/web/v1/household/join', body, csrfToken, idempotencyKey),
+    leaveHousehold: (csrfToken: string, idempotencyKey?: string) =>
+      post<HouseholdMutationResponse>('/api/web/v1/household/leave', {}, csrfToken, idempotencyKey),
+    kickHouseholdMember: (memberId: number, csrfToken: string, idempotencyKey?: string) =>
+      post<HouseholdMutationResponse>(`/api/web/v1/household/members/${memberId}/kick`, {}, csrfToken, idempotencyKey),
+    saveHouseholdSharePrefs: (body: HouseholdSharePrefsInput, csrfToken: string, idempotencyKey?: string) =>
+      post<HouseholdMutationResponse>('/api/web/v1/household/share-prefs', body, csrfToken, idempotencyKey),
+    regenerateHouseholdInvite: (csrfToken: string, idempotencyKey?: string) =>
+      post<HouseholdMutationResponse>('/api/web/v1/household/invite/regenerate', {}, csrfToken, idempotencyKey),
     auditLog: (params: AuditLogParams = {}) => {
       const query = new URLSearchParams();
       if (params.limit !== undefined) query.set('limit', String(params.limit));

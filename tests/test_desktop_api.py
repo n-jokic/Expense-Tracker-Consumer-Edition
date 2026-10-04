@@ -10,7 +10,7 @@ from fastapi.exceptions import RequestValidationError
 from importlib import import_module
 
 from auth import hash_password
-from db import create_user, init_db
+from db import create_user, delete_user_account, init_db
 
 desktop_app = import_module("server.desktop.app")
 desktop_dependencies = import_module("server.desktop.dependencies")
@@ -45,10 +45,17 @@ def _session_for_user(user: dict[str, object]):
 def _web_session_client(tmp_path):
     """Real-app session bootstrap mirroring tests/test_desktop_dashboard_api.py:
     startup secret -> exchange -> login, returning (client, csrf_token)."""
+    client, csrf_token, _user_id = _web_session_user(tmp_path)
+    return client, csrf_token
+
+
+def _web_session_user(tmp_path):
+    """_web_session_client that also returns the logged-in user id (for
+    post-test cleanup of household state)."""
     init_db()
     username = f"desktop_api_{uuid.uuid4().hex[:10]}"
-    create_user(username, f"{username}@example.test",
-                hash_password("password123"), "Desktop API User")
+    user_id = create_user(username, f"{username}@example.test",
+                          hash_password("password123"), "Desktop API User")
     store = DesktopSessionStore(startup_secret="desktop-test-secret")
     client = TestClient(desktop_app.create_app(session_store=store, assets_root=tmp_path))
     exchange = client.post("/api/web/v1/session/exchange",
@@ -58,7 +65,7 @@ def _web_session_client(tmp_path):
                         json={"username": username, "password": "password123"},
                         headers={"Origin": "http://testserver"})
     assert login.status_code == 200
-    return client, login.json()["csrf_token"]
+    return client, login.json()["csrf_token"], int(user_id)
 
 
 def test_unauthenticated_session_and_protected_routes_have_stable_errors() -> None:
@@ -263,6 +270,10 @@ def test_openapi_contains_only_the_desktop_slice() -> None:
                 "/api/web/v1/activity/receipts/analyze", "/api/web/v1/activity/receipts/items",
                 "/api/web/v1/travel", "/api/web/v1/plan", "/api/web/v1/insights",
                 "/api/web/v1/wealth", "/api/web/v1/household", "/api/web/v1/audit-log",
+                "/api/web/v1/household/join", "/api/web/v1/household/leave",
+                "/api/web/v1/household/members/{member_id}/kick",
+                "/api/web/v1/household/share-prefs",
+                "/api/web/v1/household/invite/regenerate",
                 "/api/web/v1/plan/budgets", "/api/web/v1/plan/budgets/overall",
                 "/api/web/v1/plan/budgets/{budget_id}",
                 "/api/web/v1/plan/savings/goals",
@@ -452,5 +463,72 @@ def test_plan_savings_mutations_require_csrf(tmp_path) -> None:
         assert interest.status_code == 200, interest.json()
         assert interest.json()["message"] == "No interest due."
         assert interest.json()["changed"] is False
+    finally:
+        client.close()
+
+
+_HOUSEHOLD_POST_PATHS = (
+    "/api/web/v1/household",
+    "/api/web/v1/household/join",
+    "/api/web/v1/household/leave",
+    "/api/web/v1/household/members/7/kick",
+    "/api/web/v1/household/share-prefs",
+    "/api/web/v1/household/invite/regenerate",
+)
+
+
+def test_household_routes_require_authentication() -> None:
+    with TestClient(app) as client:
+        unauth_get = client.get("/api/web/v1/household")
+        assert unauth_get.status_code == 401
+        assert unauth_get.json() == _UNAUTHENTICATED
+        for path in _HOUSEHOLD_POST_PATHS:
+            response = client.post(path, json={})
+            assert response.status_code == 401, path
+            assert response.json() == _UNAUTHENTICATED
+
+
+def test_household_wrong_method_uses_exact_error_envelope() -> None:
+    with TestClient(app) as client:
+        response = client.delete("/api/web/v1/household")
+        assert response.status_code == 405
+        assert response.json() == {
+            "error": {"code": "METHOD_NOT_ALLOWED", "message": "Method not allowed", "details": None}
+        }
+
+
+def test_household_mutations_require_csrf(tmp_path) -> None:
+    client, csrf_token, user_id = _web_session_user(tmp_path)
+    try:
+        get_response = client.get("/api/web/v1/household")
+        assert get_response.status_code == 200   # read control: auth passed
+        for path in _HOUSEHOLD_POST_PATHS:
+            response = client.post(path, json={})
+            assert response.status_code == 403, path
+            assert response.json() == _CSRF_INVALID
+
+        # Positive control: with the CSRF token the request reaches the
+        # household service and creates the household (never a 401/403).
+        headers = {"X-CSRF-Token": csrf_token}
+        created = client.post("/api/web/v1/household", headers=headers,
+                              json={"name": "Csrf House"})
+        assert created.status_code == 200, created.json()
+        assert created.json()["message"] == "Household created!"
+        assert created.json()["changed"] is True
+        assert created.json()["invite_code"]
+    finally:
+        client.close()
+        from db import leave_household
+        leave_household(user_id)
+        delete_user_account(user_id)
+
+
+def test_household_join_validation_uses_project_envelope(tmp_path) -> None:
+    client, csrf_token = _web_session_client(tmp_path)
+    try:
+        response = client.post("/api/web/v1/household/join",
+                               headers={"X-CSRF-Token": csrf_token}, json={})
+        assert response.status_code == 422
+        assert response.json()["error"]["code"] == "VALIDATION_ERROR"
     finally:
         client.close()
