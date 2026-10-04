@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { BrowserRouter, NavLink, Route, Routes } from 'react-router-dom';
 import {
-  CalendarDays, ChartNoAxesCombined, CircleDollarSign, FileUp, Home,
+  CalendarDays, ChartNoAxesCombined, CircleDollarSign, FileUp, History, Home,
   LayoutDashboard, Settings, Sparkles, Users, WalletCards,
 } from 'lucide-react';
 import { EmptyState } from '../components/States';
@@ -16,6 +16,7 @@ import { HomeCharts } from './HomeCharts';
 import { WealthPage } from './WealthPage';
 import { HouseholdPage } from './HouseholdPage';
 import { SettingsPage } from './SettingsPage';
+import { AuditLogPage } from './AuditLogPage';
 import '../styles.css';
 
 const navItems = [
@@ -29,6 +30,7 @@ const navItems = [
   { path: '/dashboards', label: 'Dashboards', icon: LayoutDashboard },
   { path: '/household', label: 'Household', icon: Users },
   { path: '/settings', label: 'Settings', icon: Settings },
+  { path: '/audit-log', label: 'Audit log', icon: History },
 ] as const;
 
 function HomePage({ client, live }: { client: ReturnType<typeof createApiClient>; live: boolean }) {
@@ -300,7 +302,7 @@ function DesktopShell({ client, csrfToken, live }: { client: ReturnType<typeof c
         <Routes>
           <Route path="/" element={<HomePage client={client} live={live} />} />
           {navItems.slice(1).map(({ path, label }) => (
-            <Route key={path} path={path} element={path === '/dashboards' ? <DashboardsPage client={client} csrfToken={csrfToken} live={live} /> : path === '/activity' ? (live ? <LiveActivityPage client={client} live csrfToken={csrfToken} /> : <ActivityPage client={client} live={live} />) : path === '/import' ? (live ? <ImportPage client={client} csrfToken={csrfToken} live /> : <PlaceholderPage label="Import" />) : path === '/travel' ? <TravelPage client={client} live={live} /> : path === '/plan' ? <PlanPage client={client} live={live} csrfToken={csrfToken} /> : path === '/insights' ? <InsightsPage client={client} live={live} /> : path === '/wealth' ? <WealthPage client={client} live={live} /> : path === '/household' ? <HouseholdPage client={client} live={live} /> : path === '/settings' ? <SettingsPage client={client} live={live} /> : <PlaceholderPage label={label} />} />
+            <Route key={path} path={path} element={path === '/dashboards' ? <DashboardsPage client={client} csrfToken={csrfToken} live={live} /> : path === '/activity' ? (live ? <LiveActivityPage client={client} live csrfToken={csrfToken} /> : <ActivityPage client={client} live={live} />) : path === '/import' ? (live ? <ImportPage client={client} csrfToken={csrfToken} live /> : <PlaceholderPage label="Import" />) : path === '/travel' ? <TravelPage client={client} live={live} /> : path === '/plan' ? <PlanPage client={client} live={live} csrfToken={csrfToken} /> : path === '/insights' ? <InsightsPage client={client} live={live} /> : path === '/wealth' ? <WealthPage client={client} live={live} /> : path === '/household' ? <HouseholdPage client={client} live={live} /> : path === '/settings' ? <SettingsPage client={client} live={live} /> : path === '/audit-log' ? <AuditLogPage client={client} live={live} /> : <PlaceholderPage label={label} />} />
           ))}
           <Route path="*" element={<PlaceholderPage label="Page not found" />} />
         </Routes>

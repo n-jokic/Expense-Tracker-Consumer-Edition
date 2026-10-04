@@ -262,7 +262,7 @@ def test_openapi_contains_only_the_desktop_slice() -> None:
                 "/api/web/v1/activity/categorization/suggest",
                 "/api/web/v1/activity/receipts/analyze", "/api/web/v1/activity/receipts/items",
                 "/api/web/v1/travel", "/api/web/v1/plan", "/api/web/v1/insights",
-                "/api/web/v1/wealth", "/api/web/v1/household",
+                "/api/web/v1/wealth", "/api/web/v1/household", "/api/web/v1/audit-log",
                 "/api/web/v1/plan/budgets", "/api/web/v1/plan/budgets/overall",
                 "/api/web/v1/plan/budgets/{budget_id}",
                 "/api/web/v1/plan/savings/goals",
@@ -326,6 +326,13 @@ def test_activity_categorization_suggest_requires_authentication() -> None:
 def test_home_charts_requires_authentication() -> None:
     with TestClient(app) as client:
         response = client.get("/api/web/v1/home/charts", params={"period": "current"})
+        assert response.status_code == 401
+        assert response.json() == _UNAUTHENTICATED
+
+
+def test_audit_log_requires_authentication() -> None:
+    with TestClient(app) as client:
+        response = client.get("/api/web/v1/audit-log")
         assert response.status_code == 401
         assert response.json() == _UNAUTHENTICATED
 

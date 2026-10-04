@@ -217,6 +217,18 @@ export type WealthResponse = {
 export type HouseholdResponse = {
   household: { id: number; name: string; membership_revision: number; members: Array<{ id: number; display_name: string }> } | null;
 };
+// Pinned contract for GET /api/web/v1/audit-log (Wave 5G, unit G4). The
+// window is the latest `limit` entries (default 200, cap 1000); action is
+// an exact-match filter and agent_only keeps rows whose action is AGENT or
+// whose JSON details carry the quoted "via" key (the legacy _is_agent
+// discriminators). details is the RAW stored string — the page
+// pretty-prints JSON blobs; count == rows.length (post-filter, post-cap).
+export type AuditLogRow = {
+  id: number; timestamp: string; action: string; table_name: string;
+  details: string; via_agent: boolean;
+};
+export type AuditLogResponse = { rows: AuditLogRow[]; count: number };
+export type AuditLogParams = { limit?: number; action?: string; agentOnly?: boolean };
 export type ImportSuggestion = {
   source: string; category: string; subcategory: string;
   confidence: number | null; subcategory_source: string | null;
@@ -501,6 +513,14 @@ export function createApiClient(baseUrl = '') {
       return get<WealthResponse>('/api/web/v1/wealth?' + params.toString());
     },
     household: () => get<HouseholdResponse>('/api/web/v1/household'),
+    auditLog: (params: AuditLogParams = {}) => {
+      const query = new URLSearchParams();
+      if (params.limit !== undefined) query.set('limit', String(params.limit));
+      if (params.action) query.set('action', params.action);
+      if (params.agentOnly) query.set('agent_only', 'true');
+      const suffix = query.toString();
+      return get<AuditLogResponse>(`/api/web/v1/audit-log${suffix ? `?${suffix}` : ''}`);
+    },
     dashboardCatalog: () => get<DashboardCatalog>('/api/web/v1/dashboard-catalog'),
     dashboards: () => get<Dashboard[]>('/api/web/v1/dashboards'),
     dashboard: (id: string) => get<Dashboard>(`/api/web/v1/dashboards/${encodeURIComponent(id)}`),
