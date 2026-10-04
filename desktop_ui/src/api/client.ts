@@ -265,6 +265,43 @@ export type AuditLogRow = {
 };
 export type AuditLogResponse = { rows: AuditLogRow[]; count: number };
 export type AuditLogParams = { limit?: number; action?: string; agentOnly?: boolean };
+// Pinned contract for GET /api/web/v1/rewards (Wave 5G, unit G5). READ-ONLY
+// mirror of app_pages/rewards.py: the fun-money band (this-month fun spend vs
+// allowance incl. the active milestone bonus, progress clamped to [0,1] with
+// 0.0 for a non-positive allowance), the logging streak plus the page's
+// best-streak metric, the badge wall in catalog order (persisted earned_at
+// dates, locked badges carrying the legacy progress hints), the recent
+// unlocks feed (newest first, capped at 6), the next-milestone hint, and the
+// custom milestones with their live metric values. Custom-milestone
+// create/delete are mutations and deliberately absent. All money values are
+// EUR as stored (amount_eur columns; settings fun money/bonuses are EUR).
+export type FunMoneyBlock = {
+  spent_eur: number; allowance_eur: number; bonus_eur: number; progress_ratio: number;
+};
+export type EarnedMilestoneRef = { id: string; earned_at: string | null };
+export type MilestonesBlock = {
+  catalog_total: number; earned_count: number;
+  earned: EarnedMilestoneRef[]; next_hint: string | null;
+};
+export type BadgeCard = {
+  id: string; title: string; icon: string; desc: string; reward_eur: number;
+  earned: boolean; earned_at: string | null; progress_hint: string | null;
+};
+export type UnlockItem = { id: string; title: string; icon: string; earned_at: string | null };
+export type CustomMilestoneItem = {
+  id: string; title: string; metric: string; metric_label: string;
+  target: number; reward_eur: number; value: number; progress: number;
+  achieved: boolean; achieved_at: string | null;
+};
+export type RewardsResponse = {
+  as_of: string;
+  fun_money: FunMoneyBlock;
+  streak: number; best_streak: number;
+  milestones: MilestonesBlock;
+  badges: BadgeCard[];
+  recent_unlocks: UnlockItem[];
+  custom_milestones: CustomMilestoneItem[];
+};
 export type ImportSuggestion = {
   source: string; category: string; subcategory: string;
   confidence: number | null; subcategory_source: string | null;
@@ -574,6 +611,7 @@ export function createApiClient(baseUrl = '') {
       const suffix = query.toString();
       return get<AuditLogResponse>(`/api/web/v1/audit-log${suffix ? `?${suffix}` : ''}`);
     },
+    rewards: () => get<RewardsResponse>('/api/web/v1/rewards'),
     dashboardCatalog: () => get<DashboardCatalog>('/api/web/v1/dashboard-catalog'),
     dashboards: () => get<Dashboard[]>('/api/web/v1/dashboards'),
     dashboard: (id: string) => get<Dashboard>(`/api/web/v1/dashboards/${encodeURIComponent(id)}`),

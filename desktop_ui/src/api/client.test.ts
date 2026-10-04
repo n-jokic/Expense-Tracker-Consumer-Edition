@@ -651,4 +651,24 @@ describe('desktop API client', () => {
     expect((refresh[1].headers as Record<string, string>)['Idempotency-Key']).toBe('rate-1');
     expect(JSON.parse(String(refresh[1].body))).toEqual({});
   });
+
+  it('reads the Rewards surface from its pinned endpoint (Wave 5G-G5)', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({
+        as_of: '2026-10-04',
+        fun_money: { spent_eur: 0, allowance_eur: 0, bonus_eur: 0, progress_ratio: 0 },
+        streak: 0, best_streak: 0,
+        milestones: { catalog_total: 42, earned_count: 0, earned: [], next_hint: null },
+        badges: [], recent_unlocks: [], custom_milestones: [],
+      }), { status: 200 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    const rewards = await createApiClient('http://127.0.0.1:9000').rewards();
+    expect(fetchMock.mock.calls[0][0]).toBe('http://127.0.0.1:9000/api/web/v1/rewards');
+    // READ-ONLY: a plain cookie-authenticated GET, no CSRF/idempotency traffic
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({ credentials: 'include' });
+    expect(fetchMock.mock.calls[0][1]).not.toHaveProperty('method');
+    expect((fetchMock.mock.calls[0][1].headers as Record<string, string> | undefined)?.['X-CSRF-Token']).toBeUndefined();
+    expect(rewards.milestones.catalog_total).toBe(42);
+  });
 });
