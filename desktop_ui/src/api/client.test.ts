@@ -619,4 +619,36 @@ describe('desktop API client', () => {
     expect(JSON.parse(String(kick[1].body))).toEqual({});
     expect(JSON.parse(String(regen[1].body))).toEqual({});
   });
+
+  it('sends the Settings calls to their pinned endpoints (Wave 5G-G3)', async () => {
+    const fetchMock = vi.fn().mockImplementation(() =>
+      Promise.resolve(new Response(JSON.stringify({
+        changed: true, revision: 5, affected_ids: ['1'],
+        undo_token: null, message: 'ok.',
+      }), { status: 200 })));
+    vi.stubGlobal('fetch', fetchMock);
+    const client = createApiClient('http://127.0.0.1:9000');
+    await client.settings();
+    await client.updateSettings(
+      { currency: 'USD', rates: { USD: 1.09 }, display_name: 'Prim' },
+      'csrf', 'set-1');
+    await client.refreshRates('csrf', 'rate-1');
+    const [read, update, refresh] = fetchMock.mock.calls;
+    expect(read[0]).toBe('http://127.0.0.1:9000/api/web/v1/settings');
+    expect(read[1]).toMatchObject({ credentials: 'include' });
+    expect(update[0]).toBe('http://127.0.0.1:9000/api/web/v1/settings');
+    expect(update[1]).toMatchObject({ method: 'PATCH', credentials: 'include' });
+    expect(update[1].headers).toMatchObject({
+      'X-CSRF-Token': 'csrf', 'Content-Type': 'application/json',
+    });
+    expect((update[1].headers as Record<string, string>)['Idempotency-Key']).toBe('set-1');
+    expect(JSON.parse(String(update[1].body))).toEqual({
+      currency: 'USD', rates: { USD: 1.09 }, display_name: 'Prim',
+    });
+    expect(refresh[0]).toBe('http://127.0.0.1:9000/api/web/v1/settings/rates/refresh');
+    expect(refresh[1]).toMatchObject({ method: 'POST', credentials: 'include' });
+    expect(refresh[1].headers).toMatchObject({ 'X-CSRF-Token': 'csrf' });
+    expect((refresh[1].headers as Record<string, string>)['Idempotency-Key']).toBe('rate-1');
+    expect(JSON.parse(String(refresh[1].body))).toEqual({});
+  });
 });

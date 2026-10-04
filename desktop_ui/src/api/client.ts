@@ -231,6 +231,28 @@ export type HouseholdMutationResponse = MutationResponse & { invite_code: string
 export type HouseholdCreateInput = { name: string };
 export type HouseholdJoinInput = { invite_code: string };
 export type HouseholdSharePrefsInput = { prefs: Record<string, string> };
+// Pinned contracts for the Settings endpoints (Wave 5G-G3). GET /settings is
+// a STRICT allowlist (extra="forbid" server model): the safe bootstrap keys
+// plus display_name (User row), the EFFECTIVE rate table (1 EUR = X, defaults
+// merged under the stored manual overrides) and rates_updated_at — no
+// credential-shaped key can ever appear. PATCH /settings supports ONLY the
+// three editable fields below this slice (password, credentials, budgets,
+// categories etc. are rejected 422); a failed rates refresh is a 200 with
+// changed=false and the exact legacy message.
+export type SettingsView = {
+  display_name: string | null;
+  default_currency: string | null;
+  monthly_budget: number | null; fun_money: number | null;
+  fun_categories: string[] | null;
+  travel_budget: number | null; travel_categories: string[] | null;
+  salary_day: number | null; bill_reminder_days: number | null;
+  agent_confirm_threshold_eur: number | null;
+  rates: Record<string, number>;
+  rates_updated_at: string | null;
+};
+export type SettingsUpdateInput = {
+  currency?: string; rates?: Record<string, number>; display_name?: string;
+};
 // Pinned contract for GET /api/web/v1/audit-log (Wave 5G, unit G4). The
 // window is the latest `limit` entries (default 200, cap 1000); action is
 // an exact-match filter and agent_only keeps rows whose action is AGENT or
@@ -539,6 +561,11 @@ export function createApiClient(baseUrl = '') {
       post<HouseholdMutationResponse>('/api/web/v1/household/share-prefs', body, csrfToken, idempotencyKey),
     regenerateHouseholdInvite: (csrfToken: string, idempotencyKey?: string) =>
       post<HouseholdMutationResponse>('/api/web/v1/household/invite/regenerate', {}, csrfToken, idempotencyKey),
+    settings: () => get<SettingsView>('/api/web/v1/settings'),
+    updateSettings: (body: SettingsUpdateInput, csrfToken: string, idempotencyKey?: string) =>
+      patch<MutationResponse>('/api/web/v1/settings', body, csrfToken, undefined, idempotencyKey),
+    refreshRates: (csrfToken: string, idempotencyKey?: string) =>
+      post<MutationResponse>('/api/web/v1/settings/rates/refresh', {}, csrfToken, idempotencyKey),
     auditLog: (params: AuditLogParams = {}) => {
       const query = new URLSearchParams();
       if (params.limit !== undefined) query.set('limit', String(params.limit));
