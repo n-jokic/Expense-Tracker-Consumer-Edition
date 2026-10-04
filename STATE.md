@@ -9,36 +9,43 @@
 
 ## Current step
 
-**5G COMPLETE (2026-10-04) — G1 ✅ (b77ab23) · G6 ✅ (80fcbc1) · #50 ✅ (ff293a1) ·
-G4 audit-log ✅ (5033db5) · G2 Household ✅ (ea190e7) · G3 Settings ✅ (4dae3d2) ·
-G5 Rewards ✅ (731ce58). Every unit gate-verified before commit; decisions 9+10
-(CAS waivers for household/settings) ledgered #53/#54; Optionals #52/#55 filed.
-Desktop web now covers: activity, home, wealth, insights, plan+savings+terms,
-household (full mutations), settings (minimal), audit-log, rewards (read-only),
-dashboards, import, travel. Remaining legacy-only surfaces: ask (Gate 8),
-log_income (5H-class), travel/dashboard datasets (waves 6/7), custom-milestone
-mutations + deferred settings writes (password/account/export/categories/sync/
-ML/settings_ai — named risks in ledger).
-NEXT: **Wave 3 ✅ (#56) · Wave 6 pins ✅ (4d65f09) + travel fixes ✅ (99c2caf,
-#57)**. 7 of the 8 lost test files now regenerated (only
-test_2_foundation_schema.py remains — hardening wave). **NOW: Wave 7** —
-travel parity deeper (desktop /travel is READ-ONLY with 405s, but legacy
-app_pages/travel.py HAS a new-trip dialog (add_trip) + likely trip edits →
-trip mutations slice: services/travel_commands.py? NO — check db delegates +
-the 5D/5E wrapper pattern; desktop routes + UI + tests, full gates) + the
-sync v4 wave items. Then: Waves 8-10, backlog batches #21-#57, iscc installer
-cells, foundation test regen.
-Baseline: pytest 1721/0/3 · typecheck clean · vitest 150 · OpenAPI closed-set
-green. NOTE: git identity repo-local.**
+**WAVE BATCH COMPLETE (2026-10-05) — 5G ✅ · Wave 3 gate ✅ (#56) · Wave 6 ✅ ·
+Wave 7 ✅ · hardening batch ✅.** Since the 5G wrap (G1 b77ab23 · G6 80fcbc1 ·
+G4 5033db5 · G2 ea190e7 · G3 4dae3d2 · G5 731ce58; decisions 9/10 CAS waivers
+ledgered #53/#54): Wave 3 formal security gate PASSED (d9fc784, two auditors,
+zero Critical/Required); Wave 6 pins + travel fixes (4d65f09, 99c2caf, #57);
+backlog batch — P1 money hardening @4742a7a (notes cap #46, future-asof #47,
+trashed-settle #48 + gate-found out-of-order asof double-booking closed in the
+same commit), P2 UI polish @60c297a (#51/#55), P3 read-path @1e05f3c (#52,
+#57 Z-shape), mobile #44 @989b9b9 (tripId v2 migration; sync matrix
+offline/convergence improve); W7-T trip mutations @969f238
+(services/travel_commands.py + 3 routes + TravelPage UI; desktop-delete ==
+sync-tombstone equivalence gate-verified; two opposing-remedy Requireds on
+read caps resolved under the read-serves-stored ruling, P3 precedent);
+foundation pins @add1031 — **ALL 8 lost test files now regenerated.**
+**QA verification swarm (user-directed, 8 scoped agents): ALL CLEAN — zero
+refuted claims against any committed slice.** Ledger: dispositions annotated
+(#38 @c5e7452 · #44 · #46/#47/#48 @4742a7a · #52 @1e05f3c resolved; #51/#55/
+#57 partial), wave record + new Optionals in #58 (travel residual read caps,
+migration coverage gap, soft-deleted marker suppression, Wave-3 A/B items…).
+Remaining legacy-only surfaces: ask (Gate 8), log_income (5H-class),
+custom-milestone mutations + deferred settings writes.
+NEXT: Waves 8-10 (ML advisory, hardening, cutover), iscc installer cells
+(env-gated: physical Windows + iscc), backlog remainder from #58, push to
+origin (user auth pending).
+Baseline: pytest 1777/0/3 · typecheck clean · vitest 158 · mobile 52/0 ·
+goldens fresh. NOTE: git identity repo-local.**
 
-Prior state (superseded): 5E terms/interest all four gates clean and committed
-(285cd17, a2a111c, 6e6fe3b, 317ac2a); restoration 2026-09-08 verified at 1,525/0/3.
+Prior state (superseded): 5E terms/interest committed @c5e7452 (gates clean:
+317ac2a lineage; 285cd17 = AGENTS.md restore); restoration 2026-09-08
+verified at 1,525/0/3.
 
-**The 67-test gap vs the pre-incident 1,593:** 8 test files existed only in the two
-lost unpushed scaffold commits and in NO recoverable source — `test_2_foundation_schema`,
-`test_desktop_dashboard{,_definition,_drafts}`, `test_desktop_household`, `test_desktop_insights`,
-`test_desktop_travel`, `test_desktop_wealth`. Not fabricated; regeneration = new slices
-when their surfaces come up (5E–5G will exercise several).
+**The 67-test gap vs the pre-incident 1,593:** CLOSED 2026-10-05 — all 8 lost test
+files regenerated as new characterization slices: `test_2_foundation_schema`
+(@add1031), `test_desktop_dashboard{,_definition,_drafts}` (@4d65f09),
+`test_desktop_household` (@ea190e7), `test_desktop_insights` (@80fcbc1),
+`test_desktop_travel` (@4d65f09 + mutations @969f238), `test_desktop_wealth`
+(@b77ab23). Originals unrecoverable; pins derive from live behavior.
 
 ## Next step
 
@@ -157,7 +164,7 @@ investigation (vssadmin shadows, Defender quarantine, USN journal).
 | 4 — vertical slice proven | passed pre-incident (Playwright against real backend) |
 | 5 — UI parity | 5A–5D accepted (5D rework gate-verified post-restoration); 5E–5G open |
 | 6 — dashboard engine | engine accepted pre-incident (D1); lost pins regenerated @4d65f09 (CRUD/definition/drafts 44 tests) + travel defects fixed @99c2caf; remaining findings filed #57 (created_at Z-shape, dashboard undo design, persisted drafts = feature) |
-| 7 — travel + sync v4 | sync v4 code bytecode-exact post-restoration; wave open |
+| 7 — travel + sync v4 | **travel mutations ✅ @969f238 (4-gate team; sync matrix ALL-PASS — desktop delete == sync tombstone; mobile #44 loop closed); sync v4 verified functionally complete** (full matrix pinned, goldens fresh); wave closed 2026-10-05 |
 | 8 — ML advisory | open |
 | 9 — hardening | open |
 | 10 — cutover | open |
