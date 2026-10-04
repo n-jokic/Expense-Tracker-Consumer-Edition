@@ -9,21 +9,23 @@
 
 ## Current step
 
-**5G IN PROGRESS — G1 ✅ (b77ab23) · G6 ✅ (80fcbc1) · #50 ✅ (ff293a1) ·
-G4 ✅ (5033db5) · G2 Household ✅ (ea190e7) · **G3 Settings ✅ COMMITTED @4dae3d2
-(2026-10-04; 4-gate team: verifier PASS 107/109, code-reviewer found Required
-EUR-rates-editor defect — UI sent EUR key the server rejects — FIXED + RESOLVED,
-security 80/83 zero-canary-exposure; decision 10 extends the decision-9 CAS waiver
-to settings, ledgered #54).** NOTE: git identity repo-local.
-NEXT UNIT: G5 Rewards — READ-ONLY GET /api/web/v1/rewards (fun-money KPIs, earned
-milestones + earned_at dates, streaks, badges; gamification readers +
-db.UserMilestone; NO custom-milestone mutations — deferred) + RewardsPage nav
-route (decision 6). 2 gates (verifier + code-reviewer; read-only surface).
-Data-source caution: legacy page builds DataFrames via Streamlit-cached queries —
-follow the established desktop read pattern (db readers / non-cached builders;
-see wealth.py/insights precedent; queries.py st.cache_data is inert outside
-Streamlit — G4 documented this).
-Baseline: pytest 1653/0/3 · typecheck clean · vitest 143.**
+**5G COMPLETE (2026-10-04) — G1 ✅ (b77ab23) · G6 ✅ (80fcbc1) · #50 ✅ (ff293a1) ·
+G4 audit-log ✅ (5033db5) · G2 Household ✅ (ea190e7) · G3 Settings ✅ (4dae3d2) ·
+G5 Rewards ✅ (731ce58). Every unit gate-verified before commit; decisions 9+10
+(CAS waivers for household/settings) ledgered #53/#54; Optionals #52/#55 filed.
+Desktop web now covers: activity, home, wealth, insights, plan+savings+terms,
+household (full mutations), settings (minimal), audit-log, rewards (read-only),
+dashboards, import, travel. Remaining legacy-only surfaces: ask (Gate 8),
+log_income (5H-class), travel/dashboard datasets (waves 6/7), custom-milestone
+mutations + deferred settings writes (password/account/export/categories/sync/
+ML/settings_ai — named risks in ledger).
+NEXT: **Wave 3 formal security gate** (tree now stable) — per plan, the
+security-auditor owns the Wave 3 gate style: full-surface adversarial pass over
+sessions/CSRF/authz/error-envelope/secrets/idempotency across server/desktop +
+services. Then Wave 6 (dashboard engine + regenerate lost dashboard*/travel
+tests) and backlog batches #21-#55.
+Baseline: pytest 1659/0/3 · typecheck clean · vitest 150 · OpenAPI closed-set
+green. NOTE: git identity repo-local.**
 
 Prior state (superseded): 5E terms/interest all four gates clean and committed
 (285cd17, a2a111c, 6e6fe3b, 317ac2a); restoration 2026-09-08 verified at 1,525/0/3.
