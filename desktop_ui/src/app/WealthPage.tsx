@@ -113,8 +113,10 @@ export function WealthPage({ client, live }: { client: ApiClient; live: boolean 
   );
 }
 
-// Legacy portfolio Gain column: signed EUR, sign before the currency.
+// Legacy portfolio Gain column: signed EUR, sign before the currency;
+// zero (incl. -0) renders unsigned, never as "-€0.00".
 function formatGain(gain: number): string {
+  if (gain === 0) return '€0.00'; // -0 === 0, so this guards negative zero too
   return gain > 0 ? `+€${gain.toFixed(2)}` : `-€${Math.abs(gain).toFixed(2)}`;
 }
 

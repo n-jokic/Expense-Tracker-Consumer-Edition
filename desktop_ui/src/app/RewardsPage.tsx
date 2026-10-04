@@ -136,7 +136,10 @@ export function RewardsPage({ client, live }: { client: ApiClient; live: boolean
                     {`${milestone.metric_label}: ${milestone.value.toFixed(1)}/${milestone.target.toFixed(1)} · +€${milestone.reward_eur.toFixed(0)} fun money`}
                   </p>
                 )}
-                <Progress ratio={milestone.progress} label={`${milestone.title} progress`} />
+                {/* Legacy parity: an achieved milestone keeps a full bar even
+                    if the live metric regresses below target (legacy
+                    st.progress coalesces achieved to 1). */}
+                <Progress ratio={milestone.achieved ? 1 : milestone.progress} label={`${milestone.title} progress`} />
               </div>
             ))}
           </div>

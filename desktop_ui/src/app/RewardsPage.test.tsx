@@ -114,6 +114,24 @@ describe('RewardsPage', () => {
       .toHaveAttribute('aria-valuenow', '40');
   });
 
+  it('keeps an achieved milestone at a full bar when its live metric regresses', async () => {
+    const regressed: RewardsResponse = {
+      ...data,
+      custom_milestones: [
+        { ...data.custom_milestones[0], value: 40, progress: 0.4 }, // achieved, metric since regressed
+        data.custom_milestones[1],
+      ],
+    };
+    const client = baseClient({ rewards: vi.fn().mockResolvedValue(regressed) });
+    render(<RewardsPage client={client} live />);
+    // legacy parity: achieved coalesces the bar to 100% despite progress 0.4…
+    expect(await screen.findByRole('progressbar', { name: 'Log two expenses progress' }))
+      .toHaveAttribute('aria-valuenow', '100');
+    // …while an unachieved milestone still mirrors live progress.
+    expect(screen.getByRole('progressbar', { name: 'Save a buffer progress' }))
+      .toHaveAttribute('aria-valuenow', '40');
+  });
+
   it('shows the fresh-account empty states when nothing is unlocked yet', async () => {
     const empty: RewardsResponse = {
       ...data,

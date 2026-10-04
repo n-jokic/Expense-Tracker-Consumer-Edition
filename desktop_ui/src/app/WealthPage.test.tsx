@@ -78,6 +78,20 @@ describe('WealthPage', () => {
     expect(loss).toHaveTextContent('-€40.00');       // losses keep the minus
   });
 
+  it('renders a zero gain unsigned, not as "-€0.00"', async () => {
+    const client = baseClient({
+      wealth: vi.fn().mockResolvedValue({
+        ...data,
+        holdings: [{ ...data.holdings[0], id: 'h-flat', cost_eur: 1300, value_eur: 1300 }],
+      }),
+    });
+    render(<WealthPage client={client} live />);
+    const table = await screen.findByRole('table', { name: 'Portfolio holdings' });
+    const flat = within(table).getByRole('row', { name: /VWCE/ });
+    expect(flat).toHaveTextContent('€1300.00');                    // Value = cost, gain is 0
+    expect(within(flat).getByText('€0.00')).toBeInTheDocument();   // exact match: no sign, no negative zero
+  });
+
   it('serves term deposits from the canonical terms read, not /wealth', async () => {
     const client = baseClient();
     render(<WealthPage client={client} live />);
