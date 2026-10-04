@@ -6,7 +6,7 @@ keeps only routing, principal/CSRF wiring, request/response envelopes and
 the mapping of typed command errors onto HTTP.
 """
 
-from datetime import datetime
+from datetime import datetime, timezone
 from typing import Any, Callable, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException
@@ -26,6 +26,25 @@ def _definition(value: Any) -> dict[str, Any]:
         return validate_dashboard_definition(value)
     except (TypeError, ValueError) as exc:
         raise ValueError(str(exc)) from exc
+
+
+def _naive_utc(value: datetime) -> datetime:
+    """#57: reduce a stamp to the desktop API's majority wire shape —
+    naive-UTC ISO WITHOUT a "Z", exactly what a SQLite round-trip yields.
+
+    Evidence for the direction: travel's geocoded_at is exact-pinned naive
+    (tests/test_desktop_travel.py), rewards' earned_at, the audit-log
+    timestamps and settings' rates_updated_at all reach the wire as naive
+    SQLite reloads, and insights has no datetime fields at all. The
+    dashboard was the lone shape-flipper: create/PATCH answered with the
+    in-Python aware-UTC stamp ("...Z") while every reload answered naive —
+    the same field changed wire shape between calls. Normalizing DOWN to
+    naive (instead of re-applying offsets after each reload) keeps the
+    reload paths byte-identical to today's wire and only strips the fresh
+    stamps."""
+    if value.tzinfo is not None:
+        value = value.astimezone(timezone.utc).replace(tzinfo=None)
+    return value
 
 
 class DashboardCreate(BaseModel):
@@ -106,6 +125,14 @@ class DashboardResponse(BaseModel):
     updated_at: datetime
 
     _safe_definition = field_validator("definition_json")(_definition)
+
+    # #57: normalize BOTH stamps on EVERY response path (create, list, GET,
+    # PATCH and idempotent-replay records all funnel through this model),
+    # so one field never flips between "...Z" and naive between calls.
+    @field_validator("created_at", "updated_at")
+    @classmethod
+    def _naive_utc_stamps(cls, value: datetime) -> datetime:
+        return _naive_utc(value)
 
 
 def _command_error(exc: dashboard_commands.DashboardCommandError) -> HTTPException:

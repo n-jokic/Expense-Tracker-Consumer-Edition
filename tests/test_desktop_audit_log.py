@@ -11,6 +11,11 @@ rename_goal, add/delete/restore expense) — never direct log_audit writes
 create_user itself writes one baseline "REGISTER" row per user, which the
 count pins account for.
 
+One deliberate exception (#52): the oversized-row pin seeds through
+db.log_audit directly, because no service command can emit a >160-char
+action — that test simulates a legacy row to prove the read serves
+whatever is stored instead of failing the whole response.
+
 via_agent seeding: add_expense/delete_expense log action "AGENT"
 (discriminator 1), while restore_expense logs action "RESTORE" with a
 details blob containing the quoted key "via" (services/commands.py:2542)
@@ -294,6 +299,44 @@ def test_audit_log_two_user_isolation():
     finally:
         db.delete_user_account(first)
         db.delete_user_account(second)
+
+
+# ── #52 fail-open read path: oversized legacy rows serve intact ──────────────
+
+def test_audit_log_serves_oversized_legacy_action_rows_intact():
+    """#52: db.AuditLog.action/table_name are UNBOUNDED String columns, so a
+    legacy row may hold values longer than the old response-model
+    Field(max_length=160) caps — which failed response validation and took
+    down the ENTIRE read (one bad row -> no audit page) instead of
+    degrading. Rows are served exactly as stored: 200, full strings, count
+    unchanged. Seeded via db.log_audit directly (see module docstring): no
+    service command can emit an action this long, so the delegate every
+    real audit write goes through is used as a read-fixture."""
+    db.init_db()
+    user_id = _user("wide")
+    try:
+        _seed_goal(user_id, goal="Car", amount=100.0)   # 3 real baseline rows
+        oversized_action = "LEGACY_" + "X" * 200        # 207 chars > 160
+        oversized_table = "T" * 161
+        with db.get_session() as session:
+            db.log_audit(session, user_id, oversized_action, oversized_table,
+                         "legacy-1", {"via": "legacy-import"})
+        with _client(user_id) as client:
+            response = client.get("/api/web/v1/audit-log")
+        assert response.status_code == 200
+        body = response.json()
+        assert body["count"] == len(body["rows"])
+        # the oversized row is IN the window and served byte-intact
+        rows = [row for row in body["rows"]
+                if row["action"] == oversized_action]
+        assert len(rows) == 1
+        assert rows[0]["table_name"] == oversized_table
+        assert rows[0]["action"] == oversized_action
+        # the baseline rows around it are unaffected (no partial payload)
+        assert {row["action"] for row in body["rows"]} >= {
+            "REGISTER", "CREATE", oversized_action}
+    finally:
+        db.delete_user_account(user_id)
 
 
 # ── Transport validation ──────────────────────────────────────────────────────

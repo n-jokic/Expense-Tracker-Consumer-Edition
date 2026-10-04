@@ -18,13 +18,18 @@ Scope (deliberately complementary to the surviving tests/):
   and household-shared visibility via _visible_query (members read, only the
   owner mutates).
 
-Known quirk pinned as-is (NOT fixed here): timestamps serialize with a "Z"
-suffix in the direct mutation response, while any later read (GET, or the
-created_at echoed by PATCH after a reload) returns the naive form without
-the offset — SQLite drops the tzinfo. See the finding in the Wave-6 report.
+Timestamp wire shape (#57, normalized): created_at and updated_at
+serialize in the SAME naive-UTC ISO shape (no "Z") on EVERY response —
+create, list, GET and PATCH alike. The desktop API's majority convention
+is the naive SQLite round-trip shape (travel geocoded_at is exact-pinned
+naive in tests/test_desktop_travel.py; rewards earned_at, audit-log
+timestamps and settings rates_updated_at all round-trip naive too), so
+the response model reduces fresh aware-UTC stamps (create/PATCH) to that
+shape instead of re-applying offsets after reloads.
 """
 
 import uuid
+from datetime import datetime
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -184,8 +189,11 @@ def test_create_returns_the_canonical_record_with_a_closed_key_set(tmp_path: Pat
             assert body["definition_version"] == 2
             assert body["revision"] == 1
             assert body["is_default"] is False
-            assert body["created_at"].endswith("Z")
-            assert body["updated_at"].endswith("Z")
+            # #57: naive-UTC ISO, no "Z" — the same shape every other
+            # response (GET/list/PATCH) serves for these fields.
+            for stamp in (body["created_at"], body["updated_at"]):
+                assert not stamp.endswith("Z"), stamp
+                assert datetime.fromisoformat(stamp).tzinfo is None, stamp
             assert body["definition_json"] == {
                 "schema_version": 1,
                 "panels": [{**panel, "query": {
@@ -288,10 +296,17 @@ def test_patch_success_advances_revision_and_keeps_created_at_instant(tmp_path: 
             assert body["name"] == "After"
             assert body["revision"] == 2
             assert body["definition_json"] == created["definition_json"]
-            # The mutation response carries the reloaded naive created_at:
-            # same instant as the create response minus its "Z" suffix.
-            assert body["created_at"] == created["created_at"][:-1]
-            assert body["updated_at"].endswith("Z")
+            # #57 normalization: create, PATCH and GET all return the SAME
+            # naive-UTC wire shape — created_at is the identical string on
+            # all three responses (same instant, no "Z"-suffix flipping).
+            assert body["created_at"] == created["created_at"]
+            assert not body["created_at"].endswith("Z")
+            assert datetime.fromisoformat(body["created_at"]).tzinfo is None
+            assert body["updated_at"] >= body["created_at"]   # moved forward
+            assert not body["updated_at"].endswith("Z")
+            fetched = client.get(f"{_DASHBOARDS}/{created['id']}").json()
+            assert fetched["created_at"] == created["created_at"]
+            assert fetched["updated_at"] == body["updated_at"]
             # Quoted If-Match values are accepted (quotes stripped).
             quoted = client.patch(f"{_DASHBOARDS}/{created['id']}",
                                   json={"name": "Quoted"},

@@ -44,8 +44,13 @@ class AuditLogItem(BaseModel):
 
     id: int
     timestamp: datetime
-    action: str = Field(max_length=160)
-    table_name: str = Field(max_length=160)
+    # #52: action/table_name are UNBOUNDED String columns in db.AuditLog, so
+    # they are served exactly as stored (legacy parity). The previous
+    # Field(max_length=160) caps made the read fail CLOSED: one oversized
+    # legacy row failed response validation and turned every /audit-log
+    # request into a 500 instead of degrading to "serve what is readable".
+    action: str
+    table_name: str
     # Raw stored details blob — the client pretty-prints JSON payloads.
     details: str
     via_agent: bool
