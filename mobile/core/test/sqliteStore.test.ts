@@ -12,5 +12,6 @@ const db: SQLiteDatabase = {
 await assert.rejects(() => initializeEncryptedDatabase(db, "A".repeat(64)), /lowercase hex/);
 await initializeEncryptedDatabase(db, "a".repeat(64));
 assert.match(executed[0], /^PRAGMA key/);
-assert.match(executed[1], /PRAGMA user_version = 1/);
+assert.match(executed[1], /CREATE TABLE IF NOT EXISTS expenses/);
+assert.match(executed[2], /PRAGMA user_version = 2/);
 console.log("sqliteStore checks passed");

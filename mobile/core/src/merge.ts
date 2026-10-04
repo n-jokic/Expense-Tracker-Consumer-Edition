@@ -103,6 +103,8 @@ export type Trip = {
   envelopeAmount: number | null;
   envelopeCurrency: string | null;
   envelopeRate: number | null;
+  /** Wire: trips.envelope_rate_at (TRIP_SYNC_FIELDS) — when the rate was set. */
+  envelopeRateAt: string | null;
   destCurrency: string;
   latitude: number | null;
   longitude: number | null;
@@ -114,7 +116,7 @@ export type Trip = {
   checklist: Array<{ text: string; done: boolean }>;
 };
 export function rowToTrip(row: Record<string, unknown>): Trip {
-  return { id: str(row.id), name: str(row.name), destination: str(row.destination), startDate: nullableStr(row.start_date), endDate: nullableStr(row.end_date), envelopeEur: num(row.envelope_eur), envelopeAmount: nullableNum(row.envelope_amount), envelopeCurrency: nullableStr(row.envelope_currency), envelopeRate: nullableNum(row.envelope_rate), destCurrency: str(row.dest_currency, "EUR"), latitude: nullableNum(row.latitude), longitude: nullableNum(row.longitude), geocodedAt: nullableStr(row.geocoded_at), archivedAt: nullableStr(row.archived_at), deletedAt: nullableStr(row.deleted_at), revision: Math.max(0, Math.trunc(num(row.revision))), participants: boundedParticipants(row.participants_json), checklist: boundedChecklist(row.checklist_json) };
+  return { id: str(row.id), name: str(row.name), destination: str(row.destination), startDate: nullableStr(row.start_date), endDate: nullableStr(row.end_date), envelopeEur: num(row.envelope_eur), envelopeAmount: nullableNum(row.envelope_amount), envelopeCurrency: nullableStr(row.envelope_currency), envelopeRate: nullableNum(row.envelope_rate), envelopeRateAt: nullableStr(row.envelope_rate_at), destCurrency: str(row.dest_currency, "EUR"), latitude: nullableNum(row.latitude), longitude: nullableNum(row.longitude), geocodedAt: nullableStr(row.geocoded_at), archivedAt: nullableStr(row.archived_at), deletedAt: nullableStr(row.deleted_at), revision: Math.max(0, Math.trunc(num(row.revision))), participants: boundedParticipants(row.participants_json), checklist: boundedChecklist(row.checklist_json) };
 }
 
 export type SnapshotStore = {
@@ -154,6 +156,13 @@ export async function applySnapshotRows(
     }
     (by[p.table] ??= []).push(fields ? { ...p.row, ...fields } : p.row);
   }
+  // Deliberate silent drop: `by` collects every snapshot table, but only the
+  // six on-device ledger tables are mapped into upsertSynced. Rows for the
+  // remaining server tables (trips, recurring, dashboards — see the fixture's
+  // snapshot_tables) are intentionally NOT persisted: the phone keeps no local
+  // table for them (trips travel via the outbox push path in pushmap.ts;
+  // dashboards stay server-authoritative). Extending SnapshotStore.upsertSynced
+  // and the store schema is the required route if one ever becomes storable.
   await store.upsertSynced({
     expenses: (by.expenses ?? []).map(rowToExpense),
     incomes: (by.income ?? []).map(rowToIncome),

@@ -11,28 +11,40 @@ export type SQLiteDatabase = {
 
 const TABLES = ["expenses", "income", "savings", "savings_accounts", "loans", "holdings"] as const;
 type Table = typeof TABLES[number];
+/** Bump additively only: fresh installs create this shape directly; existing
+ *  stores replay each step from their user_version (see initializeEncryptedDatabase). */
+const SCHEMA_VERSION = 2;
 const schema = `
 CREATE TABLE IF NOT EXISTS account (singleton INTEGER PRIMARY KEY CHECK(singleton = 1), id TEXT NOT NULL, name TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS expenses (id TEXT PRIMARY KEY, amount_eur REAL NOT NULL, currency TEXT NOT NULL, category TEXT NOT NULL, note TEXT NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS expenses (id TEXT PRIMARY KEY, amount_eur REAL NOT NULL, currency TEXT NOT NULL, category TEXT NOT NULL, note TEXT NOT NULL, created_at TEXT NOT NULL, trip_id TEXT);
 CREATE TABLE IF NOT EXISTS income (id TEXT PRIMARY KEY, source TEXT NOT NULL, amount_eur REAL NOT NULL, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS savings (id TEXT PRIMARY KEY, goal_name TEXT NOT NULL, amount_eur REAL NOT NULL, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS savings_accounts (id TEXT PRIMARY KEY, goal_name TEXT NOT NULL, amount_eur REAL NOT NULL, status TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS loans (id TEXT PRIMARY KEY, name TEXT NOT NULL, principal_eur REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS holdings (id TEXT PRIMARY KEY, symbol TEXT NOT NULL, cost_eur REAL NOT NULL);
-CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
-PRAGMA user_version = 1;`;
+CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);`;
 
 export async function initializeEncryptedDatabase(db: SQLiteDatabase, keyHex: string): Promise<void> {
   if (!/^[0-9a-f]{64}$/.test(keyHex)) throw new Error("SQLCipher key must be exactly 64 lowercase hex characters");
   await db.execAsync(`PRAGMA key = "x'${keyHex}'";`);
   const cipher = await db.getFirstAsync<{ cipher_version?: string }>("PRAGMA cipher_version;");
   if (!cipher?.cipher_version) throw new Error("SQLCipher is unavailable");
+  const from = (await db.getFirstAsync<{ user_version?: number }>("PRAGMA user_version;"))?.user_version ?? 0;
   await db.execAsync(`PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; ${schema}`);
+  // v1 stores already have every table; migration v2 adds the trip link.
+  // Column-migrate BEFORE stamping so an interrupted run replays safely.
+  if (from >= 1 && from < SCHEMA_VERSION) {
+    const cols = await db.getAllAsync<{ name: string }>("PRAGMA table_info(expenses);");
+    if (!cols.some((c) => c.name === "trip_id")) {
+      await db.execAsync("ALTER TABLE expenses ADD COLUMN trip_id TEXT;");
+    }
+  }
+  if (from < SCHEMA_VERSION) await db.execAsync(`PRAGMA user_version = ${SCHEMA_VERSION};`);
 }
 
 type Row = Record<string, unknown>;
 const map = <T>(table: string, r: Row): T => {
-  if (table === "expenses") return { id: r.id, amountEur: r.amount_eur, currency: r.currency, category: r.category, note: r.note, createdAt: r.created_at } as T;
+  if (table === "expenses") return { id: r.id, amountEur: r.amount_eur, currency: r.currency, category: r.category, note: r.note, createdAt: r.created_at, tripId: r.trip_id ?? null } as T;
   if (table === "income") return { id: r.id, source: r.source, amountEur: r.amount_eur, createdAt: r.created_at } as T;
   if (table === "savings") return { id: r.id, goalName: r.goal_name, amountEur: r.amount_eur, createdAt: r.created_at } as T;
   if (table === "savings_accounts") return { id: r.id, goalName: r.goal_name, amountEur: r.amount_eur, status: r.status } as T;
@@ -56,7 +68,7 @@ export class SQLiteStore implements LocalStore {
   private async remove(table: string, id: string) { await this.db.runAsync(`DELETE FROM ${table} WHERE id=?`, id); }
 
   listExpenses() { return this.list<Expense>("expenses"); }
-  addExpense(e: Expense) { return this.put("expenses", ["id", "amount_eur", "currency", "category", "note", "created_at"], [e.id, e.amountEur, e.currency, e.category, e.note, e.createdAt]); }
+  addExpense(e: Expense) { return this.put("expenses", ["id", "amount_eur", "currency", "category", "note", "created_at", "trip_id"], [e.id, e.amountEur, e.currency, e.category, e.note, e.createdAt, e.tripId ?? null]); }
   updateExpense(e: Expense) { return this.addExpense(e); }
   deleteExpense(id: string) { return this.remove("expenses", id); }
   listIncomes() { return this.list<Income>("income"); }
