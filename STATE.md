@@ -10,21 +10,20 @@
 ## Current step
 
 **5G IN PROGRESS — G1 ✅ (b77ab23) · G6 ✅ (80fcbc1) · #50 ✅ (ff293a1) ·
-G4 audit-log home ✅ (5033db5) · **G2 Household mutations ✅ COMMITTED @ea190e7
-(2026-10-04; full 4-gate team clean: verifier PASS 90/90 live probes, code + arch
-clean, security 57/57 probes with ONE Required — no client-supplied revision —
-resolved by coordinator decision 9: CAS waived for household per dashboards-only
-precedent, delegates bump membership_revision in-txn, deferral + trigger ledgered
-#53; share prefs = household-level owner-only per delegate truth; join-while-member
-= switch, pinned). NOTE for shell: git identity now repo-local.**
-NEXT UNIT: G3 Settings (minimal: currency + rates + display-name PATCH only;
-GET allowlisted superset of _BOOTSTRAP_KEYS NEVER exposing secrets — settings is
-the secrets surface (*_enc, alert_email, smtp_*, gh_token_enc, imap_app_password_enc
-excluded), so G3 ALSO gets the full 4-gate team; rates-refresh failure = 200
-changed=false decision 7; NEW services/settings_commands.py — queries.save_settings
-is Streamlit-coupled, use db.save_settings + own bump). Then G5 Rewards read-only
-(2 gates).
-Baseline: pytest 1637/0/3 · typecheck clean · vitest 137.**
+G4 ✅ (5033db5) · G2 Household ✅ (ea190e7) · **G3 Settings ✅ COMMITTED @4dae3d2
+(2026-10-04; 4-gate team: verifier PASS 107/109, code-reviewer found Required
+EUR-rates-editor defect — UI sent EUR key the server rejects — FIXED + RESOLVED,
+security 80/83 zero-canary-exposure; decision 10 extends the decision-9 CAS waiver
+to settings, ledgered #54).** NOTE: git identity repo-local.
+NEXT UNIT: G5 Rewards — READ-ONLY GET /api/web/v1/rewards (fun-money KPIs, earned
+milestones + earned_at dates, streaks, badges; gamification readers +
+db.UserMilestone; NO custom-milestone mutations — deferred) + RewardsPage nav
+route (decision 6). 2 gates (verifier + code-reviewer; read-only surface).
+Data-source caution: legacy page builds DataFrames via Streamlit-cached queries —
+follow the established desktop read pattern (db readers / non-cached builders;
+see wealth.py/insights precedent; queries.py st.cache_data is inert outside
+Streamlit — G4 documented this).
+Baseline: pytest 1653/0/3 · typecheck clean · vitest 143.**
 
 Prior state (superseded): 5E terms/interest all four gates clean and committed
 (285cd17, a2a111c, 6e6fe3b, 317ac2a); restoration 2026-09-08 verified at 1,525/0/3.
