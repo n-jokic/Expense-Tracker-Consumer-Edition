@@ -211,6 +211,11 @@ class BudgetRowsResponse(BaseModel):
 
 _SAVINGS_NAME_FIELD = Field(min_length=1, max_length=120)
 
+# Notes are display text: 500 chars is a generous transport bound (every
+# legacy note fits; the wire must never persist a 200k payload). Shared by
+# the 5D savings and 5E term bodies (backlog #46).
+_SAVINGS_NOTES_FIELD = Field(default="", max_length=500)
+
 
 class SavingsInitialDeposit(BaseModel):
     """The create-by-first-deposit payload (legacy mechanism: the entry
@@ -221,7 +226,7 @@ class SavingsInitialDeposit(BaseModel):
     amount: float = Field(gt=0)
     currency: str | None = Field(default=None, min_length=1, max_length=12)
     date: _iso_date | None = None
-    notes: str = ""
+    notes: str = _SAVINGS_NOTES_FIELD
 
 
 class SavingsGoalCreateRequest(BaseModel):
@@ -241,7 +246,7 @@ class SavingsDepositRequest(BaseModel):
     amount: float = Field(gt=0)
     currency: str = Field(default="EUR", min_length=1, max_length=12)
     date: _iso_date | None = None
-    notes: str = ""
+    notes: str = _SAVINGS_NOTES_FIELD
     target_amount: float | None = Field(default=None, gt=0)
 
 
@@ -252,7 +257,7 @@ class SavingsWithdrawRequest(BaseModel):
     amount: float = Field(gt=0)
     currency: str = Field(default="EUR", min_length=1, max_length=12)
     date: _iso_date | None = None
-    notes: str = ""
+    notes: str = _SAVINGS_NOTES_FIELD
 
 
 class SavingsRenameRequest(BaseModel):
@@ -287,7 +292,7 @@ class TermOpenRequest(BaseModel):
     annual_rate_pct: float
     start_date: _iso_date
     maturity_date: _iso_date
-    notes: str = ""
+    notes: str = _SAVINGS_NOTES_FIELD
 
 
 class TermActionRequest(BaseModel):

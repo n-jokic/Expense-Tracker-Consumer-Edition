@@ -1003,7 +1003,15 @@ def post_monthly_interest(user_id: int, *, asof=None) -> CommandResult:
     since the last event (deposit, withdrawal, or earlier posting). Pending
     ≥ €0.01 books TWO rows in one txn per goal: an income row
     (source 'Savings interest', settlement_ref = accrual marker) and a goal
-    credit row (accrual_key = marker). Unique indexes make reruns no-ops."""
+    credit row (accrual_key = marker). Unique indexes make reruns no-ops.
+    Already-posted accrual is subtracted from EVERY marker row regardless of
+    its date, and a negative remainder against a later-dated posting is a
+    no-op: an out-of-order earlier `asof` can neither re-book accrual a
+    later posting already consumed (repeatable income inflation — the
+    pre-2026-10 date-bounded filter let each distinct past month double-book)
+    nor book a phantom clawback for the posting's own terminal day; a genuine
+    shortfall still claws back at the next in-order posting, where every
+    marker row is dated ≤ asof."""
     from datetime import date as _date, timedelta
     from decimal import Decimal
     import sqlalchemy as sa
@@ -1041,17 +1049,37 @@ def post_monthly_interest(user_id: int, *, asof=None) -> CommandResult:
                 for r in rows]
             accrued = Decimal(str(fin.goal_balance_timeline(
                 timeline_rows, asof=asof)["accrued_interest_eur"]))
-            # interest already posted for this goal (credit rows dated ≤ asof)
+            # interest already posted for this goal — sum EVERY marker row,
+            # with NO date bound: the accrual walk is cumulative, so an
+            # earlier-`asof` window must still see a later-dated posting
+            # that already consumed its accrual (a `date <= asof` filter
+            # made out-of-order calls re-book interest under each month's
+            # fresh marker — live-confirmed double-book, security gate).
             posted_val = s.query(
                 sa.func.coalesce(sa.func.sum(Savings.deposited_eur), 0.0)).filter(
                 Savings.user_id == user_id,
                 Savings.goal_name == goal,
                 Savings.accrual_key.isnot(None),
-                Savings.is_deleted.isnot(True),
-                Savings.date <= asof).scalar()
+                Savings.is_deleted.isnot(True)).scalar()
             due = float(accrued - Decimal(str(float(posted_val or 0.0))))
             if abs(due) < 0.01:
                 continue
+            if due < 0:
+                # The posting's own window carries a +1 terminal day the
+                # earlier walk cannot see (its segment stops at the posting
+                # date), so `due` lands a hair negative when a later-dated
+                # posting already covers this window — that is coverage,
+                # not an over-post: skip. WITHOUT a later-dated marker row
+                # a negative `due` is a genuine in-order clawback (balance
+                # cut after posting) and stays booked as before.
+                later_posted = s.query(Savings.id).filter(
+                    Savings.user_id == user_id,
+                    Savings.goal_name == goal,
+                    Savings.accrual_key.isnot(None),
+                    Savings.is_deleted.isnot(True),
+                    Savings.date > asof).first()
+                if later_posted is not None:
+                    continue
             # goal's current earning rate (latest deposit row) — carried onto
             # the credit row so future accrual keeps its configuration
             last_rate = (s.query(Savings.interest_rate)

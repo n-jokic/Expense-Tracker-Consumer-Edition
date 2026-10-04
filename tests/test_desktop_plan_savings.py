@@ -743,6 +743,50 @@ def test_savings_bodies_reject_unknown_fields_and_bad_amounts():
         db.delete_user_account(user_id)
 
 
+def test_notes_capped_at_500_chars_on_savings_bodies():
+    """PIN (backlog #46): notes are display text — the wire accepts 500
+    chars and rejects 501 with a 422 VALIDATION_ERROR whose loc points at
+    notes; a rejected body persists NOTHING (and the 5D goal-create cap
+    rides the nested initial_deposit.notes field)."""
+    db.init_db()
+    user_id = _user("notes-cap")
+    try:
+        _income(user_id, 1000.0)
+        at_cap, over = "n" * 500, "n" * 501
+        with _client(user_id) as client:
+            create_ok = _create(client, goal_name="Capped",
+                                deposit_amount=50.0,
+                                initial_deposit={"amount": 50.0,
+                                                 "notes": at_cap})
+            create_over = _create(client, goal_name="TooLong",
+                                  deposit_amount=50.0,
+                                  initial_deposit={"amount": 50.0,
+                                                   "notes": over})
+            deposit_over = client.post(
+                "/api/web/v1/plan/savings/deposit",
+                headers={"X-CSRF-Token": "t"},
+                json={"goal_name": "Capped", "amount": 5.0, "notes": over})
+            withdraw_over = client.post(
+                "/api/web/v1/plan/savings/withdraw",
+                headers={"X-CSRF-Token": "t"},
+                json={"goal_name": "Capped", "amount": 5.0, "notes": over})
+        assert create_ok.status_code == 200, create_ok.json()
+        for response, loc in (
+                (create_over, ("body", "initial_deposit", "notes")),
+                (deposit_over, ("body", "notes")),
+                (withdraw_over, ("body", "notes"))):
+            assert response.status_code == 422, response.json()
+            assert response.json()["error"]["code"] == "VALIDATION_ERROR"
+            locs = [tuple(err["loc"]) for err in
+                    response.json()["error"]["details"]]
+            assert loc in locs, response.json()
+        frame = _rows(user_id)
+        assert len(frame) == 1                       # ONLY the capped create
+        assert frame.iloc[0]["notes"] == at_cap      # 500 chars persisted
+    finally:
+        db.delete_user_account(user_id)
+
+
 def test_deposit_into_name_with_no_live_rows_is_allowed_and_overdraft_guarded():
     """Service parity: depositing under a name with no live rows is the
     documented resurrect path — allowed by the service (pool permitting)."""

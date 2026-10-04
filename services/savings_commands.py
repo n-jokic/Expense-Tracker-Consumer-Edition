@@ -741,6 +741,19 @@ def open_term(user_id: int, *, goal_name: str, name: str, amount: float,
     )
 
 
+def _term_trashed(user_id: int, account_id: str) -> bool:
+    """True when the id belongs to a soft-deleted (trashed) term account —
+    _term_snapshot conflates unknown and trashed (its live read is None for
+    both), but only the trashed shape can reach a write path (backlog #48)."""
+    from db import SavingsAccount, get_session
+    with get_session() as s:
+        acc = s.query(SavingsAccount.id).filter(
+            SavingsAccount.id == str(account_id),
+            SavingsAccount.user_id == int(user_id),
+            SavingsAccount.is_deleted.is_(True)).first()
+        return acc is not None
+
+
 def settle_term(user_id: int, account_id: str,
                 idempotency_key: str | None = None) -> SavingsOutcome:
     """Settle (withdraw) a term deposit into its goal — principal + realized
@@ -750,7 +763,10 @@ def settle_term(user_id: int, account_id: str,
     agreed early rate (simple ACT/365) when one exists, principal only
     otherwise (decision (b)); accounts without dates are principal only.
     Unknown or already-settled accounts are the delegate's changed=False
-    no-op (replay/no-op parity — never a double credit).
+    no-op (replay/no-op parity — never a double credit). A TRASHED account
+    is the same benign no-op without delegating (backlog #48): the delegate
+    ignores is_deleted and would close the trashed account with a
+    principal-only credit in the legacy inconsistent triple.
 
     REQUIRED-B sync fix #2 (backlog #38): the principal credit stores the
     CONSISTENT native triple (deposited=+q2(native), the account's currency)
@@ -764,6 +780,12 @@ def settle_term(user_id: int, account_id: str,
         from services import commands
         snapshot = _term_snapshot(user_id, account_id)
         if snapshot is None:
+            if _term_trashed(user_id, account_id):
+                # Backlog #48: never settle a trashed account — restore it
+                # first. Benign no-op parity with the unknown-id path
+                # (changed=False, nothing written, no revision bump).
+                return SavingsOutcome(changed=False, revision=None,
+                                      affected_ids=())
             return commands.settle_term_account(
                 int(user_id), str(account_id), realized_interest_eur=0.0)
         today = _date.today()
@@ -842,11 +864,25 @@ def post_interest(user_id: int, *, asof: date | None = None,
                   idempotency_key: str | None = None) -> SavingsOutcome:
     """Post accrued savings interest for every goal up to ``asof``
     (commands.post_monthly_interest; default = end of the previous month,
-    resolved INSIDE the delegate). Naturally idempotent per goal via the
-    user-scoped accrual marker (unique index) — reruns are changed=False
-    no-ops — so this runs keylessly unless a key is supplied; the hashed
+    resolved INSIDE the delegate). A future ``asof`` is rejected BEFORE the
+    claim (backlog #47): posting past today would book unearned accrual as
+    realized income. Idempotent per goal via the user-scoped accrual marker
+    (unique index): same-month reruns are changed=False no-ops, and an
+    out-of-order EARLIER `asof` after a later-dated posting is a no-op too
+    (the delegate subtracts every marker row regardless of date — a dated
+    filter let each distinct past month re-book accrual). Runs keylessly
+    unless a key is supplied; the hashed
     payload carries only the CLIENT-supplied asof (None = the default)."""
     payload = {"asof": asof}
+
+    def _validate():
+        # Deterministic pre-claim rejection (validate runs before the claim,
+        # so a rejected attempt claims nothing and releases nothing).
+        if asof is not None and asof > date.today():
+            raise SavingsRejected({
+                "code": "MUTATION_REJECTED",
+                "message": "Interest cannot be posted for a future date."})
+        return asof
 
     def _execute(_validated):
         from services import commands
@@ -855,7 +891,7 @@ def post_interest(user_id: int, *, asof: date | None = None,
     return run_idempotent(
         _engine(INTEREST_POST_OPERATION), int(user_id), payload,
         idempotency_key,
-        execute=_execute,
+        validate=_validate, execute=_execute,
         outcome=_outcome_and_cache, decode=_decode_stored,
         on_error=_map_or_none,
     )

@@ -584,6 +584,81 @@ def test_settle_replay_and_noop_parity_never_double_credits():
         db.delete_user_account(user_id)
 
 
+def test_settle_trashed_valueless_account_is_noop_nothing_written():
+    """PIN (backlog #48): a trashed (soft-deleted) ≤ €0.005 term account is
+    NOT settleable through the wire — the delegate ignores is_deleted, so
+    settling used to close the trashed account with a principal-only credit
+    in the legacy inconsistent triple. Settle is the changed=false no-op
+    parity instead: the account stays trashed and active, nothing is
+    written, the goal is untouched; live accounts keep settling normally."""
+    db.init_db()
+    user_id = _user("settle-trash")
+    db.save_settings(user_id, {"currency_rates": {"USD": 2.0}})
+    try:
+        _income(user_id, 1000.0)
+        with _client(user_id) as client:
+            assert _goal(client, deposit=400.0).status_code == 200
+        # a valueless (exactly €0.005) ACTIVE USD term account — the only
+        # shape the wire archive accepts into the trash without a settle
+        account_id = db.add_savings_account(user_id, {
+            "goal_name": "Car", "name": "Dust", "amount": 0.01,
+            "currency": "USD", "amount_eur": 0.005, "annual_rate": 3.0,
+            "start_date": JAN1, "maturity_date": date(2027, 1, 1),
+            "status": "active",
+        })
+        with _client(user_id) as client:
+            assert _term_post(client, account_id, "archive").status_code == 200
+            before_sum = float(_rows(user_id)["deposited_eur"].sum())
+            response = _term_post(client, account_id, "settle")
+        assert response.status_code == 200, response.json()
+        assert response.json()["changed"] is False
+        assert response.json()["message"] == "Term deposit settled."
+        assert response.json()["affected_ids"] == []
+        # stays trashed, never closed
+        trashed = _accounts(user_id, include_deleted=True)
+        assert len(trashed) == 1
+        assert bool(trashed.iloc[0]["is_deleted"]) is True
+        assert trashed.iloc[0]["status"] == "active"
+        # nothing written: no settlement legs, goal sum unchanged
+        frame = _rows(user_id)
+        assert float(frame["deposited_eur"].sum()) == pytest.approx(
+            before_sum, abs=0.005)
+        assert frame[frame["settlement_ref"].fillna("")
+                     .str.startswith(f"term-settle:{account_id}")].empty
+        # no legacy-shape credit: no USD row at all in the goal ledger
+        assert frame[frame["currency"] == "USD"].empty
+        incomes = db.get_income(user_id)
+        assert incomes[incomes["source"] == "Term interest"].empty
+
+        # active accounts are unaffected: a live account still settles with
+        # the consistent native triple (zero-sum pool holds); maturity is
+        # pinned unconditionally future so the settle always takes the
+        # early/principal-only branch regardless of the real clock
+        with _client(user_id) as client:
+            before_unallocated = client.get(
+                "/api/web/v1/plan/savings/goals").json()["unallocated_eur"]
+            opened = _open_term(client, name="Live", amount=100.0,
+                                maturity="2099-01-01")
+            assert opened.status_code == 200, opened.json()
+            live_id = opened.json()["affected_ids"][0]
+            live = _term_post(client, live_id, "settle")
+            goals = client.get("/api/web/v1/plan/savings/goals").json()
+        assert live.status_code == 200, live.json()
+        assert live.json()["changed"] is True
+        frame = _rows(user_id)
+        credit = frame[frame["settlement_ref"].fillna("")
+                       .str.startswith(f"term-settle:{live_id}:p")]
+        assert len(credit) == 1
+        assert credit.iloc[0]["deposited"] == 100.0
+        assert credit.iloc[0]["currency"] == "EUR"
+        assert credit.iloc[0]["deposited_eur"] == 100.0
+        # zero-sum: open locked 100, settle released it back
+        assert goals["unallocated_eur"] == pytest.approx(before_unallocated,
+                                                         abs=0.005)
+    finally:
+        db.delete_user_account(user_id)
+
+
 # ── Archive / restore term ────────────────────────────────────────────────────
 
 def test_archive_active_guard_exact_then_settled_archives():
@@ -793,6 +868,136 @@ def test_interest_post_two_user_goal_name_isolation():
     finally:
         db.delete_user_account(first)
         db.delete_user_account(second)
+
+
+def test_interest_post_rejects_future_asof_exact_message():
+    """PIN (backlog #47): an asof beyond today is a 422 MUTATION_REJECTED
+    with the exact typed message — unearned accrual must never book as
+    realized income; nothing is written and today/past dates keep posting
+    (the €3.10 January seed posts normally right after the rejection)."""
+    db.init_db()
+    user_id = _user("interest-future")
+    try:
+        _income(user_id, 1000.0)
+        _seed_365_goal(user_id)
+        future = (TODAY + timedelta(days=1)).isoformat()
+        with _client(user_id) as client:
+            response = client.post("/api/web/v1/plan/savings/interest/post",
+                                   headers={"X-CSRF-Token": "t"},
+                                   json={"asof": future})
+        assert response.status_code == 422, response.json()
+        detail = response.json()["detail"]
+        assert detail["code"] == "MUTATION_REJECTED"
+        assert detail["message"] == (
+            "Interest cannot be posted for a future date.")
+        # NOTHING written by the rejected attempt
+        frame = _rows(user_id)
+        assert frame[frame["accrual_key"].notna()].empty
+        assert float(frame["deposited_eur"].sum()) == pytest.approx(
+            1000.0, abs=0.005)
+        incomes = db.get_income(user_id)
+        assert incomes[incomes["source"] == "Savings interest"].empty
+        # today/past unaffected: the past month still posts its €3.10
+        with _client(user_id) as client:
+            posted = client.post("/api/web/v1/plan/savings/interest/post",
+                                 headers={"X-CSRF-Token": "t"},
+                                 json={"asof": "2025-01-31"})
+        assert posted.status_code == 200, posted.json()
+        assert posted.json()["message"] == "Interest posted."
+        assert posted.json()["changed"] is True
+        credits = _rows(user_id)[lambda f: f["accrual_key"].notna()]
+        assert len(credits) == 1
+        assert float(credits.iloc[0]["deposited_eur"]) == pytest.approx(
+            3.10, abs=0.005)
+    finally:
+        db.delete_user_account(user_id)
+
+
+def test_interest_post_earlier_asof_after_later_post_never_double_books():
+    """PIN (security gate, money surface): posting interest for an EARLIER
+    `asof` after a LATER month was already posted must be a changed=false
+    no-op. The old posted-accrual filter counted only marker rows dated
+    ≤ asof, so an earlier window could not see the later-dated posting that
+    had already consumed its accrual and re-booked it under a fresh monthly
+    marker — repeatable for every distinct past month (unbounded savings /
+    income inflation): €1,000 @ 3.65% since 2025-01-01 posts €60.80 for
+    2026-08 (608 incl. terminal day), then re-booked €60.70 again for
+    2026-07. Same-month retries stay marker-idempotent, distinct earlier
+    months stay no-ops, and a future asof is still the 422 typed rejection."""
+    db.init_db()
+    user_id = _user("interest-earlier")
+    try:
+        _income(user_id, 1000.0)
+        _seed_365_goal(user_id)                      # €1,000 @ 3.65%, 2025-01-01
+        with _client(user_id) as client:
+            def _post(ymd):
+                return client.post("/api/web/v1/plan/savings/interest/post",
+                                   headers={"X-CSRF-Token": "t"},
+                                   json={"asof": ymd})
+
+            # (a) in-order August posting — exact locked math, unchanged:
+            # 2025-01-01 → 2026-08-31 is 607 days + the terminal day = 608
+            # days × €0.10 = €60.80, booked once under marker …:G:2026-08.
+            posted = _post("2026-08-31")
+            assert posted.status_code == 200, posted.json()
+            assert posted.json()["message"] == "Interest posted."
+            assert posted.json()["changed"] is True
+            assert len(posted.json()["affected_ids"]) == 1
+            interest = db.get_income(user_id)
+            interest = interest[interest["source"] == "Savings interest"]
+            assert len(interest) == 1
+            assert float(interest.iloc[0]["actual_eur"]) == pytest.approx(
+                60.80, abs=0.005)
+            credits = _rows(user_id)[lambda f: f["accrual_key"].notna()]
+            assert len(credits) == 1
+            assert credits.iloc[0]["date"].date().isoformat() == "2026-08-31"
+            assert str(credits.iloc[0]["accrual_key"]).endswith(":G:2026-08")
+
+            # (b) EARLIER asof — the fix pin: the window is already fully
+            # covered by the later-dated €60.80 posting (true cumulative
+            # accrual through 2026-07-31 is €57.70 < €60.80), so this must
+            # be a no-op: changed=false, nothing written, zero-sum pool
+            # unmoved (one income row €60.80; savings = €1,000 + €60.80).
+            earlier = _post("2026-07-31")
+            assert earlier.status_code == 200, earlier.json()
+            assert earlier.json()["message"] == "No interest due."
+            assert earlier.json()["changed"] is False
+            assert earlier.json()["affected_ids"] == []
+            # a distinct second earlier month must not book either — the
+            # old defect was REPEATABLE per distinct past month
+            earlier2 = _post("2026-06-30")
+            assert earlier2.status_code == 200, earlier2.json()
+            assert earlier2.json()["changed"] is False
+
+            # (c) same-month retry of (a) stays marker-idempotent
+            retry = _post("2026-08-31")
+            assert retry.status_code == 200, retry.json()
+            assert retry.json()["message"] == "No interest due."
+            assert retry.json()["changed"] is False
+
+            # (d) future asof still the typed 422 (backlog #47 pin parity)
+            future = (TODAY + timedelta(days=1)).isoformat()
+            rejected = _post(future)
+            assert rejected.status_code == 422, rejected.json()
+            assert rejected.json()["detail"]["code"] == "MUTATION_REJECTED"
+            assert rejected.json()["detail"]["message"] == (
+                "Interest cannot be posted for a future date.")
+
+        # net effect over every call above: EXACTLY the August posting
+        interest = db.get_income(user_id)
+        interest = interest[interest["source"] == "Savings interest"]
+        assert len(interest) == 1
+        assert float(interest.iloc[0]["actual_eur"]) == pytest.approx(
+            60.80, abs=0.005)
+        frame = _rows(user_id)
+        credits = frame[frame["accrual_key"].notna()]
+        assert len(credits) == 1
+        assert float(credits.iloc[0]["deposited_eur"]) == pytest.approx(
+            60.80, abs=0.005)
+        assert float(frame["deposited_eur"].sum()) == pytest.approx(
+            1060.80, abs=0.005)                      # €1,000 seed + €60.80 once
+    finally:
+        db.delete_user_account(user_id)
 
 
 # ── Idempotency: committed replays + key reuse ────────────────────────────────
@@ -1139,6 +1344,29 @@ def test_terms_bodies_reject_unknown_fields_and_bad_values():
         db.delete_user_account(user_id)
 
 
+def test_open_term_notes_capped_at_500_chars():
+    """PIN (backlog #46): the term body's notes accept 500 chars; 501 are a
+    422 VALIDATION_ERROR with loc pointing at notes — no term account is
+    opened and no debit row is written for the rejected body."""
+    db.init_db()
+    user_id = _user("term-notes")
+    try:
+        _income(user_id, 1000.0)
+        with _client(user_id) as client:
+            assert _goal(client, deposit=400.0).status_code == 200
+            ok = _open_term(client, name="CD-500", notes="n" * 500)
+            over = _open_term(client, name="CD-501", notes="n" * 501)
+        assert ok.status_code == 200, ok.json()
+        assert over.status_code == 422, over.json()
+        assert over.json()["error"]["code"] == "VALIDATION_ERROR"
+        locs = [tuple(err["loc"]) for err in over.json()["error"]["details"]]
+        assert ("body", "notes") in locs, over.json()
+        accounts = _accounts(user_id)
+        assert len(accounts) == 1                    # only the capped open
+        assert accounts.iloc[0]["notes"] == "n" * 500
+        assert len(_rows(user_id)) == 2              # create + ONE debit
+    finally:
+        db.delete_user_account(user_id)
 def test_crash_window_claim_reports_unknown_outcome():
     """A result-less claim from a crashed attempt replays as 409 UNKNOWN —
     the pre-validation lookup finds the claim before any payload validation."""
