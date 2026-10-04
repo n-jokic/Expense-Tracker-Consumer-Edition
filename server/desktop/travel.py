@@ -1,28 +1,71 @@
-"""Read-only Travel data for the native desktop client."""
+"""Travel for the native desktop client: the read-only trip envelope reader
+plus the Wave-7 legacy trip mutations (create / checklist + destination +
+participants update / soft delete with expense unlink).
+
+Mutations are CSRF-guarded, accept an OPTIONAL Idempotency-Key and delegate
+to services/travel_commands.py, which owns the ENTIRE durable idempotency
+lifecycle (claim-first, replay, release-on-failure) — this module holds no
+sessions and no ORM references, mirroring server/desktop/household.py
+conventions. Ids travel in paths only; free-text WRITE bodies carry
+max_length caps (#46 lesson) while the READ models serve what is stored
+(audit_log P3 precedent — sync/legacy rows may exceed the write caps). A GENERIC trip edit (envelope/dates/name after creation)
+is deliberately absent — the legacy page has none.
+"""
 
 from __future__ import annotations
 
 from datetime import date, datetime
 import math
-from typing import Any, Callable, Literal
+from typing import Annotated, Any, Callable, Literal
 
 import pandas as pd
-from fastapi import APIRouter, Depends, Query
+from fastapi import APIRouter, Depends, Header, HTTPException, Path, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 import db
+from domain.errors import error_responses as _error_responses
+from services import travel_commands
+from .activity_mutations import MutationResponse
 from .contracts import ErrorResponse
 
 _ERROR_RESPONSES = {status: {"model": ErrorResponse}
                     for status in (401, 404, 405, 422, 500)}
+# Travel mutations add 400 (IDEMPOTENCY_KEY_INVALID) and 409 (key reuse /
+# unknown outcome) to the read set — household precedent.
+_TRAVEL_MUTATION_ERROR_RESPONSES = _error_responses(
+    400, 401, 403, 404, 405, 409, 422, 500)
+
+# MutationResponse.affected_ids caps the WIRE list at 10; travel commands
+# touch at most one id, but the cap stays deterministic for safety.
+_MUTATION_IDS_CAP = 10  # == MutationResponse.affected_ids max_length
+
+
+class TravelChecklistItem(BaseModel):
+    """One packing-list row (legacy checkbox parity: the Streamlit expander
+    renders checklist_json items with done checkboxes). Non-dict junk in the
+    stored list is filtered, mirroring _checklist_counts."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # No read cap (audit_log P3 precedent: the READ model serves what is
+    # stored): legacy Streamlit checklist rows predate the sync STR_MAX=500
+    # write cap, and one oversized row must not fail response validation
+    # and 500 the whole GET /travel.
+    text: str = ""
+    done: bool = False
 
 
 class TravelTrip(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: str = Field(min_length=1, max_length=64)
-    name: str = Field(default="", max_length=120)
-    destination: str = Field(default="", max_length=200)
+    # No read cap on name/destination (audit_log P3 precedent: the READ
+    # model serves what is stored): the legacy new-trip dialog's
+    # st.text_input is unbounded and sync stores up to STR_MAX=500 (the
+    # WRITE models cap at 500 for parity), so capped reads let a longer
+    # stored row 500 the whole GET /travel.
+    name: str = ""
+    destination: str = ""
     start_date: date | None = None
     end_date: date | None = None
     envelope_eur: float
@@ -38,6 +81,7 @@ class TravelTrip(BaseModel):
     geocoded_at: datetime | None = None
     checklist_done: int = Field(ge=0)
     checklist_total: int = Field(ge=0)
+    checklist: list[TravelChecklistItem] = Field(default_factory=list)
 
 
 class TravelResponse(BaseModel):
@@ -47,6 +91,63 @@ class TravelResponse(BaseModel):
     trips: list[TravelTrip] = Field(max_length=100)
     total_envelope_eur: float
     total_spent_eur: float
+
+
+# ── Wave-7 mutations (household conventions) ─────────────────────────────────
+
+class TravelMutationResponse(MutationResponse):
+    """MutationResponse + trip_id: populated for every trip-scoped outcome
+    (create returns the new id; update/delete echo the path id)."""
+
+    trip_id: str | None = None
+
+
+class TravelCreateRequest(BaseModel):
+    """The legacy new-trip dialog's fields (app_pages/travel.py): the
+    service owns every guard (legacy range guard, currency selectbox set,
+    MAX_AMOUNT envelope, sync-worded participants/checklist validators), so
+    the transport only caps free-text lengths and rejects non-finite money
+    (allow_inf_nan=False) before hashing."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    name: str = Field(min_length=1, max_length=120)
+    destination: str = Field(default="", max_length=500)
+    start_date: date | None = None
+    end_date: date | None = None
+    # No ge/le here ON PURPOSE: the service owns the envelope bounds with
+    # the exact sync wording ("envelope_eur must be >= 0 and <= 1000000");
+    # allow_inf_nan=False (model config) keeps non-finite money at 422.
+    envelope_eur: float = 0.0
+    envelope_amount: float | None = None
+    envelope_currency: str | None = Field(default=None, min_length=1,
+                                          max_length=12)
+    dest_currency: str = Field(default="EUR", min_length=1, max_length=12)
+    participants: list[str] | None = None
+    checklist: list[dict[str, Any]] | None = None
+
+
+class TravelUpdateRequest(BaseModel):
+    """ONLY the keys the legacy page ever sends (checklist_json /
+    destination / participants_json); None keys are not written. Item
+    shapes stay raw dicts so the service's sync-worded validators own the
+    exact rejections."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    checklist: list[dict[str, Any]] | None = None
+    destination: str | None = Field(default=None, max_length=500)
+    participants: list[str] | None = None
+
+
+class TravelActionRequest(BaseModel):
+    """Empty marker body for the delete action ({}): ids travel in the path
+    (5D conventions)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+_TRIP_ID = Annotated[str, Path(min_length=1, max_length=64)]
 
 
 def _as_date(value: Any) -> date | None:
@@ -93,6 +194,15 @@ def _status(start: date | None, end: date | None, as_of: date) -> Literal["ACTIV
     return "ACTIVE"
 
 
+def _checklist_items(value: Any) -> list[dict[str, Any]]:
+    """Renderable checklist rows (legacy checkbox parity): non-dict junk is
+    filtered, mirroring _checklist_counts; text/done coerce defensively."""
+    items = value if isinstance(value, list) else []
+    return [{"text": str(item.get("text", "")),
+             "done": bool(item.get("done"))}
+            for item in items if isinstance(item, dict)]
+
+
 def _checklist_counts(value: Any) -> tuple[int, int]:
     items = value if isinstance(value, list) else []
     valid = [item for item in items if isinstance(item, dict)]
@@ -111,10 +221,19 @@ def _spend_by_trip(expenses: pd.DataFrame) -> dict[str, float]:
             for trip_id, amount in linked.groupby("trip_id")["amount_eur"].sum().items()}
 
 
-def register_travel_routes(api, current_user: Callable[..., dict[str, Any]]) -> None:
+def register_travel_routes(
+        api,
+        current_user: Callable[..., dict[str, Any]],
+        require_csrf: Callable[..., dict[str, Any]] | None = None,
+) -> None:
+    # require_csrf is optional ONLY so the read-only bare-app tests can keep
+    # the two-argument registration; app.py passes the real CSRF guard for
+    # the mutating travel routes below (household/plan convention).
+    csrf_guard = require_csrf or current_user
     router = APIRouter(prefix="/api/web/v1")
 
-    @router.get("/travel", response_model=TravelResponse, responses=_ERROR_RESPONSES)
+    @router.get("/travel", response_model=TravelResponse,
+                responses=_ERROR_RESPONSES)
     def travel(
         as_of: date | None = Query(None),
         limit: int = Query(50, ge=1, le=100),
@@ -156,6 +275,7 @@ def register_travel_routes(api, current_user: Callable[..., dict[str, Any]]) -> 
                     geocoded_at=_as_datetime(row.get("geocoded_at")),
                     checklist_done=done,
                     checklist_total=total,
+                    checklist=_checklist_items(row.get("checklist_json")),
                 ))
         result = all_trips[:limit]
         return TravelResponse(
@@ -164,5 +284,83 @@ def register_travel_routes(api, current_user: Callable[..., dict[str, Any]]) -> 
             total_envelope_eur=round(sum(item.envelope_eur for item in all_trips), 2),
             total_spent_eur=round(sum(item.spent_eur for item in all_trips), 2),
         )
+
+    # ── Wave-7 mutations ──────────────────────────────────────────────────────
+    # Thin handlers: the service owns the ENTIRE idempotency lifecycle
+    # (claim-first, default release-on-error, 5E-0b post-commit latch),
+    # every durable write AND the data-revision bump (legacy
+    # q.bump_db_version parity).
+
+    @router.post("/travel/trips", response_model=TravelMutationResponse,
+                 responses=_TRAVEL_MUTATION_ERROR_RESPONSES)
+    def create_trip(
+        body: TravelCreateRequest,
+        idempotency_key: str | None = Header(
+            default=None, alias="Idempotency-Key"),
+        user: dict[str, Any] = Depends(csrf_guard),
+    ) -> TravelMutationResponse:
+        try:
+            outcome = travel_commands.create_trip(
+                int(user["user_id"]), name=body.name,
+                destination=body.destination, start_date=body.start_date,
+                end_date=body.end_date, envelope_eur=body.envelope_eur,
+                envelope_amount=body.envelope_amount,
+                envelope_currency=body.envelope_currency,
+                dest_currency=body.dest_currency,
+                participants=body.participants, checklist=body.checklist,
+                idempotency_key=idempotency_key)
+        except travel_commands.TravelCommandError as exc:
+            raise HTTPException(status_code=exc.status,
+                                detail=exc.detail) from exc
+        return TravelMutationResponse(
+            changed=bool(outcome.changed), revision=outcome.revision,
+            affected_ids=list(outcome.affected_ids)[:_MUTATION_IDS_CAP],
+            message=outcome.message, trip_id=outcome.trip_id)
+
+    @router.post("/travel/trips/{trip_id}/update",
+                 response_model=TravelMutationResponse,
+                 responses=_TRAVEL_MUTATION_ERROR_RESPONSES)
+    def update_trip(
+        trip_id: _TRIP_ID,
+        body: TravelUpdateRequest,
+        idempotency_key: str | None = Header(
+            default=None, alias="Idempotency-Key"),
+        user: dict[str, Any] = Depends(csrf_guard),
+    ) -> TravelMutationResponse:
+        try:
+            outcome = travel_commands.update_trip(
+                int(user["user_id"]), trip_id, checklist=body.checklist,
+                destination=body.destination,
+                participants=body.participants,
+                idempotency_key=idempotency_key)
+        except travel_commands.TravelCommandError as exc:
+            raise HTTPException(status_code=exc.status,
+                                detail=exc.detail) from exc
+        return TravelMutationResponse(
+            changed=bool(outcome.changed), revision=outcome.revision,
+            affected_ids=list(outcome.affected_ids)[:_MUTATION_IDS_CAP],
+            message=outcome.message, trip_id=outcome.trip_id)
+
+    @router.post("/travel/trips/{trip_id}/delete",
+                 response_model=TravelMutationResponse,
+                 responses=_TRAVEL_MUTATION_ERROR_RESPONSES)
+    def delete_trip(
+        trip_id: _TRIP_ID,
+        body: TravelActionRequest,
+        idempotency_key: str | None = Header(
+            default=None, alias="Idempotency-Key"),
+        user: dict[str, Any] = Depends(csrf_guard),
+    ) -> TravelMutationResponse:
+        try:
+            outcome = travel_commands.delete_trip(
+                int(user["user_id"]), trip_id,
+                idempotency_key=idempotency_key)
+        except travel_commands.TravelCommandError as exc:
+            raise HTTPException(status_code=exc.status,
+                                detail=exc.detail) from exc
+        return TravelMutationResponse(
+            changed=bool(outcome.changed), revision=outcome.revision,
+            affected_ids=list(outcome.affected_ids)[:_MUTATION_IDS_CAP],
+            message=outcome.message, trip_id=outcome.trip_id)
 
     api.include_router(router)

@@ -124,9 +124,30 @@ export type TravelTrip = {
   spent_eur: number; remaining_eur: number; status: 'ACTIVE' | 'UPCOMING' | 'PAST'; revision: number;
   latitude: number | null; longitude: number | null; geocoded_at: string | null;
   checklist_done: number; checklist_total: number;
+  // Renderable checklist rows (Wave 7, legacy checkbox parity): non-dict
+  // junk in the stored list is filtered server-side.
+  checklist: TravelChecklistItem[];
 };
 export type TravelResponse = {
   as_of: string; trips: TravelTrip[]; total_envelope_eur: number; total_spent_eur: number;
+};
+// Pinned contracts for the Travel trip mutations (Wave 7). The update body
+// carries ONLY the legacy-sent keys (checklist / destination / participants)
+// — a generic trip edit (envelope/dates/name) is deliberately absent, the
+// legacy page has none. Checklist items mirror the stored {text, done} rows.
+export type TravelChecklistItem = { text: string; done: boolean };
+export type TravelMutationResponse = MutationResponse & { trip_id: string | null };
+export type TravelCreateInput = {
+  name: string; destination?: string;
+  start_date?: string | null; end_date?: string | null;
+  envelope_eur?: number; envelope_amount?: number | null;
+  envelope_currency?: string | null; dest_currency?: string;
+  participants?: string[] | null; checklist?: TravelChecklistItem[] | null;
+};
+export type TravelUpdateInput = {
+  checklist?: TravelChecklistItem[];
+  destination?: string;
+  participants?: string[];
 };
 export type PlanResponse = {
   period: { start: string; end_exclusive: string };
@@ -535,6 +556,12 @@ export function createApiClient(baseUrl = '') {
       if (asOf) params.set('as_of', asOf);
       return get<TravelResponse>(`/api/web/v1/travel?${params.toString()}`);
     },
+    createTrip: (body: TravelCreateInput, csrfToken: string, idempotencyKey?: string) =>
+      post<TravelMutationResponse>('/api/web/v1/travel/trips', body, csrfToken, idempotencyKey),
+    updateTrip: (tripId: string, body: TravelUpdateInput, csrfToken: string, idempotencyKey?: string) =>
+      post<TravelMutationResponse>(`/api/web/v1/travel/trips/${encodeURIComponent(tripId)}/update`, body, csrfToken, idempotencyKey),
+    deleteTrip: (tripId: string, csrfToken: string, idempotencyKey?: string) =>
+      post<TravelMutationResponse>(`/api/web/v1/travel/trips/${encodeURIComponent(tripId)}/delete`, {}, csrfToken, idempotencyKey),
     plan: (period = 'current', limit = 50) => {
       const params = new URLSearchParams({ period, limit: String(limit) });
       return get<PlanResponse>('/api/web/v1/plan?' + params.toString());

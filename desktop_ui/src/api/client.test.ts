@@ -56,6 +56,63 @@ describe('desktop API client', () => {
     );
   });
 
+  it('pins the Travel create-trip call shape (Wave 7)', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(
+      new Response(JSON.stringify({
+        changed: true, revision: 2, affected_ids: ['trip-1'],
+        undo_token: null, message: 'Trip **Lisbon** created.', trip_id: 'trip-1',
+      }), { status: 200 }),
+    );
+    vi.stubGlobal('fetch', fetchMock);
+    await createApiClient('http://127.0.0.1:9000').createTrip(
+      {
+        name: 'Lisbon', destination: 'Portugal',
+        start_date: '2026-10-01', end_date: '2026-10-08',
+        envelope_eur: 800, participants: ['Ann'],
+      },
+      'csrf', 'travel-create-1',
+    );
+    expect(fetchMock.mock.calls[0][0]).toBe('http://127.0.0.1:9000/api/web/v1/travel/trips');
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({
+      method: 'POST', credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json', 'X-CSRF-Token': 'csrf',
+        'Idempotency-Key': 'travel-create-1',
+      },
+      body: JSON.stringify({
+        name: 'Lisbon', destination: 'Portugal',
+        start_date: '2026-10-01', end_date: '2026-10-08',
+        envelope_eur: 800, participants: ['Ann'],
+      }),
+    });
+  });
+
+  it('pins the Travel checklist update and delete call shapes (Wave 7)', async () => {
+    const fetchMock = vi.fn().mockImplementation(() =>
+      Promise.resolve(new Response(JSON.stringify({
+        changed: true, revision: 3, affected_ids: ['trip-1'],
+        undo_token: null, message: null, trip_id: 'trip-1',
+      }), { status: 200 })));
+    vi.stubGlobal('fetch', fetchMock);
+    const client = createApiClient('http://127.0.0.1:9000');
+    await client.updateTrip('trip-1',
+      { checklist: [{ text: 'passport', done: true }] }, 'csrf');
+    await client.deleteTrip('trip 2', 'csrf', 'travel-delete-1');
+    expect(fetchMock.mock.calls[0][0]).toBe('http://127.0.0.1:9000/api/web/v1/travel/trips/trip-1/update');
+    expect(fetchMock.mock.calls[0][1]).toMatchObject({
+      method: 'POST', credentials: 'include',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': 'csrf' },
+      body: JSON.stringify({ checklist: [{ text: 'passport', done: true }] }),
+    });
+    // ids travel URL-encoded in paths; delete posts the empty marker body
+    expect(fetchMock.mock.calls[1][0]).toBe('http://127.0.0.1:9000/api/web/v1/travel/trips/trip%202/delete');
+    expect(fetchMock.mock.calls[1][1]).toMatchObject({
+      method: 'POST', credentials: 'include',
+      headers: { 'X-CSRF-Token': 'csrf', 'Idempotency-Key': 'travel-delete-1' },
+      body: JSON.stringify({}),
+    });
+  });
+
   it('sends CSRF without dashboard revision headers for Activity mutations', async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({

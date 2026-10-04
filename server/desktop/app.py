@@ -316,7 +316,7 @@ def create_app(auth_dependency: Callable[..., dict[str, Any]] = get_current_user
     from .home_activity import register_home_activity_routes
     register_home_activity_routes(api, web_current_user)
     from .travel import register_travel_routes
-    register_travel_routes(api, web_current_user)
+    register_travel_routes(api, web_current_user, require_csrf)
     from .activity_mutations import register_activity_mutation_routes
     register_activity_mutation_routes(api, require_csrf)
     register_activity_import_routes(api, web_current_user, require_csrf)

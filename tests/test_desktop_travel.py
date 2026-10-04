@@ -10,13 +10,17 @@ route module is registered on a stub app with a stub principal and the same
 envelope wiring as server/desktop.app.create_app, so the error codes asserted
 here are the ones the real desktop app emits.
 
-The route (server/desktop/travel.py) is a thin read-only reader over
-db.get_trips + db.get_expenses: trips are the #14 vacation entities (legacy
-parity reference app_pages/travel.py), and per-trip spend is the sum of
-amount_eur over that user's non-deleted expenses whose trip_id points at the
-trip. Seeding goes through the owning delegates (db.add_trip /
-db.add_expense with trip_id), exactly as tests/test_sync_v4.py seeds — there
-is no services-level trip command on this surface. These tests pin:
+The route module (server/desktop/travel.py) started as a thin read-only
+reader over db.get_trips + db.get_expenses: trips are the #14 vacation
+entities (legacy parity reference app_pages/travel.py), and per-trip spend
+is the sum of amount_eur over that user's non-deleted expenses whose trip_id
+points at the trip. Seeding goes through the owning delegates (db.add_trip /
+db.add_expense with trip_id), exactly as tests/test_sync_v4.py seeds. Wave-7
+adds the LEGACY trip mutations on the same module (create / checklist +
+destination + participants update / soft delete with expense unlink) via
+services/travel_commands.py — the deliberately-absent generic trip edit
+(envelope/dates are creation-only in the legacy page) stays absent. These
+tests pin:
 
 - empty state = zeroed totals + [] trips, closed key sets on both levels;
 - oldest-start-first ordering with undated (NULL start_date) trips LAST;
@@ -31,15 +35,42 @@ is no services-level trip command on this surface. These tests pin:
 - checklist_done/total count only dict items of checklist_json;
 - limit/as_of 422 envelopes, 405 for every write method, 401 on the real app;
 - a trip stored with a NULL envelope_currency (what the legacy Streamlit
-  dialog creates) renders as "EUR": the reader null-guards pandas NaN
+  new-trip dialog writes) renders as "EUR": the reader null-guards pandas NaN
   (the audit_log._text idiom) before the "EUR" fallback, because the
-  envelope is EUR-denominated in the legacy dialog.
+  envelope is EUR-denominated there.
+
+Wave-7 mutation pins (POST /api/web/v1/travel/trips[...], household
+conventions: CSRF + optional Idempotency-Key, typed error envelopes):
+
+- create → GET reflects the row; the response carries the data_revision
+  bump (the wrapper owns the legacy q.bump_db_version parity bump);
+- validation matrix with EXACT messages: the legacy new-trip guard
+  "A name and a valid date range are required." (blank name, inverted
+  dates), the sync envelope wording "envelope_eur must be >= 0 and <=
+  1000000", the settings currency wording, and the sync participant /
+  checklist validators' native wording; transport-shape breaks are the
+  VALIDATION_ERROR envelope;
+- the READ model serves what is stored (the audit_log P3 precedent): a
+  stored destination or checklist text LONGER than the write caps — pushed
+  by sync or left by legacy Streamlit rows — must render instead of
+  failing response validation and 500ing the whole GET /travel read,
+  with the delete button on the broken read; WRITES stay capped at the
+  sync's STR_MAX=500 (transport 422 VALIDATION_ERROR, loc
+  body.destination, on both create and update);
+- update (checklist + destination + participants ONLY) and soft delete with
+  expense unlink; delegate False → typed 404 TRIP_NOT_FOUND; a keyed delete
+  replay replays the 200 while a keyless delete-again is the 404;
+- two-user isolation (B cannot update/delete A's trip), audit rows
+  (CREATE/UPDATE/DELETE on "trips"), claim-first idempotency (byte-identical
+  replays, no duplicate trip, actor-scoped keys, released claims after
+  PRE-commit rejections), CSRF 403 and real-app 401s.
 """
 
 from datetime import date, datetime, timedelta
+import uuid
 
 import pytest
-from fastapi import FastAPI, HTTPException
+from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
@@ -48,14 +79,16 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 import db
 from auth import hash_password
 from domain.errors import http_error, unexpected_error, validation_error
-from server.desktop.travel import TravelResponse, register_travel_routes
+from server.desktop.travel import (TravelMutationResponse, TravelResponse,
+                                   register_travel_routes)
 
 _TRAVEL = "/api/web/v1/travel"
+_TRIPS = "/api/web/v1/travel/trips"
 _TRIP_KEYS = {"id", "name", "destination", "start_date", "end_date",
               "envelope_eur", "envelope_amount", "envelope_currency",
               "dest_currency", "spent_eur", "remaining_eur", "status",
               "revision", "latitude", "longitude", "geocoded_at",
-              "checklist_done", "checklist_total"}
+              "checklist_done", "checklist_total", "checklist"}
 
 
 @pytest.fixture()
@@ -263,11 +296,16 @@ def test_travel_checklist_counts_only_dict_items(users):
     by_name = {t["name"]: t for t in body["trips"]}
     assert (by_name["Rome"]["checklist_done"],
             by_name["Rome"]["checklist_total"]) == (1, 2)
-    # The bare "not a dict" entry is filtered out of both counters.
+    # The bare "not a dict" entry is filtered out of both counters — and out
+    # of the renderable checklist rows (legacy checkbox parity, Wave 7).
     assert (by_name["Lisbon"]["checklist_done"],
             by_name["Lisbon"]["checklist_total"]) == (1, 1)
+    assert by_name["Lisbon"]["checklist"] == [{"text": "map", "done": True}]
+    assert by_name["Rome"]["checklist"] == [
+        {"text": "passport", "done": True}, {"text": "camera", "done": False}]
     assert (by_name["Tokyo"]["checklist_done"],
             by_name["Tokyo"]["checklist_total"]) == (0, 0)
+    assert by_name["Tokyo"]["checklist"] == []
 
 
 # ── Optional-field passthrough + revision ────────────────────────────────────
@@ -449,3 +487,552 @@ def test_travel_response_model_forbids_unknown_fields(users):
         nested["trips"] = [dict(body["trips"][0], nope=1)]
         with pytest.raises(ValidationError):
             TravelResponse(**nested)
+
+
+# ══ Wave-7 mutations ══════════════════════════════════════════════════════════
+# Household conventions (tests/test_desktop_household.py): stub app + stub
+# CSRF dependency; typed envelopes read off response.json()["detail"].
+
+from domain.money import MAX_AMOUNT, SUPPORTED_CURRENCIES  # noqa: E402
+
+
+def _mutation_client(user_id: int) -> TestClient:
+    app = FastAPI()
+    app.add_exception_handler(RequestValidationError, validation_error)
+    app.add_exception_handler(HTTPException, http_error)
+    app.add_exception_handler(StarletteHTTPException, http_error)
+    app.add_exception_handler(Exception, unexpected_error)
+
+    def web_current_user() -> dict[str, int]:
+        return {"user_id": user_id}
+
+    def require_csrf(request: Request,
+                     user: dict[str, int] = Depends(web_current_user)
+                     ) -> dict[str, int]:
+        if not request.headers.get("X-CSRF-Token"):
+            raise HTTPException(status_code=403, detail={
+                "code": "CSRF_INVALID",
+                "message": "CSRF token is missing or invalid"})
+        return user
+
+    register_travel_routes(app, web_current_user, require_csrf)
+    return TestClient(app)
+
+
+def _mpost(client: TestClient, path: str, body=None, key=None, csrf=True):
+    headers: dict[str, str] = {}
+    if csrf:
+        headers["X-CSRF-Token"] = "t"
+    if key is not None:
+        headers["Idempotency-Key"] = key
+    return client.post(path, headers=headers,
+                       json=body if body is not None else {})
+
+
+def _create(client: TestClient, body: dict, key=None):
+    return _mpost(client, _TRIPS, body, key)
+
+
+_TRIP_BODY = {"name": "Lisbon", "destination": "Lisbon, Portugal",
+              "start_date": "2026-10-01", "end_date": "2026-10-08",
+              "envelope_eur": 1000.0, "participants": ["Ann", " Ben "],
+              "checklist": [{"text": "passport", "done": False}]}
+
+
+def _trip_ids(uid) -> list[str]:
+    trips = db.get_trips(uid)
+    return [] if trips.empty else [str(i) for i in trips["id"]]
+
+
+def _typed(response):
+    """The typed error BODY under the real-app wiring (http_error): the
+    stub client registers the same handlers as server.desktop.app, so
+    service rejections surface as {"error": {code, message, details}}."""
+    return response.json()["error"]
+
+
+# ── Create: wire shape + GET reflection + revision bump ───────────────────────
+
+def test_create_trip_reflects_on_get_with_revision_and_audit(users):
+    uid = users[0]
+    # data_revision starts at a random 52-bit seed (db User default), so the
+    # pin compares against the getter, not a literal.
+    revision_before = db.get_data_revision(uid)
+    with _mutation_client(uid) as client:
+        created = _create(client, _TRIP_BODY)
+
+    assert created.status_code == 200, created.json()
+    body = created.json()
+    assert set(body) == {"changed", "revision", "affected_ids", "undo_token",
+                         "message", "trip_id"}
+    assert body["changed"] is True
+    assert body["undo_token"] is None
+    assert body["trip_id"] in _trip_ids(uid)
+    assert body["affected_ids"] == [body["trip_id"]]
+    assert body["revision"] == revision_before + 1   # the wrapper's bump
+    assert body["message"] == "Trip **Lisbon** created."   # legacy flash wording
+    TravelMutationResponse(**body)        # response model round-trips
+
+    with _client(uid) as reader:
+        view = reader.get(_TRAVEL).json()
+    trip = next(t for t in view["trips"] if t["id"] == body["trip_id"])
+    assert trip["name"] == "Lisbon"
+    assert trip["destination"] == "Lisbon, Portugal"
+    assert trip["start_date"] == "2026-10-01"
+    assert trip["end_date"] == "2026-10-08"
+    assert trip["envelope_eur"] == 1000.0
+    assert trip["envelope_currency"] == "EUR"   # NULL envelope -> reader fallback
+    assert trip["dest_currency"] == "EUR"
+    assert (trip["checklist_done"], trip["checklist_total"]) == (0, 1)
+    assert trip["revision"] == 1          # db.add_trip's own row revision
+    assert trip["status"] in ("PAST", "ACTIVE", "UPCOMING")
+
+    # audit trail: the delegate's CREATE row, exact table/action (the
+    # account's REGISTER row is filtered out)
+    audit = db.get_audit_log(uid, limit=10)
+    assert set(audit["action"]) == {"CREATE", "REGISTER"}
+    trips_audit = audit[audit["table_name"] == "trips"]
+    assert set(trips_audit["action"]) == {"CREATE"}
+    assert set(trips_audit["record_id"]) == {body["trip_id"]}
+
+
+def test_create_trip_minimal_body_defaults_to_legacy_shape(users):
+    uid = users[0]
+    with _mutation_client(uid) as client:
+        created = _create(client, {"name": "  Someday  "})
+
+    assert created.status_code == 200, created.json()
+    trip_id = created.json()["trip_id"]
+    # the name is stripped (legacy strips before add_trip)
+    trips = db.get_trips(uid)
+    row = trips.loc[trips["id"] == trip_id].iloc[0]
+    assert row["name"] == "Someday"
+    assert row["destination"] == ""
+    assert row["envelope_eur"] == 0.0
+    assert row["dest_currency"] == "EUR"
+    assert row["envelope_currency"] is None   # legacy dialog never passes it
+    assert list(row["participants_json"] or []) == []
+    assert list(row["checklist_json"] or []) == []
+
+
+# ── Validation matrix: EXACT typed messages ───────────────────────────────────
+
+def test_create_blank_name_gets_the_exact_legacy_guard(users):
+    with _mutation_client(users[0]) as client:
+        response = _create(client, dict(_TRIP_BODY, name="   "))
+
+    assert response.status_code == 422
+    assert _typed(response) == {
+        "code": "MUTATION_REJECTED", "details": None,
+        "message": "A name and a valid date range are required."}
+    assert _trip_ids(users[0]) == []
+
+
+def test_create_inverted_dates_get_the_exact_legacy_guard(users):
+    with _mutation_client(users[0]) as client:
+        response = _create(client, dict(_TRIP_BODY,
+                                        start_date="2026-10-08",
+                                        end_date="2026-10-01"))
+
+    assert response.status_code == 422
+    assert _typed(response) == {
+        "code": "MUTATION_REJECTED", "details": None,
+        "message": "A name and a valid date range are required."}
+    assert _trip_ids(users[0]) == []
+
+
+def test_create_envelope_bounds_use_the_sync_wording(users):
+    detail = {"code": "MUTATION_REJECTED", "details": None,
+              "message": f"envelope_eur must be >= 0 and <= {MAX_AMOUNT:g}"}
+    with _mutation_client(users[0]) as client:
+        over = _create(client, dict(_TRIP_BODY,
+                                    envelope_eur=MAX_AMOUNT + 0.01))
+        negative = _create(client, dict(_TRIP_BODY, envelope_eur=-1.0))
+    assert over.status_code == negative.status_code == 422
+    assert _typed(over) == detail
+    assert _typed(negative) == detail
+    assert _trip_ids(users[0]) == []
+
+
+def test_create_unsupported_currencies_are_rejected(users):
+    supported = ", ".join(SUPPORTED_CURRENCIES)
+    with _mutation_client(users[0]) as client:
+        bad_local = _create(client, dict(_TRIP_BODY, dest_currency="XX"))
+        bad_envelope = _create(client, dict(_TRIP_BODY,
+                                            envelope_currency="XX"))
+    assert bad_local.status_code == bad_envelope.status_code == 422
+    assert _typed(bad_local) == {
+        "code": "MUTATION_REJECTED", "details": None,
+        "message": f"Unsupported currency 'XX'. Choose one of: {supported}."}
+    assert _typed(bad_envelope) == _typed(bad_local)
+
+
+def test_create_participants_validation_is_the_sync_validator(users):
+    native = {"code": "MUTATION_REJECTED", "details": None,
+              "message": "participants_json must be a list of short strings"}
+    with _mutation_client(users[0]) as client:
+        # over-long participant (transport list[str] passes it through)
+        long_one = _create(client, dict(_TRIP_BODY, participants=["x" * 501]))
+        # over the sync's 100-item cap
+        too_many = _create(client, dict(_TRIP_BODY,
+                                        participants=[f"p{i}" for i in range(101)]))
+        # wrong shape at the transport layer -> VALIDATION_ERROR envelope
+        wrong = _mpost(client, _TRIPS, dict(_TRIP_BODY, participants="solo"))
+        non_str = _mpost(client, _TRIPS, dict(_TRIP_BODY, participants=[42]))
+
+    for response in (long_one, too_many):
+        assert response.status_code == 422, response.json()
+        assert _typed(response) == native, response.json()
+    for response in (wrong, non_str):
+        assert response.status_code == 422, response.json()
+        assert response.json()["error"]["code"] == "VALIDATION_ERROR"
+    assert _trip_ids(users[0]) == []
+
+
+def test_create_checklist_validation_is_the_sync_validator(users):
+    native = {"code": "MUTATION_REJECTED", "details": None,
+              "message": "checklist_json must be a list of {text, done} items"}
+    bad_items = [
+        [{"text": "x", "done": False}] * 101,            # over the cap
+        [{"text": "x", "done": False, "nope": 1}],       # unknown item key
+        [{"text": 5, "done": False}],                    # non-string text
+        [{"text": "x", "done": "yes"}],                  # non-bool done
+    ]
+    with _mutation_client(users[0]) as client:
+        for items in bad_items:
+            response = _create(client, dict(_TRIP_BODY, checklist=items))
+            assert response.status_code == 422, response.json()
+            assert _typed(response) == native, items
+        # a non-dict item cannot even reach the service: transport envelope
+        transport = _mpost(client, _TRIPS,
+                           dict(_TRIP_BODY, checklist=["not a dict"]))
+    assert transport.status_code == 422
+    assert transport.json()["error"]["code"] == "VALIDATION_ERROR"
+    assert _trip_ids(users[0]) == []
+
+
+def test_create_destination_beyond_the_old_read_cap_round_trips(users):
+    """THE brick scenario, fixed read-side (audit_log P3 precedent): a
+    300-char destination is inside the transport's 500 write cap (sync
+    parity), so create MUST succeed — and the READ model must then serve
+    the stored string verbatim. The old max_length=200 READ cap let the
+    write land and then 500ed the whole GET /travel (delete button on a
+    broken read). RED-first pin: this failed with a 500 until the read
+    cap came off."""
+    uid = users[0]
+    with _mutation_client(uid) as client:
+        created = _create(client, dict(_TRIP_BODY, destination="x" * 300))
+        assert created.status_code == 200, created.json()
+        trip_id = created.json()["trip_id"]
+
+    with _client(uid) as reader:
+        response = reader.get(_TRAVEL)
+    assert response.status_code == 200, response.text
+    trip = next(t for t in response.json()["trips"] if t["id"] == trip_id)
+    assert trip["destination"] == "x" * 300
+
+
+def test_read_serves_oversized_legacy_rows_intact(users):
+    """The READ model serves what is stored even BEYOND the sync write cap
+    (audit_log P3 precedent): a simulated legacy/sync row with a >500-char
+    destination AND a >500-char checklist text must render intact, not
+    fail response validation and 500 the whole GET /travel. Seeded via
+    db.update_trip directly — the owning write delegate — read-fixture
+    style (the db.log_audit seed precedent), because no API may WRITE
+    past STR_MAX=500. RED-first pin: this failed with a 500 until the
+    read caps came off."""
+    uid = users[0]
+    trip_id = _trip(uid, "Legacy row")
+    assert db.update_trip(uid, trip_id, {
+        # a >120-char NAME too: the legacy dialog's Trip-name text_input is
+        # unbounded, and the old read cap of 120 bricked GET the same way
+        "name": "n" * 600,
+        "destination": "d" * 501,
+        "checklist_json": [{"text": "c" * 501, "done": False}]})
+
+    with _client(uid) as reader:
+        response = reader.get(_TRAVEL)
+    assert response.status_code == 200, response.text
+    trip = next(t for t in response.json()["trips"] if t["id"] == trip_id)
+    assert trip["name"] == "n" * 600
+    assert trip["destination"] == "d" * 501
+    assert (trip["checklist_done"], trip["checklist_total"]) == (0, 1)
+    assert trip["checklist"] == [{"text": "c" * 501, "done": False}]
+
+
+def test_create_destination_write_cap_is_the_sync_500(users):
+    """WRITES keep the sync STR_MAX=500 cap (transport VALIDATION_ERROR,
+    loc body.destination): a 501-char destination is rejected at the door,
+    writes nothing, and the read stays healthy."""
+    uid = users[0]
+    with _mutation_client(uid) as client:
+        over = _create(client, dict(_TRIP_BODY, destination="x" * 501))
+
+    assert over.status_code == 422, over.json()
+    body = over.json()
+    assert body["error"]["code"] == "VALIDATION_ERROR"
+    assert body["error"]["message"] == "Request validation failed"
+    assert body["error"]["details"][0]["loc"] == ["body", "destination"]
+    assert _trip_ids(uid) == []          # nothing written
+    with _client(uid) as reader:
+        assert reader.get(_TRAVEL).status_code == 200
+
+
+def test_create_rejection_releases_the_key_for_the_corrected_payload(users):
+    """PRE-commit rejection: the claim is released (burn-safe), so the same
+    key retries into success once the payload is valid (household pin)."""
+    uid = users[0]
+    with _mutation_client(uid) as client:
+        rejected = _create(client, dict(_TRIP_BODY, name="   "),
+                           key="travel-create-1")
+        ok = _create(client, _TRIP_BODY, key="travel-create-1")
+    assert rejected.status_code == 422
+    assert ok.status_code == 200, ok.json()
+    assert len(_trip_ids(uid)) == 1
+
+
+# ── Update: checklist + destination + participants ONLY ───────────────────────
+
+def test_update_trip_checklist_destination_and_participants(users):
+    uid = users[0]
+    with _mutation_client(uid) as client:
+        trip_id = _create(client, _TRIP_BODY).json()["trip_id"]
+        revision_after_create = db.get_data_revision(uid)
+
+        checklist = _mpost(client, f"{_TRIPS}/{trip_id}/update", {
+            "checklist": [{"text": "passport", "done": True},
+                          {"text": "camera", "done": False}]})
+        assert checklist.status_code == 200, checklist.json()
+        assert checklist.json()["changed"] is True
+        assert checklist.json()["trip_id"] == trip_id
+        assert checklist.json()["affected_ids"] == [trip_id]
+        assert checklist.json()["revision"] == revision_after_create + 1
+
+        dest = _mpost(client, f"{_TRIPS}/{trip_id}/update", {
+            "destination": "Lisbon, Portugal (picked)",
+            "participants": ["Ann", "Ben"]})
+        assert dest.status_code == 200, dest.json()
+        assert dest.json()["revision"] == revision_after_create + 2
+
+    with _client(uid) as reader:
+        trip = next(t for t in reader.get(_TRAVEL).json()["trips"]
+                    if t["id"] == trip_id)
+    assert (trip["checklist_done"], trip["checklist_total"]) == (1, 2)
+    assert trip["destination"] == "Lisbon, Portugal (picked)"
+    assert trip["revision"] == 3          # add_trip=1 + two updates
+
+    audit = db.get_audit_log(uid, limit=10)
+    trips_audit = list(audit[audit["table_name"] == "trips"]["action"])
+    assert trips_audit == ["UPDATE", "UPDATE", "CREATE"]
+
+
+def test_update_empty_body_is_rejected(users):
+    uid = users[0]
+    with _mutation_client(uid) as client:
+        trip_id = _create(client, _TRIP_BODY).json()["trip_id"]
+        response = _mpost(client, f"{_TRIPS}/{trip_id}/update", {})
+    assert response.status_code == 422
+    assert _typed(response)["code"] == "MUTATION_REJECTED"
+
+
+def test_update_checklist_validation_is_the_sync_validator(users):
+    uid = users[0]
+    with _mutation_client(uid) as client:
+        trip_id = _create(client, _TRIP_BODY).json()["trip_id"]
+        response = _mpost(client, f"{_TRIPS}/{trip_id}/update", {
+            "checklist": [{"text": "x", "done": False, "nope": 1}]})
+    assert response.status_code == 422
+    assert _typed(response) == {
+        "code": "MUTATION_REJECTED", "details": None,
+        "message": "checklist_json must be a list of {text, done} items"}
+
+
+def test_update_destination_write_cap_is_the_sync_500(users):
+    """The same sync STR_MAX=500 write cap on the update line: a 501-char
+    destination is a transport VALIDATION_ERROR (loc body.destination) and
+    the stored destination is untouched — not a service MUTATION_REJECTED,
+    and never a silent 200 that stores past sync acceptance."""
+    uid = users[0]
+    with _mutation_client(uid) as client:
+        trip_id = _create(client, _TRIP_BODY).json()["trip_id"]
+        response = _mpost(client, f"{_TRIPS}/{trip_id}/update",
+                          {"destination": "x" * 501})
+    assert response.status_code == 422, response.json()
+    assert response.json()["error"]["code"] == "VALIDATION_ERROR"
+    assert response.json()["error"]["message"] == "Request validation failed"
+    assert response.json()["error"]["details"][0]["loc"] == [
+        "body", "destination"]
+    trips = db.get_trips(uid)
+    row = trips.loc[trips["id"] == trip_id].iloc[0]
+    assert row["destination"] == "Lisbon, Portugal"   # unchanged
+
+
+def test_update_or_delete_a_foreign_trip_is_404(users):
+    owner, stranger = users
+    with _mutation_client(owner) as client:
+        trip_id = _create(client, _TRIP_BODY).json()["trip_id"]
+
+    with _mutation_client(stranger) as other:
+        updated = _mpost(other, f"{_TRIPS}/{trip_id}/update",
+                         {"destination": "hijacked"})
+        deleted = _mpost(other, f"{_TRIPS}/{trip_id}/delete")
+    assert updated.status_code == deleted.status_code == 404
+    assert _typed(updated) == {"code": "TRIP_NOT_FOUND", "details": None,
+                               "message": "Trip not found."}
+    assert _typed(deleted) == _typed(updated)
+    # the owner's trip is untouched
+    trips = db.get_trips(owner)
+    row = trips.loc[trips["id"] == trip_id].iloc[0]
+    assert row["destination"] == "Lisbon, Portugal"
+
+
+def test_update_unknown_trip_is_404(users):
+    with _mutation_client(users[0]) as client:
+        response = _mpost(client, f"{_TRIPS}/{uuid.uuid4()}/update",
+                          {"destination": "nowhere"})
+    assert response.status_code == 404
+    assert _typed(response) == {"code": "TRIP_NOT_FOUND", "details": None,
+                                "message": "Trip not found."}
+
+
+# ── Delete: soft delete + expense unlink ──────────────────────────────────────
+
+def test_delete_trip_unlinks_expenses_and_stops_the_spend(users):
+    uid = users[0]
+    today = date.today()
+    with _mutation_client(uid) as client:
+        trip_id = _create(client, _TRIP_BODY).json()["trip_id"]
+    _expense(uid, today - timedelta(days=1), "Travel", 42.5, "flight",
+             trip_id=trip_id)
+
+    with _mutation_client(uid) as client:
+        deleted = _mpost(client, f"{_TRIPS}/{trip_id}/delete")
+
+    assert deleted.status_code == 200, deleted.json()
+    assert deleted.json()["changed"] is True
+    assert deleted.json()["trip_id"] == trip_id
+    assert deleted.json()["affected_ids"] == [trip_id]
+    # the trip is gone from the read model …
+    with _client(uid) as reader:
+        view = reader.get(_TRAVEL).json()
+    assert all(t["id"] != trip_id for t in view["trips"])
+    # … and the linked expense is UNLINKED in storage (delegate semantics)
+    expenses = db.get_expenses(uid)
+    assert expenses.loc[expenses["description"] == "flight"]["trip_id"].isna().all()
+    # audit DELETE row (REGISTER filtered out; newest first)
+    audit = db.get_audit_log(uid, limit=10)
+    trips_audit = audit[audit["table_name"] == "trips"]
+    assert list(trips_audit["action"]) == ["DELETE", "CREATE"]
+    assert trips_audit.iloc[0]["record_id"] == trip_id
+
+
+def test_delete_twice_is_a_keyless_404(users):
+    uid = users[0]
+    with _mutation_client(uid) as client:
+        trip_id = _create(client, _TRIP_BODY).json()["trip_id"]
+        first = _mpost(client, f"{_TRIPS}/{trip_id}/delete")
+        again = _mpost(client, f"{_TRIPS}/{trip_id}/delete")
+    assert first.status_code == 200
+    assert again.status_code == 404
+    assert _typed(again) == {"code": "TRIP_NOT_FOUND", "details": None,
+                             "message": "Trip not found."}
+
+
+def test_keyed_delete_replay_is_byte_identical_while_keyless_is_404(users):
+    uid = users[0]
+    with _mutation_client(uid) as client:
+        trip_id = _create(client, _TRIP_BODY).json()["trip_id"]
+        first = _mpost(client, f"{_TRIPS}/{trip_id}/delete", key="del-1")
+        replay = _mpost(client, f"{_TRIPS}/{trip_id}/delete", key="del-1")
+        keyless = _mpost(client, f"{_TRIPS}/{trip_id}/delete")
+    assert first.status_code == replay.status_code == 200
+    assert replay.json() == first.json()      # the cached outcome replays
+    assert keyless.status_code == 404
+
+
+# ── Idempotency: create replays, key reuse, actor scoping ─────────────────────
+
+def test_create_idempotent_replay_is_byte_identical_without_duplicates(users):
+    uid = users[0]
+    with _mutation_client(uid) as client:
+        first = _create(client, _TRIP_BODY, key="travel-create-2")
+        replay = _create(client, _TRIP_BODY, key="travel-create-2")
+        mismatch = _create(client, dict(_TRIP_BODY, name="Other"),
+                           key="travel-create-2")
+    assert first.status_code == replay.status_code == 200
+    assert replay.json() == first.json()      # byte-identical replay
+    assert mismatch.status_code == 409
+    assert _typed(mismatch) == {
+        "code": "IDEMPOTENCY_KEY_REUSED", "details": None,
+        "message": "Idempotency key reused with a different payload"}
+    assert len(_trip_ids(uid)) == 1           # no duplicate trip
+
+
+def test_create_keys_are_actor_scoped(users):
+    first, second = users
+    with _mutation_client(first) as mine:
+        own = _create(mine, _TRIP_BODY, key="travel-shared-key")
+    with _mutation_client(second) as theirs:
+        foreign = _create(theirs, _TRIP_BODY, key="travel-shared-key")
+    assert own.status_code == foreign.status_code == 200
+    assert own.json()["trip_id"] != foreign.json()["trip_id"]
+    assert len(_trip_ids(first)) == 1 and len(_trip_ids(second)) == 1
+
+
+def test_keyed_update_replay_is_byte_identical(users):
+    uid = users[0]
+    with _mutation_client(uid) as client:
+        trip_id = _create(client, _TRIP_BODY).json()["trip_id"]
+        first = _mpost(client, f"{_TRIPS}/{trip_id}/update",
+                       {"checklist": [{"text": "map", "done": False}]},
+                       key="upd-1")
+        replay = _mpost(client, f"{_TRIPS}/{trip_id}/update",
+                        {"checklist": [{"text": "map", "done": False}]},
+                        key="upd-1")
+    assert first.status_code == replay.status_code == 200
+    assert replay.json() == first.json()
+    trips = db.get_trips(uid)
+    row = trips.loc[trips["id"] == trip_id].iloc[0]
+    assert row["revision"] == 2               # add_trip + ONE update
+
+
+# ── CSRF + real-app auth controls ─────────────────────────────────────────────
+
+def test_travel_mutations_require_csrf(users):
+    uid = users[0]
+    with _mutation_client(uid) as client:
+        for path, body in ((_TRIPS, _TRIP_BODY),
+                           (f"{_TRIPS}/00000000-0000-0000-0000-000000000001/update",
+                            {"destination": "x"}),
+                           (f"{_TRIPS}/00000000-0000-0000-0000-000000000001/delete",
+                            {})):
+            response = _mpost(client, path, body, csrf=False)
+            assert response.status_code == 403, path
+            assert _typed(response) == {
+                "code": "CSRF_INVALID", "details": None,
+                "message": "CSRF token is missing or invalid"}
+    assert _trip_ids(uid) == []               # nothing written
+
+
+def test_travel_mutation_routes_require_authentication():
+    from server.desktop.app import app
+
+    with TestClient(app) as client:
+        for path, body in ((_TRIPS, {"name": "X"}),
+                           (f"{_TRIPS}/00000000-0000-0000-0000-000000000001/update",
+                            {}),
+                           (f"{_TRIPS}/00000000-0000-0000-0000-000000000001/delete",
+                            {})):
+            response = client.post(path, json=body)
+            assert response.status_code == 401, path
+            assert response.json() == {
+                "error": {"code": "UNAUTHENTICATED",
+                          "message": "Authentication required",
+                          "details": None}}
+
+
+def test_travel_create_unknown_extra_field_is_rejected(users):
+    with _mutation_client(users[0]) as client:
+        response = _mpost(client, _TRIPS, dict(_TRIP_BODY, mystery=1))
+    assert response.status_code == 422
+    assert response.json()["error"]["code"] == "VALIDATION_ERROR"
