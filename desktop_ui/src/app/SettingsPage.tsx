@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import {
   createOperationKeys, withOperationKey,
-  type ApiClient, type Bootstrap, type Session, type SettingsUpdateInput,
-  type SettingsView,
+  type ApiClient, type Bootstrap, type MutationResponse, type Session,
+  type SettingsUpdateInput, type SettingsView, type MlModelsResponse,
 } from '../api/client';
 
 // Legacy parity (app_pages/settings.py Currency tab): the editor lists every
@@ -11,6 +11,23 @@ import {
 function currencyOptions(rates: Record<string, number>): string[] {
   return ['EUR', ...Object.keys(rates).filter((code) => code !== 'EUR').sort()];
 }
+
+// Legacy parity (app_pages/settings.py tab_ml _fmt_metrics): ratios in
+// [0, 1] (except auto_threshold) render as percentages, other numbers with
+// two decimals; no metrics reads "no metrics".
+function formatMetrics(metrics: Record<string, number>): string {
+  const parts = Object.entries(metrics ?? {}).map(([key, value]) => {
+    if (typeof value !== 'number' || Number.isNaN(value)) return `${key} ${value}`;
+    if (value >= 0 && value <= 1 && key !== 'auto_threshold') {
+      return `${key} ${Math.round(value * 100)}%`;
+    }
+    return `${key} ${value.toFixed(2)}`;
+  });
+  return parts.length > 0 ? parts.join(' · ') : 'no metrics';
+}
+
+type MlAction = (modelId: number, csrfToken: string, idempotencyKey?: string) =>
+  Promise<MutationResponse>;
 
 export function SettingsPage({ client, live }: { client: ApiClient; live: boolean }) {
   const [bootstrap, setBootstrap] = useState<Bootstrap | null>(null);
@@ -23,6 +40,13 @@ export function SettingsPage({ client, live }: { client: ApiClient; live: boolea
   const [displayName, setDisplayName] = useState('');
   const [currency, setCurrency] = useState('EUR');
   const [ratesDraft, setRatesDraft] = useState<Record<string, number>>({});
+  // ML models (Wave 8-A, legacy tab_ml parity). The ML load is its own
+  // refresher that never rejects: a failed read must not blank the whole
+  // settings page (PlanPage convention).
+  const [ml, setMl] = useState<MlModelsResponse | null>(null);
+  const [mlError, setMlError] = useState<string | null>(null);
+  const [mlMessage, setMlMessage] = useState<string | null>(null);
+  const [mlActionError, setMlActionError] = useState<string | null>(null);
   const original = useRef<SettingsView | null>(null);
   const operationKeys = useRef(createOperationKeys('settings')).current;
 
@@ -57,6 +81,43 @@ export function SettingsPage({ client, live }: { client: ApiClient; live: boolea
       setBootstrap(boot);
       applySettings(view);
     } catch { /* keep the last rendered state */ }
+  }
+
+  async function reloadMl() {
+    try {
+      setMl(await client.mlModels());
+      setMlError(null);
+    } catch (reason) {
+      setMlError(reason instanceof Error ? reason.message : 'Could not load ML models.');
+    }
+  }
+
+  useEffect(() => {
+    if (!live) return;
+    void reloadMl();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [client, live]);
+
+  // ML lifecycle actions (legacy tab_ml): only the states the legacy UI
+  // offers are offered here — a CANDIDATE can Activate/Discard, an ACTIVE
+  // model can Deactivate; server guard messages surface verbatim.
+  async function runMlAction(scope: string, modelId: number, action: MlAction) {
+    if (!csrfToken || busyScope !== null) return;
+    setBusyScope(scope);
+    setMlActionError(null);
+    setMlMessage(null);
+    try {
+      await withOperationKey(operationKeys, scope, async () => {
+        const result = await action(modelId, csrfToken, operationKeys.key(scope));
+        setMlMessage(result.message || 'Done.');
+      });
+      operationKeys.release(scope);
+    } catch (reason) {
+      setMlActionError(reason instanceof Error ? reason.message : 'The operation failed.');
+    } finally {
+      setBusyScope(null);
+      await reloadMl();
+    }
   }
 
   async function runMutation(scope: string, action: () => Promise<void>) {
@@ -180,6 +241,63 @@ export function SettingsPage({ client, live }: { client: ApiClient; live: boolea
                 disabled={!csrfToken || busyScope !== null || !dirty}>Save settings</button>
         <button type="button" onClick={() => void refreshRates()}
                 disabled={!csrfToken || busyScope !== null}>Refresh rates now</button>
+      </section>
+      <section aria-labelledby="ml-heading">
+        <h2 id="ml-heading">ML models</h2>
+        <p className="muted">Training runs automatically on your labelled expenses and only ever registers a candidate — activation is always your explicit choice. Any category correction produces a new candidate; the previously active model keeps serving until you switch.</p>
+        {mlError && <p className="muted">{`ML models unavailable: ${mlError}`}</p>}
+        {ml && (
+          <>
+            <p className="muted">{ml.status_line}</p>
+            {mlActionError && <p role="alert" aria-label={mlActionError}>{mlActionError}</p>}
+            {mlMessage && <p role="status" aria-label={mlMessage}>{mlMessage}</p>}
+            {ml.models.length === 0 && (
+              <EmptyState message="No trained model yet. Once you have logged a handful of expenses, the app trains a candidate on your own categories automatically — it never goes live on its own. You review and activate it here." />
+            )}
+            {ml.models.map((group) => {
+              const active = group.active;
+              const candidate = group.candidate;
+              // Legacy ACTIVE-badge wording (tab_ml): stale means the data
+              // changed since the active model was trained.
+              const activeLabel = group.active_stale
+                ? 'Active — your data changed since training'
+                : 'Active';
+              return (
+                <div key={group.name}>
+                  {active && (
+                    <>
+                      <p className="activity-row">
+                        <span>{`${group.name} v${active.version}`}</span>
+                        <strong>{activeLabel}</strong>
+                      </p>
+                      <p className="muted">{`${formatMetrics(active.metrics)} · trained on ${active.trained_rows} rows`}</p>
+                      <button type="button" title="Turn suggestions off. Artifacts and history are kept."
+                              onClick={() => void runMlAction('ml-deactivate', active.id, (id, token, key) => client.deactivateMlModel(id, token, key))}
+                              disabled={!csrfToken || busyScope !== null}>Deactivate</button>
+                    </>
+                  )}
+                  {candidate && (
+                    <>
+                      <p className="activity-row">
+                        <span>{`Candidate ${group.name} v${candidate.version}`}</span>
+                        <strong>{group.candidate_status}</strong>
+                      </p>
+                      <p className="muted">{`${formatMetrics(candidate.metrics)} · trained on ${candidate.trained_rows} rows`}</p>
+                      <button type="button" onClick={() => void runMlAction('ml-activate', candidate.id, (id, token, key) => client.activateMlModel(id, token, key))}
+                              disabled={!csrfToken || busyScope !== null}>Activate</button>
+                      <button type="button" title="Remove this candidate only. The active model and other versions are untouched."
+                              onClick={() => void runMlAction('ml-discard', candidate.id, (id, token, key) => client.discardMlModel(id, token, key))}
+                              disabled={!csrfToken || busyScope !== null}>Discard</button>
+                    </>
+                  )}
+                  {(group.versions.length > 1 || !active) && (
+                    <p className="muted">{`${group.name} version history: ${group.versions.map((v) => `v${v.version} — ${formatMetrics(v.metrics)} — ${v.trained_rows} rows${v.is_active ? ' · active' : ''}`).join(' | ')}`}</p>
+                  )}
+                </div>
+              );
+            })}
+          </>
+        )}
       </section>
     </main>
   );

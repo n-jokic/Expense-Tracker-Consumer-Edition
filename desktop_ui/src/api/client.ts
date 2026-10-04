@@ -274,6 +274,35 @@ export type SettingsView = {
 export type SettingsUpdateInput = {
   currency?: string; rates?: Record<string, number>; display_name?: string;
 };
+// Pinned contracts for the ML-model endpoints (Wave 8-A) — the legacy
+// Settings "ML" tab (app_pages/settings.py tab_ml) as data. GET /ml/models
+// is a STRICT allowlist (extra="forbid" server model): versions grouped per
+// name with the ACTIVE row, the CANDIDATE (newest version awaiting review)
+// and the tab's verbatim candidate-status strings, plus the ml_status_line
+// composition and the labelled-expense count. Artifact paths/hashes have NO
+// field — server filesystem details never reach the wire. Mutations are the
+// plain MutationResponse (no ML-specific variant): no undo token exists for
+// ML transitions and revision is always null (the legacy tab never bumps the
+// data revision); ids are ml_models ROW ids and travel in paths only.
+export type MlModelVersion = {
+  id: number; name: string; version: number; trained_rows: number;
+  trained_at: string; dataset_fingerprint: string;
+  metrics: Record<string, number>; is_active: boolean;
+};
+export type MlModelGroup = {
+  name: string;
+  active: MlModelVersion | null;
+  active_stale: boolean;
+  candidate: MlModelVersion | null;
+  candidate_status: string | null;
+  versions: MlModelVersion[];
+};
+export type MlModelsResponse = {
+  models: MlModelGroup[];
+  active_model_id: number | null;
+  status_line: string;
+  labelled_count: number;
+};
 // Pinned contract for GET /api/web/v1/audit-log (Wave 5G, unit G4). The
 // window is the latest `limit` entries (default 200, cap 1000); action is
 // an exact-match filter and agent_only keeps rows whose action is AGENT or
@@ -630,6 +659,13 @@ export function createApiClient(baseUrl = '') {
       patch<MutationResponse>('/api/web/v1/settings', body, csrfToken, undefined, idempotencyKey),
     refreshRates: (csrfToken: string, idempotencyKey?: string) =>
       post<MutationResponse>('/api/web/v1/settings/rates/refresh', {}, csrfToken, idempotencyKey),
+    mlModels: () => get<MlModelsResponse>('/api/web/v1/ml/models'),
+    activateMlModel: (modelId: number, csrfToken: string, idempotencyKey?: string) =>
+      post<MutationResponse>(`/api/web/v1/ml/models/${modelId}/activate`, {}, csrfToken, idempotencyKey),
+    deactivateMlModel: (modelId: number, csrfToken: string, idempotencyKey?: string) =>
+      post<MutationResponse>(`/api/web/v1/ml/models/${modelId}/deactivate`, {}, csrfToken, idempotencyKey),
+    discardMlModel: (modelId: number, csrfToken: string, idempotencyKey?: string) =>
+      post<MutationResponse>(`/api/web/v1/ml/models/${modelId}/discard`, {}, csrfToken, idempotencyKey),
     auditLog: (params: AuditLogParams = {}) => {
       const query = new URLSearchParams();
       if (params.limit !== undefined) query.set('limit', String(params.limit));
