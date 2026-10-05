@@ -296,6 +296,41 @@ export type SettingsView = {
 export type SettingsUpdateInput = {
   currency?: string; rates?: Record<string, number>; display_name?: string;
 };
+// Pinned contracts for the AI-assistant settings endpoints (Wave 8-B — the
+// legacy Settings AI tab, app_pages/settings_ai.py, as data). GET
+// /settings/ai is a STRICT allowlist (extra="forbid" server model) carrying
+// the NON-SECRET projection ONLY: provider, api family, base/model, local
+// model + GPU layers, the OCR cloud-fallback opt-in, the local runtime
+// status and the boolean api_key_set — the stored ciphertext has no field
+// and its value can never reach the wire. PATCH /settings/ai mirrors the
+// legacy save; ai_api_key is WRITE-ONLY (blank/omitted = keep the stored
+// key — the legacy form has no clear affordance) and the server encrypts it
+// on arrival. POST /settings/ai/test-summary is the legacy "Test summary"
+// button against the saved settings: ok=true carries the summary,
+// ok=false the exact legacy failure message.
+export type AiSettingsView = {
+  ai_provider: 'none' | 'local' | 'api' | string | null;
+  ai_api_kind: 'openai_compatible' | 'anthropic' | 'gemini' | string | null;
+  ai_api_base: string | null;
+  ai_api_model: string | null;
+  ai_local_model: string | null;
+  ai_local_gpu_layers: number | null;
+  ocr_cloud_fallback: boolean;
+  api_key_set: boolean;
+  ai_local_runtime_ready: boolean | null;
+  ai_local_runtime_diagnostic: string | null;
+};
+export type AiSettingsUpdateInput = {
+  ai_provider?: 'none' | 'local' | 'api';
+  ai_api_kind?: 'openai_compatible' | 'anthropic' | 'gemini';
+  ai_api_base?: string; ai_api_model?: string;
+  ai_local_model?: string; ai_local_gpu_layers?: number;
+  ocr_cloud_fallback?: boolean;
+  ai_api_key?: string;
+};
+export type AiTestSummaryResponse = {
+  ok: boolean; summary: string | null; message: string | null;
+};
 // Pinned contracts for the ML-model endpoints (Wave 8-A) — the legacy
 // Settings "ML" tab (app_pages/settings.py tab_ml) as data. GET /ml/models
 // is a STRICT allowlist (extra="forbid" server model): versions grouped per
@@ -681,6 +716,11 @@ export function createApiClient(baseUrl = '') {
       patch<MutationResponse>('/api/web/v1/settings', body, csrfToken, undefined, idempotencyKey),
     refreshRates: (csrfToken: string, idempotencyKey?: string) =>
       post<MutationResponse>('/api/web/v1/settings/rates/refresh', {}, csrfToken, idempotencyKey),
+    aiSettings: () => get<AiSettingsView>('/api/web/v1/settings/ai'),
+    updateAiSettings: (body: AiSettingsUpdateInput, csrfToken: string, idempotencyKey?: string) =>
+      patch<MutationResponse>('/api/web/v1/settings/ai', body, csrfToken, undefined, idempotencyKey),
+    testAiSummary: (csrfToken: string, idempotencyKey?: string) =>
+      post<AiTestSummaryResponse>('/api/web/v1/settings/ai/test-summary', {}, csrfToken, idempotencyKey),
     mlModels: () => get<MlModelsResponse>('/api/web/v1/ml/models'),
     activateMlModel: (modelId: number, csrfToken: string, idempotencyKey?: string) =>
       post<MutationResponse>(`/api/web/v1/ml/models/${modelId}/activate`, {}, csrfToken, idempotencyKey),

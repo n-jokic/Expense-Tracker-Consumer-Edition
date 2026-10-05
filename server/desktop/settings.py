@@ -1,8 +1,10 @@
-"""Settings for the native desktop client (Wave 5G-G3, minimal): a STRICT
-allowlist read of the safe settings keys plus the legacy-parity editable
-core — display name, display currency and the manual rate table
-(PATCH /settings) and the "Refresh rates now" action
-(POST /settings/rates/refresh).
+"""Settings for the native desktop client (Wave 5G-G3, extended Wave 8-B):
+a STRICT allowlist read of the safe settings keys plus the legacy-parity
+editable core — display name, display currency and the manual rate table
+(PATCH /settings), the "Refresh rates now" action
+(POST /settings/rates/refresh) and, since Wave 8-B, the AI-assistant
+surface (GET/PATCH /settings/ai, POST /settings/ai/test-summary) mirroring
+app_pages/settings_ai.py.
 
 The GET response model is extra="forbid" and carries ONLY safe keys: the
 deliberate superset of app.py's _BOOTSTRAP_KEYS safe entries plus this
@@ -12,6 +14,17 @@ imap_app_password_enc, ai_api_key_enc, alert_email, gh_repo, imap_*) has NO
 field in the model — a stored secret cannot appear on the wire, and an
 over-projection fails LOUD at model construction instead of being silently
 dropped (allowlist, never denylist).
+
+The Wave 8-B AI projection is its OWN strict allowlist model
+(AiSettingsView, extra="forbid"): the non-secret AI settings, the local
+runtime status and the boolean api_key_set — the stored ciphertext
+ai_api_key_enc has NO field there either. GET /settings stays at its pinned
+12-key shape (the G3 contract, pinned exact-set in
+tests/test_desktop_settings.py). The PATCH body accepts the write-only
+``ai_api_key`` ONCE — it travels to the service, which encrypts it
+immediately; the transport deliberately sets NO length cap on that one
+field so an oversized key is rejected by the SERVICE (which never echoes
+the value) instead of landing in a pydantic 422 body.
 
 Mutations are CSRF-guarded, accept an OPTIONAL Idempotency-Key and delegate
 to services/settings_commands.py, which owns the ENTIRE durable idempotency
@@ -26,7 +39,7 @@ changed=false and the exact legacy message — never a 5xx (decision 7).
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Annotated, Any, Callable
+from typing import Annotated, Any, Callable, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints
@@ -102,6 +115,79 @@ class SettingsActionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+# ── Wave 8-B: the AI-assistant surface (app_pages/settings_ai.py) ─────────────
+
+class AiSettingsView(BaseModel):
+    """GET /settings/ai — the STRICT NON-SECRET AI projection
+    (extra="forbid"): the stored AI settings, the local runtime status
+    (llm.local_runtime_status, evaluated only for the local provider — the
+    legacy renders the badge in that branch alone) and the boolean
+    ``api_key_set``. The stored ciphertext ai_api_key_enc has NO field here:
+    a secret can never reach the wire, and an over-projection fails LOUD."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    # kind/base/model/local_model carry no read caps (read-serves-stored,
+    # the audit_log/travel/ml precedent): the legacy text_inputs are
+    # uncapped, so a stored value longer than any cap would 500 the whole
+    # GET instead of serving what is stored.
+    ai_provider: str | None = Field(default=None, max_length=12)
+    ai_api_kind: str | None = None
+    ai_api_base: str | None = None
+    ai_api_model: str | None = None
+    ai_local_model: str | None = None
+    ai_local_gpu_layers: int | None = None
+    ocr_cloud_fallback: bool = False
+    api_key_set: bool = False
+    ai_local_runtime_ready: bool | None = None
+    ai_local_runtime_diagnostic: str | None = None
+
+
+class AiSettingsUpdateRequest(BaseModel):
+    """PATCH /settings/ai body — the legacy AI save as data. Provider and API
+    family are Literal enums (the legacy selects); the free-text fields are
+    capped like every settings body (#46). ``ai_api_key`` is WRITE-ONLY and
+    deliberately UNCAPPED at the transport: the value must never land in a
+    pydantic 422 body, so length is the service's typed MUTATION_REJECTED
+    (value-free) guard. Blank/absent = keep the stored key (the legacy form
+    has no clear affordance)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ai_provider: Literal["none", "local", "api"] | None = None
+    ai_api_kind: Literal["openai_compatible", "anthropic", "gemini"] | None = None
+    ai_api_base: Annotated[str | None, StringConstraints(
+        strip_whitespace=True, max_length=300)] = None
+    ai_api_model: Annotated[str | None, StringConstraints(
+        strip_whitespace=True, max_length=200)] = None
+    ai_local_model: Annotated[str | None, StringConstraints(
+        strip_whitespace=True, max_length=500)] = None
+    ai_local_gpu_layers: Annotated[int | None, Field(
+        ge=-1, le=999)] = None
+    ocr_cloud_fallback: bool | None = None
+    ai_api_key: str | None = None
+
+
+class AiTestSummaryRequest(BaseModel):
+    """Empty marker body for the test-summary action ({}): it runs against
+    the SAVED AI settings — no parameters (the legacy button's draft merge
+    is a form artifact; the desktop client saves first, then tests)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+
+class AiTestSummaryResponse(BaseModel):
+    """The legacy "Test summary" outcome: ok=True with the provider's
+    summary, or ok=False with the exact legacy failure composition
+    (llm.local_diagnostic() or the "No summary generated — …" warning)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    ok: bool
+    summary: str | None = None
+    message: str | None = None
+
+
 def _settings_error(
         exc: settings_commands.SettingsCommandError) -> HTTPException:
     """Map typed settings rejections onto the project error envelope."""
@@ -171,5 +257,60 @@ def register_settings_routes(
         except settings_commands.SettingsCommandError as exc:
             raise _settings_error(exc) from exc
         return _mutation_response(outcome)
+
+    # ── Wave 8-B: the AI assistant (THE SECRETS SURFACE) ─────────────────────
+    # Thin handlers, household/ml conventions: the service owns the ENTIRE
+    # idempotency lifecycle, validation and the encrypt-on-arrival key path.
+
+    @router.get("/settings/ai", response_model=AiSettingsView,
+                responses=_ERROR_RESPONSES, tags=["settings"])
+    def ai_settings(user: dict[str, Any] = Depends(current_user)
+                    ) -> AiSettingsView:
+        view = settings_commands.ai_view(int(user["user_id"]))
+        # STRICT ALLOWLIST: model_validate re-raises on ANY key outside the
+        # model (extra="forbid") — a leak fails loud, never serialized.
+        return AiSettingsView.model_validate(view)
+
+    @router.patch("/settings/ai", response_model=MutationResponse,
+                  responses=_SETTINGS_MUTATION_ERROR_RESPONSES,
+                  tags=["settings"])
+    def update_ai_settings(
+        body: AiSettingsUpdateRequest,
+        idempotency_key: str | None = Header(
+            default=None, alias="Idempotency-Key"),
+        user: dict[str, Any] = Depends(csrf_guard),
+    ) -> MutationResponse:
+        try:
+            outcome = settings_commands.ai_update(
+                int(user["user_id"]),
+                ai_provider=body.ai_provider, ai_api_kind=body.ai_api_kind,
+                ai_api_base=body.ai_api_base, ai_api_model=body.ai_api_model,
+                ai_local_model=body.ai_local_model,
+                ai_local_gpu_layers=body.ai_local_gpu_layers,
+                ocr_cloud_fallback=body.ocr_cloud_fallback,
+                ai_api_key=body.ai_api_key,
+                idempotency_key=idempotency_key)
+        except settings_commands.SettingsCommandError as exc:
+            raise _settings_error(exc) from exc
+        return _mutation_response(outcome)
+
+    @router.post("/settings/ai/test-summary",
+                 response_model=AiTestSummaryResponse,
+                 responses=_SETTINGS_MUTATION_ERROR_RESPONSES,
+                 tags=["settings"])
+    def test_ai_summary(
+        body: AiTestSummaryRequest,
+        idempotency_key: str | None = Header(
+            default=None, alias="Idempotency-Key"),
+        user: dict[str, Any] = Depends(csrf_guard),
+    ) -> AiTestSummaryResponse:
+        try:
+            outcome = settings_commands.test_summary(
+                int(user["user_id"]), idempotency_key=idempotency_key)
+        except settings_commands.SettingsCommandError as exc:
+            raise _settings_error(exc) from exc
+        return AiTestSummaryResponse(ok=bool(outcome.ok),
+                                     summary=outcome.summary,
+                                     message=outcome.message)
 
     api.include_router(router)

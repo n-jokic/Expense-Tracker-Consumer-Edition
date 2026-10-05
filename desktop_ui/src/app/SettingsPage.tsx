@@ -2,7 +2,8 @@ import { useEffect, useRef, useState } from 'react';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import {
   createOperationKeys, withOperationKey,
-  type ApiClient, type Bootstrap, type MutationResponse, type Session,
+  type AiSettingsUpdateInput, type AiSettingsView, type ApiClient,
+  type Bootstrap, type MutationResponse, type Session,
   type SettingsUpdateInput, type SettingsView, type MlModelsResponse,
 } from '../api/client';
 
@@ -11,6 +12,34 @@ import {
 function currencyOptions(rates: Record<string, number>): string[] {
   return ['EUR', ...Object.keys(rates).filter((code) => code !== 'EUR').sort()];
 }
+
+// Legacy parity (app_pages/settings_ai.py): the defaults the legacy form
+// pre-fills (llm.DEFAULT_API_BASE / llm.DEFAULT_API_MODEL) and the verbatim
+// AI-04/#22 disclosure copy — the parity bar, pinned by tests on both sides.
+const AI_DEFAULT_API_BASE = 'https://openrouter.ai/api/v1';
+const AI_DEFAULT_API_MODEL = 'google/gemma-3-12b-it';
+const AI_SECTION_CAPTION =
+  'A lightweight local Gemma model (< 4 GB VRAM, via llama.cpp) or an external API key writes the weekly summary paragraph and the Insights narrative. Without it, everything falls back to the built-in templates — see the README for model downloads and setup.';
+const AI_DISCLOSURE_API =
+  'What this test sends to the external provider: your question plus sanitized aggregate figures (weekly totals, category names). Identifiers, emails, local file paths and anything credential-shaped are redacted first. Raw transactions never leave the device.';
+const AI_DISCLOSURE_LOCAL =
+  'Nothing leaves the device with the local model — generation runs entirely on this PC.';
+const AI_TIER_NOTE_GEMINI =
+  "Gemini's free tier via Google AI Studio covers roughly 1,500 requests/day — plenty for personal use.";
+const AI_TIER_NOTE_DEFAULT =
+  "Create the key in the provider's developer console.";
+const AI_KIND_LABELS: Record<string, string> = {
+  openai_compatible: 'OpenAI-compatible',
+  anthropic: 'Anthropic Claude',
+  gemini: 'Google Gemini',
+};
+
+// Legacy parity (app_pages/settings_ai.py): the provider select wording.
+const AI_PROVIDER_LABELS: Record<string, string> = {
+  none: 'Off',
+  local: 'Local Gemma model (llama.cpp)',
+  api: 'External API',
+};
 
 // Legacy parity (app_pages/settings.py tab_ml _fmt_metrics): ratios in
 // [0, 1] (except auto_threshold) render as percentages, other numbers with
@@ -47,6 +76,21 @@ export function SettingsPage({ client, live }: { client: ApiClient; live: boolea
   const [mlError, setMlError] = useState<string | null>(null);
   const [mlMessage, setMlMessage] = useState<string | null>(null);
   const [mlActionError, setMlActionError] = useState<string | null>(null);
+  // AI assistant (Wave 8-B, legacy settings_ai parity). Same refresher
+  // pattern: its own state, its own error slot, never blanks the page.
+  const [ai, setAi] = useState<AiSettingsView | null>(null);
+  const [aiError, setAiError] = useState<string | null>(null);
+  const [aiMessage, setAiMessage] = useState<string | null>(null);
+  const [aiActionError, setAiActionError] = useState<string | null>(null);
+  const [aiTestSummary, setAiTestSummary] = useState<string | null>(null);
+  const [aiProvider, setAiProvider] = useState<'none' | 'local' | 'api'>('none');
+  const [aiApiKind, setAiApiKind] = useState('openai_compatible');
+  const [aiApiBase, setAiApiBase] = useState(AI_DEFAULT_API_BASE);
+  const [aiApiModel, setAiApiModel] = useState(AI_DEFAULT_API_MODEL);
+  const [aiLocalModel, setAiLocalModel] = useState('');
+  const [aiLocalGpu, setAiLocalGpu] = useState('-1');
+  const [aiCloudFallback, setAiCloudFallback] = useState(false);
+  const [aiKey, setAiKey] = useState('');
   const original = useRef<SettingsView | null>(null);
   const operationKeys = useRef(createOperationKeys('settings')).current;
 
@@ -97,6 +141,96 @@ export function SettingsPage({ client, live }: { client: ApiClient; live: boolea
     void reloadMl();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [client, live]);
+
+  // AI assistant read: seeds the legacy form drafts from the saved view.
+  // The stored key only ever surfaces as api_key_set ("set"/"not set") —
+  // the value is never sent to the client.
+  function applyAi(view: AiSettingsView) {
+    setAi(view);
+    setAiProvider((view.ai_provider === 'local' || view.ai_provider === 'api')
+      ? view.ai_provider : 'none');
+    setAiApiKind(view.ai_api_kind ?? 'openai_compatible');
+    setAiApiBase(view.ai_api_base ?? AI_DEFAULT_API_BASE);
+    setAiApiModel(view.ai_api_model ?? AI_DEFAULT_API_MODEL);
+    setAiLocalModel(view.ai_local_model ?? '');
+    setAiLocalGpu(String(view.ai_local_gpu_layers ?? -1));
+    setAiCloudFallback(view.ocr_cloud_fallback);
+    setAiKey('');
+  }
+
+  async function reloadAi() {
+    try {
+      applyAi(await client.aiSettings());
+      setAiError(null);
+    } catch (reason) {
+      setAiError(reason instanceof Error ? reason.message : 'Could not load AI settings.');
+    }
+  }
+
+  useEffect(() => {
+    if (!live) return;
+    void reloadAi();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [client, live]);
+
+  // AI actions (legacy settings_ai): the save mirrors the legacy branch —
+  // only the fields the selected provider renders travel; the key is sent
+  // ONLY when typed (blank = keep the stored key, the legacy placeholder
+  // contract). The test-summary action runs against the SAVED settings.
+  async function runAiAction(scope: 'ai-update' | 'ai-test',
+                             action: () => Promise<void>) {
+    if (!csrfToken || busyScope !== null) return;
+    setBusyScope(scope);
+    setAiActionError(null);
+    setAiMessage(null);
+    setAiTestSummary(null);
+    try {
+      await withOperationKey(operationKeys, scope, action);
+      operationKeys.release(scope);
+    } catch (reason) {
+      setAiActionError(reason instanceof Error ? reason.message : 'The operation failed.');
+    } finally {
+      setBusyScope(null);
+    }
+  }
+
+  async function saveAi() {
+    if (!csrfToken) return;
+    const body: AiSettingsUpdateInput = { ai_provider: aiProvider };
+    if (aiProvider === 'local') {
+      body.ai_local_model = aiLocalModel.trim();
+      body.ai_local_gpu_layers = Number(aiLocalGpu);
+    } else if (aiProvider === 'api') {
+      body.ai_api_kind = (aiApiKind === 'anthropic' || aiApiKind === 'gemini')
+        ? aiApiKind : 'openai_compatible';
+      body.ai_api_base = aiApiBase.trim();
+      body.ai_api_model = aiApiModel.trim();
+      body.ocr_cloud_fallback = aiCloudFallback;
+      const key = aiKey.trim();
+      if (key) body.ai_api_key = key;
+    }
+    await runAiAction('ai-update', async () => {
+      const result: MutationResponse = await client.updateAiSettings(
+        body, csrfToken, operationKeys.key('ai-update'));
+      setAiMessage(result.message || 'AI settings saved.');
+      await reloadAi();
+    });
+  }
+
+  async function testAi() {
+    if (!csrfToken) return;
+    await runAiAction('ai-test', async () => {
+      const result = await client.testAiSummary(
+        csrfToken, operationKeys.key('ai-test'));
+      if (result.ok && result.summary) {
+        setAiTestSummary(result.summary);
+      } else {
+        // The exact legacy failure composition (diagnostic or the fallback
+        // warning) surfaces verbatim.
+        setAiActionError(result.message || 'No summary generated.');
+      }
+    });
+  }
 
   // ML lifecycle actions (legacy tab_ml): only the states the legacy UI
   // offers are offered here — a CANDIDATE can Activate/Discard, an ACTIVE
@@ -241,6 +375,107 @@ export function SettingsPage({ client, live }: { client: ApiClient; live: boolea
                 disabled={!csrfToken || busyScope !== null || !dirty}>Save settings</button>
         <button type="button" onClick={() => void refreshRates()}
                 disabled={!csrfToken || busyScope !== null}>Refresh rates now</button>
+      </section>
+      <section aria-labelledby="ai-heading">
+        <h2 id="ai-heading">AI assistant</h2>
+        <p className="muted">{AI_SECTION_CAPTION}</p>
+        {aiError && <p className="muted">{`AI assistant unavailable: ${aiError}`}</p>}
+        {ai && (
+          <>
+            {aiActionError && <p role="alert" aria-label={aiActionError}>{aiActionError}</p>}
+            {aiMessage && <p role="status" aria-label={aiMessage}>{aiMessage}</p>}
+            {aiTestSummary && (
+              <p role="status" aria-label={aiTestSummary}>{aiTestSummary}</p>
+            )}
+            <p className="activity-row">
+              <label htmlFor="ai-provider">AI provider</label>
+              <select id="ai-provider" value={aiProvider}
+                      onChange={(event) => setAiProvider(
+                        event.target.value as 'none' | 'local' | 'api')}>
+                {Object.entries(AI_PROVIDER_LABELS).map(([value, label]) => (
+                  <option key={value} value={value}>{label}</option>
+                ))}
+              </select>
+            </p>
+            {aiProvider === 'api' && (
+              <p className="activity-row">
+                <label htmlFor="ai-api-kind">API family</label>
+                <select id="ai-api-kind" value={aiApiKind}
+                        onChange={(event) => setAiApiKind(event.target.value)}>
+                  <option value="openai_compatible">OpenAI-compatible (OpenRouter, OpenAI, …)</option>
+                  <option value="anthropic">Anthropic Claude (native)</option>
+                  <option value="gemini">Google Gemini (AI Studio key)</option>
+                </select>
+              </p>
+            )}
+            {aiProvider === 'local' && (
+              <>
+                <p className="activity-row">
+                  <label htmlFor="ai-local-model">GGUF model file path</label>
+                  <input id="ai-local-model" value={aiLocalModel}
+                         placeholder="C:\models\gemma-3-1b-it-Q4_K_M.gguf"
+                         onChange={(event) => setAiLocalModel(event.target.value)} />
+                </p>
+                <p className="muted">
+                  {ai.ai_local_runtime_ready === true
+                    ? 'Runtime ready — the llama.cpp runtime and the model file were found.'
+                    : ai.ai_local_runtime_diagnostic
+                      ? `Runtime missing — ${ai.ai_local_runtime_diagnostic}`
+                      : null}
+                </p>
+                <p className="activity-row">
+                  <label htmlFor="ai-local-gpu">GPU layers (-1 = all to GPU, 0 = CPU)</label>
+                  <input id="ai-local-gpu" type="number" min="-1" max="999" step="1"
+                         value={aiLocalGpu}
+                         onChange={(event) => setAiLocalGpu(event.target.value)} />
+                </p>
+              </>
+            )}
+            {aiProvider === 'api' && (
+              <>
+                <p className="activity-row">
+                  <label htmlFor="ai-api-base">API base URL</label>
+                  <input id="ai-api-base" value={aiApiBase}
+                         onChange={(event) => setAiApiBase(event.target.value)} />
+                </p>
+                <p className="activity-row">
+                  <label htmlFor="ai-api-model">Model name</label>
+                  <input id="ai-api-model" value={aiApiModel}
+                         onChange={(event) => setAiApiModel(event.target.value)} />
+                </p>
+                <p className="activity-row">
+                  <label htmlFor="ai-api-key">Platform API key</label>
+                  {/* Legacy key semantics: the value is never rendered back —
+                  only the set/not-set state. Blank = keep the stored key. */}
+                  <input id="ai-api-key" type="password" value={aiKey}
+                         placeholder="Leave blank to keep the existing key"
+                         onChange={(event) => setAiKey(event.target.value)} />
+                  <span className="muted">{`API key: ${ai.api_key_set ? 'set' : 'not set'}`}</span>
+                </p>
+                <p className="activity-row">
+                  <label htmlFor="ai-cloud-fallback">Allow cloud OCR fallback for unreadable receipts (sends the photo off-device)</label>
+                  <input id="ai-cloud-fallback" type="checkbox" checked={aiCloudFallback}
+                         onChange={(event) => setAiCloudFallback(event.target.checked)} />
+                </p>
+              </>
+            )}
+            {aiProvider === 'api' && (
+              <>
+                <p className="muted">{AI_DISCLOSURE_API}</p>
+                <p className="muted">
+                  {`${AI_KIND_LABELS[aiApiKind] ?? 'OpenAI-compatible'} needs a platform API key with API billing — ChatGPT/Claude/Gemini app subscriptions do not include API access, and Claude does not allow OAuth logins in third-party apps. ${aiApiKind === 'gemini' ? AI_TIER_NOTE_GEMINI : AI_TIER_NOTE_DEFAULT}`}
+                </p>
+              </>
+            )}
+            {aiProvider === 'local' && (
+              <p className="muted">{AI_DISCLOSURE_LOCAL}</p>
+            )}
+            <button type="button" onClick={() => void saveAi()}
+                    disabled={!csrfToken || busyScope !== null}>Save AI settings</button>
+            <button type="button" onClick={() => void testAi()}
+                    disabled={!csrfToken || busyScope !== null}>Test summary</button>
+          </>
+        )}
       </section>
       <section aria-labelledby="ml-heading">
         <h2 id="ml-heading">ML models</h2>

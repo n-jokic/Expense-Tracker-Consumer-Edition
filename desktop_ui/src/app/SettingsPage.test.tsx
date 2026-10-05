@@ -1,9 +1,19 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { SettingsPage } from './SettingsPage';
-import type { ApiClient, Bootstrap, MlModelsResponse, SettingsUpdateInput, SettingsView } from '../api/client';
+import type { AiSettingsView, ApiClient, Bootstrap, MlModelsResponse, SettingsUpdateInput, SettingsView } from '../api/client';
 
 afterEach(cleanup);
+
+// Legacy disclosure copy (app_pages/settings_ai.py :119-144), verbatim — the
+// parity bar, anchored from both sides (tests/test_desktop_settings_ai.py
+// pins the same copy against the legacy source).
+const AI_DISCLOSURE_API =
+  'What this test sends to the external provider: your question plus sanitized aggregate figures (weekly totals, category names). Identifiers, emails, local file paths and anything credential-shaped are redacted first. Raw transactions never leave the device.';
+const AI_DISCLOSURE_PLATFORM_KEY =
+  'needs a platform API key with API billing — ChatGPT/Claude/Gemini app subscriptions do not include API access, and Claude does not allow OAuth logins in third-party apps.';
+const AI_DISCLOSURE_LOCAL =
+  'Nothing leaves the device with the local model — generation runs entirely on this PC.';
 
 const data: Bootstrap = {
   user_id: 1, revision: 4,
@@ -67,6 +77,14 @@ function mutationResult(message: string) {
   return { changed: true, revision: 5, affected_ids: ['1'], undo_token: null, message };
 }
 
+// Pinned GET /settings/ai shape (Wave 8-B): the strict NON-SECRET projection
+// — the stored key only ever appears as the api_key_set boolean.
+const aiData: AiSettingsView = {
+  ai_provider: 'none', ai_api_kind: null, ai_api_base: null, ai_api_model: null,
+  ai_local_model: null, ai_local_gpu_layers: -1, ocr_cloud_fallback: false,
+  api_key_set: false, ai_local_runtime_ready: null, ai_local_runtime_diagnostic: null,
+};
+
 function baseClient(overrides: Partial<Record<keyof ApiClient, unknown>> = {}) {
   return {
     bootstrap: vi.fn().mockResolvedValue(data),
@@ -82,6 +100,10 @@ function baseClient(overrides: Partial<Record<keyof ApiClient, unknown>> = {}) {
     deactivateMlModel: vi.fn().mockResolvedValue(
       mutationResult('Model deactivated — nothing was deleted.')),
     discardMlModel: vi.fn().mockResolvedValue(mutationResult('Candidate discarded.')),
+    aiSettings: vi.fn().mockResolvedValue(aiData),
+    updateAiSettings: vi.fn().mockResolvedValue(mutationResult('AI settings saved.')),
+    testAiSummary: vi.fn().mockResolvedValue(
+      { ok: true, summary: 'You spent 123 EUR.', message: null }),
     ...overrides,
   } as unknown as ApiClient;
 }
@@ -265,5 +287,167 @@ describe('SettingsPage', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'cannot discard the active model — deactivate it first');
+  });
+
+  // ── Wave 8-B: the AI assistant section (legacy settings_ai parity) ────────
+
+  it('renders the AI provider select with the legacy wording and the Off default', async () => {
+    const client = baseClient();
+    render(<SettingsPage client={client} live />);
+    expect(await screen.findByRole('heading', { name: 'AI assistant' })).toBeInTheDocument();
+    const provider = screen.getByLabelText('AI provider');
+    expect(provider).toHaveValue('none');
+    // the legacy format_func labels, verbatim
+    for (const label of ['Off', 'Local Gemma model (llama.cpp)', 'External API']) {
+      expect(screen.getByRole('option', { name: label })).toBeInTheDocument();
+    }
+    // provider-specific fields stay hidden until the provider is selected
+    expect(screen.queryByLabelText('API family')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('Platform API key')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('GGUF model file path')).not.toBeInTheDocument();
+    // and the verbatim disclosure copy travels with the api provider only
+    expect(screen.queryByText(AI_DISCLOSURE_LOCAL)).not.toBeInTheDocument();
+    fireEvent.change(provider, { target: { value: 'api' } });
+    expect(screen.getByText(AI_DISCLOSURE_API)).toBeInTheDocument();
+    expect(screen.getByText((_, element) =>
+      element?.textContent === `OpenAI-compatible ${AI_DISCLOSURE_PLATFORM_KEY} Create the key in the provider's developer console.`))
+      .toBeInTheDocument();
+    fireEvent.change(provider, { target: { value: 'local' } });
+    expect(screen.getByText(AI_DISCLOSURE_LOCAL)).toBeInTheDocument();
+  });
+
+  it('renders the key input as a password that never shows the value (set/not set only)', async () => {
+    const client = baseClient({
+      aiSettings: vi.fn().mockResolvedValue({
+        ...aiData, ai_provider: 'api', api_key_set: true,
+      }),
+    });
+    render(<SettingsPage client={client} live />);
+    const key = await screen.findByLabelText('Platform API key');
+    expect(key).toHaveAttribute('type', 'password');
+    expect(key).toHaveAttribute('placeholder', 'Leave blank to keep the existing key');
+    expect(key).toHaveValue('');                       // NEVER the stored value
+    expect(screen.getByText('API key: set')).toBeInTheDocument();
+    // and the boolean flips with the view — never a hint of the key itself
+    fireEvent.change(screen.getByLabelText('AI provider'), { target: { value: 'none' } });
+    fireEvent.change(screen.getByLabelText('AI provider'), { target: { value: 'api' } });
+    expect(screen.getByText('API key: set')).toBeInTheDocument();
+  });
+
+  it('shows the saved runtime diagnostic and GPU layers for the local provider', async () => {
+    const client = baseClient({
+      aiSettings: vi.fn().mockResolvedValue({
+        ...aiData, ai_provider: 'local', ai_local_model: 'Z:\\nope.gguf',
+        ai_local_gpu_layers: 27,
+        ai_local_runtime_ready: false,
+        ai_local_runtime_diagnostic: 'GGUF model file does not exist: Z:\\nope.gguf',
+      }),
+    });
+    render(<SettingsPage client={client} live />);
+    fireEvent.change(await screen.findByLabelText('AI provider'),
+                     { target: { value: 'local' } });
+    expect(screen.getByLabelText('GGUF model file path')).toHaveValue('Z:\\nope.gguf');
+    expect(screen.getByLabelText('GPU layers (-1 = all to GPU, 0 = CPU)')).toHaveValue(27);
+    expect(screen.getByText(
+      'Runtime missing — GGUF model file does not exist: Z:\\nope.gguf')).toBeInTheDocument();
+    // the key line belongs to the api branch only
+    expect(screen.queryByText('API key: not set')).not.toBeInTheDocument();
+  });
+
+  it('pins the api-provider save call shape: key travels ONLY when typed', async () => {
+    const updateAiSettings = vi.fn().mockResolvedValue(mutationResult('AI settings saved.'));
+    const client = baseClient({
+      aiSettings: vi.fn().mockResolvedValue({ ...aiData, ai_provider: 'api' }),
+      updateAiSettings,
+    });
+    render(<SettingsPage client={client} live />);
+    // the saved view pre-seeds the api branch (the legacy form render parity)
+    await screen.findByLabelText('Platform API key');
+    fireEvent.change(screen.getByLabelText('AI provider'),
+                     { target: { value: 'api' } });
+    fireEvent.change(screen.getByLabelText('API family'),
+                     { target: { value: 'gemini' } });
+    fireEvent.change(screen.getByLabelText('API base URL'),
+                     { target: { value: 'https://generativelanguage.googleapis.com/v1beta ' } });
+    fireEvent.change(screen.getByLabelText('Model name'),
+                     { target: { value: 'gemini-2.0-flash' } });
+    fireEvent.click(screen.getByLabelText(
+      'Allow cloud OCR fallback for unreadable receipts (sends the photo off-device)'));
+    // save WITHOUT typing a key: ai_api_key is absent (blank = keep, legacy)
+    fireEvent.click(screen.getByRole('button', { name: 'Save AI settings' }));
+    await waitFor(() => expect(updateAiSettings).toHaveBeenCalledExactlyOnceWith({
+      ai_provider: 'api', ai_api_kind: 'gemini',
+      ai_api_base: 'https://generativelanguage.googleapis.com/v1beta',
+      ai_api_model: 'gemini-2.0-flash', ocr_cloud_fallback: true,
+    }, 'csrf-token', expect.any(String)));
+    // now type a key: it travels in the body once (write-only, never back)
+    fireEvent.change(screen.getByLabelText('Platform API key'),
+                     { target: { value: '  sk-live-123  ' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save AI settings' }));
+    await waitFor(() => expect(updateAiSettings).toHaveBeenCalledTimes(2));
+    const second = updateAiSettings.mock.calls[1][0] as Record<string, unknown>;
+    expect(second.ai_api_key).toBe('sk-live-123');
+    expect(await screen.findByRole('status', { name: 'AI settings saved.' }))
+      .toBeInTheDocument();
+  });
+
+  it('pins the local-provider save call shape (path + GPU layers only)', async () => {
+    const updateAiSettings = vi.fn().mockResolvedValue(mutationResult('AI settings saved.'));
+    const client = baseClient({ updateAiSettings });
+    render(<SettingsPage client={client} live />);
+    fireEvent.change(await screen.findByLabelText('AI provider'),
+                     { target: { value: 'local' } });
+    fireEvent.change(screen.getByLabelText('GGUF model file path'),
+                     { target: { value: 'C:\\models\\gemma.gguf' } });
+    fireEvent.change(screen.getByLabelText('GPU layers (-1 = all to GPU, 0 = CPU)'),
+                     { target: { value: '0' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save AI settings' }));
+    await waitFor(() => expect(updateAiSettings).toHaveBeenCalledExactlyOnceWith({
+      ai_provider: 'local', ai_local_model: 'C:\\models\\gemma.gguf',
+      ai_local_gpu_layers: 0,
+    }, 'csrf-token', expect.any(String)));
+    // the api branch fields never travel for the local provider
+    const sent = updateAiSettings.mock.calls[0][0] as Record<string, unknown>;
+    expect(sent).not.toHaveProperty('ai_api_key');
+    expect(sent).not.toHaveProperty('ocr_cloud_fallback');
+  });
+
+  it('renders the Test summary success summary', async () => {
+    const testAiSummary = vi.fn().mockResolvedValueOnce(
+      { ok: true, summary: 'You spent a bit more than last week.', message: null });
+    const client = baseClient({ testAiSummary });
+    render(<SettingsPage client={client} live />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Test summary' }));
+    expect(testAiSummary).toHaveBeenCalledExactlyOnceWith(
+      'csrf-token', expect.any(String));
+    expect(await screen.findByRole('status', {
+      name: 'You spent a bit more than last week.',
+    })).toBeInTheDocument();
+  });
+
+  it('surfaces the exact legacy "no summary" warning when the test fails', async () => {
+    const testAiSummary = vi.fn().mockResolvedValue({
+      ok: false, summary: null,
+      message: 'No summary generated — check the provider, the model path, or the API key, then try again.',
+    });
+    const client = baseClient({ testAiSummary });
+    render(<SettingsPage client={client} live />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Test summary' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'No summary generated — check the provider, the model path, or the API key, then try again.');
+  });
+
+  it('surfaces the exact server guard message on a rejected AI save', async () => {
+    const updateAiSettings = vi.fn().mockRejectedValue(Object.assign(
+      new Error('The API key is too long.'), { status: 422 }));
+    const client = baseClient({ updateAiSettings });
+    render(<SettingsPage client={client} live />);
+    fireEvent.change(await screen.findByLabelText('AI provider'),
+                     { target: { value: 'api' } });
+    fireEvent.change(screen.getByLabelText('Platform API key'),
+                     { target: { value: 'sk-too-long' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save AI settings' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'The API key is too long.');
   });
 });

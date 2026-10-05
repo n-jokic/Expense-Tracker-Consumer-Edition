@@ -275,6 +275,7 @@ def test_openapi_contains_only_the_desktop_slice() -> None:
                 "/api/web/v1/wealth", "/api/web/v1/household", "/api/web/v1/audit-log",
                 "/api/web/v1/rewards",
                 "/api/web/v1/settings", "/api/web/v1/settings/rates/refresh",
+                "/api/web/v1/settings/ai", "/api/web/v1/settings/ai/test-summary",
                 "/api/web/v1/household/join", "/api/web/v1/household/leave",
                 "/api/web/v1/household/members/{member_id}/kick",
                 "/api/web/v1/household/share-prefs",

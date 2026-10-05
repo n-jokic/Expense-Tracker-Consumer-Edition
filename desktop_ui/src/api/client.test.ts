@@ -766,4 +766,59 @@ describe('desktop API client', () => {
     expect((discard[1].headers as Record<string, string>)['Idempotency-Key']).toBe('ml-2');
     expect(JSON.parse(String(discard[1].body))).toEqual({});
   });
+
+  it('sends the AI-settings calls to their pinned endpoints (Wave 8-B)', async () => {
+    const fetchMock = vi.fn().mockImplementation(() =>
+      Promise.resolve(new Response(JSON.stringify({
+        ai_provider: 'none', ai_api_kind: null, ai_api_base: null,
+        ai_api_model: null, ai_local_model: null, ai_local_gpu_layers: -1,
+        ocr_cloud_fallback: false, api_key_set: false,
+        ai_local_runtime_ready: null, ai_local_runtime_diagnostic: null,
+      }), { status: 200 })));
+    vi.stubGlobal('fetch', fetchMock);
+    const client = createApiClient('http://127.0.0.1:9000');
+    const view = await client.aiSettings();
+    await client.updateAiSettings({
+      ai_provider: 'api', ai_api_kind: 'gemini',
+      ai_api_base: 'https://example.com/v1', ai_api_model: 'gemini-2.0-flash',
+      ocr_cloud_fallback: true, ai_api_key: 'sk-secret-value',
+    }, 'csrf', 'ai-1');
+    // blank/omitted key = keep the stored key (the legacy form contract)
+    await client.updateAiSettings({ ai_provider: 'local', ai_local_gpu_layers: 0 }, 'csrf');
+    await client.testAiSummary('csrf', 'ai-2');
+    await client.testAiSummary('csrf');
+    const [get, keyed, keyless, testKeyed, testKeyless] = fetchMock.mock.calls;
+    expect(get[0]).toBe('http://127.0.0.1:9000/api/web/v1/settings/ai');
+    expect(get[1]).toMatchObject({ credentials: 'include' });
+    expect(view.api_key_set).toBe(false);
+    expect(keyed[0]).toBe('http://127.0.0.1:9000/api/web/v1/settings/ai');
+    expect(keyed[1]).toMatchObject({
+      method: 'PATCH', credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json', 'X-CSRF-Token': 'csrf',
+        'Idempotency-Key': 'ai-1',
+      },
+      body: JSON.stringify({
+        ai_provider: 'api', ai_api_kind: 'gemini',
+        ai_api_base: 'https://example.com/v1', ai_api_model: 'gemini-2.0-flash',
+        ocr_cloud_fallback: true, ai_api_key: 'sk-secret-value',
+      }),
+    });
+    expect(keyless[0]).toBe('http://127.0.0.1:9000/api/web/v1/settings/ai');
+    expect(keyless[1]).toMatchObject({ method: 'PATCH' });
+    expect((keyless[1].headers as Record<string, string>)['Idempotency-Key']).toBeUndefined();
+    expect(JSON.parse(String(keyless[1].body))).toEqual({
+      ai_provider: 'local', ai_local_gpu_layers: 0,
+    });
+    expect(testKeyed[0]).toBe('http://127.0.0.1:9000/api/web/v1/settings/ai/test-summary');
+    expect(testKeyed[1]).toMatchObject({
+      method: 'POST', credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json', 'X-CSRF-Token': 'csrf',
+        'Idempotency-Key': 'ai-2',
+      },
+      body: JSON.stringify({}),   // empty marker: runs against the saved settings
+    });
+    expect((testKeyless[1].headers as Record<string, string>)['Idempotency-Key']).toBeUndefined();
+  });
 });
