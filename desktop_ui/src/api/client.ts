@@ -225,6 +225,28 @@ export type InsightsResponse = {
   unusual_expenses: Array<{ id: string; date: string; description: string; category: string; amount_eur: number }>;
   forecast: { total_eur: number | null; lower_eur: number | null; upper_eur: number | null; fallback: boolean; history_months: number; selected_model: string; selection_reason: string };
   anomalies: Array<{ date: string | null; description: string; category: string; amount_eur: number; anomaly_score: number; severity: string; reasons: string[] }>;
+  // Wave-8D additive sections. forecast_depth mirrors the legacy forecast
+  // page's default "Period average" salary-cycle projection (burn rate +
+  // naive ±15% band + fixed/discretionary split + budget verdict); it is
+  // null when the user has no expenses (the legacy empty state).
+  forecast_depth: {
+    cycle_start: string; cycle_end: string; cycle_anchored: boolean;
+    days_in_period: number; days_elapsed: number; days_remaining: number;
+    spent_so_far_eur: number; daily_avg_eur: number;
+    projected_total_eur: number; lower_eur: number; upper_eur: number;
+    band_basis: string;
+    fixed_eur: number; discretionary_eur: number; under_fixed: boolean;
+    budget_total_eur: number; on_track: boolean;
+    over_under_eur: number; target_per_day_eur: number;
+  } | null;
+  // Read-only subscription watch (legacy Insights watch minus the
+  // add-to-recurring action — that mutation is deliberately absent).
+  subscriptions: Array<{
+    description: string; category: string; amount_eur: number;
+    months_seen: number; avg_gap_days: number; cadence: string;
+    amount_change_pct: number; price_change_narrative: string | null;
+    last_date: string;
+  }>;
 };
 // Pinned contract for GET /api/web/v1/wealth (Wave 5G, unit G1). Term
 // deposits are NOT part of this response — the canonical term read is

@@ -596,6 +596,145 @@ def forecast(user_id: int) -> dict:
     return dict(fc.forecast_next_month(db.get_expenses(user_id)))
 
 
+def forecast_depth(user_id: int, salary_day: int = 10,
+                   today: date | None = None) -> dict | None:
+    """Salary-cycle burn-rate projection — desktop port of the legacy
+    forecast page's default "Period average" method (app_pages/forecast.py).
+
+    Data assembly mirrors the page verbatim, delegating every computation to
+    the shared forecasting engine (no math duplication):
+
+    - cycle anchor: latest Salary income entry, else the "Primary Salary"
+      source, else the ``salary_day``-of-month fallback
+      (forecast.py:41-58 -> domain.periods.compute_salary_cycle);
+    - pacing: forecasting.period_days + period_average_projection
+      (forecast.py:62-63, 132-133);
+    - band: forecasting.projection_band, the naive ±15% band
+      (forecast.py:136-139) — the ML-model variant already ships as the
+      existing ``forecast`` section;
+    - fixed vs discretionary: forecasting.projection_breakdown over the
+      active recurring total (forecast.py:142-147);
+    - budget verdict: settings monthly_budget, else the cycle-start month's
+      effective category budgets, via forecasting.budget_status
+      (forecast.py:149-160).
+
+    Returns None when the user has no expenses at all — the page's
+    "Log expenses to see a forecast" empty state (forecast.py:71-73).
+    Read-only; amounts are EUR rounded to 2dp at this boundary.
+    """
+    import forecasting as fc
+    from domain.periods import compute_salary_cycle
+
+    expenses = db.get_expenses(user_id)
+    if expenses is None or expenses.empty:
+        return None
+    today = today or date.today()
+
+    # Anchor on the latest salary entry (forecast.py:41-58).
+    latest_salary = None
+    income = db.get_income(user_id)
+    if income is not None and not income.empty:
+        salary_rows = income
+        if "income_type" in income.columns:
+            salary_rows = income[income["income_type"].fillna("Other") == "Salary"]
+        if salary_rows.empty and "source" in income.columns:
+            salary_rows = income[income["source"] == "Primary Salary"]
+        if not salary_rows.empty:
+            salary_rows = salary_rows[salary_rows["date"].notna()]
+            if not salary_rows.empty:
+                latest_salary = _as_date(
+                    salary_rows.sort_values("date").iloc[-1]["date"])
+
+    period_start, period_end = compute_salary_cycle(today, salary_day,
+                                                    latest_salary)
+    days_in_period, days_elapsed, days_remaining = fc.period_days(
+        period_start, period_end, today)
+
+    in_cycle = expenses[(expenses["date"] >= pd.Timestamp(period_start))
+                        & (expenses["date"] <= pd.Timestamp(period_end))]
+    total_spent = (float(in_cycle["amount_eur"].fillna(0).sum())
+                   if not in_cycle.empty else 0.0)
+    daily_avg, projected = fc.period_average_projection(
+        total_spent, days_elapsed, days_in_period)
+    lower, upper = fc.projection_band(projected)
+
+    breakdown = fc.projection_breakdown(projected,
+                                        get_recurring_monthly_total(user_id))
+
+    settings = db.get_settings(user_id) or {}
+    raw_budget = float(settings.get("monthly_budget") or 0.0)
+    total_budget = raw_budget if math.isfinite(raw_budget) and raw_budget > 0 else 0.0
+    if total_budget <= 0:
+        # forecast.py:154-158: fall back to the cycle-start month's budgets.
+        budgets = db.get_budgets(user_id)
+        if budgets is not None and not budgets.empty:
+            rows = budgets[(budgets["year"] == period_start.year)
+                           & (budgets["month"] == period_start.month)]
+            total_budget = float(sum(_effective_category_budgets(rows).values()))
+
+    status = fc.budget_status(projected, total_spent, total_budget,
+                              days_remaining)
+    return {
+        "cycle_start": period_start,
+        "cycle_end": period_end,
+        "cycle_anchored": latest_salary is not None,
+        "days_in_period": max(int(days_in_period), 0),
+        "days_elapsed": max(int(days_elapsed), 0),
+        "days_remaining": max(int(days_remaining), 0),
+        "spent_so_far_eur": round(total_spent, 2),
+        "daily_avg_eur": round(float(daily_avg), 2),
+        "projected_total_eur": round(float(projected), 2),
+        "lower_eur": round(float(lower), 2),
+        "upper_eur": round(float(upper), 2),
+        "band_basis": "naive_15pct",
+        "fixed_eur": round(float(breakdown["fixed"]), 2),
+        "discretionary_eur": round(float(breakdown["discretionary"]), 2),
+        "under_fixed": bool(breakdown["under_fixed"]),
+        "budget_total_eur": round(total_budget, 2),
+        "on_track": bool(status["on_track"]),
+        "over_under_eur": round(float(status["over_under"]), 2),
+        "target_per_day_eur": round(float(status["target_per_day"]), 2),
+    }
+
+
+def subscriptions(user_id: int, limit: int = 6) -> list[dict]:
+    """Subscription-watch rows — read-only desktop port of the legacy Insights
+    subscription watch (insights.py:523-536).
+
+    Serializes forecasting.detect_subscriptions (cadence-aware M6 detection):
+    the fields the legacy watch renders (description, months_seen,
+    avg_gap_days, median amount, price-change narrative) plus category,
+    cadence and the amount-change stat. The legacy "Add"-to-recurring ACTION
+    (insights.py:539-558) is a recurring-template mutation and is deliberately
+    NOT part of this read-only surface. Rows arrive sorted by most recent
+    charge (the detector's order) and are capped by ``limit``.
+    """
+    import forecasting as fc
+    frame = fc.detect_subscriptions(db.get_expenses(user_id))
+    if frame is None or frame.empty:
+        return []
+    rows = []
+    for _, row in frame.head(max(1, min(int(limit), 100))).iterrows():
+        narrative = row.get("price_change_narrative")
+        # pd.isna: a mixed None/str column infers the str dtype and turns
+        # None into NaN (truthy, unlike None) — without this guard the wire
+        # serves the literal string "nan" for no-price-change rows.
+        has_narrative = narrative is not None and not pd.isna(narrative)
+        rows.append({
+            "description": str(row.get("description") or "")[:240],
+            "category": str(row.get("category") or "")[:80],
+            "amount_eur": round(float(row.get("amount_eur") or 0.0), 2),
+            "months_seen": max(int(row.get("months_seen") or 0), 0),
+            "avg_gap_days": round(float(row.get("avg_gap_days") or 0.0), 1),
+            "cadence": str(row.get("cadence") or ""),
+            "amount_change_pct": round(float(row.get("amount_change_pct") or 0.0), 1),
+            "price_change_narrative": (str(narrative)[:240]
+                                       if has_narrative else None),
+            "last_date": _as_date(row.get("last_date")),
+        })
+    return rows
+
+
 def loan_scenario(principal_eur: float, annual_rate_pct: float, term_months: int,
                   extra_monthly_eur: float = 0.0) -> dict:
     """Deterministic repayment comparison; no database mutation or model arithmetic."""

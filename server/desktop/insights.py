@@ -69,6 +69,51 @@ class AnomalyResponse(BaseModel):
     reasons: list[str] = Field(max_length=5)
 
 
+class ForecastDepthResponse(BaseModel):
+    """Salary-cycle projection (Wave-8D) — the legacy forecast page's default
+    "Period average" view: cycle anchor, burn-rate projection with the naive
+    ±15% band, fixed/discretionary split and the budget verdict."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    cycle_start: Date
+    cycle_end: Date
+    cycle_anchored: bool
+    days_in_period: int = Field(ge=0)
+    days_elapsed: int = Field(ge=0)
+    days_remaining: int = Field(ge=0)
+    spent_so_far_eur: float
+    daily_avg_eur: float
+    projected_total_eur: float
+    lower_eur: float
+    upper_eur: float
+    band_basis: str = Field(max_length=24)
+    fixed_eur: float
+    discretionary_eur: float
+    under_fixed: bool
+    budget_total_eur: float
+    on_track: bool
+    over_under_eur: float
+    target_per_day_eur: float
+
+
+class SubscriptionWatchResponse(BaseModel):
+    """Read-only subscription-watch row (Wave-8D) — the legacy Insights
+    watch without the add-to-recurring action (a mutation, out of scope)."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    description: str = Field(max_length=240)
+    category: str = Field(default="", max_length=80)
+    amount_eur: float
+    months_seen: int = Field(ge=0)
+    avg_gap_days: float
+    cadence: str = Field(max_length=16)
+    amount_change_pct: float
+    price_change_narrative: str | None = Field(default=None, max_length=240)
+    last_date: Date
+
+
 class InsightsResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -78,6 +123,9 @@ class InsightsResponse(BaseModel):
     unusual_expenses: list[ExpenseInsight] = Field(max_length=10)
     forecast: ForecastResponse
     anomalies: list[AnomalyResponse] = Field(max_length=10)
+    forecast_depth: ForecastDepthResponse | None = None
+    subscriptions: list[SubscriptionWatchResponse] = Field(
+        default_factory=list, max_length=10)
 
 
 def _number(value: Any, default: float = 0.0) -> float:
@@ -139,6 +187,61 @@ def _anomalies(user_id: int, limit: int) -> list[AnomalyResponse]:
     return result
 
 
+def _forecast_depth(user_id: int) -> ForecastDepthResponse | None:
+    try:
+        value = finance.forecast_depth(user_id)
+    except Exception:
+        return None
+    if not value:
+        return None
+    return ForecastDepthResponse(
+        cycle_start=value["cycle_start"],
+        cycle_end=value["cycle_end"],
+        cycle_anchored=bool(value.get("cycle_anchored")),
+        days_in_period=max(int(value.get("days_in_period") or 0), 0),
+        days_elapsed=max(int(value.get("days_elapsed") or 0), 0),
+        days_remaining=max(int(value.get("days_remaining") or 0), 0),
+        spent_so_far_eur=_number(value.get("spent_so_far_eur")),
+        daily_avg_eur=_number(value.get("daily_avg_eur")),
+        projected_total_eur=_number(value.get("projected_total_eur")),
+        lower_eur=_number(value.get("lower_eur")),
+        upper_eur=_number(value.get("upper_eur")),
+        band_basis=str(value.get("band_basis") or "naive_15pct"),
+        fixed_eur=_number(value.get("fixed_eur")),
+        discretionary_eur=_number(value.get("discretionary_eur")),
+        under_fixed=bool(value.get("under_fixed")),
+        budget_total_eur=_number(value.get("budget_total_eur")),
+        on_track=bool(value.get("on_track")),
+        over_under_eur=_number(value.get("over_under_eur")),
+        target_per_day_eur=_number(value.get("target_per_day_eur")),
+    )
+
+
+def _subscriptions(user_id: int, limit: int) -> list[SubscriptionWatchResponse]:
+    try:
+        rows = finance.subscriptions(user_id, limit=limit)
+    except Exception:
+        return []
+    result = []
+    for row in rows[:limit]:
+        raw_date = row.get("last_date")
+        parsed_date = raw_date.date() if hasattr(raw_date, "date") else raw_date
+        narrative = row.get("price_change_narrative")
+        result.append(SubscriptionWatchResponse(
+            description=str(row.get("description") or ""),
+            category=str(row.get("category") or ""),
+            amount_eur=_number(row.get("amount_eur")),
+            months_seen=max(int(row.get("months_seen") or 0), 0),
+            avg_gap_days=_number(row.get("avg_gap_days")),
+            cadence=str(row.get("cadence") or ""),
+            amount_change_pct=_number(row.get("amount_change_pct")),
+            price_change_narrative=(str(narrative) if narrative is not None
+                                    else None),
+            last_date=parsed_date,
+        ))
+    return result
+
+
 def register_insights_routes(api, current_user: Callable[..., dict[str, Any]]) -> None:
     router = APIRouter(prefix="/api/web/v1")
 
@@ -177,6 +280,8 @@ def register_insights_routes(api, current_user: Callable[..., dict[str, Any]]) -
             unusual_expenses=unusual,
             forecast=_forecast(finance.forecast(uid)),
             anomalies=_anomalies(uid, limit),
+            forecast_depth=_forecast_depth(uid),
+            subscriptions=_subscriptions(uid, limit),
         )
 
     api.include_router(router)

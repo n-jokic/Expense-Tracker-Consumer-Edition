@@ -115,6 +115,11 @@ def test_insights_empty_user_is_a_clean_typed_state(users):
                      "selected_model": "last_month",
                      "selection_reason": "baseline (no history)"},
         "anomalies": [],
+        # Wave-8D additive sections degrade to their empty shapes (the
+        # legacy forecast page's "Log expenses to see a forecast" state and
+        # the empty subscription watch).
+        "forecast_depth": None,
+        "subscriptions": [],
     }
 
 
@@ -123,7 +128,8 @@ def test_insights_section_field_sets_are_exact(users):
         body = client.get(_INSIGHTS, params={"period": "2099-01"}).json()
 
     assert set(body) == {"period", "trend", "top_categories",
-                         "unusual_expenses", "forecast", "anomalies"}
+                         "unusual_expenses", "forecast", "anomalies",
+                         "forecast_depth", "subscriptions"}
     assert set(body["period"]) == {"start", "end_exclusive"}
     assert set(body["trend"]) == {"current_eur", "previous_eur",
                                   "change_pct", "direction"}
@@ -597,3 +603,300 @@ def test_insights_response_model_forbids_unknown_fields(users):
     nested_forecast["forecast"] = dict(body["forecast"], nope=1)
     with pytest.raises(ValidationError):
         InsightsResponse(**nested_forecast)
+
+    # Wave-8D sections carry the same closed-model guarantee.
+    empty = InsightsResponse(**body)
+    assert empty.forecast_depth is None and empty.subscriptions == []
+    with_depth = dict(body, forecast_depth=dict(body["forecast_depth"] or {}, nope=1))
+    with_depth["forecast_depth"] = {
+        "cycle_start": "2026-03-10", "cycle_end": "2026-04-09",
+        "cycle_anchored": True, "days_in_period": 31, "days_elapsed": 11,
+        "days_remaining": 20, "spent_so_far_eur": 0.0, "daily_avg_eur": 0.0,
+        "projected_total_eur": 0.0, "lower_eur": 0.0, "upper_eur": 0.0,
+        "band_basis": "naive_15pct", "fixed_eur": 0.0,
+        "discretionary_eur": 0.0, "under_fixed": False,
+        "budget_total_eur": 0.0, "on_track": True, "over_under_eur": 0.0,
+        "target_per_day_eur": 0.0, "nope": 1,
+    }
+    with pytest.raises(ValidationError):
+        InsightsResponse(**with_depth)
+    with_subs = dict(body, subscriptions=[{"description": "x", "nope": 1}])
+    with pytest.raises(ValidationError):
+        InsightsResponse(**with_subs)
+
+
+# ── Forecast depth (Wave-8D: salary-cycle projection, legacy parity) ─────────
+#
+# Mirrors app_pages/forecast.py's DEFAULT "Period average" method: the cycle
+# is anchored on the latest salary income entry (forecast.py:41-58, fallback
+# = the 10th via compute_salary_cycle, domain/periods.py:117), in-cycle spend
+# is projected at the whole-period burn rate (forecasting.period_average_
+# projection) and carries the naive ±15% band (forecasting.projection_band),
+# the fixed/discretionary split comes from projection_breakdown, and the
+# budget verdict from budget_status. Legacy empty state (forecast.py:71-73):
+# no expenses -> forecast_depth is None.
+
+def _salary(uid, d, amount=3000.0, source="Primary Salary",
+            income_type="Salary"):
+    db.add_income(uid, {"date": d, "source": source,
+                        "income_type": income_type, "actual": amount,
+                        "actual_eur": amount, "currency": "EUR"})
+
+
+_DEPTH_KEYS = {"cycle_start", "cycle_end", "cycle_anchored", "days_in_period",
+               "days_elapsed", "days_remaining", "spent_so_far_eur",
+               "daily_avg_eur", "projected_total_eur", "lower_eur",
+               "upper_eur", "band_basis", "fixed_eur", "discretionary_eur",
+               "under_fixed", "budget_total_eur", "on_track",
+               "over_under_eur", "target_per_day_eur"}
+
+_SUB_KEYS = {"description", "category", "amount_eur", "months_seen",
+             "avg_gap_days", "cadence", "amount_change_pct",
+             "price_change_narrative", "last_date"}
+
+
+def test_insights_forecast_depth_mirrors_the_salary_cycle_engine(users):
+    from domain.periods import compute_salary_cycle
+    import forecasting as fc
+
+    user_id = users[0]
+    today = date.today()
+    salary_day = today - timedelta(days=10)
+    _salary(user_id, salary_day)
+    for offset, amount in ((1, 40.0), (2, 25.0), (10, 35.0)):
+        _expense(user_id, salary_day + timedelta(days=offset), "Food", amount)
+    db.add_recurring(user_id, {"category": "Bills", "description": "Internet",
+                               "amount": 30.0, "amount_eur": 30.0,
+                               "currency": "EUR", "active": True})
+
+    with _client(user_id) as client:
+        body = client.get(_INSIGHTS, params={"period": "2099-01"}).json()
+
+    depth = body["forecast_depth"]
+    assert set(depth) == _DEPTH_KEYS
+    # Anchor: latest salary entry wins over the 10th (legacy forecast.py:56-58).
+    assert depth["cycle_anchored"] is True
+    assert depth["cycle_start"] == salary_day.isoformat()
+    assert depth["cycle_end"] == compute_salary_cycle(
+        today, 10, salary_day)[1].isoformat()
+    days_in_period, days_elapsed, days_remaining = fc.period_days(
+        salary_day, date.fromisoformat(depth["cycle_end"]), today)
+    assert (depth["days_in_period"], depth["days_elapsed"],
+            depth["days_remaining"]) == (days_in_period, days_elapsed,
+                                         days_remaining)
+    # Burn rate + band, derived by hand from the engine primitives.
+    daily_avg, projected = fc.period_average_projection(100.0, days_elapsed,
+                                                        days_in_period)
+    lower, upper = fc.projection_band(projected)
+    assert depth["spent_so_far_eur"] == 100.0
+    assert depth["daily_avg_eur"] == round(daily_avg, 2)
+    assert depth["projected_total_eur"] == round(projected, 2)
+    assert depth["lower_eur"] == round(lower, 2)
+    assert depth["upper_eur"] == round(upper, 2)
+    assert depth["band_basis"] == "naive_15pct"
+    assert depth["lower_eur"] < depth["projected_total_eur"] \
+        < depth["upper_eur"]
+    # Fixed = active recurring total; discretionary flexes the rest.
+    assert depth["fixed_eur"] == 30.0
+    assert depth["discretionary_eur"] == round(projected - 30.0, 2)
+    assert depth["under_fixed"] is False
+    # No budget set -> legacy budget_status semantics: on_track with
+    # over_under == projected and a zero daily target.
+    assert depth["budget_total_eur"] == 0.0
+    assert depth["on_track"] is True
+    assert depth["over_under_eur"] == round(projected, 2)
+    assert depth["target_per_day_eur"] == 0.0
+
+
+def test_insights_forecast_depth_budget_verdict_uses_settings(users):
+    user_id = users[0]
+    today = date.today()
+    salary_day = today - timedelta(days=10)
+    _salary(user_id, salary_day)
+    _expense(user_id, salary_day + timedelta(days=1), "Food", 90.0)
+    db.save_settings(user_id, {"monthly_budget": 50.0})
+
+    with _client(user_id) as client:
+        depth = client.get(_INSIGHTS).json()["forecast_depth"]
+
+    # 90 spent over 11 elapsed days projects past the 50 budget -> overspend
+    # risk with the legacy target-per-day pacing hint.
+    assert depth["budget_total_eur"] == 50.0
+    assert depth["on_track"] is False
+    assert depth["over_under_eur"] == round(
+        depth["projected_total_eur"] - 50.0, 2)
+    assert depth["target_per_day_eur"] == round(
+        (50.0 - 90.0) / max(depth["days_remaining"], 1), 2)
+
+
+def test_insights_forecast_depth_falls_back_to_the_10th_without_salary(users):
+    from domain.periods import compute_salary_cycle
+    import forecasting as fc
+
+    user_id = users[0]
+    today = date.today()
+    _expense(user_id, today, "Food", 60.0)   # always inside the fallback cycle
+
+    with _client(user_id) as client:
+        depth = client.get(_INSIGHTS).json()["forecast_depth"]
+
+    start, end = compute_salary_cycle(today, 10)
+    days_in_period, days_elapsed, days_remaining = fc.period_days(
+        start, end, today)
+    _, projected = fc.period_average_projection(60.0, days_elapsed,
+                                                days_in_period)
+    assert depth["cycle_anchored"] is False
+    assert depth["cycle_start"] == start.isoformat()
+    assert depth["cycle_end"] == end.isoformat()
+    assert depth["spent_so_far_eur"] == 60.0
+    assert depth["projected_total_eur"] == round(projected, 2)
+    assert depth["days_elapsed"] == days_elapsed
+
+
+def test_insights_forecast_depth_is_none_without_expenses(users):
+    with _client(users[0]) as client:
+        body = client.get(_INSIGHTS).json()
+
+    # Legacy empty state (forecast.py:71-73) degrades to None, not zeros.
+    assert body["forecast_depth"] is None
+
+
+def test_insights_forecast_depth_degrades_to_none_on_backend_error(users,
+                                                                   monkeypatch):
+    def explode(*args, **kwargs):
+        raise RuntimeError("projection backend exploded")
+
+    monkeypatch.setattr(finance, "forecast_depth", explode)
+    with _client(users[0]) as client:
+        response = client.get(_INSIGHTS)
+
+    assert response.status_code == 200
+    assert response.json()["forecast_depth"] is None
+
+
+# ── Subscription watch (Wave-8D: read-only legacy parity) ────────────────────
+#
+# Mirrors the legacy Insights subscription watch (insights.py:523-536):
+# forecasting.detect_subscriptions rows (description, months_seen,
+# avg_gap_days, amount, price-change narrative) serialized read-only. The
+# legacy "Add"-to-recurring ACTION (insights.py:539-558) is a mutation and
+# is deliberately NOT part of this slice.
+
+def test_insights_subscriptions_detected_with_cadence_and_amount_stats(users):
+    user_id = users[0]
+    # Same merchant monthly x4 with an amount rise on the last charge.
+    for index, (year, month) in enumerate(((2026, 1), (2026, 2), (2026, 3),
+                                           (2026, 4))):
+        _expense(user_id, date(year, month, 5), "Fun",
+                 10.0 if index < 3 else 20.0, "Spotify Premium")
+
+    with _client(user_id) as client:
+        body = client.get(_INSIGHTS, params={"period": "2026-04"}).json()
+
+    subs = body["subscriptions"]
+    assert len(subs) == 1
+    assert set(subs[0]) == _SUB_KEYS
+    assert subs[0] == {
+        "description": "Spotify Premium",
+        "category": "Fun",
+        "amount_eur": 10.0,                       # median of 10,10,10,20
+        "months_seen": 4,
+        "avg_gap_days": 30.0,                     # (31 + 28 + 31) / 3
+        "cadence": "monthly",
+        "amount_change_pct": 50.0,                # 10 -> 15 medians
+        "price_change_narrative":
+            "Spotify Premium appears to have increased from €10.00 to €15.00.",
+        "last_date": "2026-04-05",
+    }
+
+
+def test_insights_subscriptions_need_three_or_more_charges(users):
+    user_id = users[0]
+    for day in (date(2026, 2, 5), date(2026, 3, 5)):
+        _expense(user_id, day, "Fun", 12.0, "Spotify")
+
+    with _client(user_id) as client:
+        body = client.get(_INSIGHTS).json()
+
+    assert body["subscriptions"] == []
+
+
+def test_insights_subscriptions_mixed_rows_never_serialize_nan_narrative(users):
+    """A response MIXING a price-change subscription with a no-change one
+    must keep the no-change narrative None: pandas infers the str dtype for
+    the mixed None/str column and turns None into NaN, which is truthy —
+    without the pd.isna guard the wire served the literal string "nan"
+    (live-found by the verifier; the all-None case can't catch it because
+    an all-None column keeps the object dtype)."""
+    user_id = users[0]
+    for index, (year, month) in enumerate(((2026, 1), (2026, 2), (2026, 3),
+                                           (2026, 4))):
+        _expense(user_id, date(year, month, 5), "Fun",
+                 10.0 if index < 3 else 20.0, "Spotify Premium")
+    for month in (1, 2, 3, 4):
+        _expense(user_id, date(2026, month, 5), "Fun", 9.99, "GymPass")
+
+    with _client(user_id) as client:
+        body = client.get(_INSIGHTS, params={"period": "2026-04"}).json()
+
+    by_name = {row["description"]: row for row in body["subscriptions"]}
+    assert set(by_name) == {"Spotify Premium", "GymPass"}
+    assert by_name["GymPass"]["price_change_narrative"] is None
+    assert by_name["GymPass"]["amount_change_pct"] == 0.0
+    assert by_name["Spotify Premium"]["price_change_narrative"] == (
+        "Spotify Premium appears to have increased from €10.00 to €15.00.")
+
+
+def test_insights_subscriptions_most_recent_first_and_capped_by_limit(users):
+    user_id = users[0]
+    for month in (1, 2, 3, 4):
+        _expense(user_id, date(2026, month, 15), "Fun", 9.99, "Netflix")
+    for month in (2, 3, 4):
+        _expense(user_id, date(2026, month, 5), "Fun", 12.0, "Spotify")
+
+    with _client(user_id) as client:
+        body = client.get(_INSIGHTS, params={"period": "2026-04"}).json()
+        capped = client.get(_INSIGHTS, params={"period": "2026-04",
+                                               "limit": 1}).json()
+
+    # detect_subscriptions sorts by last_date desc; the shared limit caps.
+    assert [row["description"] for row in body["subscriptions"]] == \
+        ["Netflix", "Spotify"]
+    assert [row["description"] for row in capped["subscriptions"]] == \
+        ["Netflix"]
+    assert capped["subscriptions"][0]["amount_eur"] == 9.99
+    assert capped["subscriptions"][0]["price_change_narrative"] is None
+
+
+def test_insights_subscriptions_degrade_to_empty_on_backend_error(users,
+                                                                  monkeypatch):
+    def explode(*args, **kwargs):
+        raise RuntimeError("detection backend exploded")
+
+    monkeypatch.setattr(finance, "subscriptions", explode)
+    with _client(users[0]) as client:
+        response = client.get(_INSIGHTS)
+
+    assert response.status_code == 200
+    assert response.json()["subscriptions"] == []
+
+
+def test_insights_forecast_depth_and_subscriptions_are_user_scoped(users):
+    first, second = users
+    today = date.today()
+    _salary(first, today - timedelta(days=10))
+    _expense(first, today - timedelta(days=9), "Fun", 12.0, "Netflix")
+    _expense(first, today - timedelta(days=9) - timedelta(days=31), "Fun",
+             12.0, "Netflix")
+    _expense(first, today - timedelta(days=9) - timedelta(days=62), "Fun",
+             12.0, "Netflix")
+
+    with _client(first) as client:
+        mine = client.get(_INSIGHTS).json()
+    with _client(second) as client:
+        theirs = client.get(_INSIGHTS).json()
+
+    assert mine["forecast_depth"] is not None
+    assert [row["description"] for row in mine["subscriptions"]] == ["Netflix"]
+    assert theirs["forecast_depth"] is None
+    assert theirs["subscriptions"] == []
