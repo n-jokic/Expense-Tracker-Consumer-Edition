@@ -3856,7 +3856,7 @@ def get_audit_log(user_id, limit=200):
     with get_session() as s:
         rows = (s.query(AuditLog)
                 .filter(AuditLog.user_id == user_id)
-                .order_by(AuditLog.timestamp.desc())
+                .order_by(AuditLog.timestamp.desc(), AuditLog.id.desc())
                 .limit(limit).all())
     cols = ["id","user_id","action","table_name","record_id","details","timestamp","ip_address"]
     df = _to_df(rows, cols)
