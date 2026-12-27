@@ -54,6 +54,7 @@ import types
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 
+import pytest
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.testclient import TestClient
@@ -61,6 +62,10 @@ from PIL import Image
 
 import db
 import llm
+from ai.providers.anthropic import AnthropicProvider
+from ai.providers.base import GenerationRequest
+from ai.providers.gemini import GeminiProvider
+from ai.providers.openai_compatible import OpenAICompatibleProvider
 from auth import hash_password
 from crypto import decrypt_str, encrypt_str
 from domain.errors import validation_error as _validation_error
@@ -602,12 +607,15 @@ def test_unreadable_receipt_is_never_uploaded(monkeypatch):
         db.delete_user_account(user)
 
 
-def test_malformed_api_key_never_reaches_the_log(caplog):
-    """requests quotes the whole Authorization header when it rejects it."""
+@pytest.mark.parametrize("provider", [
+    OpenAICompatibleProvider, AnthropicProvider, GeminiProvider])
+def test_malformed_api_key_never_reaches_the_log(provider, caplog):
+    """requests quotes the whole key header when it rejects it."""
     with caplog.at_level("DEBUG"):
-        result = llm._api_chat(
-            {"ai_api_key_enc": encrypt_str("sk-LEAK\nsk-LEAK"),
-             "ai_api_base": "http://127.0.0.1:9"}, "system", "user", 10)
+        result = provider({
+            "ai_api_key_enc": encrypt_str("sk-LEAK\nsk-LEAK"),
+            "ai_api_base": "http://127.0.0.1:9",
+        }).generate(GenerationRequest(system="system", user="user"))
     assert result.text is None
     assert "InvalidHeader" in caplog.text
     assert "sk-LEAK" not in caplog.text + result.diagnostic
