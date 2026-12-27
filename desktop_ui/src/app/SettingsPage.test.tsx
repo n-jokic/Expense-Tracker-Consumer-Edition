@@ -46,25 +46,25 @@ const mlData: MlModelsResponse = {
     active: {
       id: 11, name: 'expense_categorizer', version: 1, trained_rows: 42,
       trained_at: '2026-09-01T12:00:00Z', dataset_fingerprint: 'fp-1',
-      metrics: { accuracy: 0.87, auto_threshold: 0.62 }, is_active: true,
+      metrics: { accuracy: 0.87, auto_threshold: 0.62 }, is_active: true, revision: 1,
     },
     active_stale: false,
     candidate: {
       id: 12, name: 'expense_categorizer', version: 2, trained_rows: 43,
       trained_at: '2026-09-02T12:00:00Z', dataset_fingerprint: 'fp-2',
-      metrics: { accuracy: 0.91, auto_threshold: 0.5 }, is_active: false,
+      metrics: { accuracy: 0.91, auto_threshold: 0.5 }, is_active: false, revision: 1,
     },
     candidate_status: 'Candidate v2 — newer than the active v1',
     versions: [
       {
         id: 11, name: 'expense_categorizer', version: 1, trained_rows: 42,
         trained_at: '2026-09-01T12:00:00Z', dataset_fingerprint: 'fp-1',
-        metrics: { accuracy: 0.87, auto_threshold: 0.62 }, is_active: true,
+        metrics: { accuracy: 0.87, auto_threshold: 0.62 }, is_active: true, revision: 1,
       },
       {
         id: 12, name: 'expense_categorizer', version: 2, trained_rows: 43,
         trained_at: '2026-09-02T12:00:00Z', dataset_fingerprint: 'fp-2',
-        metrics: { accuracy: 0.91, auto_threshold: 0.5 }, is_active: false,
+        metrics: { accuracy: 0.91, auto_threshold: 0.5 }, is_active: false, revision: 1,
       },
     ],
   }],
@@ -246,18 +246,18 @@ describe('SettingsPage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Activate' }));
     await waitFor(() => expect(activateMlModel).toHaveBeenCalledExactlyOnceWith(
-      12, 'csrf-token', expect.any(String)));
+      12, 1, 'csrf-token', expect.any(String)));
     expect(await screen.findByRole('status', {
       name: 'expense_categorizer v2 activated.',
     })).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole('button', { name: 'Deactivate' }));
     await waitFor(() => expect(deactivateMlModel).toHaveBeenCalledExactlyOnceWith(
-      11, 'csrf-token', expect.any(String)));
+      11, 1, 'csrf-token', expect.any(String)));
 
     fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
     await waitFor(() => expect(discardMlModel).toHaveBeenCalledExactlyOnceWith(
-      12, 'csrf-token', expect.any(String)));
+      12, 1, 'csrf-token', expect.any(String)));
     expect(await screen.findByRole('status', { name: 'Candidate discarded.' }))
       .toBeInTheDocument();
   });
@@ -287,6 +287,25 @@ describe('SettingsPage', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Discard' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'cannot discard the active model — deactivate it first');
+  });
+
+  it('shows a stale-revision conflict and reloads the models', async () => {
+    const message = 'ML models were changed elsewhere — review the current models and try again';
+    const deactivateMlModel = vi.fn()
+      .mockRejectedValueOnce(Object.assign(new Error(message), { status: 409 }))
+      .mockResolvedValue(mutationResult('Model deactivated — nothing was deleted.'));
+    const v2 = { ...mlData.models[0].versions[1], is_active: true, revision: 2 };
+    const mlModels = vi.fn().mockResolvedValueOnce(mlData).mockResolvedValue({
+      ...mlData, active_model_id: 12,
+      models: [{ ...mlData.models[0], active: v2, candidate: null, candidate_status: null, versions: [v2] }],
+    });
+    render(<SettingsPage client={baseClient({ deactivateMlModel, mlModels })} live />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Deactivate' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(message);
+    expect(await screen.findByText('expense_categorizer v2')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Deactivate' }));
+    await waitFor(() => expect(deactivateMlModel).toHaveBeenLastCalledWith(
+      12, 2, 'csrf-token', expect.any(String)));
   });
 
   // ── Wave 8-B: the AI assistant section (legacy settings_ai parity) ────────
