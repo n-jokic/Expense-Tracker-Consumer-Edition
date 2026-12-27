@@ -13,7 +13,7 @@ import { StatusBar } from "expo-status-bar";
 import { useApp } from "./src/AppProvider";
 import { unallocatedBreakdown } from "./core/src/invariant";
 import { deletionFields, expenseToFields, holdingDeletionFields,
-  incomeToFields, loanToFields, newHoldingFields, savingsEntryToFields,
+  incomeToFields, loanDeletionFields, loanToFields, newHoldingFields, savingsEntryToFields,
   termAccountToFields } from "./core/src/pushmap";
 import { monthBounds } from "./core/src/periods";
 import { expenseSummary } from "./core/src/summary";
@@ -182,8 +182,7 @@ export default function App() {
 
   const deleteRow = () => {
     if (!editing) return;
-    // Tombstone tables queue a soft-delete push. Holdings have no tombstone
-    // column, so sync a zero-position mutation before removing the local row.
+    // Every deletion is queued for the PC before the local row is removed.
     if (editing.kind === "expense" || editing.kind === "income" ||
         editing.kind === "savings" || editing.kind === "account") {
       const table = editing.kind === "expense" ? "expenses"
@@ -194,10 +193,14 @@ export default function App() {
     if (editing.kind === "expense") void store.deleteExpense(editing.id).then(refreshLedger);
     else if (editing.kind === "income") void store.deleteIncome(editing.id).then(refreshLedger);
     else if (editing.kind === "savings") void store.deleteSavings(editing.id).then(refreshLedger);
-    else if (editing.kind === "loan") void store.deleteLoan(editing.id).then(refreshLedger);
+    else if (editing.kind === "loan") {
+      const l = loans.find((x) => x.id === editing.id);
+      if (l) queue("loans", l.id, loanDeletionFields(l.name, new Date().toISOString()));
+      void store.deleteLoan(editing.id).then(refreshLedger);
+    }
     else if (editing.kind === "holding") {
       const h = holdings.find((x) => x.id === editing.id);
-      if (h) queue("holdings", h.id, holdingDeletionFields(h.symbol));
+      if (h) queue("holdings", h.id, holdingDeletionFields(h.symbol, new Date().toISOString()));
       void store.deleteHolding(editing.id).then(refreshLedger);
     }
     else void store.deleteAccount(editing.id).then(refreshLedger);
@@ -207,7 +210,7 @@ export default function App() {
     if (!editing) return;
     Alert.alert(
       "Delete this record?",
-      "The local record will be removed. Synced transaction types will also queue a deletion for the PC.",
+      "The local record will be removed, and the deletion will be queued for the PC.",
       [
         { text: "Cancel", style: "cancel" },
         { text: "Delete", style: "destructive", onPress: deleteRow },

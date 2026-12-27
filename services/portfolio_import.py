@@ -155,7 +155,7 @@ def commit_portfolio_import(user_id: int, preview: PreviewResult):
     import uuid
     from datetime import time, timezone
 
-    from db import (Holding, HoldingLot, HoldingPrice, Income,
+    from db import (_utcnow, Holding, HoldingLot, HoldingPrice, Income,
                     PortfolioTransaction, User, get_session, log_audit)
     from services.commands import CommandError, CommandResult
     from services.portfolio_commands import LOT_EPS, _transaction_key
@@ -205,7 +205,8 @@ def commit_portfolio_import(user_id: int, preview: PreviewResult):
             gross_eur = round(quantity * price / fx_rate, 2)
             raw_data = {"row_number": row.row_number, "source": row.raw}
             holding = session.query(Holding).filter(
-                Holding.user_id == int(user_id), Holding.symbol == symbol).first()
+                Holding.user_id == int(user_id), Holding.symbol == symbol,
+                Holding.deleted_at.is_(None)).first()
 
             if data["side"] == "buy":
                 if holding is not None and str(holding.currency or "EUR") != currency:
@@ -315,7 +316,9 @@ def commit_portfolio_import(user_id: int, preview: PreviewResult):
                         HoldingPrice.holding_id == holding.id).delete()
                     session.query(HoldingLot).filter(
                         HoldingLot.holding_id == holding.id).delete()
-                    session.delete(holding)
+                    # Keep the row as a tombstone, so paired phones remove it too.
+                    holding.quantity = holding.cost_eur = holding.cost_total = 0.0
+                    holding.deleted_at = _utcnow()
                 else:
                     holding.quantity = new_quantity
                     holding.cost_eur = round(float(holding.cost_eur or 0) - basis_eur, 6)
