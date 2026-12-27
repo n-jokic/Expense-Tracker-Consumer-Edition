@@ -224,15 +224,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
     await refreshLedger();
   }, [refreshLedger, store]);
 
-  const pull = useCallback(async () => {
-    if (unlockStateRef.current !== "unlocked" || !syncToken || !syncUrl.trim()) return;
-    await runSync(async () => { const result = await pullAll(syncUrl, syncToken); await applySnapshot(result.snapshot, result.newIdMap); await rememberBootstrap(await getBootstrap(syncUrl, syncToken)); if (unlockStateRef.current !== "unlocked") return; setPullInfo(`Pulled ${result.pages} page${result.pages === 1 ? "" : "s"}`); });
-  }, [applySnapshot, rememberBootstrap, runSync, syncToken, syncUrl]);
-
   const push = useCallback(async () => {
     if (unlockStateRef.current !== "unlocked" || !syncToken || !syncUrl.trim()) return;
-    await runSync(async () => { const drained = outboxRef.current.drain(500); const result = await pushChanges(syncUrl, syncToken, drained, null); const complete = await completeSnapshotPages(syncUrl, syncToken, result); await applySnapshot(complete.snapshot, complete.newIdMap, outboxRef.current.pendingAfter(drained, result.newIdMap)); await rememberBootstrap(await getBootstrap(syncUrl, syncToken)); if (unlockStateRef.current !== "unlocked") return; outboxRef.current.ack(result.appliedEntries, drained, result.newIdMap); setPendingCount(outboxRef.current.size); await syncStoreRef.current?.saveOutbox(outboxRef.current); setPullInfo(`Pushed ${result.applied}, ${result.conflicts} conflict(s), ${result.failed} failed`); if (result.conflicts) { const nextConflicts = await listConflicts(syncUrl, syncToken); if (unlockStateRef.current === "unlocked") setConflicts(nextConflicts); } });
+    await runSync(async () => { const drained = outboxRef.current.drain(500); const result = await pushChanges(syncUrl, syncToken, drained, null); const complete = await completeSnapshotPages(syncUrl, syncToken, result); await applySnapshot(complete.snapshot, complete.newIdMap, outboxRef.current.pendingAfter(drained, result.newIdMap)); await rememberBootstrap(await getBootstrap(syncUrl, syncToken)); if (unlockStateRef.current !== "unlocked") return; outboxRef.current.ack([...result.appliedEntries, ...result.conflictEntries], drained, result.newIdMap); setPendingCount(outboxRef.current.size); await syncStoreRef.current?.saveOutbox(outboxRef.current); setPullInfo(`Pushed ${result.applied}, ${result.conflicts} conflict(s), ${result.failed} failed`); if (result.conflicts) { const nextConflicts = await listConflicts(syncUrl, syncToken); if (unlockStateRef.current === "unlocked") setConflicts(nextConflicts); } });
   }, [applySnapshot, rememberBootstrap, runSync, syncToken, syncUrl]);
+
+  const pull = useCallback(async () => {
+    if (unlockStateRef.current !== "unlocked" || !syncToken || !syncUrl.trim()) return;
+    // A pull advances the server's cursor for this phone. Queued edits must go
+    // first, otherwise the server can no longer see that they are stale.
+    if (outboxRef.current.size > 0) return push();
+    await runSync(async () => { const result = await pullAll(syncUrl, syncToken); await applySnapshot(result.snapshot, result.newIdMap, outboxRef.current.pendingAfter([])); await rememberBootstrap(await getBootstrap(syncUrl, syncToken)); if (unlockStateRef.current !== "unlocked") return; setPullInfo(`Pulled ${result.pages} page${result.pages === 1 ? "" : "s"}`); });
+  }, [applySnapshot, push, rememberBootstrap, runSync, syncToken, syncUrl]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (state) => {

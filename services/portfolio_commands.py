@@ -176,7 +176,8 @@ def record_portfolio_buy(user_id: int, *, symbol: str, quantity: float,
             return CommandResult(changed=False, revision=None,
                                  affected_ids=(str(existing.id),))
         holding = (s.query(Holding).filter(
-            Holding.user_id == user_id, Holding.symbol == sym).first())
+            Holding.user_id == user_id, Holding.symbol == sym,
+            Holding.deleted_at.is_(None)).first())
         if holding is not None and str(holding.currency or "EUR") != cur:
             raise CommandError(f"{sym} already exists in {holding.currency}; split-currency symbols are not supported")
         if holding is None:
@@ -362,7 +363,9 @@ def sell_holding_units(user_id: int, holding_id: str, qty: float,
                 HoldingLot.holding_id == str(holding_id)).delete()
             log_audit(s, user_id, "DELETE", "holdings", str(holding_id),
                       {"fully_sold": True})
-            s.delete(h)
+            # Keep the row as a tombstone, so paired phones remove it too.
+            h.quantity = h.cost_eur = h.cost_total = 0.0
+            h.deleted_at = _db._utcnow()
         else:
             h.quantity = new_qty
             h.cost_eur = round(float(h.cost_eur or 0.0) - c_eur, 6)

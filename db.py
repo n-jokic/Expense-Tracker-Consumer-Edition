@@ -28,6 +28,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import (
     declarative_base, sessionmaker, relationship, Session
 )
+from sqlalchemy.orm.attributes import flag_modified
 
 from crypto import sqlcipher_key_pragma
 from app_paths import state_dir
@@ -657,6 +658,7 @@ class Loan(Base):
     notes       = Column(String, default="")
     deleted_at  = Column(DateTime, nullable=True)
     created_at  = Column(DateTime, default=_utcnow)
+    updated_at  = Column(DateTime, default=_utcnow, onupdate=_utcnow)
 
 
 class Holding(Base):
@@ -673,6 +675,7 @@ class Holding(Base):
     last_price_date = Column(DateTime, nullable=True)
     deleted_at   = Column(DateTime, nullable=True)
     created_at   = Column(DateTime, default=_utcnow)
+    updated_at   = Column(DateTime, default=_utcnow, onupdate=_utcnow)
 
 
 class HoldingPrice(Base):
@@ -1148,10 +1151,20 @@ def _migrate(engine):
         "early_repayment_surcharge_type": "VARCHAR DEFAULT 'fixed'",
         "early_repayment_surcharge_value": "FLOAT DEFAULT 0",
         "deleted_at": "TIMESTAMP",
+        "updated_at": "TIMESTAMP",
     })
     _add_missing_columns(engine, "holdings", {
         "deleted_at": "TIMESTAMP",
+        "updated_at": "TIMESTAMP",
     })
+    # The real last-edit time of older rows is unknown. Stamp them with the
+    # upgrade time, so an offline edit made before it conflicts instead of
+    # silently overwriting a PC change.
+    with engine.begin() as conn:
+        for model in (Loan, Holding):
+            conn.execute(model.__table__.update()
+                         .where(model.__table__.c.updated_at.is_(None))
+                         .values(updated_at=_utcnow()))
     _add_missing_columns(engine, "savings_accounts", {
         "early_annual_rate": "FLOAT",
     })
@@ -3586,6 +3599,10 @@ def update_holding(user_id, h_id, updates):
         for k, v in updates.items():
             if hasattr(obj, k):
                 setattr(obj, k, v)
+        if updates.keys() <= {"last_price", "last_price_date"}:
+            # A market quote is not an edit. Keep updated_at, otherwise every
+            # price refresh would conflict with offline edits on the phone.
+            flag_modified(obj, "updated_at")
         log_audit(s, user_id, "UPDATE", "holdings", h_id, updates)
     return True
 
@@ -3904,7 +3921,7 @@ def get_audit_log(user_id, limit=200):
     with get_session() as s:
         rows = (s.query(AuditLog)
                 .filter(AuditLog.user_id == user_id)
-                .order_by(AuditLog.timestamp.desc())
+                .order_by(AuditLog.timestamp.desc(), AuditLog.id.desc())
                 .limit(limit).all())
     cols = ["id","user_id","action","table_name","record_id","details","timestamp","ip_address"]
     df = _to_df(rows, cols)

@@ -136,6 +136,16 @@ export type SnapshotStore = {
   deleteHolding(id: string): Promise<void>;
 };
 
+/** True for a server row, or a queued change, that means "deleted".
+ *  Loans and holdings have only deleted_at. Older app versions deleted a
+ *  holding by setting its position to zero. */
+function isDeletion(table: string, row: Record<string, unknown>): boolean {
+  if (row.is_deleted === true) return true;
+  if (table !== "loans" && table !== "holdings") return false;
+  return row.deleted_at != null || (table === "holdings"
+    && row.quantity === 0 && row.cost_total === 0 && row.cost_eur === 0);
+}
+
 /** Apply server rows without turning delete markers back into ledger rows. */
 export async function applySnapshotRows(
   store: SnapshotStore,
@@ -147,10 +157,8 @@ export async function applySnapshotRows(
   const pending = new Map(preserve.map((e) => [`${e.table}:${e.id}`, e.fields]));
   for (const p of planSnapshotMerge(snapshot)) {
     const fields = pending.get(`${p.table}:${p.id}`);
-    if (fields?.is_deleted === true) continue;
-    const zeroPositionHolding = p.table === "holdings"
-      && p.row.quantity === 0 && p.row.cost_total === 0 && p.row.cost_eur === 0;
-    if ((p.row.is_deleted === true || zeroPositionHolding) && fields === undefined) {
+    if (fields && isDeletion(p.table, fields)) continue;
+    if (isDeletion(p.table, p.row) && fields === undefined) {
       tombstones.push({ table: p.table, id: p.id });
       continue;
     }

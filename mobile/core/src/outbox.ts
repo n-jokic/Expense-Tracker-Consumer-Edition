@@ -1,10 +1,10 @@
 /**
  * Outbox: pending local changes awaiting a successful /api/v2/sync push.
  *
- * Last-write-wins per (table,id): re-enqueueing a record replaces its
- * queued fields so the outbox never grows with duplicate work. The server
- * decides create-vs-update and detects conflicts; the client only needs
- * the final field set. Durability arrives with op-sqlite persistence.
+ * One entry per (table,id), last write wins per field: edits carry only the
+ * changed fields, so re-enqueueing a record merges into its queued fields and
+ * an offline create keeps the fields a later edit does not mention. The server
+ * decides create-vs-update and detects conflicts. Durability arrives with op-sqlite persistence.
  */
 import type { ChangeInput } from "./sync.ts";
 
@@ -19,7 +19,9 @@ export class Outbox {
   push(table: string, id: string, fields: Record<string, unknown>): void {
     if (!table || !id) throw new Error("outbox push needs table and id");
     const i = this.entries.findIndex((e) => e.table === table && e.id === id);
-    const next = { table, id, fields, generation: ++this.nextGeneration };
+    const next = {
+      table, id, fields: { ...this.entries[i]?.fields, ...fields }, generation: ++this.nextGeneration,
+    };
     if (i >= 0) this.entries[i] = next;
     else this.entries.push(next);
   }
@@ -34,7 +36,9 @@ export class Outbox {
     }));
   }
 
-  /** Remove successfully-applied entries; failed/conflicted stay queued. */
+  /** Remove entries that the server applied or recorded as a conflict; failed
+   *  entries stay queued. Re-sending a conflicted edit after the conflict is
+   *  resolved would overwrite the newer server version. */
   ack(applied: AppliedEntry[], drained: DrainedChange[] = [], remaps: IdRemap[] = []): void {
     const done = new Set(
       applied

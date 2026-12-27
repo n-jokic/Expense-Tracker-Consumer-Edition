@@ -4,12 +4,12 @@ database with a throwaway user, including the detached-instance read path
 that crashed with DetachedInstanceError before expire_on_commit=False.
 """
 
-from datetime import date
+from datetime import date, datetime
 
 import pytest
 
 from db import (
-    init_db, create_user, delete_user_account, username_exists,
+    AuditLog, get_session, init_db, create_user, delete_user_account, username_exists,
     add_expense, get_expenses, soft_delete_expense, restore_expense,
     get_audit_log, add_income, get_income, add_loan, get_loans,
     update_loan, get_loan_payments,
@@ -51,6 +51,15 @@ def test_audit_log_reads_after_commits(test_user):
     df = get_audit_log(test_user, limit=10)
     assert not df.empty
     assert df.iloc[0]["action"] == "REGISTER"
+
+
+def test_audit_log_orders_equal_timestamps_newest_first(test_user):
+    """Windows clock ticks are coarse, so consecutive rows can share a timestamp."""
+    with get_session() as s:
+        s.add_all([AuditLog(user_id=test_user, action=f"TIE{i}",
+                            timestamp=datetime(2099, 1, 1)) for i in range(5)])
+    df = get_audit_log(test_user, limit=3)
+    assert list(df["action"]) == ["TIE4", "TIE3", "TIE2"]
 
 
 def test_soft_delete_and_restore(test_user):
