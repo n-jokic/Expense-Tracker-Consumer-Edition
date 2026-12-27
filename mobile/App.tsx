@@ -12,7 +12,7 @@ import { StatusBar } from "expo-status-bar";
 
 import { useApp } from "./src/AppProvider";
 import { unallocatedBreakdown } from "./core/src/invariant";
-import { deletionFields, expenseToFields, holdingDeletionFields,
+import { changedFields, deletionFields, expenseToFields, holdingDeletionFields,
   incomeToFields, loanToFields, newHoldingFields, savingsEntryToFields,
   termAccountToFields } from "./core/src/pushmap";
 import { monthBounds } from "./core/src/periods";
@@ -137,35 +137,46 @@ export default function App() {
     if (!editing) return;
     const eur = Number(editAmount.replace(",", "."));
     if (!Number.isFinite(eur) || (editing.kind === "savings" ? eur === 0 : eur <= 0)) return;
+    // An input the user did not touch must keep its exact stored value.
+    const amountOr = (old: number) => eur === old ? old : pyRound(eur, 2);
+    const labelOr = (old: string, fallback: string) => editLabel === old ? old : editLabel.trim() || fallback;
+    const queueEdit = (table: string, id: string, before: Record<string, unknown>, after: Record<string, unknown>) => {
+      const fields = changedFields(table, before, after);
+      if (Object.keys(fields).length) queue(table, id, fields);
+    };
     if (editing.kind === "expense") {
       const e = expenses.find((x) => x.id === editing.id);
       if (!e) return;
-      const ue = { ...e, amountEur: pyRound(eur, 2), category: editLabel.trim(), note: editNote.trim() };
-      queue("expenses", e.id, expenseToFields(ue));
+      const amountEur = amountOr(e.amountEur);
+      const ue = {
+        ...e, amountEur, currency: amountEur === e.amountEur ? e.currency : "EUR",
+        category: labelOr(e.category, ""), note: editNote === e.note ? e.note : editNote.trim(),
+      };
+      queueEdit("expenses", e.id, expenseToFields(e), expenseToFields(ue));
       void store.updateExpense(ue).then(refreshLedger);
     } else if (editing.kind === "income") {
       const i = incomes.find((x) => x.id === editing.id);
       if (!i) return;
-      const ui = { ...i, amountEur: pyRound(eur, 2), source: editLabel.trim() || "Income" };
-      queue("income", i.id, incomeToFields(ui));
+      const ui = { ...i, amountEur: amountOr(i.amountEur), source: labelOr(i.source, "Income") };
+      queueEdit("income", i.id, incomeToFields(i), incomeToFields(ui));
       void store.updateIncome(ui).then(refreshLedger);
     } else if (editing.kind === "savings") {
       const s = savings.find((x) => x.id === editing.id);
       if (!s) return;
-      const us = { ...s, amountEur: pyRound(eur, 2), goalName: editLabel.trim() || "Goal" };
-      queue("savings", s.id, savingsEntryToFields(us));
+      const us = { ...s, amountEur: amountOr(s.amountEur), goalName: labelOr(s.goalName, "Goal") };
+      queueEdit("savings", s.id, savingsEntryToFields(s), savingsEntryToFields(us));
       void store.updateSavings(us).then(refreshLedger);
     } else if (editing.kind === "account") {
       const a = accounts.find((x) => x.id === editing.id);
       if (!a) return;
-      const ua = { ...a, amountEur: pyRound(eur, 2), goalName: editLabel.trim() || "Deposit" };
-      queue("savings_accounts", a.id, termAccountToFields(ua));
+      const ua = { ...a, amountEur: amountOr(a.amountEur), goalName: labelOr(a.goalName, "Deposit") };
+      queueEdit("savings_accounts", a.id, termAccountToFields(a), termAccountToFields(ua));
       void store.updateAccount(ua).then(refreshLedger);
     } else if (editing.kind === "loan") {
       const l = loans.find((x) => x.id === editing.id);
       if (!l) return;
-      const ul = { ...l, principalEur: pyRound(eur, 2), name: editLabel.trim() || "Loan" };
-      queue("loans", l.id, loanToFields(ul));
+      const ul = { ...l, principalEur: amountOr(l.principalEur), name: labelOr(l.name, "Loan") };
+      queueEdit("loans", l.id, loanToFields(l), loanToFields(ul));
       void store.updateLoan(ul).then(refreshLedger);
     } else if (editing.kind === "holding") {
       const h = holdings.find((x) => x.id === editing.id);

@@ -103,6 +103,27 @@ export function holdingDeletionFields(symbol: string): Record<string, unknown> {
   return { symbol, quantity: 0, cost_total: 0, cost_eur: 0 };
 }
 
+/**
+ * Push fields for an edit: only what the user changed. The *ToFields mappers
+ * above fill create defaults (EUR, no subcategory, "Other" income), which would
+ * overwrite real server values if an edit sent them.
+ *
+ * The phone edits amounts in EUR, so a changed amount always travels with
+ * currency EUR; sent alone, the server would convert it again from the
+ * record's original currency.
+ */
+export function changedFields(
+  table: string,
+  before: Record<string, unknown>,
+  after: Record<string, unknown>,
+): Record<string, unknown> {
+  const fields = Object.fromEntries(Object.entries(after).filter(([k, v]) => v !== before[k]));
+  if (["amount", "actual", "deposited", "principal"].some((k) => k in fields)) fields.currency = "EUR";
+  // The phone only knows a deposit's goal; the deposit's own name stays as is.
+  if (table === "savings_accounts") delete fields.name;
+  return fields;
+}
+
 /** Soft-delete marker for tombstone tables (expenses/income/savings/
  *  savings_accounts/recurring). Server validates deleted_at as datetime. */
 export function deletionFields(deletedAtIso: string): Record<string, unknown> {

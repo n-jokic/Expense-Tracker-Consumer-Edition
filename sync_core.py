@@ -39,7 +39,7 @@ from utils import (
     CATEGORIES, ALL_SUBCATS, remap_category_subcategory,
     MAX_AMOUNT, MAX_SAVINGS_TARGET, SUPPORTED_CURRENCIES,
     INCOME_TYPES,
-    get_rates, to_eur,
+    get_rates, to_display, to_eur,
 )
 from domain.dashboard_definition import (
     DashboardDefinitionError,
@@ -283,6 +283,19 @@ def _recompute_derived_eur(table: str, clean: dict, rates: dict, existing=None) 
     try:
         if existing is None:
             _reject_isolated_derived_eur(table, clean)
+        elif table in ("income", "loans") and clean.get("currency"):
+            # Amounts that share the row's currency but were not sent must keep
+            # their value when the currency changes, not just their number.
+            old, new = existing.currency or "EUR", clean["currency"]
+            shared = ("budgeted", "rate")
+            if table == "loans":
+                fee_type = clean.get("early_repayment_surcharge_type",
+                                     existing.early_repayment_surcharge_type)
+                shared = () if fee_type == "percent" else ("early_repayment_surcharge_value",)
+            for k in shared:
+                if old != new and k not in clean and getattr(existing, k):
+                    clean[k] = round(to_display(
+                        to_eur(getattr(existing, k), old, rates), new, rates), 4)
         if table == "expenses":
             # amount -> amount_eur
             amt = clean.get("amount")

@@ -90,11 +90,11 @@ try {
   check("bootstrap: valid parsed with defaults", false, String(e));
 }
 
-// -- outbox: LWW dedupe, drain cap, selective ack ------------------------------
+// -- outbox: per-field LWW dedupe, drain cap, selective ack ------------------------------
 {
   const ob = new Outbox();
   ob.push("expenses", "e1", { amount_eur: 5 });
-  ob.push("expenses", "e1", { amount_eur: 7 }); // LWW replaces
+  ob.push("expenses", "e1", { amount_eur: 7 }); // newest value wins
   ob.push("income", "i1", { actual_eur: 9 });
   check("outbox: last-write-wins per (table,id)", ob.size === 2, String(ob.size));
   const drained = ob.drain(1);
