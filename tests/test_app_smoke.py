@@ -415,3 +415,45 @@ def test_onboarding_opening_snapshot_previews_then_confirms(smoke_user):
     at.run()
     assert not at.exception, at.exception
     assert at.session_state["onboarding_complete"] is True
+
+
+def test_bank_import_reviews_and_saves_once(smoke_user):
+    from db import get_data_revision, get_expenses
+
+    at = _authenticated_at(smoke_user)
+    at.switch_page(os.path.join(APP_DIR, "app_pages", "bank_import_view.py"))
+    at.run()
+    assert not at.exception, at.exception
+    # The shell still renders a title when the registered page is empty.
+    uploaders = [u for u in at.file_uploader if u.label == "Upload your bank statement"]
+    assert len(uploaders) == 1
+    csv = (b"Started Date,Description,Amount,Currency\n"
+           b"2026-02-03,Lidl smoke,-1170,RSD\n"
+           b"2026-02-03,Lidl smoke,-1170,RSD\n"
+           b"2026-02-03,Missing rate,-12,XYZ\n")
+    uploaders[0].set_value(("statement.csv", csv, "text/csv"))
+    at.run()
+    assert not at.exception, at.exception
+    assert any(h.value == "Preview" for h in at.subheader)
+    assert any("XYZ" in w.value for w in at.warning)
+    names = ["Lidl smoke", "Missing rate"]
+    assert not get_expenses(smoke_user)["description"].isin(names).any()
+    revision = get_data_revision(smoke_user)
+
+    next(b for b in at.button if b.label == "Import 3 expenses").click()
+    at.run()
+    assert not at.exception, at.exception
+    assert any("2 row(s) skipped" in c.value for c in at.caption)
+    expenses = get_expenses(smoke_user)
+    saved = expenses[expenses["description"].isin(names)]
+    assert list(saved["description"]) == ["Lidl smoke"]
+    assert saved.iloc[0]["amount_eur"] == pytest.approx(
+        round(1170 / at.session_state["rates"]["RSD"], 4))
+    assert at.session_state["db_version"] == get_data_revision(smoke_user) == revision + 1
+
+    next(b for b in at.button if b.label == "Import 3 expenses").click()
+    at.run()
+    assert not at.exception, at.exception
+    assert any("3 skipped, 0 failed" in error.value for error in at.error)
+    assert get_expenses(smoke_user)["description"].isin(names).sum() == 1
+    assert get_data_revision(smoke_user) == revision + 1

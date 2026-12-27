@@ -9,9 +9,9 @@ import pandas as pd
 import streamlit as st
 
 import queries as q
-from utils import (CAT_LIST, ALL_SUBCATS, MAX_AMOUNT, SUPPORTED_CURRENCIES,
+from utils import (CAT_LIST, ALL_SUBCATS, SUPPORTED_CURRENCIES,
                    help_expander)
-from db import add_expense
+from services import bank_import_commands
 
 # ── Keyword-based auto-categorisation ────────────────────────────────────────
 
@@ -338,134 +338,23 @@ def _to_eur_amount(amount: float, currency, rates: dict) -> float:
     return float("nan")
 
 
-def _save_edited_row(user_id: int, row, rates: dict, existing_keys: set) -> str:
-    """Validate and persist one edited bank-import row.
-
-    The EUR value is recalculated from the row's EDITED amount/currency —
-    never from the pre-editor amount_eur column. Returns "imported" or
-    "skipped"; raises on database errors so the caller can count failures.
-    """
-    from domain.validation import validate_category_subcategory
-    # Canonical validation (second entry path besides MCP): use shared
-    # category validation, but preserve legacy amount/currency NaN→skip
-    # semantics (tests assert NaN amount and unknown currency are skipped,
-    # not ValueErrors).
-    try:
-        row_amount = float(row["amount"])
-        if not (row_amount > 0):
-            return "skipped"
-    except Exception:
-        return "skipped"
-    cur_raw = row.get("currency")
-    if pd.isna(cur_raw) or not str(cur_raw).strip():
-        row_currency = "EUR"
-    else:
-        row_currency = str(cur_raw).strip().upper()
-    # Canonical validation is MCP-strict; bank import is more forgiving
-    # (legacy categories like "Food & Dining" still appear in tests/bulk rows
-    # and should not be rejected). Validate only when it would catch a real
-    # error like empty category, without blocking legacy names.
-    cat = str(row.get("category") or "").strip()
-    sub = str(row.get("subcategory") or "").strip()
-    if not cat:
-        return "skipped"
-    # If both cat/sub are under the current taxonomy, validate strictly.
-    # Legacy cat names that still pair with a known subcategory are allowed.
-    try:
-        validate_category_subcategory(cat, sub)
-    except ValueError as e:
-        # Allow legacy categories (contain "&" or known remap) — only block
-        # truly unknown subcategories for current categories.
-        from domain.taxonomy import CATEGORIES as _CATS
-        if cat in _CATS and sub and sub not in _CATS.get(cat, []):
-            return "skipped"
-        if cat not in _CATS and sub and sub not in [s for vals in _CATS.values() for s in vals]:
-            # both unknown — still allow legacy cat with known sub, else skip
-            if "Food & Dining" not in cat and "Housing" != cat and "Personal" != cat:
-                return "skipped"
-    desc_raw = row.get("description")
-    if desc_raw is None or (isinstance(desc_raw, float) and pd.isna(desc_raw)):
-        desc = ""
-    else:
-        sv = str(desc_raw)
-        desc = "" if sv.strip().lower() == "nan" else sv
-    if not desc.strip():
-        return "skipped"
-    d = (row["date"].date() if hasattr(row["date"], "date")
-         else pd.Timestamp(row["date"]).date())
-    ae = _to_eur_amount(row_amount, row_currency, rates)
-    if not (ae > 0) or ae > MAX_AMOUNT:  # also rejects NaN amounts
-        return "skipped"
-    import re as _re
-    norm_desc = _re.sub(r"\s+", " ", str(row["description"])).strip().lower()
-    key = (d, norm_desc, round(ae, 2))
-    if key in existing_keys:
-        return "skipped"
-
-    # ML telemetry: record what was suggested and whether the user kept it.
-    source = row.get("_suggest_source")
-    conf = row.get("_suggest_conf")
-    suggested = row.get("_suggest_cat")
-    if source is None or pd.isna(source) or not str(source).strip():
-        source = "manual"
-    source = str(source)
-    if conf is None or pd.isna(conf) or conf == "":
-        conf = None
+def _save_edited_rows(user_id: int, edited: pd.DataFrame, rates: dict) -> dict:
+    """Keep review-time suggestions paired with the user's edited values."""
     from forecasting import CATEGORIZER_MODEL_VERSION
-    from domain.merchant import normalize_merchant
-    desc = str(row["description"])
-    merchant = normalize_merchant(desc)
-    accepted = None
-    if suggested is not None and not pd.isna(suggested):
-        accepted = bool(str(suggested) == str(row["category"]))
 
-    # Subcategory suggestion telemetry.
-    sub_suggested = row.get("_suggest_sub")
-    if sub_suggested is None or pd.isna(sub_suggested):
-        sub_suggested = None
-    else:
-        sub_suggested = str(sub_suggested).strip() or None
-    sub_source = row.get("_suggest_sub_source")
-    if sub_source is None or pd.isna(sub_source) or not str(sub_source).strip():
-        sub_source = None
-    else:
-        sub_source = str(sub_source)
-    sub_conf = row.get("_suggest_sub_conf")
-    if sub_conf is None or pd.isna(sub_conf) or sub_conf == "":
-        sub_conf = None
-    final_sub = row.get("subcategory")
-    if final_sub is None or pd.isna(final_sub):
-        final_sub = ""
-    else:
-        final_sub = str(final_sub)
-    sub_accepted = None
-    if sub_suggested is not None:
-        sub_accepted = bool(sub_suggested == final_sub)
-
-    add_expense(user_id, {
-        "date": d,
-        "category": row["category"],
-        "subcategory": row["subcategory"] or "",
-        "description": desc,
-        "amount": row_amount,
-        "currency": row_currency,
-        "amount_eur": ae,
-        "recurring": False,
-        "notes": "Imported from bank statement",
-        "suggest_source": source,
-        "suggest_category": suggested,
-        "suggest_confidence": float(conf) if conf is not None else None,
-        "suggest_model_version": (CATEGORIZER_MODEL_VERSION
-                                  if source == "classifier" else None),
-        "suggest_merchant": merchant,
-        "suggest_accepted": accepted,
-        "suggest_subcategory": sub_suggested,
-        "suggest_subcategory_confidence": float(sub_conf) if sub_conf is not None else None,
-        "suggest_subcategory_source": sub_source,
-        "suggest_subcategory_accepted": sub_accepted,
-    })
-    existing_keys.add(key)  # also dedupe rows WITHIN this upload
-    return "imported"
+    rows = edited.astype(object).where(edited.notna(), None).to_dict("records")
+    for row in rows:
+        source = row.get("_suggest_source") or "manual"
+        row["suggestion"] = {
+            "category": row.get("_suggest_cat"),
+            "subcategory": row.get("_suggest_sub"),
+            "source": source,
+            "confidence": row.get("_suggest_conf"),
+            "model_version": CATEGORIZER_MODEL_VERSION if source == "classifier" else None,
+            "subcategory_source": row.get("_suggest_sub_source") or None,
+            "subcategory_confidence": row.get("_suggest_sub_conf"),
+        }
+    return bank_import_commands.apply_reviewed_import(user_id, rows, rates)
 
 
 def render_bank_import_page(user_id: int, rates: dict):
@@ -720,39 +609,20 @@ def render_bank_import_page(user_id: int, rates: dict):
 
     if st.button(f"Import {n_include} expenses", type="primary", width="stretch",
                  icon=":material/check:"):
-        existing = q.expenses(user_id)
-        existing_keys = set()
-        if not existing.empty:
-            import re as _re2
-            existing_keys = set(zip(
-                existing["date"].dt.date,
-                existing["description"].apply(lambda s: _re2.sub(r"\s+", " ", str(s)).strip().lower()),
-                existing["amount_eur"].round(2),
-            ))
-
-        imported = 0
-        skipped  = 0
-        failed   = 0
-        failed_msgs = []
-        for _, row in edited[edited["include"]].iterrows():
-            try:
-                if _save_edited_row(user_id, row, rates, existing_keys) == "imported":
-                    imported += 1
-                else:
-                    skipped += 1
-            except Exception as e:
-                failed += 1
-                failed_msgs.append(f"{row.get('description', '?')}: {e}")
-
-        if imported > 0:
-            q.bump_db_version()
+        result = _save_edited_rows(user_id, edited[edited["include"]], rates)
+        counts = result["summary"]
+        imported = counts["imported"]
+        skipped = counts["skipped_duplicate"] + counts["skipped_invalid"]
+        failed = counts["failed"]
+        if imported:
+            st.session_state.db_version = result["revision"]
+            st.session_state["_snap_version"] = result["revision"]
             st.success(f"Successfully imported **{imported}** expenses!",
                        icon=":material/check:")
             if skipped:
                 st.caption(f"{skipped} row(s) skipped (invalid amounts or duplicates).")
             if failed:
-                detail = f" ({failed_msgs[0]})" if failed_msgs else ""
-                st.warning(f"{failed} row(s) failed to save{detail}")
+                st.warning(f"{failed} row(s) failed to save")
             st.balloons()
         else:
             st.error(f"No expenses could be imported ({skipped} skipped, {failed} failed). "

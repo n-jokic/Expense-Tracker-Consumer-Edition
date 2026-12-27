@@ -894,6 +894,11 @@ def _telemetry_write_row(prepared: dict, suggestion: dict) -> dict:
     }
 
 
+def apply_reviewed_import(user_id: int, rows: list[dict], rates: dict) -> dict:
+    """Use the rates and original suggestions from the local Streamlit review."""
+    return _apply_import(user_id, rows, None, None, review_rates=rates)
+
+
 def apply_bank_import(user_id: int, rows, idempotency_key=None,
                       statement_currency=None) -> dict:
     """Import reviewed rows: one transaction, claim-first durable idempotency,
@@ -916,6 +921,11 @@ def apply_bank_import(user_id: int, rows, idempotency_key=None,
     shape and post-commit ML feedback after the session closes. Same
     rationale as dashboard_commands._claim.
     """
+    return _apply_import(user_id, rows, idempotency_key, statement_currency)
+
+
+def _apply_import(user_id, rows, idempotency_key, statement_currency, *,
+                  review_rates=None):
     from db import (Expense, _add_expense_in_session, get_engine,
                     get_settings, log_audit)
     from domain.money import get_rates
@@ -932,7 +942,8 @@ def apply_bank_import(user_id: int, rows, idempotency_key=None,
             return dict(replay)
 
         import db as db_module
-        rates = get_rates(get_settings(int(user_id)) or {})
+        rates = (review_rates if review_rates is not None
+                 else get_rates(get_settings(int(user_id)) or {}))
         stmt_cur = (str(statement_currency).strip().upper() or None) \
             if statement_currency else None
 
@@ -940,9 +951,22 @@ def apply_bank_import(user_id: int, rows, idempotency_key=None,
             _prepare_row(row, stmt_cur, rates) for row in clean_rows]
         candidates = [prepared for prepared, issue in prepared_rows
                       if issue is None]
-        suggestions = _suggest_rows([c["description"] for c in candidates],
-                                    db_module.get_expenses(int(user_id)),
-                                    user_id)
+        if review_rates is None:
+            # API clients cannot supply trusted suggestions or exchange rates.
+            suggestions = _suggest_rows([c["description"] for c in candidates],
+                                        db_module.get_expenses(int(user_id)),
+                                        user_id)
+        else:
+            suggestions = [row["suggestion"] for row, (_, issue) in
+                           zip(rows, prepared_rows) if issue is None]
+
+        # SQLite's legacy transaction mode does not begin on SELECT. Without
+        # a claim write, releasing the first row savepoint could commit it
+        # before the revision bump. Serialize the duplicate check and writes.
+        connection = session.connection()
+        if (connection.dialect.name == "sqlite"
+                and not connection.connection.driver_connection.in_transaction):
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
 
         existing_keys = set()
         for d, desc, ae in session.query(

@@ -14,7 +14,7 @@ import pytest
 
 from bank_import import (
     detect_bank_format, normalize_bank_csv, categorize_expense,
-    _clean_currency, _save_edited_row, _to_eur_amount, _to_numeric_locale,
+    _clean_currency, _save_edited_rows, _to_eur_amount, _to_numeric_locale,
 )
 from pdf_import import _parse_amount_token
 from db import (
@@ -174,7 +174,7 @@ def test_clean_currency_never_produces_nan():
     assert list(_clean_currency(pd.Series([None, "", " rSd "])) ) == ["", "", "RSD"]
 
 
-# ── Save path (bank_import._save_edited_row) ──────────────────────────────────
+# ── Save path (bank_import._save_edited_rows) ──────────────────────────────────
 
 TEST_USERNAME = "bankimport_test_user"
 TEST_EMAIL    = "bankimport_test@example.com"
@@ -207,10 +207,14 @@ def _row(**overrides):
     return pd.Series(base)
 
 
+def _save(user_id, *rows):
+    return _save_edited_rows(user_id, pd.DataFrame(rows), RATES)["summary"]
+
+
 def test_edited_amount_and_currency_drive_eur(test_user):
     """The saved EUR must come from the edited amount/currency — the
     pre-editor amount_eur (999.0) must be ignored."""
-    assert _save_edited_row(test_user, _row(), RATES, set()) == "imported"
+    assert _save(test_user, _row())["imported"] == 1
     df = get_expenses(test_user)
     assert len(df) == 1
     assert df.iloc[0]["amount_eur"] == pytest.approx(1000 / 117, abs=1e-4)
@@ -219,24 +223,23 @@ def test_edited_amount_and_currency_drive_eur(test_user):
 
 
 def test_duplicate_row_within_upload_skipped(test_user):
-    keys = set()
     row = _row()
-    assert _save_edited_row(test_user, row, RATES, keys) == "imported"
-    assert _save_edited_row(test_user, row, RATES, keys) == "skipped"
+    summary = _save(test_user, row, row)
+    assert summary["imported"] == 1
+    assert summary["skipped_duplicate"] == 1
     assert len(get_expenses(test_user)) == 1
 
 
 def test_nan_amount_skipped(test_user):
     row = _row(amount=float("nan"))
-    assert _save_edited_row(test_user, row, RATES, set()) == "skipped"
+    assert _save(test_user, row)["skipped_invalid"] == 1
     assert get_expenses(test_user).empty
 
 
 def test_empty_currency_treated_as_eur(test_user):
-    for cur in (None, float("nan"), ""):
-        status = _save_edited_row(test_user, _row(currency=cur, amount=12.5),
-                                  RATES, set())
-        assert status == "imported"
+    rows = [_row(currency=cur, amount=12.5, description=f"Lidl {i}")
+            for i, cur in enumerate((None, float("nan"), ""))]
+    assert _save(test_user, *rows)["imported"] == 3
     df = get_expenses(test_user)
     assert len(df) == 3
     assert set(df["currency"]) == {"EUR"}
@@ -247,8 +250,7 @@ def test_unknown_currency_returns_nan_and_is_skipped(test_user):
     """An unknown non-empty currency must not convert 1:1 — it yields NaN so
     the save path rejects the row."""
     assert math.isnan(_to_eur_amount(50.0, "XYZ", RATES))
-    assert _save_edited_row(test_user, _row(currency="XYZ", amount=50.0),
-                            RATES, set()) == "skipped"
+    assert _save(test_user, _row(currency="XYZ", amount=50.0))["skipped_invalid"] == 1
     assert get_expenses(test_user).empty
 
 
@@ -270,7 +272,7 @@ def test_suggestion_telemetry_recorded(test_user):
     row["_suggest_source"] = "classifier"
     row["_suggest_conf"] = 0.87
     row["_suggest_cat"] = "Food & Dining"  # matches final category
-    assert _save_edited_row(test_user, row, RATES, set()) == "imported"
+    assert _save(test_user, row)["imported"] == 1
     saved = get_expenses(test_user).iloc[0]
     assert saved["suggest_source"] == "classifier"
     assert saved["suggest_confidence"] == pytest.approx(0.87)
@@ -284,11 +286,40 @@ def test_corrected_suggestion_recorded_as_not_accepted(test_user):
     row["_suggest_source"] = "keywords"
     row["_suggest_conf"] = None
     row["_suggest_cat"] = "Transport"  # user corrected it to Food & Dining
-    assert _save_edited_row(test_user, row, RATES, set()) == "imported"
+    assert _save(test_user, row)["imported"] == 1
     saved = get_expenses(test_user).iloc[0]
     assert saved["suggest_source"] == "keywords"
     assert saved["suggest_accepted"] == False  # noqa: E712 (numpy bool)
     assert saved["suggest_model_version"] is None
+
+
+def test_review_preserves_suggestions_after_invalid_row(test_user):
+    invalid = _row(currency="XYZ", _suggest_cat="Transport")
+    valid = _row(_suggest_cat="Groceries", _suggest_source="keywords")
+    result = _save_edited_rows(test_user, pd.DataFrame([invalid, valid]), {"RSD": 125.0})
+    assert result["summary"] == {
+        "imported": 1, "skipped_duplicate": 0, "skipped_invalid": 1, "failed": 0,
+    }
+    saved = get_expenses(test_user).iloc[0]
+    assert saved["amount_eur"] == 8.0
+    assert saved["suggest_category"] == "Groceries"
+
+
+def test_review_rolls_back_expenses_and_audit_if_revision_fails(test_user, monkeypatch):
+    import db
+
+    revision = db.get_data_revision(test_user)
+    audit_ids = list(db.get_audit_log(test_user)["id"])
+
+    def fail_revision(*args, **kwargs):
+        raise RuntimeError("revision unavailable")
+
+    monkeypatch.setattr(db, "bump_data_revision", fail_revision)
+    with pytest.raises(RuntimeError, match="revision unavailable"):
+        _save(test_user, _row(), _row(description="Aldi"))
+    assert get_expenses(test_user).empty
+    assert list(db.get_audit_log(test_user)["id"]) == audit_ids
+    assert db.get_data_revision(test_user) == revision
 
 
 # ── FIX 1: NaN description cleared in the editor must not persist as 'nan' ───────
@@ -297,14 +328,14 @@ def test_cleared_description_cell_skipped(test_user):
     """A description cleared in st.data_editor arrives as float NaN; that must
     be coerced to empty and the row skipped (not stored as literal 'nan')."""
     row = _row(description=float("nan"))
-    assert _save_edited_row(test_user, row, RATES, set()) == "skipped"
+    assert _save(test_user, row)["skipped_invalid"] == 1
     assert get_expenses(test_user).empty
 
 
 def test_literal_nan_description_skipped(test_user):
     """The string 'nan'/'NaN' (case-insensitive) must also be treated as empty."""
     row = _row(description="NaN")
-    assert _save_edited_row(test_user, row, RATES, set()) == "skipped"
+    assert _save(test_user, row)["skipped_invalid"] == 1
     assert get_expenses(test_user).empty
 
 
