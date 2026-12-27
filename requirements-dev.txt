@@ -1,5 +1,5 @@
 -r requirements.txt
-# The categorizer golden compares fitted coefficients exactly. 1.10 changes them.
+# Keep the version that generated the categorizer golden.
 scikit-learn==1.9.0
 pytest>=8.0
 httpx>=0.27

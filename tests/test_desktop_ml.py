@@ -31,6 +31,7 @@ registration the legacy app performs on demand.
 import uuid
 from datetime import date
 
+import pytest
 from fastapi.testclient import TestClient
 
 import db
@@ -99,8 +100,17 @@ def _suggest(client: TestClient, description: str) -> dict:
     return response.json()
 
 
-def _post(client: TestClient, path: str, csrf: str | None = "t", key=None):
-    headers = {}
+def _revisions(client: TestClient) -> dict[int, int]:
+    return {v["id"]: v["revision"] for group in _models(client)["models"]
+            for v in group["versions"]}
+
+
+def _post(client: TestClient, path: str, csrf: str | None = "t", key=None,
+          revision: int | None = None):
+    """POST with If-Match; without ``revision``, the current one is read."""
+    if revision is None:
+        revision = _revisions(client).get(int(path.split("/")[-2]), 0)
+    headers = {"If-Match": str(revision)}
     if csrf is not None:
         headers["X-CSRF-Token"] = csrf
     if key is not None:
@@ -147,7 +157,7 @@ def test_ml_models_candidate_shape_and_status_line(tmp_path):
         candidate = group["candidate"]
         assert set(candidate) == {"id", "name", "version", "trained_rows",
                                   "trained_at", "dataset_fingerprint",
-                                  "metrics", "is_active"}
+                                  "metrics", "is_active", "revision"}
         assert candidate["name"] == NAME
         assert candidate["version"] == 1
         assert candidate["is_active"] is False
@@ -182,8 +192,9 @@ def test_activate_upgrades_suggest_from_keywords_to_model(tmp_path):
         assert activated.json()["changed"] is True
         assert activated.json()["message"] == f"{NAME} v1 activated."
         assert activated.json()["affected_ids"] == [str(model_id)]
-        # legacy parity: the ML tab never bumps the data revision
-        assert activated.json()["revision"] is None
+        # the model lifecycle revision, not the data revision
+        assert activated.json()["revision"] == 1
+        assert activated.json()["version"] == 1
 
         after = _suggest(client, "hofer market run")
         assert after["source"] == "classifier"
@@ -222,7 +233,7 @@ def test_deactivate_returns_to_keywords_and_keeps_history(tmp_path):
                             csrf)
         assert deactivated.status_code == 200, deactivated.json()
         assert deactivated.json() == {
-            "changed": True, "revision": None,
+            "changed": True, "revision": 2, "version": 1,
             "affected_ids": [str(model_id)], "undo_token": None,
             "message": "Model deactivated — nothing was deleted.",
         }
@@ -275,7 +286,7 @@ def test_discard_removes_one_candidate_never_the_active(tmp_path):
                           csrf)
         assert discarded.status_code == 200, discarded.json()
         assert discarded.json() == {
-            "changed": True, "revision": None,
+            "changed": True, "revision": 2, "version": 2,
             "affected_ids": [str(v2_id)], "undo_token": None,
             "message": "Candidate discarded.",
         }
@@ -327,11 +338,13 @@ def test_other_user_cannot_activate_foreign_model(tmp_path):
         _train_candidate(uid_a)
         foreign_id = _models(client_a)["models"][0]["candidate"]["id"]
 
-        hijack = _post(client_b, f"/api/web/v1/ml/models/{foreign_id}/activate",
-                       _csrf_b)
-        assert hijack.status_code == 404
-        assert hijack.json()["error"]["code"] == "MODEL_NOT_FOUND"
-        assert hijack.json()["error"]["message"] == "Model not found."
+        for action in ("activate", "deactivate", "discard"):
+            hijack = _post(client_b,
+                           f"/api/web/v1/ml/models/{foreign_id}/{action}",
+                           _csrf_b)
+            assert hijack.status_code == 404
+            assert hijack.json()["error"]["code"] == "MODEL_NOT_FOUND"
+            assert hijack.json()["error"]["message"] == "Model not found."
         # A's model is untouched; B's surface is empty
         assert _models(client_a)["models"][0]["candidate"]["id"] == foreign_id
         assert _models(client_b)["models"] == []
@@ -359,13 +372,13 @@ def test_activate_idempotency_replay_byte_identical_no_double_write(tmp_path):
         v2_id = group["versions"][1]["id"]
 
         first = _post(client, f"/api/web/v1/ml/models/{v1_id}/activate", csrf,
-                      key="ml-1")
+                      key="ml-1", revision=0)
         assert first.status_code == 200, first.json()
         rows_before = len(db.list_ml_models(uid, NAME))
         active_before = db.get_active_ml_model(uid, NAME).version
 
         replay = _post(client, f"/api/web/v1/ml/models/{v1_id}/activate", csrf,
-                       key="ml-1")
+                       key="ml-1", revision=0)
         assert replay.status_code == 200
         assert replay.json() == first.json()          # byte-identical replay
         assert db.get_active_ml_model(uid, NAME).version == active_before
@@ -383,7 +396,7 @@ def test_activate_idempotency_replay_byte_identical_no_double_write(tmp_path):
 
 # ── Audited transitions (the delegates' own audit truth) ──────────────────────
 
-def test_deactivate_and_discard_are_audited(tmp_path):
+def test_transitions_are_audited_with_version_and_revision(tmp_path):
     import json as _json
     client, csrf, uid = _web_user(tmp_path, "audit")
     try:
@@ -403,11 +416,145 @@ def test_deactivate_and_discard_are_audited(tmp_path):
         ml_rows = log[log["table_name"] == "ml_models"]
         updates = ml_rows[ml_rows["action"] == "UPDATE"]
         deletes = ml_rows[ml_rows["action"] == "DELETE"]
-        assert len(updates) == 1        # the deactivate
-        assert _json.loads(updates.iloc[0]["details"])["action"] == "deactivate"
+        details = {d["action"]: d for d in map(_json.loads, updates["details"])}
+        assert details == {
+            "activate": {"action": "activate", "version": 1, "revision": 1},
+            "deactivate": {"action": "deactivate", "was_version": 1,
+                           "revision": 2}}
+        assert set(ml_rows["record_id"]) == {f"{NAME}:v1"}
         assert len(deletes) == 1        # the discard
-        assert (_json.loads(deletes.iloc[0]["details"])["action"]
-                == "discard_candidate")
+        discard = _json.loads(deletes.iloc[0]["details"])
+        assert discard["action"] == "discard_candidate"
+        assert (discard["version"], discard["revision"]) == (1, 3)
+    finally:
+        client.close()
+        db.delete_user_account(uid)
+
+
+# ── Two sessions of one user: stale requests (NJO-9) ──────────────────────────
+
+def _second_session(tmp_path, uid: int):
+    from server.desktop.app import create_app
+    from server.desktop.sessions import DesktopSessionStore
+    client = TestClient(create_app(
+        session_store=DesktopSessionStore(startup_secret="second-secret"),
+        assets_root=tmp_path))
+    client.post("/api/web/v1/session/exchange", json={"secret": "second-secret"})
+    with db.get_session() as s:
+        username = s.query(db.User.username).filter_by(id=uid).scalar()
+    login = client.post("/api/web/v1/session/login",
+                        json={"username": username, "password": "password123"},
+                        headers={"Origin": "http://testserver"})
+    assert login.status_code == 200
+    return client, login.json()["csrf_token"]
+
+
+def _save(uid: int, fingerprint: str):
+    from ml.registry import make_model_info
+    return db.save_ml_model(uid, make_model_info(
+        NAME, 0, 10, fingerprint, {"accuracy": 0.9}))
+
+
+def test_stale_requests_conflict_and_change_nothing(tmp_path):
+    client_a, csrf_a, uid = _web_user(tmp_path, "stale")
+    client_b, csrf_b = _second_session(tmp_path, uid)
+    try:
+        for fingerprint in ("f1", "f2", "f3"):
+            _save(uid, fingerprint)
+        v1, v2, v3 = [v["id"] for v in _models(client_a)["models"][0]["versions"]]
+        assert _post(client_a, f"/api/web/v1/ml/models/{v1}/activate",
+                     csrf_a).status_code == 200
+        seen_by_a = _revisions(client_a)[v1]
+        assert _post(client_b, f"/api/web/v1/ml/models/{v2}/activate",
+                     csrf_b).status_code == 200
+        audits = len(db.get_audit_log(uid))
+
+        for model_id, action in ((v1, "deactivate"), (v3, "activate"),
+                                 (v3, "discard")):
+            # a failed attempt frees its key, so the retry is rejected again
+            for _attempt in range(2):
+                stale = _post(client_a, f"/api/web/v1/ml/models/{model_id}/{action}",
+                              csrf_a, key=f"stale-{action}", revision=seen_by_a)
+                assert stale.status_code == 409, action
+                assert stale.json()["error"]["code"] == "MODEL_REVISION_CONFLICT"
+                assert stale.json()["error"]["details"] == {
+                    "expected": seen_by_a, "current": seen_by_a + 1}
+        assert db.get_active_ml_model(uid, NAME).version == 2
+        assert [m.version for m in db.list_ml_models(uid, NAME)] == [1, 2, 3]
+        assert len(db.get_audit_log(uid)) == audits
+
+        # a current revision still cannot deactivate a version that is not active
+        wrong = _post(client_a, f"/api/web/v1/ml/models/{v1}/deactivate", csrf_a)
+        assert wrong.status_code == 409
+        assert wrong.json()["error"]["code"] == "MODEL_STATE_CONFLICT"
+        assert db.get_active_ml_model(uid, NAME).version == 2
+    finally:
+        client_a.close()
+        client_b.close()
+        db.delete_user_account(uid)
+
+
+def test_deactivate_replay_does_not_touch_a_newer_active_model(tmp_path):
+    client, csrf, uid = _web_user(tmp_path, "replay")
+    try:
+        _save(uid, "f1")
+        _save(uid, "f2")
+        v1, v2 = [v["id"] for v in _models(client)["models"][0]["versions"]]
+        _post(client, f"/api/web/v1/ml/models/{v1}/activate", csrf)
+        path = f"/api/web/v1/ml/models/{v1}/deactivate"
+        first = _post(client, path, csrf, key="off", revision=1)
+        assert first.status_code == 200
+        _post(client, f"/api/web/v1/ml/models/{v2}/activate", csrf)
+        audits = len(db.get_audit_log(uid))
+
+        replay = _post(client, path, csrf, key="off", revision=1)
+        assert replay.status_code == 200
+        assert replay.json() == first.json()
+        assert db.get_active_ml_model(uid, NAME).version == 2
+        assert len(db.get_audit_log(uid)) == audits
+    finally:
+        client.close()
+        db.delete_user_account(uid)
+
+
+@pytest.mark.parametrize("keep_v1", [True, False])
+def test_reused_version_and_row_id_do_not_accept_a_stale_revision(
+        tmp_path, keep_v1):
+    """A new model can get the version and SQLite row id of a discarded one."""
+    client, csrf, uid = _web_user(tmp_path, "reuse")
+    try:
+        if keep_v1:
+            _save(uid, "f1")
+        old = _save(uid, "old")
+        old_id = max(_revisions(client))
+        path = f"/api/web/v1/ml/models/{old_id}"
+        seen = _revisions(client)[old_id]
+        assert _post(client, f"{path}/discard", csrf).status_code == 200
+        new = _save(uid, "new")
+        assert new.version == old.version
+        assert max(_revisions(client)) == old_id
+
+        assert _post(client, f"{path}/activate", csrf,
+                     revision=seen).status_code == 409
+        assert db.get_active_ml_model(uid, NAME) is None
+    finally:
+        client.close()
+        db.delete_user_account(uid)
+
+
+def test_if_match_is_required_and_must_be_a_revision(tmp_path):
+    client, csrf, uid = _web_user(tmp_path, "if-match")
+    try:
+        _save(uid, "f1")
+        model_id = next(iter(_revisions(client)))
+        for action in ("activate", "deactivate", "discard"):
+            path = f"/api/web/v1/ml/models/{model_id}/{action}"
+            missing = client.post(path, headers={"X-CSRF-Token": csrf}, json={})
+            assert missing.status_code == 428
+            assert missing.json()["error"]["code"] == "MODEL_REVISION_REQUIRED"
+            invalid = _post(client, path, csrf, revision="abc")
+            assert invalid.status_code == 400
+            assert invalid.json()["error"]["code"] == "MODEL_REVISION_INVALID"
     finally:
         client.close()
         db.delete_user_account(uid)

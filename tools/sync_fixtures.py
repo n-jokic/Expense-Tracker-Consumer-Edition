@@ -151,9 +151,8 @@ def build_document() -> dict:
         snap = sync_out["snapshot"]
         # Second sync (same null `since`) pins the delta contract: the v2
         # endpoint uses the server-stored device cursor — timestamped tables
-        # return an empty delta; stamp-less tables (loans/holdings/recurring)
-        # and dashboards (authoritative, stamp-exempt) re-send and rely on
-        # id dedup.
+        # return an empty delta; recurring (stamp-less) and loans, holdings
+        # and dashboards (always sent in full) re-send and rely on id dedup.
         delta_resp = client.post("/api/v2/sync", json={
             "since": None, "schema_version": PROTOCOL_VERSION, "changes": []}, headers=H)
         delta = delta_resp.json()["snapshot"]

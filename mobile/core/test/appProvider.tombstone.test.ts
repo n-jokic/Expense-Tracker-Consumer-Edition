@@ -37,3 +37,42 @@ test("snapshot merge deletes server tombstones and zero-position holdings", asyn
   assert.equal((await store.listLoans()).length, 0);
   assert.equal((await store.listHoldings()).length, 0);
 });
+
+// Rows in the shape the server sends (protocol/golden/sync.json).
+const loanRow = { id: "l1", name: "Car", principal: 10, currency: "EUR", principal_eur: 10, status: "active", deleted_at: null };
+const holdingRow = { id: "h1", symbol: "VWCE", quantity: 2, currency: "EUR", cost_total: 10, cost_eur: 10, deleted_at: null };
+const deletedAt = "2026-12-01T10:00:00";
+
+async function storeWithLoanAndHolding() {
+  const store = new MemoryStore();
+  await store.addLoan({ id: "l1", name: "Car", principalEur: 10 });
+  await store.addHolding({ id: "h1", symbol: "VWCE", costEur: 10 });
+  return store;
+}
+
+test("server deleted_at removes loans and non-zero holdings on every pull", async () => {
+  const store = await storeWithLoanAndHolding();
+  for (let i = 0; i < 2; i++) {
+    await applySnapshotRows(store, {
+      loans: [{ ...loanRow, deleted_at: deletedAt }],
+      holdings: [{ ...holdingRow, deleted_at: deletedAt }],
+    });
+    assert.equal((await store.listLoans()).length, 0);
+    assert.equal((await store.listHoldings()).length, 0);
+  }
+});
+
+test("a pull does not restore rows whose deletion is still queued", async () => {
+  for (const holdingFields of [
+    { symbol: "VWCE", deleted_at: deletedAt },
+    { symbol: "VWCE", quantity: 0, cost_total: 0, cost_eur: 0 }, // queued by an older app version
+  ]) {
+    const store = new MemoryStore();
+    await applySnapshotRows(store, { loans: [loanRow], holdings: [holdingRow] }, [
+      { table: "loans", id: "l1", fields: { name: "Car", deleted_at: deletedAt } },
+      { table: "holdings", id: "h1", fields: holdingFields },
+    ]);
+    assert.equal((await store.listLoans()).length, 0);
+    assert.equal((await store.listHoldings()).length, 0);
+  }
+});

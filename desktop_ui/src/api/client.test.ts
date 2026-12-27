@@ -739,9 +739,9 @@ describe('desktop API client', () => {
     vi.stubGlobal('fetch', fetchMock);
     const client = createApiClient('http://127.0.0.1:9000');
     const read = await client.mlModels();
-    await client.activateMlModel(11, 'csrf', 'ml-1');
-    await client.deactivateMlModel(11, 'csrf');
-    await client.discardMlModel(12, 'csrf', 'ml-2');
+    await client.activateMlModel(11, 3, 'csrf', 'ml-1');
+    await client.deactivateMlModel(11, 0, 'csrf');
+    await client.discardMlModel(12, 5, 'csrf', 'ml-2');
     const [get, activate, deactivate, discard] = fetchMock.mock.calls;
     // ids are ml_models ROW ids and travel URL-encoded-safe in paths
     expect(get[0]).toBe('http://127.0.0.1:9000/api/web/v1/ml/models');
@@ -753,17 +753,19 @@ describe('desktop API client', () => {
       method: 'POST', credentials: 'include',
       headers: {
         'Content-Type': 'application/json', 'X-CSRF-Token': 'csrf',
-        'Idempotency-Key': 'ml-1',
+        'Idempotency-Key': 'ml-1', 'If-Match': '3',
       },
     });
     expect(JSON.parse(String(activate[1].body))).toEqual({}); // empty marker
     expect(deactivate[0]).toBe('http://127.0.0.1:9000/api/web/v1/ml/models/11/deactivate');
     expect(deactivate[1]).toMatchObject({ method: 'POST', credentials: 'include' });
     expect((deactivate[1].headers as Record<string, string>)['Idempotency-Key']).toBeUndefined();
+    expect((deactivate[1].headers as Record<string, string>)['If-Match']).toBe('0');
     expect(JSON.parse(String(deactivate[1].body))).toEqual({});
     expect(discard[0]).toBe('http://127.0.0.1:9000/api/web/v1/ml/models/12/discard');
     expect(discard[1]).toMatchObject({ method: 'POST', credentials: 'include' });
     expect((discard[1].headers as Record<string, string>)['Idempotency-Key']).toBe('ml-2');
+    expect((discard[1].headers as Record<string, string>)['If-Match']).toBe('5');
     expect(JSON.parse(String(discard[1].body))).toEqual({});
   });
 

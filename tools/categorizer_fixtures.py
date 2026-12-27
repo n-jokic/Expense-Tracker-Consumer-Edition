@@ -20,6 +20,7 @@ os.environ.setdefault('EXPENSE_TRACKER_DATA_DIR',
                       str(ROOT / 'data' / '_golden_tmp' / 'cat_probe'))
 (ROOT / 'data' / '_golden_tmp' / 'cat_probe').mkdir(parents=True, exist_ok=True)
 
+import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 from sklearn.linear_model import LogisticRegression  # noqa: E402
 
@@ -88,9 +89,15 @@ def build_document() -> dict:
 
 def main() -> None:
     if '--check' in sys.argv:
-        want = OUT.read_text(encoding='utf-8') if OUT.exists() else ''
-        got = json.dumps(build_document(), sort_keys=True, indent=2)
-        sys.exit(0 if got + '\n' == want else 1)
+        want = json.loads(OUT.read_text(encoding='utf-8'))
+        got = build_document()
+        # The solver's last digits depend on the CPU, so only the fitted
+        # weights get a tolerance. Everything else must match exactly.
+        same = True
+        for key in ("coef", "intercept"):
+            a, b = np.array(got.pop(key)), np.array(want.pop(key))
+            same = same and a.shape == b.shape and np.allclose(a, b, rtol=0, atol=1e-12)
+        sys.exit(0 if same and got == want else 1)
     doc = build_document()
     OUT.write_text(json.dumps(doc, sort_keys=True, indent=2) + '\n',
                    encoding='utf-8')

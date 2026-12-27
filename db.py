@@ -28,6 +28,7 @@ from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import (
     declarative_base, sessionmaker, relationship, Session
 )
+from sqlalchemy.orm.attributes import flag_modified
 
 from crypto import sqlcipher_key_pragma
 from app_paths import state_dir
@@ -657,6 +658,7 @@ class Loan(Base):
     notes       = Column(String, default="")
     deleted_at  = Column(DateTime, nullable=True)
     created_at  = Column(DateTime, default=_utcnow)
+    updated_at  = Column(DateTime, default=_utcnow, onupdate=_utcnow)
 
 
 class Holding(Base):
@@ -673,6 +675,7 @@ class Holding(Base):
     last_price_date = Column(DateTime, nullable=True)
     deleted_at   = Column(DateTime, nullable=True)
     created_at   = Column(DateTime, default=_utcnow)
+    updated_at   = Column(DateTime, default=_utcnow, onupdate=_utcnow)
 
 
 class HoldingPrice(Base):
@@ -871,6 +874,9 @@ class MlModel(Base):
     pipeline_version = Column(String, nullable=True)
     dataset_revision = Column(String, nullable=True)
     promotion_reason = Column(String, nullable=True)
+    # Lifecycle revision, equal on every row of one (user_id, name): each
+    # activate/deactivate/discard bumps them all, so a stale client conflicts.
+    revision = Column(Integer, nullable=False, default=0, server_default=text("0"))
     __table_args__ = (UniqueConstraint("user_id", "name", "version", name="uq_ml_model_version"),)
 
 
@@ -1130,6 +1136,7 @@ def _migrate(engine):
         "pipeline_version": "VARCHAR",
         "dataset_revision": "VARCHAR",
         "promotion_reason": "VARCHAR",
+        "revision": "INTEGER NOT NULL DEFAULT 0",
     })
     _add_missing_columns(engine, "income", {
         "updated_at": "TIMESTAMP",
@@ -1144,10 +1151,20 @@ def _migrate(engine):
         "early_repayment_surcharge_type": "VARCHAR DEFAULT 'fixed'",
         "early_repayment_surcharge_value": "FLOAT DEFAULT 0",
         "deleted_at": "TIMESTAMP",
+        "updated_at": "TIMESTAMP",
     })
     _add_missing_columns(engine, "holdings", {
         "deleted_at": "TIMESTAMP",
+        "updated_at": "TIMESTAMP",
     })
+    # The real last-edit time of older rows is unknown. Stamp them with the
+    # upgrade time, so an offline edit made before it conflicts instead of
+    # silently overwriting a PC change.
+    with engine.begin() as conn:
+        for model in (Loan, Holding):
+            conn.execute(model.__table__.update()
+                         .where(model.__table__.c.updated_at.is_(None))
+                         .values(updated_at=_utcnow()))
     _add_missing_columns(engine, "savings_accounts", {
         "early_annual_rate": "FLOAT",
     })
@@ -1805,6 +1822,16 @@ class ExpenseMutationConflict(ValueError):
     """The expense version changed before an optimistic mutation committed."""
 
 
+class MlRevisionConflict(ValueError):
+    """The ML model state changed after the caller read it."""
+
+    def __init__(self, expected, current):
+        super().__init__("ML models were changed elsewhere — review the "
+                         "current models and try again")
+        self.expected = expected
+        self.current = current
+
+
 _IDEMPOTENCY_KEY_MAX = 128
 
 
@@ -2141,6 +2168,10 @@ def save_ml_model(user_id, info):
     with get_session() as s:
         latest = s.query(MlModel).filter_by(user_id=user_id, name=info.name).order_by(MlModel.version.desc()).first()
         version = (latest.version + 1) if latest else (info.version or 1)
+        # SQLite reuses the id of a discarded last row. Every transition is
+        # audited, so this count is above any revision the old row had.
+        revision = (latest.revision if latest else
+                    s.query(AuditLog).filter_by(user_id=user_id, table_name="ml_models").count())
         if info.artifact_path is not None:
             from ml.artifacts import canonical_artifact_path, load_verified
             expected = canonical_artifact_path(info.artifact_path, user_id, info.name, version)
@@ -2153,7 +2184,7 @@ def save_ml_model(user_id, info):
                       dataset_fingerprint=info.dataset_fingerprint, metrics=dict(info.metrics), active=False,
                       artifact_path=stored_artifact_path, artifact_sha256=info.artifact_sha256,
                       pipeline_version=info.pipeline_version, dataset_revision=info.dataset_revision,
-                      promotion_reason=info.promotion_reason)
+                      promotion_reason=info.promotion_reason, revision=revision)
         s.add(row)
         s.flush()
         keep = (s.query(MlModel).filter_by(user_id=user_id, name=info.name)
@@ -2177,7 +2208,8 @@ def save_ml_model(user_id, info):
                            owner_id, model_name, model_version, cleanup_error)
     return ModelInfo(info.name, version, info.trained_rows, info.trained_at, info.dataset_fingerprint,
                      dict(info.metrics), stored_artifact_path, info.artifact_sha256,
-                     info.pipeline_version, info.dataset_revision, info.promotion_reason)
+                     info.pipeline_version, info.dataset_revision, info.promotion_reason,
+                     revision)
 
 
 def list_ml_models(user_id, name=None):
@@ -2199,7 +2231,13 @@ def _model_info(row):
     return ModelInfo(row.name, row.version, row.trained_rows, row.trained_at,
                      row.dataset_fingerprint, dict(row.metrics or {}),
                      row.artifact_path, row.artifact_sha256, row.pipeline_version,
-                     row.dataset_revision, row.promotion_reason)
+                     row.dataset_revision, row.promotion_reason, row.revision)
+
+
+def _check_ml_revision(row, expected_revision):
+    """Must run inside the write transaction, under _ml_lifecycle."""
+    if expected_revision is not None and row.revision != expected_revision:
+        raise MlRevisionConflict(expected_revision, row.revision)
 
 
 def _safe_ml_artifact_path(user_id, name, version, stored_path):
@@ -2214,7 +2252,8 @@ def _safe_ml_artifact_path(user_id, name, version, stored_path):
 
 
 @_ml_lifecycle
-def activate_ml_model(user_id, name, version, promotion_reason=None):
+def activate_ml_model(user_id, name, version, promotion_reason=None,
+                      expected_revision=None):
     from ml.registry import ModelInfo
     from ml.artifacts import validate_ml_identity
     validate_ml_identity(user_id, name, version)
@@ -2222,6 +2261,7 @@ def activate_ml_model(user_id, name, version, promotion_reason=None):
         row = s.query(MlModel).filter_by(user_id=user_id, name=name, version=version).first()
         if not row or not row.metrics:
             raise KeyError(f"evaluated model {name} v{version} not found")
+        _check_ml_revision(row, expected_revision)
         if (row.artifact_path is None) != (row.artifact_sha256 is None):
             raise ValueError("artifact metadata must include both path and sha256")
         if row.artifact_path is not None:
@@ -2230,10 +2270,14 @@ def activate_ml_model(user_id, name, version, promotion_reason=None):
             if expected is None:
                 raise ValueError("artifact path is not canonical for this model")
             load_verified(expected, row.artifact_sha256)
-        s.query(MlModel).filter_by(user_id=user_id, name=name).update({"active": False})
+        s.query(MlModel).filter_by(user_id=user_id, name=name).update(
+            {"active": False, "revision": MlModel.revision + 1})
         row.active = True
         if promotion_reason is not None:
             row.promotion_reason = promotion_reason
+        log_audit(s, user_id, "UPDATE", "ml_models", f"{name}:v{version}",
+                  {"action": "activate", "version": version,
+                   "revision": row.revision})
         return _model_info(row)
 
 
@@ -2249,28 +2293,41 @@ def get_active_ml_model(user_id, name):
 
 
 @_ml_lifecycle
-def deactivate_ml_model(user_id, name):
+def deactivate_ml_model(user_id, name, version=None, expected_revision=None):
     """ML-01: turn the active model off WITHOUT deleting anything.
 
     Artifacts and every registered version are kept so reactivation or
-    inspection stays possible. Audited; idempotent."""
+    inspection stays possible. Audited; idempotent.
+
+    With ``version``, only that version may be turned off: a missing row is a
+    KeyError and another active version is a ValueError."""
     from ml.registry import ModelInfo
     from ml.artifacts import validate_ml_identity
     validate_ml_identity(user_id, name, 1)
     with get_session() as s:
+        if version is not None:
+            row = s.query(MlModel).filter_by(user_id=user_id, name=name, version=version).first()
+            if not row:
+                raise KeyError(f"model {name} v{version} not found")
+            _check_ml_revision(row, expected_revision)
         rows = s.query(MlModel).filter_by(user_id=user_id, name=name, active=True).all()
         if not rows:
             return None
+        if version is not None and rows[0].version != version:
+            raise ValueError("this model version is not the active one")
+        s.query(MlModel).filter_by(user_id=user_id, name=name).update(
+            {"revision": MlModel.revision + 1})
         for r in rows:
             r.active = False
         info = _model_info(rows[0])
-        log_audit(s, user_id, "UPDATE", "ml_models", f"{name}",
-                  {"action": "deactivate", "was_version": info.version})
+        log_audit(s, user_id, "UPDATE", "ml_models", f"{name}:v{info.version}",
+                  {"action": "deactivate", "was_version": info.version,
+                   "revision": info.revision})
         return info
 
 
 @_ml_lifecycle
-def discard_ml_model_version(user_id, name, version):
+def discard_ml_model_version(user_id, name, version, expected_revision=None):
     """ML-01: delete ONE evaluated candidate version (never the active one).
 
     Discarding a candidate can never touch the active model or history of
@@ -2283,13 +2340,17 @@ def discard_ml_model_version(user_id, name, version):
                                          version=version).first()
         if not row:
             return False
+        _check_ml_revision(row, expected_revision)
         if row.active:
             raise ValueError("cannot discard the active model — deactivate it first")
+        s.query(MlModel).filter_by(user_id=user_id, name=name).update(
+            {"revision": MlModel.revision + 1})
         if _safe_ml_artifact_path(user_id, name, version, row.artifact_path):
             removed_artifact = (user_id, name, version)
         s.delete(row)
         log_audit(s, user_id, "DELETE", "ml_models", f"{name}:v{version}",
-                  {"action": "discard_candidate",
+                  {"action": "discard_candidate", "version": version,
+                   "revision": row.revision,
                    "metrics": dict(row.metrics or {})})
     if removed_artifact:
         try:
@@ -3538,6 +3599,10 @@ def update_holding(user_id, h_id, updates):
         for k, v in updates.items():
             if hasattr(obj, k):
                 setattr(obj, k, v)
+        if updates.keys() <= {"last_price", "last_price_date"}:
+            # A market quote is not an edit. Keep updated_at, otherwise every
+            # price refresh would conflict with offline edits on the phone.
+            flag_modified(obj, "updated_at")
         log_audit(s, user_id, "UPDATE", "holdings", h_id, updates)
     return True
 
@@ -3856,7 +3921,7 @@ def get_audit_log(user_id, limit=200):
     with get_session() as s:
         rows = (s.query(AuditLog)
                 .filter(AuditLog.user_id == user_id)
-                .order_by(AuditLog.timestamp.desc())
+                .order_by(AuditLog.timestamp.desc(), AuditLog.id.desc())
                 .limit(limit).all())
     cols = ["id","user_id","action","table_name","record_id","details","timestamp","ip_address"]
     df = _to_df(rows, cols)

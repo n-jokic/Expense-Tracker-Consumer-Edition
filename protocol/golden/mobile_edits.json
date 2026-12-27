@@ -1,0 +1,77 @@
+{
+  "about": "Hand-written contract for phone edits. mobile/core/test/edits.test.ts checks that the phone builds `fields` from `row` + `edit`; tests/test_mobile_edits.py posts `fields` to the real API and checks that only `changed` differs. USD rate: 1.25 per EUR.",
+  "cases": [
+    {
+      "name": "expense note only",
+      "table": "expenses",
+      "row": {"date": "2026-01-10", "category": "Groceries", "subcategory": "Groceries", "description": "old", "amount": 100.0, "currency": "USD", "amount_eur": 85.0, "notes": "keep", "trip_id": "TRIP"},
+      "edit": {"note": "new"},
+      "fields": {"description": "new"},
+      "changed": {"description": "new"}
+    },
+    {
+      "name": "expense amount",
+      "table": "expenses",
+      "row": {"date": "2026-01-10", "category": "Groceries", "subcategory": "Groceries", "description": "old", "amount": 100.0, "currency": "USD", "amount_eur": 85.0, "notes": "keep", "trip_id": "TRIP"},
+      "edit": {"amountEur": 90},
+      "fields": {"amount": 90, "currency": "EUR", "amount_eur": 90},
+      "changed": {"amount": 90.0, "currency": "EUR", "amount_eur": 90.0}
+    },
+    {
+      "name": "income source only",
+      "table": "income",
+      "row": {"date": "2026-01-25", "source": "Old job", "income_type": "Salary", "budgeted": 200.0, "actual": 100.0, "currency": "USD", "budgeted_eur": 170.0, "actual_eur": 85.0, "notes": "keep"},
+      "edit": {"source": "New job"},
+      "fields": {"source": "New job"},
+      "changed": {"source": "New job"}
+    },
+    {
+      "name": "income amount keeps the value of the budgeted amount and hourly rate",
+      "table": "income",
+      "row": {"date": "2026-01-25", "source": "Job", "income_type": "Hourly", "hours": 4.0, "rate": 25.0, "budgeted": 200.0, "actual": 100.0, "currency": "USD", "budgeted_eur": 160.0, "actual_eur": 80.0},
+      "edit": {"amountEur": 90},
+      "fields": {"actual": 90, "currency": "EUR", "actual_eur": 90},
+      "changed": {"actual": 90.0, "currency": "EUR", "actual_eur": 90.0, "budgeted": 160.0, "rate": 20.0}
+    },
+    {
+      "name": "savings goal only",
+      "table": "savings",
+      "row": {"date": "2026-01-05", "goal_name": "Old", "target_eur": 1000.0, "deposited": 100.0, "currency": "USD", "deposited_eur": 85.0, "interest_rate": 2.0, "notes": "keep"},
+      "edit": {"goalName": "New"},
+      "fields": {"goal_name": "New"},
+      "changed": {"goal_name": "New"}
+    },
+    {
+      "name": "term deposit goal only",
+      "table": "savings_accounts",
+      "row": {"goal_name": "Old", "name": "Bank 12 months", "amount": 100.0, "currency": "USD", "amount_eur": 85.0, "annual_rate": 3.5, "start_date": "2026-01-01", "maturity_date": "2027-01-01", "status": "active", "notes": "keep"},
+      "edit": {"goalName": "New"},
+      "fields": {"goal_name": "New"},
+      "changed": {"goal_name": "New"}
+    },
+    {
+      "name": "loan name only",
+      "table": "loans",
+      "row": {"name": "Old", "principal": 100.0, "currency": "USD", "principal_eur": 85.0, "annual_rate": 4.0, "start_date": "2026-01-01", "term_months": 24, "payment_day": 5, "early_repayment_surcharge_type": "fixed", "early_repayment_surcharge_value": 25.0, "notes": "keep"},
+      "edit": {"name": "New"},
+      "fields": {"name": "New"},
+      "changed": {"name": "New"}
+    },
+    {
+      "name": "loan principal keeps the value of a fixed early repayment fee",
+      "table": "loans",
+      "row": {"name": "Car", "principal": 100.0, "currency": "USD", "principal_eur": 80.0, "term_months": 24, "early_repayment_surcharge_type": "fixed", "early_repayment_surcharge_value": 25.0},
+      "edit": {"principalEur": 90},
+      "fields": {"principal": 90, "currency": "EUR", "principal_eur": 90},
+      "changed": {"principal": 90.0, "currency": "EUR", "principal_eur": 90.0, "early_repayment_surcharge_value": 20.0}
+    },
+    {
+      "name": "loan principal leaves a percent early repayment fee alone",
+      "table": "loans",
+      "row": {"name": "Car", "principal": 100.0, "currency": "USD", "principal_eur": 80.0, "term_months": 24, "early_repayment_surcharge_type": "percent", "early_repayment_surcharge_value": 2.0},
+      "edit": {"principalEur": 90},
+      "fields": {"principal": 90, "currency": "EUR", "principal_eur": 90},
+      "changed": {"principal": 90.0, "currency": "EUR", "principal_eur": 90.0}
+    }
+  ]
+}

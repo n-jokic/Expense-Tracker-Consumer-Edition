@@ -361,8 +361,11 @@ def test_symlinked_parent_is_rejected_when_supported(monkeypatch, tmp_path):
         parent.symlink_to(target, target_is_directory=True)
     except (OSError, NotImplementedError):
         pytest.skip("directory symlinks unavailable")
-    with pytest.raises(ValueError, match="symlink"):
+    # Windows rejects the reparse point; POSIX open() refuses to follow the link.
+    with pytest.raises((ValueError, NotADirectoryError),
+                       match="(symlink|reparse|Not a directory)"):
         write_artifact(7, "categorizer", 1, b"model")
+    assert not any(target.iterdir())
 
 
 def test_final_file_symlink_is_rejected_when_supported(monkeypatch, tmp_path):
