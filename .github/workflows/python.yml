@@ -1,19 +1,50 @@
+name: Python and desktop
 
+on: [push, pull_request]
 
+permissions:
+  contents: read
 
+env:
+  PYTHONUTF8: "1"
 
+jobs:
+  pytest:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - run: python -m pip install -r requirements-dev.txt
+      - name: Check golden fixture drift
+        run: python -m pytest tests/test_golden_fixtures.py -q
+      - name: Run remaining regression tests
+        run: python -m pytest tests -q --ignore=tests/test_golden_fixtures.py
 
-
-
-
-
-
-
-
-
-
-
-
-
-
-
+  desktop:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: desktop_ui
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "26.7.0"
+          cache: npm
+          cache-dependency-path: desktop_ui/package-lock.json
+      - run: python -m pip install -r ../requirements-dev.txt
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run test
+      - run: npm run build
+      - run: npx playwright install chromium
+      - run: npm run e2e
+        env:
+          E2E_PYTHON: python
