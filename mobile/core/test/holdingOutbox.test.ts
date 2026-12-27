@@ -38,6 +38,7 @@ test("deleting a new holding keeps a server-valid outbox replacement", () => {
   outbox.push("holdings", "new", holdingDeletionFields("VWCE", "2026-12-01T10:00:00.000Z"));
 
   assert.deepEqual(outbox.drain()[0].fields, {
-    symbol: "VWCE", deleted_at: "2026-12-01T10:00:00.000Z",
+    symbol: "VWCE", currency: "EUR", quantity: 1, cost_total: 100, cost_eur: 100,
+    deleted_at: "2026-12-01T10:00:00.000Z",
   });
 });
