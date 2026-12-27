@@ -2,7 +2,7 @@
 
 Parity target: app_pages/settings_ai.py (the legacy Settings → AI assistant
 tab). The legacy writes ai_provider / ai_api_kind / ai_api_base / ai_api_model
-/ ai_local_model / ai_local_gpu_layers / ocr_cloud_fallback and
+/ ai_local_model / ai_local_gpu_layers and
 ``ai_api_key_enc = crypto.encrypt_str(key)`` through q.save_settings; the
 desktop mirrors that through services/settings_commands.py (service-owned
 writes, db.save_settings delegate, audited with key NAMES only).
@@ -11,7 +11,7 @@ Surface (all under /api/web/v1):
 
 * GET  /settings/ai — the NON-SECRET projection as a STRICT allowlist
   (extra="forbid"): provider, api family, base/model, local model + GPU
-  layers, the ocr_cloud_fallback opt-in, the local runtime status
+  layers, the local runtime status
   (llm.local_runtime_status — Streamlit-free, verified) and the boolean
   ``api_key_set`` (True iff ai_api_key_enc exists AND decrypts non-empty).
   The stored ciphertext has NO field — it can never reach the wire.
@@ -39,37 +39,40 @@ Different keys → different fingerprints → the SAME Idempotency-Key with a
 DIFFERENT key is a 409 IDEMPOTENCY_KEY_REUSED, never a silent replay of the
 first response; the same key retried replays byte-identically. Pinned below.
 
-Known legacy bug preserved verbatim (reported, not invented):
-``ocr_cloud_fallback`` is NOT a user_settings column — db.save_settings
-drops the key ("ignoring unknown key" warning) on BOTH surfaces, so the
-toggle is accepted and forwarded but never sticks. Adding the column needs
-db.py, outside this unit's file confinement.
+There is no cloud OCR opt-in (ADR-032): the wire has no field for it.
+PATCH requires the ``revision`` of the last GET as If-Match (NJO-10).
 
 Tests stub at the llm boundary exactly like tests/test_llm.py
 (monkeypatch llm.requests.post / llm._get_local_model / llama_cpp in
 sys.modules): the suite NEVER hits the network and NEVER loads a model.
 """
 
+import io
 import sys
+import threading
 import types
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.testclient import TestClient
+from PIL import Image
 
 import db
 import llm
 from auth import hash_password
 from crypto import decrypt_str, encrypt_str
 from domain.errors import validation_error as _validation_error
+from services import settings_commands
 
 # The strict GET /settings/ai allowlist (pinned contract): everything else —
 # above all ai_api_key_enc — must never appear.
 AI_ALLOWED_KEYS = {
     "ai_provider", "ai_api_kind", "ai_api_base", "ai_api_model",
-    "ai_local_model", "ai_local_gpu_layers", "ocr_cloud_fallback",
+    "ai_local_model", "ai_local_gpu_layers",
     "api_key_set", "ai_local_runtime_ready", "ai_local_runtime_diagnostic",
+    "revision",
 }
 
 # The G3 GET /settings allowlist is UNCHANGED by this wave: the core settings
@@ -78,7 +81,7 @@ G3_SETTINGS_KEYS = {
     "display_name", "default_currency", "monthly_budget", "fun_money",
     "fun_categories", "travel_budget", "travel_categories", "salary_day",
     "bill_reminder_days", "agent_confirm_threshold_eur", "rates",
-    "rates_updated_at",
+    "rates_updated_at", "revision",
 }
 
 # Legacy strings (app_pages/settings_ai.py), pinned verbatim.
@@ -158,8 +161,11 @@ def _ai_get(client: TestClient):
     return client.get("/api/web/v1/settings/ai")
 
 
-def _ai_patch(client: TestClient, body: dict, key: str | None = None):
-    headers = {"X-CSRF-Token": "t"}
+def _ai_patch(client: TestClient, body: dict, key: str | None = None,
+              revision: str | None = None):
+    if revision is None:
+        revision = _ai_get(client).json()["revision"]
+    headers = {"X-CSRF-Token": "t", "If-Match": revision}
     if key is not None:
         headers["Idempotency-Key"] = key
     return client.patch("/api/web/v1/settings/ai", headers=headers, json=body)
@@ -198,7 +204,6 @@ def test_ai_view_initial_state_is_the_exact_allowlist():
         assert body["ai_api_model"] is None
         assert body["ai_local_model"] is None
         assert body["ai_local_gpu_layers"] == -1   # the legacy number_input default
-        assert body["ocr_cloud_fallback"] is False
         assert body["api_key_set"] is False
         # runtime status is only evaluated for the local provider
         assert body["ai_local_runtime_ready"] is None
@@ -240,7 +245,7 @@ def test_canary_key_set_via_wire_never_appears_anywhere():
                          openapi_body, bad_kind, conflict):
             assert mark not in response.text, response.url
             assert f"{mark}-2" not in response.text
-        # the core GET /settings allowlist is UNCHANGED (12 keys, no AI)
+        # the core GET /settings allowlist carries no AI field
         assert set(settings_body.json()) == G3_SETTINGS_KEYS
         # the AI projection carries the boolean, never the value or hint
         ai = ai_body.json()
@@ -341,7 +346,7 @@ def test_non_secret_fields_round_trip():
             saved = _ai_patch(client, {
                 "ai_provider": "api", "ai_api_kind": "anthropic",
                 "ai_api_base": "https://api.anthropic.com/v1",
-                "ai_api_model": "claude-sonnet-x", "ocr_cloud_fallback": True,
+                "ai_api_model": "claude-sonnet-x",
             }, key="rt-1")
             assert saved.status_code == 200, saved.json()
             assert saved.json()["revision"] == db.get_data_revision(user)
@@ -351,11 +356,6 @@ def test_non_secret_fields_round_trip():
             assert body["ai_api_base"] == "https://api.anthropic.com/v1"
             assert body["ai_api_model"] == "claude-sonnet-x"
             assert body["api_key_set"] is False
-            # Legacy-faithful: the opt-in is accepted and FORWARDED to
-            # db.save_settings, which drops it (not a user_settings column —
-            # the same write-lost behavior as the legacy page; GET projects
-            # the stored truth).
-            assert body["ocr_cloud_fallback"] is False
 
             stored = db.get_settings(user)
             assert stored["ai_api_kind"] == "anthropic"
@@ -456,6 +456,7 @@ def test_ai_validation_matrix():
                 {"ai_provider": "local", "ai_local_gpu_layers": -2},
                 {"ai_provider": "local", "ai_local_gpu_layers": 1000},
                 {"ai_provider": "api", "nonsense": True},
+                {"ai_provider": "api", "ocr_cloud_fallback": True},
                 {"ai_provider": "api", "ai_api_key_enc": "evil-ciphertext"},
             ):
                 rejected = _ai_patch(client, body)
@@ -474,6 +475,142 @@ def test_ai_validation_matrix():
         assert stored["ai_provider"] == "none"
     finally:
         db.delete_user_account(user)
+
+
+# ── Revision check (NJO-10) ───────────────────────────────────────────────────
+
+def test_ai_patch_with_a_stale_revision_conflicts_and_writes_nothing():
+    db.init_db()
+    user = _user("stale")
+    try:
+        with _client(user) as client:
+            stale = _ai_get(client).json()["revision"]
+            assert _ai_patch(client, {"ai_provider": "api",
+                                      "ai_api_model": "m1",
+                                      "ai_api_key": "sk-one"},
+                             revision=stale).status_code == 200
+            conflict = _ai_patch(client, {"ai_api_model": "m2",
+                                          "ai_api_key": "sk-two"},
+                                 key="stale-1", revision=stale)
+            assert conflict.status_code == 409
+            assert conflict.json()["detail"]["code"] \
+                == "SETTINGS_REVISION_CONFLICT"
+            assert "sk-two" not in conflict.text
+            stored = db.get_settings(user)
+            assert stored["ai_api_model"] == "m1"
+            assert decrypt_str(stored["ai_api_key_enc"]) == "sk-one"
+
+            # a changed key alone also makes an open form stale
+            seen = _ai_get(client).json()["revision"]
+            assert _ai_patch(client, {"ai_api_key": "sk-three"},
+                             revision=seen).status_code == 200
+            assert _ai_patch(client, {"ai_api_model": "m2"},
+                             revision=seen).status_code == 409
+
+            missing = client.patch("/api/web/v1/settings/ai",
+                                   headers={"X-CSRF-Token": "t"},
+                                   json={"ai_provider": "none"})
+            assert missing.status_code == 428
+            assert missing.json()["detail"]["code"] \
+                == "SETTINGS_REVISION_REQUIRED"
+    finally:
+        db.delete_user_account(user)
+
+
+def test_same_key_retry_replays_even_though_the_revision_moved():
+    """The lost-response case: the client repeats the exact request, whose
+    If-Match is stale by now because the first attempt was saved."""
+    db.init_db()
+    user = _user("retry")
+    try:
+        with _client(user) as client:
+            seen = _ai_get(client).json()["revision"]
+            body = {"ai_provider": "api", "ai_api_key": "sk-retry"}
+            first = _ai_patch(client, body, key="retry-1", revision=seen)
+            assert first.status_code == 200
+            stored = db.get_settings(user)["ai_api_key_enc"]
+            replay = _ai_patch(client, body, key="retry-1", revision=seen)
+            assert replay.status_code == 200
+            assert replay.json() == first.json()
+            assert db.get_settings(user)["ai_api_key_enc"] == stored
+    finally:
+        db.delete_user_account(user)
+
+
+def test_parallel_ai_saves_let_exactly_one_win(monkeypatch):
+    """All writers pass the first check together; the check inside the write
+    transaction must still stop every one but the first."""
+    db.init_db()
+    user = _user("race")
+    try:
+        with _client(user) as client:
+            seen = _ai_get(client).json()["revision"]
+        barrier = threading.Barrier(4)
+        bump = db.bump_data_revision
+
+        def bump_together(*args, **kwargs):
+            barrier.wait(timeout=20)
+            return bump(*args, **kwargs)
+
+        monkeypatch.setattr(db, "bump_data_revision", bump_together)
+
+        def save(number):
+            try:
+                settings_commands.ai_update(
+                    user, ai_api_model=f"model-{number}", if_match=seen,
+                    idempotency_key=f"race-{number}")
+                return f"model-{number}"
+            except settings_commands.SettingsRevisionConflict:
+                return None
+
+        with ThreadPoolExecutor(4) as pool:
+            winners = [model for model in pool.map(save, range(4)) if model]
+        assert len(winners) == 1
+        assert db.get_settings(user)["ai_api_model"] == winners[0]
+    finally:
+        db.delete_user_account(user)
+
+
+# ── No receipt upload, no key in the logs ─────────────────────────────────────
+
+def test_unreadable_receipt_is_never_uploaded(monkeypatch):
+    """With an external AI provider and key saved, a receipt that local OCR
+    cannot read still causes no outbound call."""
+    from ingestion.receipt import service as receipt_service
+    db.init_db()
+    user = _user("receipt")
+    calls = []
+    try:
+        with _client(user) as client:
+            assert _ai_patch(client, {
+                "ai_provider": "api", "ai_api_key": "sk-receipt",
+                "ai_api_base": "https://provider.example/v1"}).status_code == 200
+
+        def record(self, method, url, **kwargs):
+            calls.append(url)
+            raise AssertionError("a receipt must not leave the PC")
+
+        monkeypatch.setattr("requests.sessions.Session.request", record)
+        image = io.BytesIO()
+        Image.new("RGB", (64, 64), "white").save(image, "PNG")
+        result = receipt_service.analyze_receipt(
+            image.getvalue(), db.get_expenses(user), user_id=user,
+            default_currency="EUR")
+        assert result["ok"] is False
+        assert calls == []
+    finally:
+        db.delete_user_account(user)
+
+
+def test_malformed_api_key_never_reaches_the_log(caplog):
+    """requests quotes the whole Authorization header when it rejects it."""
+    with caplog.at_level("DEBUG"):
+        result = llm._api_chat(
+            {"ai_api_key_enc": encrypt_str("sk-LEAK\nsk-LEAK"),
+             "ai_api_base": "http://127.0.0.1:9"}, "system", "user", 10)
+    assert result.text is None
+    assert "InvalidHeader" in caplog.text
+    assert "sk-LEAK" not in caplog.text + result.diagnostic
 
 
 # ── Test summary action (legacy "Test summary" button) ────────────────────────

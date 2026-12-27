@@ -234,19 +234,7 @@ with st.expander("Scan a receipt — local OCR", expanded=True,
         if not result["ok"]:
             st.warning("OCR couldn't read that image — try a sharper, straighter "
                        "photo, or enter the expense manually below.")
-            # OCR-02: cloud fallback is explicit OPT-IN — images are never
-            # uploaded unless the user enabled it in Settings.
-            try:
-                _cloud_ok = bool(q.get_settings(user_id).get("ocr_cloud_fallback"))
-            except Exception:
-                _cloud_ok = False
-            if _cloud_ok:
-                st.caption(":material/info: Cloud OCR fallback is enabled, but no "
-                           "vision provider is configured yet — nothing was uploaded.")
-            else:
-                st.caption(":material/shield: Images never leave this PC. A cloud "
-                           "vision fallback exists but is OFF (enable it in "
-                           "Settings → Notifications → AI assistant if you ever want it).")
+            st.caption(":material/shield: Images never leave this PC.")
         else:
             st.success("Text recognised — check the details, then save (or fix anything wrong).")
             receipt_result = result.get("receipt_result")

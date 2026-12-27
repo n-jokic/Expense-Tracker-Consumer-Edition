@@ -130,13 +130,12 @@ def test_receipt_review_page_has_no_nested_form():
     assert 'key="rcpt_mismatch_confirm"' in src
 
 
-def test_images_never_uploaded_without_explicit_opt_in():
+def test_pages_offer_no_cloud_ocr():
     page = _page("log_expense.py")
     assert "Images never leave this PC" in page
-    assert 'get_settings(user_id).get("ocr_cloud_fallback")' in page
-    settings_src = _page("settings_ai.py")
-    assert '"Allow cloud OCR fallback for unreadable receipts "' in settings_src
-    assert 'value=bool(settings.get("ocr_cloud_fallback"))' in settings_src
+    for src in (page, _page("settings_ai.py")):
+        assert "ocr_cloud_fallback" not in src
+        assert "cloud OCR" not in src
 
 
 def test_receipt_scan_calls_service_without_ui_engine_selection():
