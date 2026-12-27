@@ -290,8 +290,9 @@ def _api_chat(settings: dict, system: str, user: str, max_tokens: int,
             diag = "The AI provider could not be reached — check your connection."
             break
         except Exception as e:
-            # Never echo the key: the exception may carry the request URL only.
-            log.warning("LLM API request failed (%s): %s", type(e).__name__, e)
+            # Never log the message: for a malformed key, requests puts the
+            # whole Authorization header into it.
+            log.warning("LLM API request failed (%s)", type(e).__name__)
             diag = ("The API request failed — check the API key and base URL "
                     "in Settings → Notifications → AI assistant.")
             break

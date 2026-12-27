@@ -29,6 +29,7 @@ class ModelInfo:
     pipeline_version: str | None = None
     dataset_revision: str | None = None
     promotion_reason: str | None = None
+    revision: int = 0
 
 
 # ── In-memory registry (for tests; no DB required) ─────────────────────────

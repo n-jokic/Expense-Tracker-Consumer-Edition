@@ -15,10 +15,10 @@ to services/ml_commands.py, which owns the ENTIRE durable idempotency
 lifecycle (claim-first, replay, release-on-failure) — this module holds no
 sessions and no ORM references, mirroring server/desktop/household.py
 conventions. Ids travel in paths only (the ml_models ROW id); the bodies are
-the empty marker ({}). The family MutationResponse fits unchanged — ML
-transitions carry no undo token (the legacy page has none) and no payload
-beyond the legacy message, so no ml-specific variant is warranted; revision
-is always null because the legacy tab never bumps the data revision.
+the empty marker ({}); the revision the client read travels in If-Match (the
+dashboard convention). ML transitions carry no undo token (the legacy page has
+none). In the response, revision is the model lifecycle revision, not the data
+revision, and version is the affected model version.
 """
 
 from __future__ import annotations
@@ -37,9 +37,10 @@ from .contracts import ErrorResponse
 _ERROR_RESPONSES = {status: {"model": ErrorResponse}
                     for status in (401, 404, 405, 422, 500)}
 # ML mutations add 400 (IDEMPOTENCY_KEY_INVALID), 403 (the CSRF guard) and
-# 409 (key reuse / unknown outcome / MODEL_STATE_CONFLICT) to the read set.
+# 409 (key reuse / unknown outcome / stale revision / MODEL_STATE_CONFLICT)
+# and 428 (missing If-Match) to the read set.
 _ML_MUTATION_ERROR_RESPONSES = _error_responses(
-    400, 401, 403, 404, 405, 409, 422, 500)
+    400, 401, 403, 404, 405, 409, 422, 428, 500)
 
 # MutationResponse.affected_ids caps the WIRE list at 10; ML commands touch
 # at most one id, but the cap stays deterministic for safety.
@@ -60,6 +61,7 @@ class MlModelVersion(BaseModel):
     dataset_fingerprint: str = Field(max_length=128)
     metrics: dict[str, float] = Field(default_factory=dict)
     is_active: bool
+    revision: int
 
 
 class MlModelGroup(BaseModel):
@@ -105,17 +107,22 @@ class MlActionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class MlMutationResponse(MutationResponse):
+    version: int | None = None
+
+
 def _ml_error(exc: ml_commands.MlCommandError) -> HTTPException:
     """Map typed ML rejections onto the project error envelope."""
     return HTTPException(status_code=exc.status, detail=exc.detail)
 
 
-def _mutation_response(outcome: ml_commands.MlOutcome) -> MutationResponse:
-    return MutationResponse(
+def _mutation_response(outcome: ml_commands.MlOutcome) -> MlMutationResponse:
+    return MlMutationResponse(
         changed=bool(outcome.changed),
         revision=outcome.revision,
         affected_ids=list(outcome.affected_ids)[:_MUTATION_IDS_CAP],
         message=outcome.message,
+        version=outcome.version,
     )
 
 
@@ -145,54 +152,57 @@ def register_ml_routes(
     # every durable write goes through the audited db delegates.
 
     @router.post("/ml/models/{model_id}/activate",
-                 response_model=MutationResponse,
+                 response_model=MlMutationResponse,
                  responses=_ML_MUTATION_ERROR_RESPONSES, tags=["ml"])
     def activate_model(
         model_id: int,
         body: MlActionRequest,
+        if_match: str | None = Header(default=None, alias="If-Match"),
         idempotency_key: str | None = Header(
             default=None, alias="Idempotency-Key"),
         user: dict[str, Any] = Depends(csrf_guard),
-    ) -> MutationResponse:
+    ) -> MlMutationResponse:
         try:
             outcome = ml_commands.activate(
-                int(user["user_id"]), model_id=model_id,
+                int(user["user_id"]), model_id=model_id, if_match=if_match,
                 idempotency_key=idempotency_key)
         except ml_commands.MlCommandError as exc:
             raise _ml_error(exc) from exc
         return _mutation_response(outcome)
 
     @router.post("/ml/models/{model_id}/deactivate",
-                 response_model=MutationResponse,
+                 response_model=MlMutationResponse,
                  responses=_ML_MUTATION_ERROR_RESPONSES, tags=["ml"])
     def deactivate_model(
         model_id: int,
         body: MlActionRequest,
+        if_match: str | None = Header(default=None, alias="If-Match"),
         idempotency_key: str | None = Header(
             default=None, alias="Idempotency-Key"),
         user: dict[str, Any] = Depends(csrf_guard),
-    ) -> MutationResponse:
+    ) -> MlMutationResponse:
         try:
             outcome = ml_commands.deactivate(
-                int(user["user_id"]), model_id=model_id,
+                int(user["user_id"]), model_id=model_id, if_match=if_match,
                 idempotency_key=idempotency_key)
         except ml_commands.MlCommandError as exc:
             raise _ml_error(exc) from exc
         return _mutation_response(outcome)
 
     @router.post("/ml/models/{model_id}/discard",
-                 response_model=MutationResponse,
+                 response_model=MlMutationResponse,
                  responses=_ML_MUTATION_ERROR_RESPONSES, tags=["ml"])
     def discard_model(
         model_id: int,
         body: MlActionRequest,
+        if_match: str | None = Header(default=None, alias="If-Match"),
         idempotency_key: str | None = Header(
             default=None, alias="Idempotency-Key"),
         user: dict[str, Any] = Depends(csrf_guard),
-    ) -> MutationResponse:
+    ) -> MlMutationResponse:
         try:
             outcome = ml_commands.discard(
-                int(user["user_id"]), model_id=model_id,
+                int(user["user_id"]), model_id=model_id, if_match=if_match,
                 idempotency_key=idempotency_key)
         except ml_commands.MlCommandError as exc:
             raise _ml_error(exc) from exc

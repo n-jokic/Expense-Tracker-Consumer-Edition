@@ -19,7 +19,7 @@ The Wave 8-B AI projection is its OWN strict allowlist model
 (AiSettingsView, extra="forbid"): the non-secret AI settings, the local
 runtime status and the boolean api_key_set — the stored ciphertext
 ai_api_key_enc has NO field there either. GET /settings stays at its pinned
-12-key shape (the G3 contract, pinned exact-set in
+13-key shape (the G3 contract, pinned exact-set in
 tests/test_desktop_settings.py). The PATCH body accepts the write-only
 ``ai_api_key`` ONCE — it travels to the service, which encrypts it
 immediately; the transport deliberately sets NO length cap on that one
@@ -30,10 +30,10 @@ Mutations are CSRF-guarded, accept an OPTIONAL Idempotency-Key and delegate
 to services/settings_commands.py, which owns the ENTIRE durable idempotency
 lifecycle (claim-first, replay, release-on-failure) — this module holds no
 sessions and no ORM references, mirroring server/desktop/household.py
-conventions. Revision is bumped server-side inside the wrapper's write
-flow; settings carry no client-CAS revision parameter. Free-text bodies
-carry max_length caps (#46 lesson); a failed rate refresh is a 200 with
-changed=false and the exact legacy message — never a 5xx (decision 7).
+conventions. Both GETs return a ``revision``; both PATCHes require it as
+If-Match (428 without it, 409 SETTINGS_REVISION_CONFLICT when stale).
+Free-text bodies carry max_length caps (#46 lesson); a failed rate refresh
+is a 200 with changed=false and the exact legacy message — never a 5xx (decision 7).
 """
 
 from __future__ import annotations
@@ -52,9 +52,12 @@ from .contracts import ErrorResponse
 _ERROR_RESPONSES = {status: {"model": ErrorResponse}
                     for status in (401, 404, 405, 422, 500)}
 # Settings mutations add 400 (IDEMPOTENCY_KEY_INVALID) and 409 (key reuse /
-# unknown outcome) to the read set; 403 is the CSRF guard.
+# unknown outcome) to the read set; 403 is the CSRF guard. The PATCHes add
+# the revision check: 428 when If-Match is missing, 409 when it is stale.
 _SETTINGS_MUTATION_ERROR_RESPONSES = _error_responses(
     400, 401, 403, 404, 405, 409, 422, 500)
+_SETTINGS_PATCH_ERROR_RESPONSES = _error_responses(
+    400, 401, 403, 404, 405, 409, 422, 428, 500)
 
 # MutationResponse.affected_ids caps the WIRE list at 10; settings commands
 # touch at most the actor's own row, but the cap stays deterministic.
@@ -93,6 +96,7 @@ class SettingsResponse(BaseModel):
     # 1 EUR = X) — what the legacy currency form seeds its editor from.
     rates: dict[str, float] = Field(default_factory=dict)
     rates_updated_at: datetime | None = None
+    revision: str
 
 
 class SettingsUpdateRequest(BaseModel):
@@ -137,10 +141,10 @@ class AiSettingsView(BaseModel):
     ai_api_model: str | None = None
     ai_local_model: str | None = None
     ai_local_gpu_layers: int | None = None
-    ocr_cloud_fallback: bool = False
     api_key_set: bool = False
     ai_local_runtime_ready: bool | None = None
     ai_local_runtime_diagnostic: str | None = None
+    revision: str
 
 
 class AiSettingsUpdateRequest(BaseModel):
@@ -164,7 +168,6 @@ class AiSettingsUpdateRequest(BaseModel):
         strip_whitespace=True, max_length=500)] = None
     ai_local_gpu_layers: Annotated[int | None, Field(
         ge=-1, le=999)] = None
-    ocr_cloud_fallback: bool | None = None
     ai_api_key: str | None = None
 
 
@@ -225,10 +228,11 @@ def register_settings_routes(
         return SettingsResponse.model_validate(view)
 
     @router.patch("/settings", response_model=MutationResponse,
-                  responses=_SETTINGS_MUTATION_ERROR_RESPONSES,
+                  responses=_SETTINGS_PATCH_ERROR_RESPONSES,
                   tags=["settings"])
     def update_settings(
         body: SettingsUpdateRequest,
+        if_match: str | None = Header(default=None, alias="If-Match"),
         idempotency_key: str | None = Header(
             default=None, alias="Idempotency-Key"),
         user: dict[str, Any] = Depends(csrf_guard),
@@ -237,6 +241,7 @@ def register_settings_routes(
             outcome = settings_commands.update(
                 int(user["user_id"]), currency=body.currency,
                 rates=body.rates, display_name=body.display_name,
+                if_match=if_match,
                 idempotency_key=idempotency_key)
         except settings_commands.SettingsCommandError as exc:
             raise _settings_error(exc) from exc
@@ -272,10 +277,11 @@ def register_settings_routes(
         return AiSettingsView.model_validate(view)
 
     @router.patch("/settings/ai", response_model=MutationResponse,
-                  responses=_SETTINGS_MUTATION_ERROR_RESPONSES,
+                  responses=_SETTINGS_PATCH_ERROR_RESPONSES,
                   tags=["settings"])
     def update_ai_settings(
         body: AiSettingsUpdateRequest,
+        if_match: str | None = Header(default=None, alias="If-Match"),
         idempotency_key: str | None = Header(
             default=None, alias="Idempotency-Key"),
         user: dict[str, Any] = Depends(csrf_guard),
@@ -287,8 +293,7 @@ def register_settings_routes(
                 ai_api_base=body.ai_api_base, ai_api_model=body.ai_api_model,
                 ai_local_model=body.ai_local_model,
                 ai_local_gpu_layers=body.ai_local_gpu_layers,
-                ocr_cloud_fallback=body.ocr_cloud_fallback,
-                ai_api_key=body.ai_api_key,
+                ai_api_key=body.ai_api_key, if_match=if_match,
                 idempotency_key=idempotency_key)
         except settings_commands.SettingsCommandError as exc:
             raise _settings_error(exc) from exc

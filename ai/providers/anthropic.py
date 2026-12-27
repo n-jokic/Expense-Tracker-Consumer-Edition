@@ -115,8 +115,8 @@ class AnthropicProvider:
                 diag = "Claude could not be reached — check your connection."
                 break
             except Exception as e:
-                log.warning("Anthropic request failed (%s): %s",
-                            type(e).__name__, e)
+                # The message can contain the key header, see llm._api_chat.
+                log.warning("Anthropic request failed (%s)", type(e).__name__)
                 diag = ("The Claude request failed — check the API key and "
                         "base URL in Settings → Notifications → AI assistant.")
                 break

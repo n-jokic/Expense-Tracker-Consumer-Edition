@@ -292,6 +292,7 @@ export type SettingsView = {
   agent_confirm_threshold_eur: number | null;
   rates: Record<string, number>;
   rates_updated_at: string | null;
+  revision: string;
 };
 export type SettingsUpdateInput = {
   currency?: string; rates?: Record<string, number>; display_name?: string;
@@ -300,7 +301,7 @@ export type SettingsUpdateInput = {
 // legacy Settings AI tab, app_pages/settings_ai.py, as data). GET
 // /settings/ai is a STRICT allowlist (extra="forbid" server model) carrying
 // the NON-SECRET projection ONLY: provider, api family, base/model, local
-// model + GPU layers, the OCR cloud-fallback opt-in, the local runtime
+// model + GPU layers, the local runtime
 // status and the boolean api_key_set — the stored ciphertext has no field
 // and its value can never reach the wire. PATCH /settings/ai mirrors the
 // legacy save; ai_api_key is WRITE-ONLY (blank/omitted = keep the stored
@@ -315,17 +316,16 @@ export type AiSettingsView = {
   ai_api_model: string | null;
   ai_local_model: string | null;
   ai_local_gpu_layers: number | null;
-  ocr_cloud_fallback: boolean;
   api_key_set: boolean;
   ai_local_runtime_ready: boolean | null;
   ai_local_runtime_diagnostic: string | null;
+  revision: string;
 };
 export type AiSettingsUpdateInput = {
   ai_provider?: 'none' | 'local' | 'api';
   ai_api_kind?: 'openai_compatible' | 'anthropic' | 'gemini';
   ai_api_base?: string; ai_api_model?: string;
   ai_local_model?: string; ai_local_gpu_layers?: number;
-  ocr_cloud_fallback?: boolean;
   ai_api_key?: string;
 };
 export type AiTestSummaryResponse = {
@@ -376,15 +376,16 @@ export type AskApplyResponse = {
 // name with the ACTIVE row, the CANDIDATE (newest version awaiting review)
 // and the tab's verbatim candidate-status strings, plus the ml_status_line
 // composition and the labelled-expense count. Artifact paths/hashes have NO
-// field — server filesystem details never reach the wire. Mutations are the
-// plain MutationResponse (no ML-specific variant): no undo token exists for
-// ML transitions and revision is always null (the legacy tab never bumps the
-// data revision); ids are ml_models ROW ids and travel in paths only.
+// field — server filesystem details never reach the wire. Mutations send the
+// revision that was read as If-Match; the response adds the affected version,
+// and its revision is the model lifecycle revision, not the data revision.
+// Ids are ml_models ROW ids and travel in paths only.
 export type MlModelVersion = {
   id: number; name: string; version: number; trained_rows: number;
   trained_at: string; dataset_fingerprint: string;
-  metrics: Record<string, number>; is_active: boolean;
+  metrics: Record<string, number>; is_active: boolean; revision: number;
 };
+export type MlMutationResponse = MutationResponse & { version: number | null };
 export type MlModelGroup = {
   name: string;
   active: MlModelVersion | null;
@@ -570,13 +571,14 @@ export function createApiClient(baseUrl = '') {
   }
 
   async function post<T>(path: string, body: unknown, csrfToken?: string,
-                         idempotencyKey?: string): Promise<T> {
+                         idempotencyKey?: string, revision?: number): Promise<T> {
     const response = await fetch(`${baseUrl}${path}`, {
       method: 'POST',
       credentials: 'include',
       headers: {
         'Content-Type': 'application/json',
         ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
+        ...(revision === undefined ? {} : { 'If-Match': String(revision) }),
         ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
       },
       body: JSON.stringify(body),
@@ -602,7 +604,7 @@ export function createApiClient(baseUrl = '') {
   }
 
   async function patch<T>(path: string, body: unknown, csrfToken: string,
-                          revision?: number, idempotencyKey?: string): Promise<T> {
+                          revision?: number | string, idempotencyKey?: string): Promise<T> {
     const response = await fetch(`${baseUrl}${path}`, {
       method: 'PATCH', credentials: 'include',
       headers: {
@@ -751,13 +753,13 @@ export function createApiClient(baseUrl = '') {
     regenerateHouseholdInvite: (csrfToken: string, idempotencyKey?: string) =>
       post<HouseholdMutationResponse>('/api/web/v1/household/invite/regenerate', {}, csrfToken, idempotencyKey),
     settings: () => get<SettingsView>('/api/web/v1/settings'),
-    updateSettings: (body: SettingsUpdateInput, csrfToken: string, idempotencyKey?: string) =>
-      patch<MutationResponse>('/api/web/v1/settings', body, csrfToken, undefined, idempotencyKey),
+    updateSettings: (body: SettingsUpdateInput, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      patch<MutationResponse>('/api/web/v1/settings', body, csrfToken, revision, idempotencyKey),
     refreshRates: (csrfToken: string, idempotencyKey?: string) =>
       post<MutationResponse>('/api/web/v1/settings/rates/refresh', {}, csrfToken, idempotencyKey),
     aiSettings: () => get<AiSettingsView>('/api/web/v1/settings/ai'),
-    updateAiSettings: (body: AiSettingsUpdateInput, csrfToken: string, idempotencyKey?: string) =>
-      patch<MutationResponse>('/api/web/v1/settings/ai', body, csrfToken, undefined, idempotencyKey),
+    updateAiSettings: (body: AiSettingsUpdateInput, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      patch<MutationResponse>('/api/web/v1/settings/ai', body, csrfToken, revision, idempotencyKey),
     testAiSummary: (csrfToken: string, idempotencyKey?: string) =>
       post<AiTestSummaryResponse>('/api/web/v1/settings/ai/test-summary', {}, csrfToken, idempotencyKey),
     ask: (question: string, csrfToken: string) =>
@@ -765,12 +767,12 @@ export function createApiClient(baseUrl = '') {
     applyAskProposal: (body: AskApplyInput, csrfToken: string, idempotencyKey?: string) =>
       post<AskApplyResponse>('/api/web/v1/ask/apply', body, csrfToken, idempotencyKey),
     mlModels: () => get<MlModelsResponse>('/api/web/v1/ml/models'),
-    activateMlModel: (modelId: number, csrfToken: string, idempotencyKey?: string) =>
-      post<MutationResponse>(`/api/web/v1/ml/models/${modelId}/activate`, {}, csrfToken, idempotencyKey),
-    deactivateMlModel: (modelId: number, csrfToken: string, idempotencyKey?: string) =>
-      post<MutationResponse>(`/api/web/v1/ml/models/${modelId}/deactivate`, {}, csrfToken, idempotencyKey),
-    discardMlModel: (modelId: number, csrfToken: string, idempotencyKey?: string) =>
-      post<MutationResponse>(`/api/web/v1/ml/models/${modelId}/discard`, {}, csrfToken, idempotencyKey),
+    activateMlModel: (modelId: number, revision: number, csrfToken: string, idempotencyKey?: string) =>
+      post<MlMutationResponse>(`/api/web/v1/ml/models/${modelId}/activate`, {}, csrfToken, idempotencyKey, revision),
+    deactivateMlModel: (modelId: number, revision: number, csrfToken: string, idempotencyKey?: string) =>
+      post<MlMutationResponse>(`/api/web/v1/ml/models/${modelId}/deactivate`, {}, csrfToken, idempotencyKey, revision),
+    discardMlModel: (modelId: number, revision: number, csrfToken: string, idempotencyKey?: string) =>
+      post<MlMutationResponse>(`/api/web/v1/ml/models/${modelId}/discard`, {}, csrfToken, idempotencyKey, revision),
     auditLog: (params: AuditLogParams = {}) => {
       const query = new URLSearchParams();
       if (params.limit !== undefined) query.set('limit', String(params.limit));

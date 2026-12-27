@@ -4,7 +4,7 @@ import {
   createOperationKeys, withOperationKey,
   type AiSettingsUpdateInput, type AiSettingsView, type ApiClient,
   type Bootstrap, type MutationResponse, type Session,
-  type SettingsUpdateInput, type SettingsView, type MlModelsResponse,
+  type SettingsUpdateInput, type SettingsView, type MlModelsResponse, type MlModelVersion,
 } from '../api/client';
 
 // Legacy parity (app_pages/settings.py Currency tab): the editor lists every
@@ -55,7 +55,13 @@ function formatMetrics(metrics: Record<string, number>): string {
   return parts.length > 0 ? parts.join(' · ') : 'no metrics';
 }
 
-type MlAction = (modelId: number, csrfToken: string, idempotencyKey?: string) =>
+// Another window or the legacy page saved first: the server kept that value,
+// so the form must show it before the user edits again.
+function isRevisionConflict(reason: unknown): boolean {
+  return (reason as { code?: string }).code === 'SETTINGS_REVISION_CONFLICT';
+}
+
+type MlAction = (modelId: number, revision: number, csrfToken: string, idempotencyKey?: string) =>
   Promise<MutationResponse>;
 
 export function SettingsPage({ client, live }: { client: ApiClient; live: boolean }) {
@@ -89,7 +95,6 @@ export function SettingsPage({ client, live }: { client: ApiClient; live: boolea
   const [aiApiModel, setAiApiModel] = useState(AI_DEFAULT_API_MODEL);
   const [aiLocalModel, setAiLocalModel] = useState('');
   const [aiLocalGpu, setAiLocalGpu] = useState('-1');
-  const [aiCloudFallback, setAiCloudFallback] = useState(false);
   const [aiKey, setAiKey] = useState('');
   const original = useRef<SettingsView | null>(null);
   const operationKeys = useRef(createOperationKeys('settings')).current;
@@ -154,7 +159,6 @@ export function SettingsPage({ client, live }: { client: ApiClient; live: boolea
     setAiApiModel(view.ai_api_model ?? AI_DEFAULT_API_MODEL);
     setAiLocalModel(view.ai_local_model ?? '');
     setAiLocalGpu(String(view.ai_local_gpu_layers ?? -1));
-    setAiCloudFallback(view.ocr_cloud_fallback);
     setAiKey('');
   }
 
@@ -189,13 +193,14 @@ export function SettingsPage({ client, live }: { client: ApiClient; live: boolea
       operationKeys.release(scope);
     } catch (reason) {
       setAiActionError(reason instanceof Error ? reason.message : 'The operation failed.');
+      if (isRevisionConflict(reason)) await reloadAi();
     } finally {
       setBusyScope(null);
     }
   }
 
   async function saveAi() {
-    if (!csrfToken) return;
+    if (!csrfToken || !ai) return;
     const body: AiSettingsUpdateInput = { ai_provider: aiProvider };
     if (aiProvider === 'local') {
       body.ai_local_model = aiLocalModel.trim();
@@ -205,13 +210,12 @@ export function SettingsPage({ client, live }: { client: ApiClient; live: boolea
         ? aiApiKind : 'openai_compatible';
       body.ai_api_base = aiApiBase.trim();
       body.ai_api_model = aiApiModel.trim();
-      body.ocr_cloud_fallback = aiCloudFallback;
       const key = aiKey.trim();
       if (key) body.ai_api_key = key;
     }
     await runAiAction('ai-update', async () => {
       const result: MutationResponse = await client.updateAiSettings(
-        body, csrfToken, operationKeys.key('ai-update'));
+        body, csrfToken, ai.revision, operationKeys.key('ai-update'));
       setAiMessage(result.message || 'AI settings saved.');
       await reloadAi();
     });
@@ -235,14 +239,17 @@ export function SettingsPage({ client, live }: { client: ApiClient; live: boolea
   // ML lifecycle actions (legacy tab_ml): only the states the legacy UI
   // offers are offered here — a CANDIDATE can Activate/Discard, an ACTIVE
   // model can Deactivate; server guard messages surface verbatim.
-  async function runMlAction(scope: string, modelId: number, action: MlAction) {
+  async function runMlAction(name: string, model: MlModelVersion, action: MlAction) {
     if (!csrfToken || busyScope !== null) return;
+    // A key kept after a lost response must not be reused for another
+    // model or revision.
+    const scope = `${name}:${model.id}:${model.revision}`;
     setBusyScope(scope);
     setMlActionError(null);
     setMlMessage(null);
     try {
       await withOperationKey(operationKeys, scope, async () => {
-        const result = await action(modelId, csrfToken, operationKeys.key(scope));
+        const result = await action(model.id, model.revision, csrfToken, operationKeys.key(scope));
         setMlMessage(result.message || 'Done.');
       });
       operationKeys.release(scope);
@@ -265,6 +272,7 @@ export function SettingsPage({ client, live }: { client: ApiClient; live: boolea
     } catch (reason) {
       // Server guard messages surface verbatim (exact legacy wording).
       setFormError(reason instanceof Error ? reason.message : 'The operation failed.');
+      if (isRevisionConflict(reason)) await reload();
     } finally {
       setBusyScope(null);
     }
@@ -289,7 +297,7 @@ export function SettingsPage({ client, live }: { client: ApiClient; live: boolea
     }
     await runMutation('update', async () => {
       const result = await client.updateSettings(
-        body, csrfToken, operationKeys.key('update'));
+        body, csrfToken, settings.revision, operationKeys.key('update'));
       setSavedMessage(result.message || 'Settings unchanged.');
       await reload();
     });
@@ -452,11 +460,6 @@ export function SettingsPage({ client, live }: { client: ApiClient; live: boolea
                          onChange={(event) => setAiKey(event.target.value)} />
                   <span className="muted">{`API key: ${ai.api_key_set ? 'set' : 'not set'}`}</span>
                 </p>
-                <p className="activity-row">
-                  <label htmlFor="ai-cloud-fallback">Allow cloud OCR fallback for unreadable receipts (sends the photo off-device)</label>
-                  <input id="ai-cloud-fallback" type="checkbox" checked={aiCloudFallback}
-                         onChange={(event) => setAiCloudFallback(event.target.checked)} />
-                </p>
               </>
             )}
             {aiProvider === 'api' && (
@@ -507,7 +510,7 @@ export function SettingsPage({ client, live }: { client: ApiClient; live: boolea
                       </p>
                       <p className="muted">{`${formatMetrics(active.metrics)} · trained on ${active.trained_rows} rows`}</p>
                       <button type="button" title="Turn suggestions off. Artifacts and history are kept."
-                              onClick={() => void runMlAction('ml-deactivate', active.id, (id, token, key) => client.deactivateMlModel(id, token, key))}
+                              onClick={() => void runMlAction('ml-deactivate', active, client.deactivateMlModel)}
                               disabled={!csrfToken || busyScope !== null}>Deactivate</button>
                     </>
                   )}
@@ -518,10 +521,10 @@ export function SettingsPage({ client, live }: { client: ApiClient; live: boolea
                         <strong>{group.candidate_status}</strong>
                       </p>
                       <p className="muted">{`${formatMetrics(candidate.metrics)} · trained on ${candidate.trained_rows} rows`}</p>
-                      <button type="button" onClick={() => void runMlAction('ml-activate', candidate.id, (id, token, key) => client.activateMlModel(id, token, key))}
+                      <button type="button" onClick={() => void runMlAction('ml-activate', candidate, client.activateMlModel)}
                               disabled={!csrfToken || busyScope !== null}>Activate</button>
                       <button type="button" title="Remove this candidate only. The active model and other versions are untouched."
-                              onClick={() => void runMlAction('ml-discard', candidate.id, (id, token, key) => client.discardMlModel(id, token, key))}
+                              onClick={() => void runMlAction('ml-discard', candidate, client.discardMlModel)}
                               disabled={!csrfToken || busyScope !== null}>Discard</button>
                     </>
                   )}

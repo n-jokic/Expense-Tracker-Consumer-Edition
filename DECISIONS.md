@@ -259,3 +259,11 @@
 **Alternatives considered:** Keep OvisOCR2 benchmark-only and invisible; bundle the 0.8B model/runtime; accept LAN/cloud endpoints; replace RapidOCR as the default before measurement.
 
 **Reason:** The user explicitly wants a local-ML upgrade path, while ordinary PCs need a small dependable CPU baseline. A visible advanced loopback option makes the existing adapter usable without increasing the base install by a document VLM or allowing receipt images to leave the PC. OvisOCR2 remains benchmark-gated before it can become the default; selection is not an accuracy endorsement.
+
+## ADR-032 — Receipts are not uploaded to cloud OCR
+
+**Decision:** The app has no cloud OCR and no setting that suggests it. Both settings pages lost the "Allow cloud OCR fallback" checkbox, and the desktop API rejects the field. This is the safe default of NJO-10, not a final product choice: the owner has not yet decided if receipts may ever be uploaded.
+
+**Alternatives considered:** Keep the checkbox but disable it; store the opt-in now and build the upload later.
+
+**Reason:** The checkbox was never saved and no upload code exists, so it promised something the app cannot do. An upload feature first needs a stored opt-in, a disclosure, a provider and a revocation that takes effect immediately.

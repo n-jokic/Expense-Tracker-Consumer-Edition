@@ -24,13 +24,19 @@ Legacy parity anchors (app_pages/settings.py tab_ml, the ML-01 UI):
 * deactivate → legacy toast "Model deactivated — nothing was deleted.";
   the delegate is idempotent (None when nothing is active) and the surface
   mirrors that with changed=False and the same non-destructive message.
+  Another active version is a 409 MODEL_STATE_CONFLICT.
 * discard   → legacy toast "Candidate discarded."; discarding the ACTIVE
   model is the delegate's exact ValueError guard
   ("cannot discard the active model — deactivate it first") surfaced as a
   409 MODEL_STATE_CONFLICT — a state conflict, not a validation error.
 * NO data_revision bump: the legacy tab calls the delegates directly without
-  q.bump_db_version, so MlOutcome.revision is always None (reported, not
-  invented) — ML transitions are not client-cache-visible state.
+  q.bump_db_version. MlOutcome.revision is the MODEL lifecycle revision
+  (ml_models.revision), not the data revision.
+
+Optimistic concurrency: every command needs the If-Match revision that the
+client read (the dashboard convention). It is part of the request hash, and
+the delegate compares it inside the write transaction, so a stale request is
+a 409 MODEL_REVISION_CONFLICT that changes nothing.
 
 Read model (``ml_view``) — the legacy tab's data assembly as data: versions
 grouped per name (the tab groups by name), the ACTIVE row, the CANDIDATE
@@ -71,9 +77,11 @@ _CONFLICT_DETAIL = {
     "message": "Idempotency key reused with a different payload",
 }
 
-# The delegate's exact discard guard (db.discard_ml_model_version).
+# The delegates' exact state guards (db.discard_ml_model_version and
+# db.deactivate_ml_model).
 DISCARD_ACTIVE_MESSAGE = ("cannot discard the active model — deactivate it "
                           "first")
+NOT_ACTIVE_MESSAGE = "this model version is not the active one"
 
 # Legacy wording (app_pages/settings.py tab_ml toasts).
 ACTIVATE_MESSAGE = "{name} v{version} activated."
@@ -101,6 +109,14 @@ class MlModelNotFound(MlCommandError):
 
 class MlStateConflict(MlCommandError):
     status = 409
+
+
+class MlRevisionRequired(MlCommandError):
+    status = 428
+
+
+class MlRevisionInvalid(MlCommandError):
+    status = 400
 
 
 class MlRejected(MlCommandError):
@@ -149,25 +165,24 @@ def _engine(operation: str) -> IdempotencyEngine:
 class MlOutcome:
     """Detached write result (safe to hold after commit / to replay).
 
-    ``revision`` is always None: the legacy ML tab never bumps the data
-    revision around its transitions, so there is no revision value to
-    return — GET /ml/models and the suggest path read the live state.
-    ``message`` carries the legacy success wording so a keyed replay renders
-    the identical response.
+    ``revision`` is the model lifecycle revision after the command and
+    ``version`` the affected model version. ``message`` carries the legacy
+    success wording so a keyed replay renders the identical response.
     """
 
     changed: bool
     revision: int | None
     affected_ids: tuple[str, ...]
     message: str | None = None
+    version: int | None = None
 
 
 def request_hash(payload: dict) -> str:
     """Stable hash over the CLIENT payload (canonical JSON, allow_nan=False).
 
     Identical composition to the settings/household family: the hash covers
-    only what the client sent (the model id), so a retry with the same
-    payload is a REPLAY even if model state moved."""
+    only what the client sent (the model id and If-Match), so a retry with
+    the same payload is a REPLAY even if model state moved."""
     return canonical_request_hash(payload, allow_nan=False)
 
 
@@ -175,8 +190,8 @@ def _decode_stored(raw) -> MlOutcome:
     """Validate a cached command result; anything malformed is UNKNOWN.
 
     The cache is the shared ``{"changed", "revision", "affected_ids"}`` shape
-    plus the ml-specific ``message`` string (the documented richer-payload
-    variance, as with dashboards/household)."""
+    plus the ml-specific ``message`` and ``version`` (the documented
+    richer-payload variance, as with dashboards/household)."""
     base = _engine(ACTIVATE_OPERATION).decode_stored(raw)
     value = raw.get("message")
     if value is not None and not isinstance(value, str):
@@ -184,14 +199,14 @@ def _decode_stored(raw) -> MlOutcome:
     return MlOutcome(changed=base.changed,
                      revision=base.revision,
                      affected_ids=base.affected_ids,
-                     message=value)
+                     message=value, version=raw.get("version"))
 
 
 def _outcome_and_cache(result: MlOutcome) -> tuple[MlOutcome, dict]:
     """Detached outcome + its replayable ``response_json`` cache dict."""
     return result, {"changed": result.changed, "revision": result.revision,
                     "affected_ids": list(result.affected_ids),
-                    "message": result.message}
+                    "message": result.message, "version": result.version}
 
 
 def _map_delegate_error(exc: Exception) -> Exception | None:
@@ -199,16 +214,22 @@ def _map_delegate_error(exc: Exception) -> Exception | None:
 
     KeyError (db.activate_ml_model's "evaluated model … not found" — the row
     vanished or carries no metrics) maps to 404 with the delegate's own
-    wording; the discard-active ValueError maps to 409 MODEL_STATE_CONFLICT;
+    wording; a stale revision maps to 409 MODEL_REVISION_CONFLICT; the
+    discard-active and not-active ValueErrors map to 409 MODEL_STATE_CONFLICT;
     any other ValueError (artifact integrity guards: hash mismatch, missing
     file metadata) surfaces verbatim as 422 MUTATION_REJECTED. Anything else
     re-raises raw (the scaffold's release still applies)."""
+    from db import MlRevisionConflict
+    if isinstance(exc, MlRevisionConflict):
+        return MlStateConflict({
+            "code": "MODEL_REVISION_CONFLICT", "message": str(exc),
+            "details": {"expected": exc.expected, "current": exc.current}})
     if isinstance(exc, KeyError):
         return MlModelNotFound({"code": "MODEL_NOT_FOUND",
                                 "message": str(exc.args[0]) if exc.args
                                 else "Model not found."})
     if isinstance(exc, ValueError):
-        if str(exc) == DISCARD_ACTIVE_MESSAGE:
+        if str(exc) in (DISCARD_ACTIVE_MESSAGE, NOT_ACTIVE_MESSAGE):
             return MlStateConflict({"code": "MODEL_STATE_CONFLICT",
                                     "message": str(exc)})
         return MlRejected({"code": "MUTATION_REJECTED", "message": str(exc)})
@@ -232,36 +253,50 @@ def _find_row(user_id: int, model_id: int):
                 "version": int(row.version)}
 
 
-def _resolve(user_id: int, model_id: int) -> dict:
-    """The row or the typed 404 (validate raises it BEFORE any claim, so a
-    rejected lookup never claims and never releases)."""
+def _resolve(user_id: int, model_id: int,
+             if_match: str | None) -> tuple[str, int, int]:
+    """(name, version, expected revision), or the typed 404 / 428 / 400.
+
+    validate raises BEFORE any claim, so a rejected lookup never claims and
+    never releases. The revision is only parsed here; the delegate compares
+    it inside its transaction."""
     row = _find_row(user_id, model_id)
     if row is None:
         raise MlModelNotFound(dict(MODEL_NOT_FOUND_DETAIL))
-    return row
+    if if_match is None:
+        raise MlRevisionRequired({
+            "code": "MODEL_REVISION_REQUIRED",
+            "message": "If-Match revision is required"})
+    try:
+        expected = int(if_match.strip().strip('"'))
+    except ValueError as exc:
+        raise MlRevisionInvalid({
+            "code": "MODEL_REVISION_INVALID",
+            "message": "If-Match must contain a model revision"}) from exc
+    return row["name"], row["version"], expected
 
 
 # ── Commands ──────────────────────────────────────────────────────────────────
 
-def activate(user_id: int, *, model_id: int,
+def activate(user_id: int, *, model_id: int, if_match: str | None = None,
              idempotency_key: str | None = None) -> MlOutcome:
     """Activate one evaluated model version (db.activate_ml_model — artifact
     verification, per-name single-active flip; audited state lives in the
     delegate). A missing row is the typed 404 raised in validate (PRE-claim,
     burn-safe); the delegate's own not-found/no-metrics KeyError maps to the
     same 404 with its exact wording."""
-    payload = {"model_id": int(model_id)}
+    payload = {"model_id": int(model_id), "if_match": if_match}
 
-    def _validate() -> tuple[str, int]:
-        row = _resolve(int(user_id), int(model_id))
-        return row["name"], row["version"]
+    def _validate() -> tuple[str, int, int]:
+        return _resolve(int(user_id), int(model_id), if_match)
 
-    def _execute(resolved: tuple[str, int]) -> MlOutcome:
+    def _execute(resolved: tuple[str, int, int]) -> MlOutcome:
         import db as db_module
-        name, version = resolved
-        db_module.activate_ml_model(int(user_id), name, version)
+        name, version, expected = resolved
+        info = db_module.activate_ml_model(int(user_id), name, version,
+                                           expected_revision=expected)
         return MlOutcome(
-            changed=True, revision=None,
+            changed=True, revision=info.revision, version=version,
             affected_ids=(str(int(model_id)),),
             message=ACTIVATE_MESSAGE.format(name=name, version=version))
 
@@ -273,22 +308,25 @@ def activate(user_id: int, *, model_id: int,
     )
 
 
-def deactivate(user_id: int, *, model_id: int,
+def deactivate(user_id: int, *, model_id: int, if_match: str | None = None,
                idempotency_key: str | None = None) -> MlOutcome:
     """Turn the model's active flag off WITHOUT deleting anything
     (db.deactivate_ml_model: artifacts and every version are kept — the
     legacy "nothing was deleted" promise). The delegate is idempotent:
     nothing active is a clean no-op (changed=False, same message)."""
-    payload = {"model_id": int(model_id)}
+    payload = {"model_id": int(model_id), "if_match": if_match}
 
-    def _validate() -> str:
-        return _resolve(int(user_id), int(model_id))["name"]
+    def _validate() -> tuple[str, int, int]:
+        return _resolve(int(user_id), int(model_id), if_match)
 
-    def _execute(name: str) -> MlOutcome:
+    def _execute(resolved: tuple[str, int, int]) -> MlOutcome:
         import db as db_module
-        info = db_module.deactivate_ml_model(int(user_id), name)
+        name, version, expected = resolved
+        info = db_module.deactivate_ml_model(int(user_id), name, version,
+                                             expected_revision=expected)
         return MlOutcome(
-            changed=info is not None, revision=None,
+            changed=info is not None, version=version,
+            revision=info.revision if info is not None else expected,
             affected_ids=(str(int(model_id)),) if info is not None else (),
             message=DEACTIVATE_MESSAGE)
 
@@ -300,27 +338,26 @@ def deactivate(user_id: int, *, model_id: int,
     )
 
 
-def discard(user_id: int, *, model_id: int,
+def discard(user_id: int, *, model_id: int, if_match: str | None = None,
             idempotency_key: str | None = None) -> MlOutcome:
     """Delete ONE evaluated candidate version, never the active model
     (db.discard_ml_model_version). The active-version guard is the
     delegate's exact ValueError → 409 MODEL_STATE_CONFLICT; a row that is
     (or became) missing is the typed 404 raised inside execute (PRE-commit,
     so a keyed failed attempt releases and the retry rejects again)."""
-    payload = {"model_id": int(model_id)}
+    payload = {"model_id": int(model_id), "if_match": if_match}
 
-    def _validate() -> tuple[str, int]:
-        row = _resolve(int(user_id), int(model_id))
-        return row["name"], row["version"]
+    def _validate() -> tuple[str, int, int]:
+        return _resolve(int(user_id), int(model_id), if_match)
 
-    def _execute(resolved: tuple[str, int]) -> MlOutcome:
+    def _execute(resolved: tuple[str, int, int]) -> MlOutcome:
         import db as db_module
-        name, version = resolved
-        removed = db_module.discard_ml_model_version(int(user_id), name,
-                                                     version)
+        name, version, expected = resolved
+        removed = db_module.discard_ml_model_version(
+            int(user_id), name, version, expected_revision=expected)
         if not removed:
             raise MlModelNotFound(dict(MODEL_NOT_FOUND_DETAIL))
-        return MlOutcome(changed=True, revision=None,
+        return MlOutcome(changed=True, revision=expected + 1, version=version,
                          affected_ids=(str(int(model_id)),),
                          message=DISCARD_MESSAGE)
 
@@ -348,6 +385,7 @@ def _version_item(row) -> dict:
         "dataset_fingerprint": str(row.dataset_fingerprint or ""),
         "metrics": dict(row.metrics or {}),
         "is_active": bool(row.active),
+        "revision": int(row.revision),
     }
 
 

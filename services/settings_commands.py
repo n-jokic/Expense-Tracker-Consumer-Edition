@@ -11,12 +11,17 @@ release_on_error=True — the 5E-0b engine invariant. The db delegates are
 each a single all-or-nothing transaction, so a PRE-commit failed attempt
 gives the key back burn-safely and a same-key retry re-executes into the
 SAME rejection; a failure past the _PostCommitGuard latch NEVER releases
-(the retry replays as 409 IDEMPOTENCY_UNKNOWN_OUTCOME). The revision bump
-rides the wrapper's write flow (server-side, db.bump_data_revision — the
-legacy page bumps the same counter after its settings/display-name saves
-via q.bump_db_version); settings carry NO client-CAS revision parameter, so
-no optimistic-concurrency check exists on this surface (reported, not
-invented).
+(the retry replays as 409 IDEMPOTENCY_UNKNOWN_OUTCOME). The data_revision
+bump rides the write's own transaction (the legacy page bumps the same
+counter after its settings/display-name saves via q.bump_db_version).
+
+Optimistic concurrency (NJO-10): both GETs return a ``revision`` and both
+PATCHes require it back as ``if_match``. It is a digest of the stored fields
+that the surface edits, so an unrelated write (an expense, a budget) never
+conflicts, while a save from the legacy pages does. A missing revision is
+428 SETTINGS_REVISION_REQUIRED, a stale one 409 SETTINGS_REVISION_CONFLICT.
+The check and the write share one transaction. ``if_match`` is not part of
+the idempotency hash, so a same-key retry of a committed save replays.
 
 Scope (5G-G3, deliberately minimal — parity with the legacy Currency +
 Account tabs' editable core):
@@ -43,9 +48,8 @@ app_pages/settings_ai.py) — THE SECRETS SURFACE:
 
 * ``settings.ai_view``      — GET /settings/ai: the NON-SECRET projection
   only (provider, api family, base/model, local model + GPU layers, the
-  ocr_cloud_fallback opt-in, the local runtime status via
-  llm.local_runtime_status — Streamlit-free, verified — and the boolean
-  ``api_key_set``). The stored ciphertext ai_api_key_enc has NO field; it
+  local runtime status via llm.local_runtime_status — Streamlit-free,
+  verified — and the boolean ``api_key_set``). The stored ciphertext ai_api_key_enc has NO field; it
   can never reach the wire.
 * ``settings.ai_update``    — PATCH /settings/ai: validates and writes the
   non-secret fields via db.save_settings (the audited delegate — audit rows
@@ -76,11 +80,7 @@ app_pages/settings_ai.py) — THE SECRETS SURFACE:
   the fallback, composed like the legacy warning. The outcome (summary or
   message) is cached, so a keyed retry replays WITHOUT a second LLM call.
 
-Legacy behavior preserved verbatim (reported, not invented):
-``ocr_cloud_fallback`` is NOT a user_settings column — db.save_settings
-drops the key ("ignoring unknown key" warning) on BOTH surfaces, so the
-opt-in is accepted and FORWARDED (no field loss at the service boundary)
-but never sticks; the GET projects the stored truth (False).
+There is no cloud OCR setting: receipts are only read on this PC (ADR-032).
 
 queries.save_settings is Streamlit-coupled (session snapshot + global cache
 bump) and is deliberately NOT used; the delegates here build on
@@ -148,6 +148,14 @@ class SettingsIdempotencyInvalid(SettingsCommandError):
 
 
 class SettingsIdempotencyUnknownOutcome(SettingsCommandError):
+    status = 409
+
+
+class SettingsRevisionRequired(SettingsCommandError):
+    status = 428
+
+
+class SettingsRevisionConflict(SettingsCommandError):
     status = 409
 
 
@@ -246,6 +254,34 @@ def _fetch_rates() -> dict | None:
     return fetch_live_rates()
 
 
+def _core_revision(settings: dict, display_name: str | None) -> str:
+    """Revision of the fields that PATCH /settings edits."""
+    return canonical_request_hash({
+        "default_currency": settings.get("default_currency"),
+        "currency_rates": settings.get("currency_rates"),
+        "display_name": display_name or ""})
+
+
+def _ai_revision(settings: dict) -> str:
+    """Revision of the fields that PATCH /settings/ai edits. The encrypted
+    key is included, so a key change elsewhere conflicts too. The digest
+    reveals neither the key nor its ciphertext."""
+    return canonical_request_hash({
+        key: settings.get(key) for key in (*_AI_VIEW_KEYS, "ai_api_key_enc")})
+
+
+def _check_revision(if_match: str | None, current: str) -> None:
+    if if_match is None:
+        raise SettingsRevisionRequired({
+            "code": "SETTINGS_REVISION_REQUIRED",
+            "message": "If-Match revision is required"})
+    if if_match.strip().strip('"') != current:
+        raise SettingsRevisionConflict({
+            "code": "SETTINGS_REVISION_CONFLICT",
+            "message": "Settings were changed elsewhere, so your edit was "
+                       "not saved. Check the current values and try again."})
+
+
 # ── Reads ─────────────────────────────────────────────────────────────────────
 
 # The SAFE projection of the stored settings row: a deliberate superset of
@@ -279,21 +315,22 @@ def settings_view(user_id: int) -> dict:
         view["display_name"] = (str(row.display_name)
                                 if row is not None and row.display_name
                                 else None)
+    view["revision"] = _core_revision(settings, view["display_name"])
     return view
 
 
 # ── Commands ──────────────────────────────────────────────────────────────────
 
-def _current_display_name(user_id: int) -> str:
+def _current_display_name(session, user_id: int) -> str:
     import db as db_module
-    with db_module.get_session() as session:
-        row = (session.query(db_module.User)
-               .filter(db_module.User.id == int(user_id)).first())
-        return str(row.display_name or "") if row is not None else ""
+    row = (session.query(db_module.User)
+           .filter(db_module.User.id == int(user_id)).first())
+    return str(row.display_name or "") if row is not None else ""
 
 
 def update(user_id: int, *, currency: str | None = None,
            rates: dict | None = None, display_name: str | None = None,
+           if_match: str | None = None,
            idempotency_key: str | None = None) -> SettingsOutcome:
     """PATCH /settings: the ONLY editable fields this slice exposes.
 
@@ -313,7 +350,10 @@ def update(user_id: int, *, currency: str | None = None,
         import db as db_module
         from math import isfinite
         from domain.money import SUPPORTED_CURRENCIES
-        current = db_module.get_settings(int(user_id)) or {}
+        with db_module.get_session() as session:
+            current = db_module.get_settings(int(user_id), session=session)
+            current_name = _current_display_name(session, int(user_id))
+        _check_revision(if_match, _core_revision(current, current_name))
         clean: dict = {}
         if currency is not None:
             code = str(currency).strip().upper()
@@ -357,7 +397,7 @@ def update(user_id: int, *, currency: str | None = None,
                 raise SettingsRejected({
                     "code": "MUTATION_REJECTED",
                     "message": "Please enter a display name."})
-            if name != _current_display_name(int(user_id)):
+            if name != current_name:
                 clean["display_name"] = name
         return clean
 
@@ -369,14 +409,20 @@ def update(user_id: int, *, currency: str | None = None,
                                    message="Settings unchanged.")
         settings_updates = {key: value for key, value in clean.items()
                             if key != "display_name"}
-        if settings_updates:
-            db_module.save_settings(int(user_id), settings_updates)
-        if "display_name" in clean:
-            db_module.update_user_display_name(int(user_id),
-                                               clean["display_name"])
-        # The revision bump rides the wrapper's write flow (legacy
-        # q.bump_db_version parity: household member caches invalidate too).
-        revision = db_module.bump_data_revision(int(user_id))
+        with db_module.get_session() as session:
+            # The bump comes first because it takes the write lock: nobody
+            # can change the settings between the check and the save.
+            revision = db_module.bump_data_revision(int(user_id),
+                                                    session=session)
+            _check_revision(if_match, _core_revision(
+                db_module.get_settings(int(user_id), session=session),
+                _current_display_name(session, int(user_id))))
+            if settings_updates:
+                db_module.save_settings(int(user_id), settings_updates,
+                                        session=session)
+            if "display_name" in clean:
+                db_module.update_user_display_name(
+                    int(user_id), clean["display_name"], session=session)
         message = ("Saved — rates updated for every page."
                    if settings_updates else "Name updated!")
         return SettingsOutcome(changed=True, revision=revision,
@@ -411,14 +457,17 @@ def rates_refresh(user_id: int, *,
             return SettingsOutcome(
                 changed=False, revision=None, affected_ids=(),
                 message=RATES_REFRESH_FAILURE_MESSAGE)
-        current = dict((db_module.get_settings(int(user_id)) or {})
-                       .get("currency_rates") or {})
-        current.update(fresh)
-        db_module.save_settings(int(user_id), {
-            "currency_rates": current,
-            "rates_updated_at": datetime.now(timezone.utc),
-        })
-        revision = db_module.bump_data_revision(int(user_id))
+        with db_module.get_session() as session:
+            # Bump first (write lock), so the merge keeps concurrent edits.
+            revision = db_module.bump_data_revision(int(user_id),
+                                                    session=session)
+            current = dict(db_module.get_settings(int(user_id), session=session)
+                           .get("currency_rates") or {})
+            current.update(fresh)
+            db_module.save_settings(int(user_id), {
+                "currency_rates": current,
+                "rates_updated_at": datetime.now(timezone.utc),
+            }, session=session)
         # legacy success toast wording (the RSD figure the page shows)
         message = (f"Rates refreshed! 1 EUR = "
                    f"{float(current.get('RSD', 0)):,.2f} din")
@@ -525,7 +574,7 @@ def ai_view(user_id: int) -> dict:
     from crypto import decrypt_str
     settings = db_module.get_settings(int(user_id)) or {}
     view = {key: settings.get(key) for key in _AI_VIEW_KEYS}
-    view["ocr_cloud_fallback"] = bool(settings.get("ocr_cloud_fallback"))
+    view["revision"] = _ai_revision(settings)
     stored_key = settings.get("ai_api_key_enc")
     view["api_key_set"] = bool(stored_key) and bool(decrypt_str(stored_key))
     if str(settings.get("ai_provider") or "none") == "local":
@@ -548,8 +597,8 @@ def ai_update(user_id: int, *, ai_provider: str | None = None,
               ai_api_model: str | None = None,
               ai_local_model: str | None = None,
               ai_local_gpu_layers: int | None = None,
-              ocr_cloud_fallback: bool | None = None,
               ai_api_key: str | None = None,
+              if_match: str | None = None,
               idempotency_key: str | None = None) -> SettingsOutcome:
     """PATCH /settings/ai — the legacy AI-assistant save.
 
@@ -570,7 +619,6 @@ def ai_update(user_id: int, *, ai_provider: str | None = None,
         "ai_api_base": ai_api_base, "ai_api_model": ai_api_model,
         "ai_local_model": ai_local_model,
         "ai_local_gpu_layers": ai_local_gpu_layers,
-        "ocr_cloud_fallback": ocr_cloud_fallback,
         # NEVER the raw key — the placeholder + non-reversible fingerprint.
         "ai_api_key": ("<set:" + api_key_fingerprint(ai_api_key) + ">"
                        if ai_api_key else "<keep>"),
@@ -579,6 +627,7 @@ def ai_update(user_id: int, *, ai_provider: str | None = None,
     def _validate() -> dict:
         import db as db_module
         current = db_module.get_settings(int(user_id)) or {}
+        _check_revision(if_match, _ai_revision(current))
         clean: dict = {}
         if ai_provider is not None:
             provider = str(ai_provider).strip()
@@ -622,13 +671,6 @@ def ai_update(user_id: int, *, ai_provider: str | None = None,
                     f"{AI_LOCAL_GPU_MAX}.")
             if layers != current.get("ai_local_gpu_layers"):
                 clean["ai_local_gpu_layers"] = layers
-        if ocr_cloud_fallback is not None:
-            fallback = bool(ocr_cloud_fallback)
-            if fallback != bool(current.get("ocr_cloud_fallback")):
-                # forwarded verbatim; db.save_settings drops it today (not a
-                # user_settings column) — the legacy page's exact write-lost
-                # behavior, preserved and reported.
-                clean["ocr_cloud_fallback"] = fallback
         if ai_api_key:
             raw_key = str(ai_api_key)
             if len(raw_key) > AI_API_KEY_MAX:
@@ -645,8 +687,13 @@ def ai_update(user_id: int, *, ai_provider: str | None = None,
             return SettingsOutcome(changed=False, revision=None,
                                    affected_ids=(),
                                    message="Settings unchanged.")
-        db_module.save_settings(int(user_id), clean)
-        revision = db_module.bump_data_revision(int(user_id))
+        with db_module.get_session() as session:
+            # Bump first (write lock), then check and save — see update().
+            revision = db_module.bump_data_revision(int(user_id),
+                                                    session=session)
+            _check_revision(if_match, _ai_revision(
+                db_module.get_settings(int(user_id), session=session)))
+            db_module.save_settings(int(user_id), clean, session=session)
         return SettingsOutcome(changed=True, revision=revision,
                                affected_ids=(str(int(user_id)),),
                                message=AI_SAVED_MESSAGE)

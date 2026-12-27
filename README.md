@@ -385,9 +385,8 @@ small warning tells you it will reset on reload instead of failing silently.
   when the rows don't sum to the receipt total (or document confidence is
   low) the page says so and requires an explicit "import anyway"
   confirmation. A saved receipt becomes one atomic multi-item expense group
-  with the source total retained. Images are kept in memory only; a cloud
-  vision fallback exists but stays **off unless you enable it** (Settings →
-  AI).
+  with the source total retained. Images are kept in memory only and are
+  never uploaded to a cloud service.
 - **History editor**: search and filter all expenses, edit any field inline
   (paginated, "Showing X–Y of N"), and trash/restore rows. Deleted rows are
   **soft-deleted** and can be restored; the data is never silently destroyed.
@@ -917,9 +916,8 @@ a second desktop database.
 
 The packaged/default path is RapidOCR with the small PP-OCRv6 model. If the
 typed local fallback is needed, the receipt review identifies the fallback
-engine. Receipt images stay on the server PC and no cloud upload path is
-enabled by default; the separate cloud OCR opt-in remains explicit in AI
-settings. OvisOCR2 remains a loopback adapter for internal/benchmark use and
+engine. Receipt images stay on the server PC; there is no cloud upload path.
+OvisOCR2 remains a loopback adapter for internal/benchmark use and
 is not selectable in the receipt UI.
 
 ### 🤖 AI assistant access (OpenClaw / MCP)
@@ -1269,8 +1267,8 @@ monthly interest posting plus an explicit early-withdrawal policy; term
 deposits nested under goals with end-of-term payout; funding-linked atomic
 wishlist buy/refund; loan archive/reopen; a hardened AI assistant (router +
 orchestrator, three provider kinds, output sanitizer boundary, validated
-charts, clarifying questions); receipt line-item review with reconciliation
-and an opt-in-only cloud fallback; and explicit ML candidate/active model
+charts, clarifying questions); receipt line-item review with reconciliation;
+and explicit ML candidate/active model
 states with audited activation.
 
 Also shipped for v1.0: reversible agent mutations (undo/redo/confirm cards,
