@@ -331,6 +331,45 @@ export type AiSettingsUpdateInput = {
 export type AiTestSummaryResponse = {
   ok: boolean; summary: string | null; message: string | null;
 };
+// Pinned contracts for the Ask surface (Wave 8-C) — the MOBILE wire
+// semantics (api.py /api/v2/ask + /ask/apply) on the desktop endpoints.
+// POST /ask is deterministic-first (ai.orchestrator.try_deterministic with
+// inert settings): proposals are returned, never executed; the desktop
+// delta engages the full orchestrator ONLY when the user's stored AI
+// settings yield a usable provider (local runtime ready, or an API
+// provider under the W8-B disclosure posture) — otherwise the response
+// carries requires_local_model=true plus a helpful message. tool_calls
+// mirror the orchestrator's AdvisorToolCall {tool, arguments, result,
+// error} with the sanitized result payload; every outbound string has
+// passed the ai.safety boundary server-side and renders as text.
+export type AskToolCall = {
+  tool: string; arguments: Record<string, unknown>;
+  result: Record<string, unknown>; error: string | null;
+};
+export type AskProposal = {
+  type: string; category: string | null; amount_eur: number | null;
+  year: number | null; month: number | null; proposed?: boolean;
+  requires_confirmation?: boolean; message?: string;
+};
+export type AskResponse = {
+  answer: string | null; tool_calls: AskToolCall[];
+  proposal: AskProposal | null; error: string | null;
+  diagnostic?: string | null; requires_local_model: boolean;
+  message?: string | null;
+};
+// The apply body carries the pinned proposal FIELDS + the explicit
+// confirmed flag (the UI Apply button IS the confirmation — proposals are
+// never auto-executed). Server-side it re-validates everything in
+// services.commands.set_budget exactly like the mobile apply contract.
+export type AskApplyInput = {
+  type: string; category?: string | null; amount_eur?: number | null;
+  year?: number | null; month?: number | null; confirmed: boolean;
+};
+export type AskApplyResponse = {
+  applied: boolean; requires_confirmation: boolean;
+  threshold_eur?: number | null; revision?: number | null;
+  affected_ids?: string[];
+};
 // Pinned contracts for the ML-model endpoints (Wave 8-A) — the legacy
 // Settings "ML" tab (app_pages/settings.py tab_ml) as data. GET /ml/models
 // is a STRICT allowlist (extra="forbid" server model): versions grouped per
@@ -721,6 +760,10 @@ export function createApiClient(baseUrl = '') {
       patch<MutationResponse>('/api/web/v1/settings/ai', body, csrfToken, undefined, idempotencyKey),
     testAiSummary: (csrfToken: string, idempotencyKey?: string) =>
       post<AiTestSummaryResponse>('/api/web/v1/settings/ai/test-summary', {}, csrfToken, idempotencyKey),
+    ask: (question: string, csrfToken: string) =>
+      post<AskResponse>('/api/web/v1/ask', { question }, csrfToken),
+    applyAskProposal: (body: AskApplyInput, csrfToken: string, idempotencyKey?: string) =>
+      post<AskApplyResponse>('/api/web/v1/ask/apply', body, csrfToken, idempotencyKey),
     mlModels: () => get<MlModelsResponse>('/api/web/v1/ml/models'),
     activateMlModel: (modelId: number, csrfToken: string, idempotencyKey?: string) =>
       post<MutationResponse>(`/api/web/v1/ml/models/${modelId}/activate`, {}, csrfToken, idempotencyKey),

@@ -821,4 +821,44 @@ describe('desktop API client', () => {
     });
     expect((testKeyless[1].headers as Record<string, string>)['Idempotency-Key']).toBeUndefined();
   });
+
+  it('sends the Ask calls to their pinned endpoints (Wave 8-C)', async () => {
+    const fetchMock = vi.fn().mockImplementation((url: string) => {
+      const body = String(url).endsWith('/ask/apply')
+        ? { applied: true, requires_confirmation: false, threshold_eur: null,
+            revision: 9, affected_ids: ['2026-10:Dining Out'] }
+        : { answer: 'Total €50.00 [aggregate_spending].', tool_calls: [],
+            proposal: null, error: null, requires_local_model: false };
+      return Promise.resolve(new Response(JSON.stringify(body), { status: 200 }));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const client = createApiClient('http://127.0.0.1:9000');
+    const answer = await client.ask('How much did I spend this month?', 'csrf');
+    const proposal = {
+      type: 'budget_change', category: 'Dining Out', amount_eur: 350,
+      year: 2026, month: 10, confirmed: true,
+    };
+    const applied = await client.applyAskProposal(proposal, 'csrf', 'ask-1');
+    await client.applyAskProposal({ ...proposal, confirmed: true }, 'csrf');
+    const [ask, keyedApply, keylessApply] = fetchMock.mock.calls;
+    expect(ask[0]).toBe('http://127.0.0.1:9000/api/web/v1/ask');
+    expect(ask[1]).toMatchObject({
+      method: 'POST', credentials: 'include',
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': 'csrf' },
+      body: JSON.stringify({ question: 'How much did I spend this month?' }),
+    });
+    expect(answer.requires_local_model).toBe(false);
+    expect(keyedApply[0]).toBe('http://127.0.0.1:9000/api/web/v1/ask/apply');
+    expect(keyedApply[1]).toMatchObject({
+      method: 'POST', credentials: 'include',
+      headers: {
+        'Content-Type': 'application/json', 'X-CSRF-Token': 'csrf',
+        'Idempotency-Key': 'ask-1',
+      },
+      body: JSON.stringify(proposal),
+    });
+    expect(applied.applied).toBe(true);
+    expect(keylessApply[0]).toBe('http://127.0.0.1:9000/api/web/v1/ask/apply');
+    expect((keylessApply[1].headers as Record<string, string>)['Idempotency-Key']).toBeUndefined();
+  });
 });
