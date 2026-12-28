@@ -4,7 +4,7 @@ import {
   createOperationKeys, withOperationKey,
   type AiSettingsUpdateInput, type AiSettingsView, type ApiClient,
   type Bootstrap, type MutationResponse, type Session,
-  type SettingsUpdateInput, type SettingsView, type MlModelsResponse,
+  type SettingsUpdateInput, type SettingsView, type MlModelsResponse, type MlModelVersion,
 } from '../api/client';
 
 // Legacy parity (app_pages/settings.py Currency tab): the editor lists every
@@ -55,7 +55,7 @@ function formatMetrics(metrics: Record<string, number>): string {
   return parts.length > 0 ? parts.join(' · ') : 'no metrics';
 }
 
-type MlAction = (modelId: number, csrfToken: string, idempotencyKey?: string) =>
+type MlAction = (modelId: number, revision: number, csrfToken: string, idempotencyKey?: string) =>
   Promise<MutationResponse>;
 
 export function SettingsPage({ client, live }: { client: ApiClient; live: boolean }) {
@@ -235,14 +235,17 @@ export function SettingsPage({ client, live }: { client: ApiClient; live: boolea
   // ML lifecycle actions (legacy tab_ml): only the states the legacy UI
   // offers are offered here — a CANDIDATE can Activate/Discard, an ACTIVE
   // model can Deactivate; server guard messages surface verbatim.
-  async function runMlAction(scope: string, modelId: number, action: MlAction) {
+  async function runMlAction(name: string, model: MlModelVersion, action: MlAction) {
     if (!csrfToken || busyScope !== null) return;
+    // A key kept after a lost response must not be reused for another
+    // model or revision.
+    const scope = `${name}:${model.id}:${model.revision}`;
     setBusyScope(scope);
     setMlActionError(null);
     setMlMessage(null);
     try {
       await withOperationKey(operationKeys, scope, async () => {
-        const result = await action(modelId, csrfToken, operationKeys.key(scope));
+        const result = await action(model.id, model.revision, csrfToken, operationKeys.key(scope));
         setMlMessage(result.message || 'Done.');
       });
       operationKeys.release(scope);
@@ -507,7 +510,7 @@ export function SettingsPage({ client, live }: { client: ApiClient; live: boolea
                       </p>
                       <p className="muted">{`${formatMetrics(active.metrics)} · trained on ${active.trained_rows} rows`}</p>
                       <button type="button" title="Turn suggestions off. Artifacts and history are kept."
-                              onClick={() => void runMlAction('ml-deactivate', active.id, (id, token, key) => client.deactivateMlModel(id, token, key))}
+                              onClick={() => void runMlAction('ml-deactivate', active, client.deactivateMlModel)}
                               disabled={!csrfToken || busyScope !== null}>Deactivate</button>
                     </>
                   )}
@@ -518,10 +521,10 @@ export function SettingsPage({ client, live }: { client: ApiClient; live: boolea
                         <strong>{group.candidate_status}</strong>
                       </p>
                       <p className="muted">{`${formatMetrics(candidate.metrics)} · trained on ${candidate.trained_rows} rows`}</p>
-                      <button type="button" onClick={() => void runMlAction('ml-activate', candidate.id, (id, token, key) => client.activateMlModel(id, token, key))}
+                      <button type="button" onClick={() => void runMlAction('ml-activate', candidate, client.activateMlModel)}
                               disabled={!csrfToken || busyScope !== null}>Activate</button>
                       <button type="button" title="Remove this candidate only. The active model and other versions are untouched."
-                              onClick={() => void runMlAction('ml-discard', candidate.id, (id, token, key) => client.discardMlModel(id, token, key))}
+                              onClick={() => void runMlAction('ml-discard', candidate, client.discardMlModel)}
                               disabled={!csrfToken || busyScope !== null}>Discard</button>
                     </>
                   )}
