@@ -8,6 +8,8 @@
 
 **Reason:** The existing code, command services, sync protocol, and Python/TypeScript golden parity are valuable working assets. Rewrites would delay the requested product improvements without solving a demonstrated framework limitation.
 
+**Status (2026-12-28):** Partly out of date for the desktop. A React desktop app (`desktop_ui/`, `server/desktop/`) is built beside Streamlit and uses the same Python services. No ADR records why this was started. Streamlit stays the default until the release decision in NJO-19. The mobile part is unchanged.
+
 ## ADR-002 — Available cash remains a virtual sources-minus-uses invariant
 
 **Decision:** Keep the existing unallocated-funds calculation as the canonical available-cash model and add a separate net-worth view.
@@ -180,6 +182,8 @@
 
 **Reason:** Rows inserted or updated during offset paging can shift later pages and be skipped permanently. Freezing timestamped membership and walking immutable IDs prevents that shift; changes after the cutoff arrive on the next sync. Keeping keysets server-owned prevents a hostile client from forging a terminal cursor and thereby advancing the server-issued conflict timestamp. This local single-process app does not need a persistent manifest: restart is a recoverable 409, not data loss.
 
+**Update (2026-12-28, NJO-22):** The phone now stores the cursor itself, after it has stored the snapshot, and sends it back with the next request. A lost last response therefore no longer skips rows. The current rules are in `mobile/sync-transport.md`.
+
 ## ADR-022 — Mobile bootstrap is one encrypted cached context
 
 **Decision:** Persist the validated Sync v3 bootstrap document as one versioned encrypted-KV value and expose it through the root provider. Restore it only when a device token also exists; refresh it after pairing and every complete pull/push.
@@ -251,6 +255,8 @@
 **Alternatives considered:** Rewrite the desktop in React/Tauri before improving it; count backend services, dormant controls, or benchmark adapters as completed product features; continue describing source-only behavior as installed behavior.
 
 **Reason:** Streamlit already connects the tested Python finance, OCR, ML, and AI services with no translation layer or duplicate desktop domain model. The reported failure was not a demonstrated framework limit: the release retained the old hierarchy and omitted RapidOCR from the bundle. A framework rewrite would delay the repair. If a future design requires offline browser state, fine-grained client routing, complex drag-and-drop composition, or native-window behavior that Streamlit cannot deliver cleanly, revisit the desktop framework with measured requirements.
+
+**Status (2026-12-28):** The React desktop app exists as a preview, see the status of ADR-001. The rule about release claims still applies to it: the packaged app was not tested on Windows yet (NJO-17).
 
 ## ADR-031 — OvisOCR2 is an explicit advanced local runner, not the default
 

@@ -100,6 +100,8 @@ NULLABLE_FIELDS = {
 # Fields a NEW record must include (the server fills id/user_id itself);
 # updates may send any subset.
 REQUIRED_FIELDS = {
+    "expenses": ("date",),
+    "income": ("date",),
     "savings": ("date",),
     "savings_accounts": ("goal_name",),
     "loans": ("name",),
@@ -1095,7 +1097,11 @@ def apply_changes(user_id: int, changes: list, since=None) -> dict:
         rates = get_rates({})
     for ch in (changes or [])[:MAX_CHANGES]:
         table = ch.get("table")
-        rid = str(ch.get("id") or "")
+        # A lone surrogate can be neither stored nor sent back.
+        rid = str(ch.get("id") or "").encode("utf-8", "replace").decode()
+        if len(rid) > 64:  # the desktop pages read at most 64 characters
+            failed.append({"id": rid, "table": table, "error": "id too long"})
+            continue
         if table not in SYNC_MODELS or not rid:
             failed.append({"id": rid, "table": table,
                            "error": "unknown table or missing id"})
