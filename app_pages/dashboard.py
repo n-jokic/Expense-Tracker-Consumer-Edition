@@ -11,10 +11,8 @@ import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 
-import llm
 import queries as q
-from db import add_expense, get_active_ml_model, list_ml_models
-from forecasting import MIN_HISTORY_MONTHS, MIN_LABELLED_FOR_TRAINING, MIN_ROWS_FOR_ANOMALIES
+from db import add_expense
 from finance import without_term_transfers
 from services.finance_queries import (
     get_savings_summary, unallocated_breakdown, allocation_donut_slices,
@@ -30,6 +28,7 @@ from utils import (
 )
 from ui.panel import PanelSpec, panel
 from ui.styles import C_BLUE, C_NEG, C_POS, C_PRIMARY, C_PRIMARY_SOFT, C_WARN
+from services.home_queries import intelligence_status
 from services.dashboard_panels import (
     delete_dashboard_panel,
     load_dashboard_panels,
@@ -48,44 +47,6 @@ dfi = q.income(user_id)
 dfs = q.savings(user_id)
 dfb = q.budgets(user_id)
 
-
-def _local_ml_summary(expenses_df, owner_id: int) -> str:
-    """Cheap ML readiness summary; never trains or loads a model."""
-    labelled = (0 if expenses_df is None or expenses_df.empty
-                else int(expenses_df["category"].notna().sum()))
-    try:
-        versions = list_ml_models(owner_id, "expense_categorizer")
-        active = get_active_ml_model(owner_id, "expense_categorizer")
-    except Exception:
-        versions, active = [], None
-    if active is not None:
-        categorizer = f"categorizer active (v{active.version})"
-    elif versions:
-        categorizer = "categorizer candidate awaiting review"
-    else:
-        needed = max(MIN_LABELLED_FOR_TRAINING - labelled, 0)
-        categorizer = ("categorizer keyword rules"
-                       if needed == 0 else
-                       f"categorizer keyword rules · {needed} more labelled expense(s) to train")
-    months = _forecast_readiness_months(expenses_df)
-    forecast = ("forecast ready" if months >= MIN_HISTORY_MONTHS else
-                f"forecast fallback · requires {MIN_HISTORY_MONTHS}+ consecutive months with no gaps")
-    expense_count = 0 if expenses_df is None else len(expenses_df)
-    anomaly = ("anomaly scan ready" if expense_count >= MIN_ROWS_FOR_ANOMALIES else
-               f"anomaly scan needs {MIN_ROWS_FOR_ANOMALIES} expenses")
-    return f"{categorizer} · {forecast} · {anomaly}"
-
-
-def _forecast_readiness_months(expenses_df) -> int:
-    """Return observed months only when the full min→max range is complete."""
-    if expenses_df is None or expenses_df.empty or "date" not in expenses_df:
-        return 0
-    dates = pd.to_datetime(expenses_df["date"], errors="coerce").dropna()
-    periods = dates.dt.to_period("M").drop_duplicates().sort_values()
-    if periods.empty:
-        return 0
-    expected = pd.period_range(periods.iloc[0], periods.iloc[-1], freq="M")
-    return len(periods) if len(periods) == len(expected) else 0
 
 # Resolve household data before the period controls so changing View does not
 # change the selected-period semantics. The existing View key tells us which
@@ -789,27 +750,9 @@ if personal_view:
                          icon=":material/dashboard_customize:", width="stretch"):
                 st.switch_page("app_pages/ask.py")
 
-        # Status-only checks: resolve the configured provider and, for Local
-        # Gemma, verify the runtime/model path without loading a model.
-        try:
-            _ai_settings = st.session_state.settings
-            _raw_provider = str(_ai_settings.get("ai_provider") or "none").strip().lower()
-            _provider = llm.resolve_provider(_ai_settings)
-            if _raw_provider == "local" and _provider == "none":
-                _ready, _diag = llm.local_runtime_status(_ai_settings)
-                _intelligence_state = f"Local Gemma configured but unavailable — {_diag}"
-            elif _provider == "local":
-                _ready, _diag = llm.local_runtime_status(_ai_settings)
-                _intelligence_state = "Local Gemma ready" if _ready else f"Local Gemma unavailable — {_diag}"
-            elif _provider == "api":
-                _intelligence_state = f"Cloud API model ready ({_ai_settings.get('ai_api_model') or 'configured model'})"
-            else:
-                _intelligence_state = "Deterministic services ready · optional AI provider not configured"
-        except Exception:
-            _intelligence_state = "Deterministic services ready · AI provider status unavailable"
         with st.container(border=True):
             st.markdown("**Local intelligence**")
-            st.caption(f"{_intelligence_state} · {_local_ml_summary(dfe, user_id)}")
+            st.caption(intelligence_status(user_id, st.session_state.settings, dfe))
             st.page_link("app_pages/forecast.py", label="Forecast", icon=":material/query_stats:")
             st.page_link("app_pages/insights_view.py", label="Insights", icon=":material/lightbulb:")
             st.page_link("app_pages/settings.py", label="Settings", icon=":material/settings:")
