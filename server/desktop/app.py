@@ -350,6 +350,8 @@ def create_app(auth_dependency: Callable[..., dict[str, Any]] = get_current_user
     register_household_routes(api, web_current_user, require_csrf)
     from .settings import register_settings_routes
     register_settings_routes(api, web_current_user, require_csrf)
+    from .sync_admin import register_sync_admin_routes
+    register_sync_admin_routes(api, web_current_user, require_csrf)
     from .account import register_account_routes
     register_account_routes(api, web_current_user, require_csrf, sessions,
                             end_session)
