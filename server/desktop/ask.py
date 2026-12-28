@@ -68,7 +68,7 @@ layer api.py calls. Apply delegates to services.budget_commands.
 
 from __future__ import annotations
 
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException
 from pydantic import BaseModel, ConfigDict, Field
@@ -93,6 +93,13 @@ _APPLY_ERROR_RESPONSES = _error_responses(
 _MAX_OUTBOUND_TEXT_LEN = 2000
 
 
+class ChatMessage(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    role: Literal["user", "assistant"]
+    content: str = Field(max_length=2000)
+
+
 class AskQuestionRequest(BaseModel):
     """One Ask question from the web client. Transport cap is generous;
     the sanitizer (not the transport) truncates — mobile semantics."""
@@ -100,6 +107,28 @@ class AskQuestionRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     question: str = Field(min_length=1, max_length=2000)
+    # The last messages of the chat, only for a question that needs a model.
+    history: list[ChatMessage] = Field(default_factory=list, max_length=4)
+
+
+class AskChartRow(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    label: str
+    amount_eur: float
+
+
+class AskChart(BaseModel):
+    """A chart over the rows of the tool, checked by ai.charts. ``recipe``
+    and ``limit`` are what POST /home/panels needs to save it."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    type: Literal["line", "bar", "pie"]
+    title: str
+    rows: list[AskChartRow]
+    recipe: str | None = None
+    limit: int | None = None
 
 
 class AskToolCallView(BaseModel):
@@ -112,6 +141,7 @@ class AskToolCallView(BaseModel):
     arguments: dict[str, Any] = Field(default_factory=dict)
     result: dict[str, Any] = Field(default_factory=dict)
     error: str | None = None
+    chart: AskChart | None = None
 
 
 class AskResponse(BaseModel):
@@ -167,6 +197,23 @@ def _outbound_text(text: Any) -> str | None:
                                    max_len=_MAX_OUTBOUND_TEXT_LEN)
 
 
+def _chart(call: dict[str, Any]) -> dict[str, Any] | None:
+    from ai.charts import validate_chart_spec
+    from services.dashboard_panels import panel_from_tool_call
+    result = call.get("result")
+    spec = result.get("_chart") if isinstance(result, dict) else None
+    if not isinstance(spec, dict):
+        return None
+    chart = validate_chart_spec(spec, result.get("series") or spec.get("data") or [])
+    if chart is None:
+        return None
+    panel = panel_from_tool_call(call) or {}
+    return {"type": chart["type"], "title": chart["title"],
+            "rows": [{"label": _outbound_text(row[chart["x"]]),
+                      "amount_eur": row[chart["y"]]} for row in chart["data"]],
+            "recipe": panel.get("recipe"), "limit": panel.get("limit")}
+
+
 def _sanitize_ask_result(result: dict[str, Any]) -> dict[str, Any]:
     """Run every outbound surface of an ask result through ai.safety."""
     out = dict(result)
@@ -182,6 +229,7 @@ def _sanitize_ask_result(result: dict[str, Any]) -> dict[str, Any]:
     tool_calls = []
     for call in out.get("tool_calls") or []:
         call = dict(call)
+        call["chart"] = _chart(call)
         # A model writes the arguments, so they need the same pass.
         call["arguments"] = sanitize_tool_result(
             dict(call.get("arguments") or {}), external=False)
@@ -209,7 +257,8 @@ def _no_provider_message() -> str:
             "AI assistant.")
 
 
-def _planner_turn(user_id: int, question: str) -> dict[str, Any]:
+def _planner_turn(user_id: int, question: str,
+                  history: list[ChatMessage]) -> dict[str, Any]:
     """Desktop delta: engage the full orchestrator ONLY when a provider is
     actually usable; otherwise return the honest mobile signal."""
     import llm
@@ -229,7 +278,11 @@ def _planner_turn(user_id: int, question: str) -> dict[str, Any]:
     from ai.orchestrator import orchestrate
 
     # Ask only reads: a model must not write, not even with confirm=true.
-    return dict(orchestrate(user_id, question, settings, read_only=True))
+    # An earlier answer can hold data that an external provider must not get.
+    return dict(orchestrate(
+        user_id, question, settings, read_only=True,
+        history=[{"role": message.role, "content": _outbound_text(message.content)}
+                 for message in history]))
 
 
 def register_ask_routes(
@@ -257,7 +310,7 @@ def register_ask_routes(
         # proposals and fast-route answers never touch a model.
         result = try_deterministic(user_id, body.question, settings={})
         if result is None:
-            result = _planner_turn(user_id, body.question)
+            result = _planner_turn(user_id, body.question, body.history)
         sanitized = _sanitize_ask_result(dict(result))
         proposal = sanitized.get("proposal")
         if proposal and proposal.get("category"):

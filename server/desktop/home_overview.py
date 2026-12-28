@@ -117,6 +117,13 @@ class PresetLogInput(_Model):
     amount: float | None = Field(default=None, gt=0, le=1_000_000)
 
 
+class PanelInput(_Model):
+    title: str = Field(max_length=120)
+    recipe: str = Field(max_length=40)
+    visualization: str = Field(max_length=10)
+    limit: int
+
+
 class PanelMoveInput(_Model):
     direction: Literal["up", "down"]
 
@@ -184,6 +191,12 @@ def register_home_overview_routes(api, current_user: Callable[..., dict[str, Any
         except commands.CommandError as exc:
             raise _reject_command(exc) from exc
         return _expense_response(result, f"{preset['label']} logged.")
+
+    @router.post("/panels", response_model=MutationResponse, responses=_CREATE_ERRORS)
+    def add_panel(body: PanelInput, idempotency_key: str | None = _KEY,
+                  user: dict[str, Any] = Depends(require_csrf)):
+        return _response(home_commands.add_panel(
+            int(user["user_id"]), body.model_dump(), idempotency_key=idempotency_key))
 
     @router.post("/panels/{panel_id}/move", response_model=MutationResponse,
                  responses=_WRITE_ERRORS)

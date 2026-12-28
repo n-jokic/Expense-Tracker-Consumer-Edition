@@ -46,6 +46,37 @@ def save_presets(user_id: int, presets: list[dict], *, if_match: str | None,
         prepare=lambda: db.effective_taxonomy(int(user_id))[1], execute=execute)
 
 
+def add_panel(user_id: int, panel: dict, *,
+              idempotency_key: str | None) -> PlanOutcome:
+    """Save a chart from Ask. The same chart is saved only once."""
+    import uuid
+
+    import db
+    from services.dashboard_panels import MAX_PANELS, _normalize
+    try:
+        candidate = _normalize({**panel, "period_mode": "dashboard"})
+    except ValueError as exc:
+        raise rejected(str(exc)) from exc
+
+    def execute(session, _prepared):
+        layout = dict(db.get_settings(int(user_id), session=session).get("ui_layout") or {})
+        panels = list(layout.get(_PANELS) or [])
+        for saved in panels:
+            if isinstance(saved, dict) and candidate == {
+                    name: value for name, value in saved.items() if name != "id"}:
+                return False, (saved["id"],), "This chart is already on Home."
+        if len(panels) >= MAX_PANELS:
+            raise rejected(f"You can save at most {MAX_PANELS} charts. "
+                           "Remove one on Home first.")
+        panel_id = str(uuid.uuid4())
+        layout[_PANELS] = [*panels, {**candidate, "id": panel_id}]
+        db.save_settings(int(user_id), {"ui_layout": layout}, session=session)
+        return True, (panel_id,), "Chart saved to Home."
+
+    return run_plan_command(user_id, "home.panel_add", candidate,
+                            idempotency_key, prepare=lambda: None, execute=execute)
+
+
 def change_panel(user_id: int, panel_id: str, action: str, *,
                  if_match: str | None, idempotency_key: str | None) -> PlanOutcome:
     """Move a saved chart 'up' or 'down', or 'remove' it."""

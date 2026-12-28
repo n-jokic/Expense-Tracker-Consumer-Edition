@@ -1,8 +1,9 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
-import { BarChart, DonutChart, LineChart } from '../components/charts';
+import { DonutChart } from '../components/charts';
 import type { ApiClient, HomeHousehold, HomeOverview, HomeResponse } from '../api/client';
+import { ChartView } from './ChartView';
 import { HomeCharts } from './HomeCharts';
 import { OneTapSection } from './OneTapSection';
 import { PeriodPicker } from './PeriodPicker';
@@ -30,16 +31,6 @@ function Kpi({ label, value, note }: { label: string; value: string; note?: stri
       {note && <small className="muted">{note}</small>}
     </section>
   );
-}
-
-function SavedChart({ panel }: { panel: HomeOverview['panels'][number] }) {
-  if (panel.rows.length === 0) return <EmptyState message="No expenses for this chart in this period." />;
-  const ariaLabel = `${panel.title}: ${panel.rows.map((row) => `${row.label} ${eur(row.amount_eur)}`).join('; ')}`;
-  const bars = panel.rows.map((row) => ({ label: row.label, value: row.amount_eur }));
-  if (panel.visualization === 'pie') return <DonutChart ariaLabel={ariaLabel} slices={bars} />;
-  if (panel.visualization === 'bar') return <BarChart ariaLabel={ariaLabel} bars={bars} />;
-  return <LineChart ariaLabel={ariaLabel} xLabels={bars.map((bar) => bar.label)}
-                    series={[{ label: 'Expenses', points: bars.map((bar) => bar.value) }]} />;
 }
 
 function HouseholdView({ data }: { data: HomeHousehold }) {
@@ -199,7 +190,7 @@ export function HomePage({ client, live, csrfToken }: { client: ApiClient; live:
                 return (
                   <article className="state-card" key={panel.id}>
                     <h3>{panel.title}</h3>
-                    <SavedChart panel={panel} />
+                    <ChartView title={panel.title} type={panel.visualization} rows={panel.rows} />
                     <div className="activity-actions">
                       <button type="button" aria-label={`Move ${panel.title} up`} disabled={locked || index === 0}
                         onClick={() => act((token, key) => client.moveHomePanel(panel.id, 'up', token, overview.panels_revision, key))}>Up</button>

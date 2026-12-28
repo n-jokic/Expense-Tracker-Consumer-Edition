@@ -2,7 +2,9 @@ import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { createOperationKeys, withOperationKey,
          type AiSettingsView, type ApiClient, type AskApplyInput,
-         type AskProposal, type AskResponse } from '../api/client';
+         type AskMessage, type AskProposal, type AskResponse } from '../api/client';
+import { ChartView } from './ChartView';
+import { usePlanActions } from './planActions';
 
 // Legacy chat-page parity (app_pages/ask.py), as desktop-web data. The WIRE
 // contract follows the MOBILE surface (api.py /api/v2/ask + /ask/apply):
@@ -13,7 +15,7 @@ import { createOperationKeys, withOperationKey,
 // SettingsPage.tsx: that test sends fixed sample figures, but a question here
 // can send transactions (the search_transactions tool).
 const AI_DISCLOSURE_API =
-  'Common questions are answered on this PC. For other questions, the external provider gets your question and the results of the finance tools it asks for, which can include transaction descriptions, dates and amounts. Identifiers, emails, local file paths and anything credential-shaped are redacted first.';
+  'Common questions are answered on this PC. For other questions, the external provider gets your question, the last messages of this chat and the results of the finance tools it asks for, which can include transaction descriptions, dates and amounts. Identifiers, emails, local file paths and anything credential-shaped are redacted first.';
 const AI_DISCLOSURE_LOCAL =
   'Nothing leaves the device with the local model — generation runs entirely on this PC.';
 const NO_PROVIDER_NOTE =
@@ -86,8 +88,11 @@ function provenanceLine(result: Record<string, unknown>): string | null {
 // guarantee the legacy page gets from Streamlit's default escaping; the
 // server-side ai.safety pass already collapsed newlines and redacted
 // credential-shaped strings before anything reached this component.
-export function AskPage({ client, csrfToken, live }: {
+export function AskPage({ client, csrfToken, live, chat, onChat }: {
   client: ApiClient; csrfToken: string | null; live: boolean;
+  // Kept by the app shell, so the chat survives a visit to another page and
+  // ends at sign-out. It is never stored.
+  chat: AskMessage[]; onChat: (chat: AskMessage[]) => void;
 }) {
   const [ai, setAi] = useState<AiSettingsView | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
@@ -99,6 +104,9 @@ export function AskPage({ client, csrfToken, live }: {
   const [busy, setBusy] = useState<'ask' | 'apply' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [applied, setApplied] = useState<string | null>(null);
+  const [asked, setAsked] = useState('');
+  const [savedFrom, setSavedFrom] = useState<AskResponse | null>(null);
+  const { busy: saving, error: saveError, message: saved, run } = usePlanActions('ask-chart', async () => {});
   const applyKeys = useMemo(() => createOperationKeys('ask-apply'), []);
 
   useEffect(() => {
@@ -124,7 +132,12 @@ export function AskPage({ client, csrfToken, live }: {
     setAnswer(null);
     setApplied(null);
     try {
-      setAnswer(await client.ask(question.trim(), csrfToken));
+      const text = question.trim();
+      const result = await client.ask(text, csrfToken, chat.slice(-4).map(
+        (message) => ({ ...message, content: message.content.slice(0, 2000) })));
+      setAnswer(result);
+      setAsked(text);
+      if (result.answer) onChat([...chat, { role: 'user', content: text }, { role: 'assistant', content: result.answer }]);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'The assistant could not answer this time.');
     } finally {
@@ -163,6 +176,16 @@ export function AskPage({ client, csrfToken, live }: {
     }
   }
 
+  function saveChart(chart: AskResponse['tool_calls'][number]['chart']) {
+    if (!csrfToken || !chart?.recipe || !chart.limit) return;
+    const panel = { title: chart.title, recipe: chart.recipe, visualization: chart.type, limit: chart.limit };
+    setSavedFrom(answer);
+    void run(`save:${JSON.stringify(panel)}`, (key) => client.addHomePanel(panel, csrfToken, key));
+  }
+
+  // The newest exchange is shown in full below, with its charts and sources.
+  const earlier = answer?.answer ? chat.slice(0, -2) : chat;
+
   return (
     <main className="page" id="main-content">
       <p className="eyebrow">Expense Tracker 2.0</p>
@@ -188,14 +211,24 @@ export function AskPage({ client, csrfToken, live }: {
       </section>
       <section aria-label="Build a dashboard panel">
         <h2>Build a dashboard panel</h2>
-        <p className="muted">Pick a validated recipe to preview it here, then save it from Dashboards if it fits.</p>
+        <p className="muted">Pick a validated recipe to preview it here, then save it to Home if it fits.</p>
         {PANEL_STARTERS.map((starter) => (
           <button type="button" key={starter} onClick={() => setQuestion(starter)}>{starter}</button>
         ))}
       </section>
       {error && <ErrorState message={error} />}
+      {earlier.length > 0 && (
+        <section aria-label="Earlier in this chat">
+          <h2>Earlier in this chat</h2>
+          {earlier.map((message, index) => (
+            <p key={index} className={message.role === 'user' ? undefined : 'state-card'}><strong>{message.role === 'user' ? 'You' : 'Assistant'}:</strong> {message.content}</p>
+          ))}
+        </section>
+      )}
+      {chat.length > 0 && <button type="button" disabled={busy !== null} onClick={() => { onChat([]); setAnswer(null); setApplied(null); }}>Clear chat</button>}
       {answer && (
         <section aria-label="Assistant answer">
+          <p><strong>You:</strong> {asked}</p>
           {answer.requires_local_model ? (
             <p role="status" aria-label={answer.message ?? 'This question needs an AI model.'}>
               {answer.message ?? 'This question needs an AI model.'}
@@ -204,6 +237,17 @@ export function AskPage({ client, csrfToken, live }: {
             <>
               {answer.error && <ErrorState message={answer.error} />}
               {answer.answer && <p className="state-card">{answer.answer}</p>}
+              {answer.tool_calls.map((call, index) => call.chart && (
+                <article className="state-card" key={index}>
+                  <h3>{call.chart.title}</h3>
+                  <ChartView title={call.chart.title} type={call.chart.type} rows={call.chart.rows} />
+                  {call.chart.recipe && call.chart.limit && (
+                    <button type="button" disabled={!csrfToken || saving} onClick={() => saveChart(call.chart)}>Save chart to Home</button>
+                  )}
+                </article>
+              ))}
+              {savedFrom === answer && saveError && <ErrorState message={saveError} />}
+              {savedFrom === answer && saved && <p role="status">{saved}</p>}
               {answer.proposal && (
                 <div className="state-card" aria-label="Proposed change">
                   <strong>{answer.proposal.message || 'Proposed change requires confirmation.'}</strong>
@@ -225,12 +269,23 @@ export function AskPage({ client, csrfToken, live }: {
                   <summary>Sources — how this answer was computed</summary>
                   {answer.tool_calls.map((call, index) => {
                     const line = provenanceLine(call.result);
+                    const rows = (Array.isArray(call.result.expenses) ? call.result.expenses : []) as Array<Record<string, unknown>>;
                     return (
-                      <p key={index}>
+                      <div key={index}><p>
                         <strong>{call.tool}</strong>
                         {line && <span className="muted">{` · ${line}`}</span>}
                         {call.error && <span className="muted">{` · error: ${call.error}`}</span>}
                       </p>
+                      {rows.length > 0 && (
+                        <details>
+                          <summary>Source transactions</summary>
+                          <div className="table-scroll"><table>
+                            <thead><tr>{Object.keys(rows[0]).map((name) => <th scope="col" key={name}>{name}</th>)}</tr></thead>
+                            <tbody>{rows.map((row, position) => <tr key={position}>{Object.keys(rows[0]).map((name) => <td key={name}>{String(row[name] ?? '')}</td>)}</tr>)}</tbody>
+                          </table></div>
+                        </details>
+                      )}
+                      <p><code>{JSON.stringify(call.result).slice(0, 900)}</code></p></div>
                     );
                   })}
                 </details>

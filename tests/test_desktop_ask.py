@@ -258,6 +258,59 @@ def test_planner_question_with_api_provider_answers_off_the_stubbed_llm(
     assert _budget_rows(uid) == []
 
 
+def test_the_model_gets_the_redacted_chat_history(tmp_path, monkeypatch) -> None:
+    client, csrf, uid = _web_session_user(tmp_path, "history")
+    from crypto import encrypt_str
+    save_settings(uid, {"ai_provider": "api", "ai_api_kind": "openai_compatible",
+                        "ai_api_base": "https://stub.invalid/v1",
+                        "ai_api_model": "stub-model",
+                        "ai_api_key_enc": encrypt_str("sk-test-key-1234567890")})
+    prompts = []
+
+    def _fake_post(_url, **kwargs):
+        from types import SimpleNamespace
+        prompts.append(json.dumps(kwargs))
+        return SimpleNamespace(
+            status_code=200, headers={}, raise_for_status=lambda: None,
+            json=lambda: {"choices": [{"message": {
+                "content": json.dumps({"tool": "__answer__"})}}]})
+
+    monkeypatch.setattr(llm.requests, "post", _fake_post)
+    history = [{"role": "user", "content": "Is my car goal realistic?"},
+               {"role": "assistant", "content": "Yes, says someone@example.test."}]
+    response = client.post(
+        "/api/web/v1/ask", headers={"X-CSRF-Token": csrf},
+        json={"question": "What mindset should I have about it?", "history": history})
+    assert response.status_code == 200, response.text
+    assert "Is my car goal realistic?" in prompts[0]
+    assert "someone@example.test" not in "".join(prompts)
+    too_long = client.post(
+        "/api/web/v1/ask", headers={"X-CSRF-Token": csrf},
+        json={"question": "Hi", "history": history * 3})
+    assert too_long.status_code == 422
+
+
+@pytest.mark.parametrize("question, chart_type, recipe, label", [
+    ("Show my category breakdown chart", "pie", "category_spending", "Groceries"),
+    ("Show my top merchant breakdown chart", "bar", "top_merchants", "Lidl"),
+    ("Show my spending trend chart", "line", "spending_trend",
+     f"{THIS_YEAR}-{THIS_MONTH:02d}"),
+])
+def test_a_chart_answer_can_be_saved_to_home(
+        tmp_path, question, chart_type, recipe, label) -> None:
+    client, csrf, uid = _web_session_user(tmp_path, "chart")
+    _seed_expense(uid, 40.0)
+    body = _ask(client, question, csrf).json()
+    chart = next(call["chart"] for call in body["tool_calls"] if call["chart"])
+    assert (chart["type"], chart["recipe"]) == (chart_type, recipe)
+    assert {"label": label, "amount_eur": 40.0} in chart["rows"]
+    saved = client.post(
+        "/api/web/v1/home/panels", headers={"X-CSRF-Token": csrf},
+        json={"title": chart["title"], "recipe": recipe,
+              "visualization": chart_type, "limit": chart["limit"]})
+    assert saved.status_code == 200, saved.text
+
+
 def test_malicious_question_is_sanitized_in_the_answer_payload(tmp_path) -> None:
     client, csrf, uid = _web_session_user(tmp_path, "xss")
     response = _ask(

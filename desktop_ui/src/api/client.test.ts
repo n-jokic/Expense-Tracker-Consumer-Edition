@@ -848,7 +848,7 @@ describe('desktop API client', () => {
     expect(ask[1]).toMatchObject({
       method: 'POST', credentials: 'include',
       headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': 'csrf' },
-      body: JSON.stringify({ question: 'How much did I spend this month?' }),
+      body: JSON.stringify({ question: 'How much did I spend this month?', history: [] }),
     });
     expect(answer.requires_local_model).toBe(false);
     expect(keyedApply[0]).toBe('http://127.0.0.1:9000/api/web/v1/ask/apply');

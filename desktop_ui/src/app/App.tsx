@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import { EmptyState } from '../components/States';
 import { LoadingState, ErrorState } from '../components/States';
-import { createApiClient, type ActivityExpenses, type Dashboard, type DashboardDataResponse, type DashboardDraftResponse, type DashboardPanel, type Session } from '../api/client';
+import { createApiClient, type ActivityExpenses, type AskMessage, type Dashboard, type DashboardDataResponse, type DashboardDraftResponse, type DashboardPanel, type Session } from '../api/client';
 import { TravelPage } from './TravelPage';
 import { LiveActivityPage } from './LiveActivityPage';
 import { ImportPage } from './ImportPage';
@@ -243,6 +243,7 @@ function DashboardsPage({ client, csrfToken, live }: { client: ReturnType<typeof
 
 function DesktopShell({ client, csrfToken, live, onSignedOut = () => {} }: { client: ReturnType<typeof createApiClient>; csrfToken: string | null; live: boolean; onSignedOut?: () => void }) {
   const [signOutError, setSignOutError] = useState<string | null>(null);
+  const [chat, setChat] = useState<AskMessage[]>([]);
 
   async function signOut() {
     if (!csrfToken) return;
@@ -270,7 +271,7 @@ function DesktopShell({ client, csrfToken, live, onSignedOut = () => {} }: { cli
         <Routes>
           <Route path="/" element={<HomePage client={client} live={live} csrfToken={csrfToken} />} />
           {navItems.slice(1).map(({ path, label }) => (
-            <Route key={path} path={path} element={path === '/dashboards' ? <DashboardsPage client={client} csrfToken={csrfToken} live={live} /> : path === '/activity' ? (live ? <LiveActivityPage client={client} live csrfToken={csrfToken} /> : <ActivityPage client={client} live={live} />) : path === '/income' ? <IncomePage client={client} live={live} csrfToken={csrfToken} /> : path === '/import' ? (live ? <ImportPage client={client} csrfToken={csrfToken} live /> : <PlaceholderPage label="Import" />) : path === '/travel' ? <TravelPage client={client} live={live} csrfToken={csrfToken} /> : path === '/plan' ? <PlanPage client={client} live={live} csrfToken={csrfToken} /> : path === '/insights' ? <InsightsPage client={client} live={live} /> : path === '/ask' ? <AskPage client={client} csrfToken={csrfToken} live={live} /> : path === '/wealth' ? <WealthPage client={client} live={live} /> : path === '/household' ? <HouseholdPage client={client} live={live} csrfToken={csrfToken} /> : path === '/settings' ? <SettingsPage client={client} live={live} onAccountDeleted={onSignedOut} /> : path === '/audit-log' ? <AuditLogPage client={client} live={live} /> : path === '/rewards' ? <RewardsPage client={client} live={live} csrfToken={csrfToken} /> : <PlaceholderPage label={label} />} />
+            <Route key={path} path={path} element={path === '/dashboards' ? <DashboardsPage client={client} csrfToken={csrfToken} live={live} /> : path === '/activity' ? (live ? <LiveActivityPage client={client} live csrfToken={csrfToken} /> : <ActivityPage client={client} live={live} />) : path === '/income' ? <IncomePage client={client} live={live} csrfToken={csrfToken} /> : path === '/import' ? (live ? <ImportPage client={client} csrfToken={csrfToken} live /> : <PlaceholderPage label="Import" />) : path === '/travel' ? <TravelPage client={client} live={live} csrfToken={csrfToken} /> : path === '/plan' ? <PlanPage client={client} live={live} csrfToken={csrfToken} /> : path === '/insights' ? <InsightsPage client={client} live={live} /> : path === '/ask' ? <AskPage client={client} csrfToken={csrfToken} live={live} chat={chat} onChat={setChat} /> : path === '/wealth' ? <WealthPage client={client} live={live} /> : path === '/household' ? <HouseholdPage client={client} live={live} csrfToken={csrfToken} /> : path === '/settings' ? <SettingsPage client={client} live={live} onAccountDeleted={onSignedOut} /> : path === '/audit-log' ? <AuditLogPage client={client} live={live} /> : path === '/rewards' ? <RewardsPage client={client} live={live} csrfToken={csrfToken} /> : <PlaceholderPage label={label} />} />
           ))}
           <Route path="*" element={<PlaceholderPage label="Page not found" />} />
         </Routes>

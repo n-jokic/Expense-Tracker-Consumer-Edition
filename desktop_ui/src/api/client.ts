@@ -485,7 +485,11 @@ export type AiTestSummaryResponse = {
 export type AskToolCall = {
   tool: string; arguments: Record<string, unknown>;
   result: Record<string, unknown>; error: string | null;
+  // `recipe` and `limit` are set when the chart can be saved to Home.
+  chart?: { type: 'line' | 'bar' | 'pie'; title: string; rows: Array<{ label: string; amount_eur: number }>;
+            recipe: string | null; limit: number | null } | null;
 };
+export type AskMessage = { role: 'user' | 'assistant'; content: string };
 export type AskProposal = {
   type: string; category: string | null; amount_eur: number | null;
   year: number | null; month: number | null; proposed?: boolean;
@@ -865,6 +869,8 @@ export function createApiClient(baseUrl = '') {
       post<MutationResponse>('/api/web/v1/home/presets', { presets }, csrfToken, idempotencyKey, revision),
     logPreset: (id: string, amount: number | undefined, csrfToken: string, idempotencyKey?: string) =>
       post<MutationResponse>(`/api/web/v1/home/presets/${encodeURIComponent(id)}/log`, amount === undefined ? {} : { amount }, csrfToken, idempotencyKey),
+    addHomePanel: (panel: { title: string; recipe: string; visualization: string; limit: number }, csrfToken: string, idempotencyKey?: string) =>
+      post<MutationResponse>('/api/web/v1/home/panels', panel, csrfToken, idempotencyKey),
     moveHomePanel: (id: string, direction: 'up' | 'down', csrfToken: string, revision: string, idempotencyKey?: string) =>
       post<MutationResponse>(`/api/web/v1/home/panels/${encodeURIComponent(id)}/move`, { direction }, csrfToken, idempotencyKey, revision),
     deleteHomePanel: (id: string, csrfToken: string, revision: string, idempotencyKey?: string) =>
@@ -1086,8 +1092,8 @@ export function createApiClient(baseUrl = '') {
       patch<MutationResponse>('/api/web/v1/settings/ai', body, csrfToken, revision, idempotencyKey),
     testAiSummary: (csrfToken: string, idempotencyKey?: string) =>
       post<AiTestSummaryResponse>('/api/web/v1/settings/ai/test-summary', {}, csrfToken, idempotencyKey),
-    ask: (question: string, csrfToken: string) =>
-      post<AskResponse>('/api/web/v1/ask', { question }, csrfToken),
+    ask: (question: string, csrfToken: string, history: AskMessage[] = []) =>
+      post<AskResponse>('/api/web/v1/ask', { question, history }, csrfToken),
     applyAskProposal: (body: AskApplyInput, csrfToken: string, revision: string, idempotencyKey?: string) =>
       post<AskApplyResponse>('/api/web/v1/ask/apply', body, csrfToken, idempotencyKey, revision),
     mlModels: () => get<MlModelsResponse>('/api/web/v1/ml/models'),

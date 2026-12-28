@@ -1,7 +1,8 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { useState } from 'react';
 import { AskPage } from './AskPage';
-import type { AiSettingsView, AskResponse, ApiClient } from '../api/client';
+import type { AiSettingsView, AskMessage, AskResponse, ApiClient } from '../api/client';
 
 afterEach(() => {
   cleanup();
@@ -19,6 +20,7 @@ const deterministicAnswer: AskResponse = {
     arguments: { year: 2026, month: 10 },
     result: {
       total_eur: 50.0, breakdown: { Groceries: 50.0 },
+      expenses: [{ date: '2026-10-02', description: 'Lidl', amount_eur: 50 }],
       _provenance: { calculation: 'aggregate_spending', row_count: 2,
                      period: '2026-10-01..2026-10-31', currency_basis: 'EUR' },
     },
@@ -65,10 +67,16 @@ function baseClient(overrides: Partial<Record<keyof ApiClient, unknown>> = {}) {
   } as unknown as ApiClient;
 }
 
+// The app shell keeps the chat.
+function Page(props: { client: ApiClient; csrfToken: string | null; live: boolean }) {
+  const [chat, onChat] = useState<AskMessage[]>([]);
+  return <AskPage {...props} chat={chat} onChat={onChat} />;
+}
+
 describe('AskPage', () => {
   it('renders a native empty placeholder when live data is unavailable', () => {
     const client = { aiSettings: vi.fn(), ask: vi.fn() } as unknown as ApiClient;
-    render(<AskPage client={client} csrfToken={null} live={false} />);
+    render(<Page client={client} csrfToken={null} live={false} />);
     expect(screen.getByRole('heading', { name: 'Ask' })).toBeInTheDocument();
     expect(screen.getByRole('status', { name: 'Ask is ready for the next feature slice.' })).toBeInTheDocument();
     expect(client.aiSettings).not.toHaveBeenCalled();
@@ -81,7 +89,7 @@ describe('AskPage', () => {
         api_key_set: true,
       }),
     });
-    render(<AskPage client={client} csrfToken="csrf" live />);
+    render(<Page client={client} csrfToken="csrf" live />);
     expect(await screen.findByText(/Provider: API/)).toBeInTheDocument();
     expect(screen.getByText(/can include transaction descriptions, dates and amounts/)).toBeInTheDocument();
     expect(client.aiSettings).toHaveBeenCalledTimes(1);
@@ -89,12 +97,13 @@ describe('AskPage', () => {
 
   it('asks a question, renders the answer and its provenance sources', async () => {
     const client = baseClient();
-    render(<AskPage client={client} csrfToken="csrf" live />);
+    render(<Page client={client} csrfToken="csrf" live />);
     const input = await screen.findByLabelText('Your question');
     fireEvent.change(input, { target: { value: 'How much did I spend this month?' } });
     fireEvent.click(screen.getByRole('button', { name: 'Ask' }));
     expect(await screen.findByText('Total €50.00 [aggregate_spending].')).toBeInTheDocument();
-    expect(client.ask).toHaveBeenCalledWith('How much did I spend this month?', 'csrf');
+    expect(client.ask).toHaveBeenCalledWith('How much did I spend this month?', 'csrf', []);
+    expect(screen.getByRole('table')).toHaveTextContent('Lidl');
     const sources = screen.getByRole('group', { name: /Sources — how this answer was computed/ });
     expect(sources).toBeInTheDocument();
     expect(within(sources).getAllByText(/aggregate_spending/).length).toBeGreaterThanOrEqual(1);
@@ -104,7 +113,7 @@ describe('AskPage', () => {
 
   it('renders a proposal card with an explicit per-item Apply button', async () => {
     const client = baseClient({ ask: vi.fn().mockResolvedValue(proposalAnswer) });
-    render(<AskPage client={client} csrfToken="csrf" live />);
+    render(<Page client={client} csrfToken="csrf" live />);
     const input = await screen.findByLabelText('Your question');
     fireEvent.change(input, { target: { value: 'Set my Dining Out budget to 350' } });
     fireEvent.click(screen.getByRole('button', { name: 'Ask' }));
@@ -123,7 +132,7 @@ describe('AskPage', () => {
   });
 
   async function openProposal(client: ApiClient) {
-    const view = render(<AskPage client={client} csrfToken="csrf" live />);
+    const view = render(<Page client={client} csrfToken="csrf" live />);
     fireEvent.change(await screen.findByLabelText('Your question'),
                      { target: { value: 'Set my Dining Out budget to 350' } });
     fireEvent.click(screen.getByRole('button', { name: 'Ask' }));
@@ -140,7 +149,7 @@ describe('AskPage', () => {
   it('offers no Apply button when the proposal has no category', async () => {
     const proposal = { ...proposalAnswer.proposal!, category: null, revision: undefined };
     const client = baseClient({ ask: vi.fn().mockResolvedValue({ ...proposalAnswer, proposal }) });
-    render(<AskPage client={client} csrfToken="csrf" live />);
+    render(<Page client={client} csrfToken="csrf" live />);
     fireEvent.change(await screen.findByLabelText('Your question'), { target: { value: 'Set my budget to 350' } });
     fireEvent.click(screen.getByRole('button', { name: 'Ask' }));
     expect(await screen.findByText(/No budget category was found/)).toBeInTheDocument();
@@ -166,7 +175,7 @@ describe('AskPage', () => {
     const view = await openProposal(client);
     fireEvent.click(screen.getByRole('button', { name: 'Apply change' }));
     expect(await screen.findByRole('alert')).toHaveTextContent('never applied twice');
-    view.rerender(<AskPage client={client} csrfToken="csrf" live />);
+    view.rerender(<Page client={client} csrfToken="csrf" live />);
     fireEvent.click(screen.getByRole('button', { name: 'Apply change' }));
     expect(await screen.findByText(/Budget updated/)).toBeInTheDocument();
     const [first, retry] = applyAskProposal.mock.calls;
@@ -206,7 +215,7 @@ describe('AskPage', () => {
 
   it('reports the requires_local_model state honestly with the server message', async () => {
     const client = baseClient({ ask: vi.fn().mockResolvedValue(needsModel) });
-    render(<AskPage client={client} csrfToken="csrf" live />);
+    render(<Page client={client} csrfToken="csrf" live />);
     const input = await screen.findByLabelText('Your question');
     fireEvent.change(input, { target: { value: 'What mindset should I have about money?' } });
     fireEvent.click(screen.getByRole('button', { name: 'Ask' }));
@@ -218,7 +227,7 @@ describe('AskPage', () => {
   it('prefills the question from a dashboard ?ask= handoff once', () => {
     window.history.replaceState(null, '', '/?ask=How%20much%20did%20I%20spend%3F');
     const client = baseClient();
-    render(<AskPage client={client} csrfToken="csrf" live />);
+    render(<Page client={client} csrfToken="csrf" live />);
     const input = screen.getByLabelText('Your question') as HTMLInputElement;
     expect(input.value).toBe('How much did I spend?');
     // the handoff param is consumed — a reload does not re-ask
@@ -227,12 +236,55 @@ describe('AskPage', () => {
 
   it('fills the input from the legacy starter recipes without asking', async () => {
     const client = baseClient();
-    render(<AskPage client={client} csrfToken="csrf" live />);
+    render(<Page client={client} csrfToken="csrf" live />);
     fireEvent.click(await screen.findByRole('button', {
       name: 'Show my spending trend chart',
     }));
     const input = screen.getByLabelText('Your question') as HTMLInputElement;
     expect(input.value).toBe('Show my spending trend chart');
     expect(client.ask).not.toHaveBeenCalled();
+  });
+
+  it('keeps the chat, sends its last messages, and clears it', async () => {
+    const answers = ['One.', 'Two.', 'Three.', 'Four.'];
+    const client = baseClient({ ask: vi.fn(async () => ({ ...deterministicAnswer, answer: answers.shift() ?? null })) });
+    render(<Page client={client} csrfToken="csrf" live />);
+    for (const [question, answer] of [['Q1', 'One.'], ['Q2', 'Two.'], ['Q3', 'Three.'], ['Q4', 'Four.']]) {
+      fireEvent.change(await screen.findByLabelText('Your question'), { target: { value: question } });
+      fireEvent.click(screen.getByRole('button', { name: 'Ask' }));
+      await screen.findByText(answer);
+    }
+    expect(client.ask).toHaveBeenNthCalledWith(1, 'Q1', 'csrf', []);
+    expect(client.ask).toHaveBeenNthCalledWith(4, 'Q4', 'csrf', [
+      { role: 'user', content: 'Q2' }, { role: 'assistant', content: 'Two.' },
+      { role: 'user', content: 'Q3' }, { role: 'assistant', content: 'Three.' }]);
+    const earlier = screen.getByRole('region', { name: 'Earlier in this chat' });
+    expect(earlier).toHaveTextContent('Q1');
+    expect(earlier).toHaveTextContent('Three.');
+    expect(earlier).not.toHaveTextContent('Four.');
+    fireEvent.click(screen.getByRole('button', { name: 'Clear chat' }));
+    expect(screen.queryByText('Four.')).toBeNull();
+    expect(screen.queryByRole('region', { name: 'Earlier in this chat' })).toBeNull();
+  });
+
+  it('draws a chart from the tool rows and saves it to Home', async () => {
+    const chart = { type: 'pie' as const, title: 'Spending by category', rows: [{ label: 'Groceries', amount_eur: 50 }], recipe: 'category_spending', limit: 10 };
+    const addHomePanel = vi.fn().mockResolvedValue({ changed: true, message: 'Chart saved to Home.' });
+    const client = baseClient({
+      addHomePanel,
+      ask: vi.fn().mockResolvedValue({
+        ...deterministicAnswer,
+        tool_calls: [{ ...deterministicAnswer.tool_calls[0], chart }, { ...deterministicAnswer.tool_calls[0], chart: { ...chart, title: 'Other', recipe: null, limit: null } }],
+      }),
+    });
+    render(<Page client={client} csrfToken="csrf" live />);
+    fireEvent.change(await screen.findByLabelText('Your question'), { target: { value: 'Show my category breakdown chart' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Ask' }));
+    expect(await screen.findByRole('img', { name: 'Spending by category: Groceries €50.00' })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Other: Groceries €50.00' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Save chart to Home' }));
+    await waitFor(() => expect(addHomePanel).toHaveBeenCalledWith(
+      { title: 'Spending by category', recipe: 'category_spending', visualization: 'pie', limit: 10 }, 'csrf', expect.any(String)));
+    expect(await screen.findByText('Chart saved to Home.')).toBeInTheDocument();
   });
 });
