@@ -56,7 +56,7 @@ def register(username: str, email: str, password: str, display_name: str, *,
         release_policy=ReleasePolicy.NEVER_RELEASE_ON_UNKNOWN,
         hash_allow_nan=False)
     payload_hash = engine.request_hash({
-        "username": username, "email": email, "password": _digest(password),
+        "username": username, "email": email, "password": secret_digest(password),
         "display_name": display_name})
     password_hash = auth.hash_password(password)
     try:
