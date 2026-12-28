@@ -42,7 +42,7 @@ claims below reflect pre-incident review state.
 | Savings | Plan route savings section (5D complete incl. verified rework) + terms & interest (5E complete: open/settle/archive/restore + monthly interest post; PlanPage term section; terms e2e) | goal, entry and term edits, trash, projections and charts @NJO-14 (coverage table below) |
 | Recurring/loans/big purchases | Plan route | all actions @NJO-13 (coverage tables below) |
 | Travel | `/travel` | all actions @NJO-45 (coverage table below) |
-| Portfolio+terms / Insights+forecast / Household / Settings+AI | respective routes | Portfolio+terms = wealth @G1 (Option A), portfolio actions @NJO-14 (coverage table below); Insights @G6, all forecast actions @NJO-47 and the rest of the insights page @NJO-52 (coverage tables below); Household = full mutations @G2 (share prefs owner-only household-level, join-switch pinned; CAS waived decision 9); Settings = minimal @G3 (currency/rates/display-name; secrets-safe allowlist; CAS waived decision 10); travel/dashboard datasets → waves 6/7; ML versions: activate or discard any version from the history @NJO-14. Open: forecast what-if and model quality are NJO-47 |
+| Portfolio+terms / Insights+forecast / Household / Settings+AI | respective routes | Portfolio+terms = wealth @G1 (Option A), portfolio actions @NJO-14 (coverage table below); Insights @G6, all forecast actions @NJO-47 and the rest of the insights page @NJO-52 (coverage tables below); Household = full mutations @G2 (share prefs owner-only household-level, join-switch pinned; CAS waived decision 9); Settings = currency/rates/display-name @G3 (secrets-safe allowlist; CAS waived decision 10), the other tabs of the legacy page @NJO-14 (coverage tables below); travel/dashboard datasets → waves 6/7; ML versions: activate or discard any version from the history @NJO-14 |
 | ask, audit_log, rewards, log_income | ask @NJO-11 (`/ask`: read-only answers, budget proposals with idempotent, revision-checked apply; charts, saving a chart to Home and chat history @NJO-14; no agent add/edit/undo cards, see below); audit_log @G4 (GET /audit-log + AuditLogPage); rewards @G5 (GET /rewards + RewardsPage; writes @NJO-14); log_income @NJO-12 (`/income`: log, edit, delete, undo, fixed salary, raises, income cards, auto-allocation rules; idempotent and revision-checked; totals compared with the legacy page in `tests/test_desktop_income.py`; xlsx export and type filter @NJO-14; phone sync of income rows checked through the sync API, not on a physical phone) | audit_log ✅ (Optionals #52); rewards ✅ (Optionals #55); ask ✅ except agent bookings; log_income near-full |
 | Dashboards (new 2.0 capability) | `/dashboards` full CRUD | never a deletion basis |
 
@@ -212,7 +212,7 @@ Windows app (`ALLOW_DOWNLOADS` in `launcher.py`), and a real GitHub upload.
 | Automatic backup once a day, on this PC and on GitHub | yes, a background loop in the launcher (`services/daily_jobs.py`) |
 | GitHub backup settings, upload now, last result | yes. The token is write-only |
 | Inbox settings (IMAP) | yes. A new server needs the password again |
-| Read order emails from the inbox | no, part of Log expense |
+| Read order emails from the inbox | on the Activity page (NJO-44) |
 
 ### NJO-14: email alerts
 
@@ -278,7 +278,7 @@ restore routes, which need the key only.
 | Edit a term deposit | yes, active terms only. **Different on purpose:** a changed amount also debits or credits the goal, so the total stays the same; legacy changes only the term |
 | Progress with locked money, interest earned, average entry, projection | yes. Interest is counted once per goal |
 | Charts: balance, interest rate, projections | yes |
-| Values in the display currency | no, EUR like the rest of the Plan page |
+| Values in the display currency | no, not yet approved as a deferral. EUR like the rest of the Plan page |
 | Excel export | on the Settings page |
 
 ### NJO-14: Ask
@@ -292,7 +292,7 @@ Evidence: `tests/test_desktop_ask.py`, `AskPage.test.tsx`, browser run
 | Save the chart | yes, the same three charts as before; it appears on Home |
 | Chat history, clear chat | yes. It lives until sign-out and is never stored. A model gets the last 4 messages, redacted first |
 | Sources with transactions and raw result, budget proposal | yes |
-| Let the model add, edit or undo entries | no, decided in NJO-11: desktop Ask only reads |
+| Let the model add, edit or undo entries | no, decided in NJO-11: desktop Ask only reads. Not yet approved as a deferral |
 
 ### NJO-14: action coverage of the portfolio page
 
@@ -309,7 +309,7 @@ If-Match.
 | Refresh prices | yes, on request and once a day at sign-in. A refresh on request saves the quotes together and names the symbols without a quote. Tests use fake quotes; the live price services were not reached |
 | Totals, gain in EUR and %, open lots, trade list | yes |
 | Charts: allocation, value over time | yes. A symbol that is removed and bought again starts a new history |
-| Values in the display currency | no, EUR like the rest of the page |
+| Values in the display currency | no, not yet approved as a deferral. EUR like the rest of the page |
 
 ### NJO-44: action coverage of the log expense page
 
