@@ -18,7 +18,9 @@ export default function SyncSecurityScreen() {
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const [scannerOpen, setScannerOpen] = useState(false);
   const [localMessage, setLocalMessage] = useState<string | null>(null);
+  const [scanned, setScanned] = useState<{ ok: boolean; text: string } | null>(null);
   const scanningRef = useRef(false);
+  const cameraRef = useRef<CameraView>(null);
   const card = [styles.card, { backgroundColor: colors.surface, borderColor: colors.border }];
   const input = [styles.input, { backgroundColor: colors.background, borderColor: colors.border, color: colors.text }];
 
@@ -52,7 +54,8 @@ export default function SyncSecurityScreen() {
       <View style={card}>
         <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]}>PC sync</Text>
         <Text style={{ color: colors.muted }}>
-          Sync over your private LAN or Tailscale connection. Scan the QR code: it also
+          The phone and the PC must be in the same network: use the same Wi-Fi, not mobile
+          data. Away from home, connect both with Tailscale. Scan the QR code: it also
           holds the certificate of your PC. Local logging works without a PC.
         </Text>
         <TextInput
@@ -73,6 +76,7 @@ export default function SyncSecurityScreen() {
               return;
             }
             scanningRef.current = false;
+            setScanned(null);
             setScannerOpen(true);
           };
           if (cameraPermission?.granted) open(true);
@@ -88,8 +92,8 @@ export default function SyncSecurityScreen() {
           autoCapitalize="characters"
         />
         <Button
-          title={syncToken ? "Pair again" : "Pair"}
-          disabled={!syncUrl.trim() || syncCode.trim().length < 4}
+          title={syncBusy ? "Connecting…" : syncToken ? "Pair again" : "Pair"}
+          disabled={syncBusy || !syncUrl.trim() || syncCode.trim().length < 4}
           onPress={() => { void pair(); }}
         />
         {syncInfo && <Text style={{ color: colors.success }}>{syncInfo}</Text>}
@@ -165,23 +169,43 @@ export default function SyncSecurityScreen() {
         <SafeAreaView style={[styles.scanner, { backgroundColor: colors.background }]}>
           <Text style={[styles.title, { color: colors.text }]}>Scan the QR code shown on your PC</Text>
           <CameraView
-            style={styles.camera}
+            ref={cameraRef}
+            style={[styles.camera, scanned && {
+              borderWidth: 6, borderColor: scanned.ok ? colors.success : colors.danger,
+            }]}
             facing="back"
             barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
             onBarcodeScanned={({ data }) => {
               if (scanningRef.current) return;
               scanningRef.current = true;
+              // The picture stops and the screen stays open, so the user sees the result.
+              void cameraRef.current?.pausePreview();
               const payload = parsePairingPayload(data);
-              setScannerOpen(false);
               if (!payload) {
-                setLocalMessage("That QR code is not a valid Expense Tracker pairing code.");
+                setScanned({ ok: false, text: "This is not a pairing code of Expense Tracker." });
                 return;
               }
               setSyncUrl(payload.url);
               setSyncCode(payload.code);
-              setLocalMessage("Pairing details scanned. Tap Pair to confirm.");
+              setScanned({ ok: true, text: `QR code read. Your PC: ${payload.url.split("#")[0]}` });
             }}
           />
+          {scanned && (
+            <Text accessibilityLiveRegion="polite"
+                  style={[styles.subtitle, { color: scanned.ok ? colors.success : colors.danger }]}>
+              {scanned.text}
+            </Text>
+          )}
+          {scanned?.ok && (
+            <Button title="Pair with this PC" onPress={() => { setScannerOpen(false); void pair(); }} />
+          )}
+          {scanned && (
+            <Button title="Scan again" onPress={() => {
+              setScanned(null);
+              scanningRef.current = false;
+              void cameraRef.current?.resumePreview();
+            }} />
+          )}
           <Button title="Cancel" onPress={() => setScannerOpen(false)} />
         </SafeAreaView>
       </Modal>

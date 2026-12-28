@@ -27,9 +27,27 @@ test("HTTPS goes only through the pinned request, never through fetch", async ()
 
     setPinnedRequest(async () => { throw Object.assign(new Error("handshake"), { code: "ERR_CERTIFICATE_CHANGED" }); });
     await assert.rejects(pullAll(`https://127.0.0.1:8502#${CERT}`, "token", null), /pair again/);
+
+    setPinnedRequest(async () => { throw Object.assign(new Error("timeout"), { code: "ERR_PINNED_HTTP" }); });
+    await assert.rejects(pullAll(`https://127.0.0.1:8502#${CERT}`, "token", null),
+      /^Error: Cannot reach the PC at https:\/\/127\.0\.0\.1:8502\. .*same network.*\(timeout\)$/);
   } finally {
     globalThis.fetch = original;
     setPinnedRequest(null);
+  }
+});
+
+test("a blocked plain HTTP request says what to do on the PC", async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => {
+    throw new TypeError("fetch failed: CLEARTEXT communication to 192.168.1.4 not permitted by network security policy");
+  };
+  try {
+    await assert.rejects(pair("http://192.168.1.4:8502", "code"), /Update and restart the PC app/);
+    globalThis.fetch = async () => { throw new TypeError("Network request failed"); };
+    await assert.rejects(pair("http://192.168.1.4:8502", "code"), /must be in the same network.*Network request failed/);
+  } finally {
+    globalThis.fetch = original;
   }
 });
 

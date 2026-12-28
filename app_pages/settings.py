@@ -684,7 +684,8 @@ with tab_sync:
     pair_code = st.session_state.get("pair_code")
     if pair_code:
         st.success(f"Pairing code: **`{pair_code}`** — valid for 10 minutes. "
-                   "Scan the QR code with the phone app.")
+                   "Scan the QR code with the phone app. The phone must be in the "
+                   "same network as this PC: use the same Wi-Fi, not mobile data.")
         # Sync v3 (mobile Phase 2): one-scan pairing. The QR encodes the JSON
         # payload (address, code, certificate) so the phone app can pair
         # without typing.
@@ -701,7 +702,7 @@ with tab_sync:
             with left:
                 st.image(buf.getvalue(), caption="Scan to pair")
             with right:
-                st.caption("Payload encoded above (manual entry fallback):")
+                st.caption("Content of the QR code:")
                 st.code(payload_json, language=None)
         except Exception as e:
             st.caption(f"QR unavailable ({safe_error(e)}) — use the code above.")

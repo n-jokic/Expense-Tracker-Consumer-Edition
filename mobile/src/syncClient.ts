@@ -26,6 +26,12 @@ export function setPinnedRequest(request: PinnedRequest | null): void {
  * fingerprint from the pairing QR code; there is no other way to trust the
  * certificate, and never a fallback to HTTP.
  */
+function cannotReach(address: string, error: unknown): Error {
+  const detail = error instanceof Error ? error.message : String(error);
+  return new Error(`Cannot reach the PC at ${address}. The phone and the PC must be in the same network: ` +
+    `turn on Wi-Fi, turn off mobile data and any VPN, and check that the PC app is running. (${detail})`);
+}
+
 async function send(
   baseUrl: string,
   path: string,
@@ -33,7 +39,13 @@ async function send(
 ): Promise<Response> {
   const [address = "", fingerprint = ""] = baseUrl.trim().split("#");
   const url = address.replace(/\/+$/, "") + path;
-  if (new URL(url).protocol !== "https:") return fetch(url, init);
+  if (new URL(url).protocol !== "https:") {
+    return fetch(url, init).catch((error: unknown) => {
+      // Android blocks plain HTTP in a release build of this app.
+      if (!/cleartext|security policy/i.test(String(error))) throw cannotReach(address, error);
+      throw new Error("The PC still uses plain HTTP, and this app allows only HTTPS. Update and restart the PC app, then scan a new QR code");
+    });
+  }
   if (!/^[0-9a-f]{64}$/.test(fingerprint)) {
     throw new Error("This HTTPS address has no certificate. Scan the pairing QR code of the PC");
   }
@@ -42,7 +54,7 @@ async function send(
     const { status, body } = await pinnedRequest(url, init.method ?? "GET", init.headers, init.body ?? null, fingerprint);
     return new Response(body, { status });
   } catch (error) {
-    if ((error as { code?: unknown }).code !== "ERR_CERTIFICATE_CHANGED") throw error;
+    if ((error as { code?: unknown }).code !== "ERR_CERTIFICATE_CHANGED") throw cannotReach(address, error);
     throw new Error("The PC has another certificate than at pairing, so nothing was sent. If you reinstalled the PC app or moved its data, pair again");
   }
 }
