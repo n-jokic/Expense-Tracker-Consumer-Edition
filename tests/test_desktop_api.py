@@ -301,6 +301,13 @@ def test_openapi_contains_only_the_desktop_slice() -> None:
                 "/api/web/v1/ml/models/{model_id}/deactivate",
                 "/api/web/v1/ml/models/{model_id}/discard",
                 "/api/web/v1/ask", "/api/web/v1/ask/apply",
+                "/api/web/v1/income", "/api/web/v1/income/setup",
+                "/api/web/v1/income/entries",
+                "/api/web/v1/income/entries/{income_id}",
+                "/api/web/v1/income/entries/{income_id}/restore",
+                "/api/web/v1/income/salary", "/api/web/v1/income/raises",
+                "/api/web/v1/income/cards", "/api/web/v1/income/cards/{card_id}",
+                "/api/web/v1/income/allocation",
         }
     for path, operation in ((path, operation) for path, item in paths.items() for operation in item.values() if isinstance(operation, dict)):
         if path.startswith("/api/web/v1/dashboard"):

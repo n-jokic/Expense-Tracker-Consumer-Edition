@@ -2540,9 +2540,9 @@ def get_income_templates(user_id, include_inactive=True):
     return df
 
 
-def add_income_template(user_id, row):
+def add_income_template(user_id, row, session=None):
     tpl_id = str(uuid.uuid4())
-    with get_session() as s:
+    with (nullcontext(session) if session is not None else get_session()) as s:
         s.add(IncomeTemplate(
             id=tpl_id, user_id=user_id,
             description=row.get("description", ""),
@@ -2559,8 +2559,8 @@ def add_income_template(user_id, row):
     return tpl_id
 
 
-def update_income_template(user_id, tpl_id, updates):
-    with get_session() as s:
+def update_income_template(user_id, tpl_id, updates, session=None):
+    with (nullcontext(session) if session is not None else get_session()) as s:
         obj = (s.query(IncomeTemplate)
                .filter(IncomeTemplate.id == str(tpl_id),
                        IncomeTemplate.user_id == user_id).first())
@@ -2574,9 +2574,9 @@ def update_income_template(user_id, tpl_id, updates):
     return True
 
 
-def delete_income_template(user_id, tpl_id):
+def delete_income_template(user_id, tpl_id, session=None):
     """Hard delete — board cards are user-managed, history is in audit."""
-    with get_session() as s:
+    with (nullcontext(session) if session is not None else get_session()) as s:
         n = (s.query(IncomeTemplate)
              .filter(IncomeTemplate.id == str(tpl_id),
                      IncomeTemplate.user_id == user_id)
@@ -2666,17 +2666,17 @@ def delete_trip(user_id, trip_id):
     return False
 
 
-def sync_salary_income_template(user_id):
+def sync_salary_income_template(user_id, session=None):
     """#25: keep the 'Fixed salary' board card in lockstep with
     UserSettings.salary_* (the source of truth). Creates it when salary is
     active and missing, updates it on raises, deactivates it when salary is
     switched off. Idempotent; safe to call on every page load."""
-    st = get_settings(user_id) or {}
+    st = get_settings(user_id, session=session) or {}
     active = bool(st.get("salary_active", False))
     amount = float(st.get("salary_amount") or 0.0)
     currency = str(st.get("salary_currency") or "EUR")
     day = int(st.get("salary_day") or 1)
-    with get_session() as s:
+    with (nullcontext(session) if session is not None else get_session()) as s:
         obj = (s.query(IncomeTemplate)
                .filter(IncomeTemplate.user_id == user_id,
                        IncomeTemplate.description == SALARY_TEMPLATE_NAME)
@@ -2711,9 +2711,9 @@ def sync_salary_income_template(user_id):
     return True
 
 
-def add_income(user_id, row):
+def add_income(user_id, row, session=None):
     inc_id = str(uuid.uuid4())
-    with get_session() as s:
+    with (nullcontext(session) if session is not None else get_session()) as s:
         obj = Income(
             id=inc_id, user_id=user_id,
             date=row.get("date"), source=row.get("source",""),
@@ -2732,10 +2732,10 @@ def add_income(user_id, row):
     return inc_id
 
 
-def update_income(user_id, income_id, updates):
+def update_income(user_id, income_id, updates, session=None):
     """Edit an income entry. The row stores its own original values — edits
     rewrite this row only, never any other history."""
-    with get_session() as s:
+    with (nullcontext(session) if session is not None else get_session()) as s:
         obj = s.query(Income).filter(Income.id == income_id,
                                      Income.user_id == user_id).first()
         if not obj:
@@ -2747,8 +2747,8 @@ def update_income(user_id, income_id, updates):
     return True
 
 
-def soft_delete_income(user_id, income_id):
-    with get_session() as s:
+def soft_delete_income(user_id, income_id, session=None):
+    with (nullcontext(session) if session is not None else get_session()) as s:
         obj = s.query(Income).filter(Income.id == income_id, Income.user_id == user_id).first()
         if not obj:
             return False
@@ -2758,8 +2758,8 @@ def soft_delete_income(user_id, income_id):
     return True
 
 
-def restore_income(user_id, income_id):
-    with get_session() as s:
+def restore_income(user_id, income_id, session=None):
+    with (nullcontext(session) if session is not None else get_session()) as s:
         obj = s.query(Income).filter(Income.id == income_id, Income.user_id == user_id).first()
         if not obj:
             return False
@@ -3899,13 +3899,13 @@ def get_salary_raises(user_id):
 
 
 def record_salary_raise(user_id, *, amount, currency, amount_eur,
-                        effective_date, note=""):
+                        effective_date, note="", session=None):
     """C2: ONE transaction = history row + fixed-salary bump + audit.
 
     The stored salary_amount moves to the new value FROM effective_date
     onward (item 5): raises belong to the fixed salary and increase it
     from that point on; the history table keeps the trail."""
-    with get_session() as s:
+    with (nullcontext(session) if session is not None else get_session()) as s:
         row = SalaryRaise(
             user_id=user_id,
             amount=float(amount), currency=currency,
