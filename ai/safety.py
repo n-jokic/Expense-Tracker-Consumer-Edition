@@ -128,10 +128,10 @@ def check_mutation_proposal(question: str, user_id: int | None = None) -> dict |
     """
     from datetime import date
 
-    from ai.router import _MONTHS
+    from ai.router import _MAY_VERB, _MONTHS
     from utils import SUPPORTED_CURRENCIES
 
-    q = question.lower()
+    q = re.sub(_MAY_VERB, "", question.lower())
     # Budget change intent
     if not re.search(r"set.*budget.*?\d", q):
         return None

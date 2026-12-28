@@ -39,6 +39,8 @@ CASES = [
     ("debt summary how much do I owe", {}),
     ("compare food vs dining spending", {}),
     ("what did I spend in january or february", {}),
+    ("May I compare my spending in March?", {}),
+    ("how much may I spend on groceries", {}),
 ]
 
 

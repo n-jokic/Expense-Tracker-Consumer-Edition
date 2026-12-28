@@ -53,6 +53,9 @@ _CATEGORY_HINTS = [
     "food & dining",
 ]
 
+# "May I set…" asks for permission and does not name a month (NJO-34).
+_MAY_VERB = r"\bmay (?=(?:i|we)\b)"
+
 _MONTHS = {
     name: index for index, name in enumerate(
         ("january", "february", "march", "april", "may", "june", "july",
@@ -75,7 +78,7 @@ def _extract_category(question: str) -> str | None:
 
 def _extract_month(question: str, today: date) -> tuple[int, int]:
     """Return the month named by the question, defaulting to the current month."""
-    q = question.lower()
+    q = re.sub(_MAY_VERB, "", question.lower())
     explicit = re.search(r"\b(" + "|".join(_MONTHS) + r")\s+(20\d{2})\b", q)
     if explicit:
         return int(explicit.group(2)), _MONTHS[explicit.group(1)]
@@ -142,7 +145,8 @@ def repair_missing_dates(tool: str, arguments: dict | None, question: str,
                 pass
 
     # Period ambiguity check on the raw question (distinct month names).
-    months_named = {_MONTHS[m] for m in _MONTHS if re.search(rf"\b{m}\b", question.lower())}
+    q = re.sub(_MAY_VERB, "", question.lower())
+    months_named = {_MONTHS[m] for m in _MONTHS if re.search(rf"\b{m}\b", q)}
     ambiguous = len(months_named) > 1
 
     if tool in _YEAR_MONTH_TOOLS:
