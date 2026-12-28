@@ -39,7 +39,6 @@ No legacy page is deletion-safe. These points are open:
 
 | Item | Ticket |
 |---|---|
-| Plan page: reorder and collapse the category groups, drag an item to another category | NJO-13, waits for the owner's decision |
 | Home: collapse a panel, card with the AI and model status. Ask: AI bookings, edits and undo | NJO-14, waits for the owner's decision |
 | Security and regression check of the final commit | NJO-15 |
 | Revision checks on budget and savings actions | NJO-55, waits for the owner's decision |
@@ -123,9 +122,9 @@ an existing item needs its `revision` as If-Match.
 | Log now with the actual amount, once per month | yes |
 | Edit all fields, pause and resume | yes. The EUR value changes only when the amount or currency changes; legacy converts again on every save |
 | Remove (makes the template inactive) | yes. Removed templates stay in a list, so an edit can bring one back; legacy cannot |
-| Reorder inside a category, by mouse or keyboard | yes, with up and down buttons |
-| Drag a template to another category | through Edit |
-| Reorder and collapse the category groups | no, not yet approved as a deferral |
+| Reorder inside a category, by mouse or keyboard | yes, by dragging or with up and down buttons |
+| Drag a template to another category | yes, to any place in it. For the keyboard, through Edit |
+| Reorder and collapse the category groups | yes. The arrangement is shared with the legacy page |
 
 | Legacy action (`app_pages/loans.py`) | Desktop |
 |---|---|
@@ -144,9 +143,9 @@ an existing item needs its `revision` as If-Match.
 | Buy (expense and savings withdrawal together, at the current rates) | yes, after a confirmation |
 | Refund and restore | yes |
 | Delete | yes, after a confirmation. As in legacy, it is permanent and keeps the expense |
-| Reorder inside a category | yes, with up and down buttons |
-| Drag an item to another category | through Edit |
-| Reorder and collapse the category groups | no, not yet approved as a deferral |
+| Reorder inside a category | yes, by dragging or with up and down buttons |
+| Drag an item to another category | yes, to any place in it. For the keyboard, through Edit |
+| Reorder and collapse the category groups | yes, and it is saved. Legacy forgets it |
 | Work-hours per item, priority matrix | yes |
 
 ### NJO-14: account and categories

@@ -10,7 +10,7 @@ A create has no earlier version, so it takes only the Idempotency-Key.
 from __future__ import annotations
 
 from datetime import date as _iso_date
-from typing import Any, Callable, Literal
+from typing import Annotated, Any, Callable, Literal
 
 from fastapi import APIRouter, Depends, Header, Request
 from fastapi.responses import JSONResponse
@@ -18,7 +18,8 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from domain.errors import error_payload, error_responses
 from domain.money import MAX_SAVINGS_TARGET
-from services import loan_commands, planned_purchases, recurring_commands
+from services import (loan_commands, plan_layout, planned_purchases,
+                      recurring_commands)
 from services.plan_commands import PlanCommandError, PlanOutcome
 from .activity_mutations import MutationResponse
 
@@ -88,6 +89,19 @@ class RecurringResponse(BaseModel):
 
     items: list[RecurringTemplate]
     order_revision: str
+    collapsed_groups: list[str]
+    layout_revision: str
+
+
+class LayoutInput(BaseModel):
+    """The category groups on screen, in order, and which are collapsed."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    group_order: list[Annotated[str, Field(min_length=1, max_length=80)]] = Field(
+        max_length=500)
+    collapsed_groups: list[Annotated[str, Field(min_length=1, max_length=80)]] = (
+        Field(max_length=500))
 
 
 class LoanInput(BaseModel):
@@ -240,6 +254,8 @@ class PurchasesResponse(BaseModel):
     median_work_hours: float
     median_usage_hours: float
     order_revision: str
+    collapsed_groups: list[str]
+    layout_revision: str
 
 
 def _response(outcome: PlanOutcome) -> MutationResponse:
@@ -314,6 +330,17 @@ def register_plan_action_routes(
             int(user["user_id"]), template_id, amount=body.amount,
             entry_date=body.date, if_match=if_match,
             idempotency_key=idempotency_key))
+
+    @router.post("/layout/{area}", response_model=MutationResponse,
+                 responses=_WRITE_ERRORS)
+    def save_layout(area: Literal["recurring", "big_purchases"],
+                    body: LayoutInput,
+                    if_match: str | None = _IF_MATCH,
+                    idempotency_key: str | None = _KEY,
+                    user: dict[str, Any] = Depends(require_csrf)):
+        return _response(plan_layout.save_layout(
+            int(user["user_id"]), area, **body.model_dump(),
+            if_match=if_match, idempotency_key=idempotency_key))
 
     @router.get("/loans", response_model=LoansResponse, responses=_READ_ERRORS)
     def loans(user: dict[str, Any] = Depends(current_user)):

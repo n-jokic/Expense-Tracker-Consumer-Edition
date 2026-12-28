@@ -259,6 +259,7 @@ def test_openapi_contains_only_the_desktop_slice() -> None:
                 "/api/web/v1/plan/loans/{loan_id}/early-repayment",
                 "/api/web/v1/plan/loans/{loan_id}/archive",
                 "/api/web/v1/plan/loans/{loan_id}/reopen",
+                "/api/web/v1/plan/layout/{area}",
                 "/api/web/v1/plan/purchases", "/api/web/v1/plan/purchases/reorder",
                 "/api/web/v1/plan/purchases/{purchase_id}",
                 "/api/web/v1/plan/purchases/{purchase_id}/buy",

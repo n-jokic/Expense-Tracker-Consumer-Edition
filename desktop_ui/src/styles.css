@@ -89,6 +89,12 @@ textarea { padding: var(--space-2) var(--space-3); border: 1px solid var(--borde
 table { width: 100%; border-collapse: collapse; font-size: 0.85rem; }
 th, td { padding: var(--space-2); border-bottom: 1px solid var(--border); text-align: left; }
 th { color: var(--muted); font-weight: 700; }
+.group-heading { display: flex; align-items: center; gap: var(--space-2); }
+.group-heading span { margin-right: auto; }
+.group-heading button { min-height: 1.75rem; padding: 0 var(--space-2); font-size: 0.85rem; }
+.drag-row[draggable="true"] { cursor: grab; }
+.drop-above > td { box-shadow: inset 0 2px 0 var(--accent); }
+.drop-below > td, .drop-below > th { box-shadow: inset 0 -2px 0 var(--accent); }
 @media (max-width: 50rem) { .kpi-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 @media (max-width: 40rem) { .app-shell { grid-template-columns: 1fr; } .sidebar { border-right: 0; border-bottom: 1px solid var(--border); } .travel-grid, .plan-grid { grid-template-columns: 1fr; } .activity-row, .activity-edit-form { grid-template-columns: 1fr; flex-wrap: wrap; } .activity-actions { width: 100%; margin-left: 0; } }
 /* Wave 5A-3: import review + receipt scan */

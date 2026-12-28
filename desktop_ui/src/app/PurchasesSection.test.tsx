@@ -25,11 +25,11 @@ async function open(items: PurchaseItem[], overrides: Partial<Record<keyof ApiCl
   const client = {
     purchases: vi.fn().mockResolvedValue({
       items, goals: [{ ref: 'g1', name: 'Tech' }], hourly_rate_eur: 50, hourly_rate_source: 'income',
-      median_work_hours: 20, median_usage_hours: 10, order_revision: 'o1',
+      median_work_hours: 20, median_usage_hours: 10, order_revision: 'o1', collapsed_groups: [], layout_revision: 'layout-1',
     }),
     createPurchase: vi.fn().mockResolvedValue(ok), updatePurchase: vi.fn().mockResolvedValue(ok),
     deletePurchase: vi.fn().mockResolvedValue(ok), buyPurchase: vi.fn().mockResolvedValue(ok),
-    refundPurchase: vi.fn().mockResolvedValue(ok), reorderPurchases: vi.fn().mockResolvedValue(ok),
+    refundPurchase: vi.fn().mockResolvedValue(ok), savePlanLayout: vi.fn().mockResolvedValue(ok), reorderPurchases: vi.fn().mockResolvedValue(ok),
     ...overrides,
   };
   render(<PurchasesSection client={client as unknown as ApiClient} csrfToken="csrf" bootstrap={bootstrap}
