@@ -523,6 +523,8 @@ export type IncomeEntry = {
   currency: string; budgeted_eur: number; actual_eur: number; notes: string;
   // read_only: the entry belongs to another money flow, such as term interest.
   read_only: boolean; revision: string;
+  // Automatic deposits and loan payments that were made from this income.
+  allocations: { type: 'goal' | 'loan'; name: string; amount_eur: number }[];
 };
 export type IncomeResponse = {
   start: string; end_exclusive: string; entries: IncomeEntry[]; total_eur: number;
@@ -807,8 +809,8 @@ export function createApiClient(baseUrl = '') {
       post<IncomeMutationResponse>('/api/web/v1/income/entries', body, csrfToken, idempotencyKey),
     updateIncome: (id: string, body: IncomePatchInput, csrfToken: string, revision: string, idempotencyKey?: string) =>
       patch<IncomeMutationResponse>(`/api/web/v1/income/entries/${encodeURIComponent(id)}`, body, csrfToken, revision, idempotencyKey),
-    deleteIncome: (id: string, csrfToken: string, revision: string, idempotencyKey?: string) =>
-      remove<IncomeMutationResponse>(`/api/web/v1/income/entries/${encodeURIComponent(id)}`, csrfToken, revision, idempotencyKey),
+    deleteIncome: (id: string, undoAllocations: boolean, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      remove<IncomeMutationResponse>(`/api/web/v1/income/entries/${encodeURIComponent(id)}?undo_allocations=${undoAllocations}`, csrfToken, revision, idempotencyKey),
     restoreIncome: (id: string, csrfToken: string, revision: string, idempotencyKey?: string) =>
       post<IncomeMutationResponse>(`/api/web/v1/income/entries/${encodeURIComponent(id)}/restore`, {}, csrfToken, idempotencyKey, revision),
     saveSalary: (body: { amount: number; currency: string; day: number; active: boolean }, csrfToken: string, revision: string, idempotencyKey?: string) =>

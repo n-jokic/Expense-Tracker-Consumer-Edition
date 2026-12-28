@@ -434,6 +434,15 @@ class Income(Base):
     updated_at   = Column(DateTime, default=_utcnow, onupdate=_utcnow)
 
 
+class IncomeAllocation(Base):
+    """Which income an automatic deposit or loan payment was made from, so
+    that deleting the income can offer to undo it. Older ones have no row."""
+    __tablename__ = "income_allocations"
+    record_id = Column(String, primary_key=True)  # savings.id or expenses.id
+    income_id = Column(String, nullable=False, index=True)
+    user_id   = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+
+
 class Savings(Base):
     __tablename__ = "savings"
     id            = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
@@ -4429,6 +4438,8 @@ def delete_user_account(user_id):
         s.query(CustomMilestone).filter(CustomMilestone.user_id == user_id).delete(
             synchronize_session=False)
         s.query(SyncConflict).filter(SyncConflict.user_id == user_id).delete(
+            synchronize_session=False)
+        s.query(IncomeAllocation).filter(IncomeAllocation.user_id == user_id).delete(
             synchronize_session=False)
         s.query(SyncExtraFields).filter(SyncExtraFields.user_id == user_id).delete(
             synchronize_session=False)
