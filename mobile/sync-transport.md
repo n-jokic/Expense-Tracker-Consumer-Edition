@@ -41,9 +41,11 @@ Status: **normative** for the phone client and the desktop API.
    request. After a lost response the phone still sends the older cursor, so
    the PC sends the same rows again. A phone without a stored cursor (new
    pairing) sends `1970-01-01T00:00:00` and receives everything.
-   Rows changed up to 10 s before the cursor are sent again, because a PC edit
-   gets its timestamp shortly before it is saved. The conflict check in 6
-   still uses the exact cursor.
+   The PC sets the cursor only when no other write is open, so an edit that is
+   being saved during the sync is part of the response. An edit can also wait
+   for the database lock after it got its timestamp, so rows changed up to 10 s
+   before the cursor are sent again. The conflict check in 6 uses the exact
+   cursor.
 6. Each queued edit keeps `base`: the cursor the phone had stored when the
    user made the edit. The PC records a conflict if the row changed after
    `base` and the values differ, also when the edit is sent in a later batch

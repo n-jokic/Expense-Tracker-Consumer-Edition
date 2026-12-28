@@ -54,6 +54,19 @@ def test_salary_sync_creates_once_and_updates(user):
     assert float(cards.iloc[0]["amount"]) == pytest.approx(3200.0)
 
 
+def test_salary_card_converts_its_amount_to_eur(user):
+    """NJO-32"""
+    save_settings(user, {"salary_active": True, "salary_amount": 2500.0,
+                         "salary_currency": "USD",
+                         "currency_rates": {"USD": 1.25}})
+    for amount, eur in ((2500.0, 2000.0), (3000.0, 2400.0)):
+        save_settings(user, {"salary_amount": amount})
+        sync_salary_income_template(user)
+        card = get_income_templates(user).iloc[0]
+        assert (card["amount"], card["currency"]) == (amount, "USD")
+        assert card["amount_eur"] == pytest.approx(eur)
+
+
 def test_salary_deactivate_deactivates_card(user):
     _activate_salary(user)
     sync_salary_income_template(user)

@@ -342,6 +342,8 @@ def create_app(auth_dependency: Callable[..., dict[str, Any]] = get_current_user
     register_income_routes(api, web_current_user, require_csrf)
     from .plan_actions import register_plan_action_routes
     register_plan_action_routes(api, web_current_user, require_csrf)
+    from .savings_edits import register_savings_edit_routes
+    register_savings_edit_routes(api, web_current_user, require_csrf)
     from .insights import register_insights_routes
     register_insights_routes(api, web_current_user)
     from .wealth import register_wealth_routes

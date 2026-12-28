@@ -1,7 +1,9 @@
 import { Fragment, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { LoansSection } from './LoansSection';
+import { PurchasesSection } from './PurchasesSection';
 import { RecurringSection } from './RecurringSection';
+import { SavingsRecordsSection, TermEditForm } from './SavingsRecordsSection';
 import {
   createOperationKeys, withOperationKey,
   type ApiClient, type Bootstrap, type BudgetRow, type BudgetUpsertInput,
@@ -104,6 +106,7 @@ export function PlanPage({ client, live, csrfToken }: {
   const [termStart, setTermStart] = useState(todayIso());
   const [termMaturity, setTermMaturity] = useState(plusOneYearIso());
   const [termNotes, setTermNotes] = useState('');
+  const [editingTerm, setEditingTerm] = useState<string | null>(null);
   const operationKeys = useMemo(() => createOperationKeys('plan'), []);
 
   function operationKey(scope: string) {
@@ -405,11 +408,8 @@ export function PlanPage({ client, live, csrfToken }: {
   }
 
   // ── Savings term deposits (Wave 5E-2) ──────────────────────────────────────
-  // Per decision (c) there is deliberately NO term edit: the legacy raw-edit
-  // could change the locked amount without the goal debit (a zero-sum break).
-  // Settle (goal payout) and Archive (record-keeping trash for settled terms)
-  // are the only row actions. Restore stays a client capability, not a page
-  // control, mirroring the savings-row restore.
+  // Settle pays into the goal, Archive moves a settled term to the trash. Edit
+  // and restore are in SavingsRecordsSection.
 
   function termOpenReady(): boolean {
     return Boolean(csrfToken) && termGoal !== '' && termName.trim() !== '' && Number(termAmount) > 0;
@@ -491,6 +491,10 @@ export function PlanPage({ client, live, csrfToken }: {
     } finally {
       setTermBusyScope(null);
     }
+  }
+
+  async function refreshSavings() {
+    await Promise.all([refreshSavingsGoals(), refreshSavingsTerms(), refreshPlanSummary()]);
   }
 
   return (
@@ -833,13 +837,14 @@ export function PlanPage({ client, live, csrfToken }: {
                 </thead>
                 <tbody>
                   {(terms?.terms ?? []).map((term) => (
-                    <tr key={term.id}>
+                    <Fragment key={term.id}>
+                    <tr>
                       <td>{term.goal_name}</td>
                       <td>{term.name}</td>
                       <td>{`€${term.amount_eur.toFixed(2)}`}</td>
                       <td>{`€${term.current_value_eur.toFixed(2)}`}</td>
                       <td>{`€${term.maturity_value_eur.toFixed(2)}`}</td>
-                      <td>{`${term.annual_rate}%`}</td>
+                      <td>{`${term.annual_rate}%`}{term.early_annual_rate !== null && ` · early ${term.early_annual_rate}%`}</td>
                       <td>{term.maturity_date ?? '—'}</td>
                       <td>{term.status}</td>
                       <td>
@@ -851,6 +856,10 @@ export function PlanPage({ client, live, csrfToken }: {
                         >
                           {termBusyScope === `term-settle:${term.id}` ? 'Settling…' : 'Settle'}
                         </button>
+                        {term.status === 'active' && (
+                          <button type="button" onClick={() => setEditingTerm(term.id)}
+                                  aria-label={`Edit ${term.name}`}>Edit</button>
+                        )}
                         <button
                           type="button"
                           disabled={termBusyScope === `term-archive:${term.id}`}
@@ -861,16 +870,39 @@ export function PlanPage({ client, live, csrfToken }: {
                         </button>
                       </td>
                     </tr>
+                    {editingTerm === term.id && (
+                      <tr>
+                        <td colSpan={9}>
+                          <TermEditForm
+                            term={term} goals={(savings?.goals ?? []).map((goal) => goal.goal_name)}
+                            currencies={currencyOptions(term.currency)} client={client} csrfToken={csrfToken}
+                            onChanged={refreshSavings}
+                            onClose={(message, stale) => {
+                              setEditingTerm(null);
+                              setSavedMessage(stale ? null : message);
+                              setFormError(stale ? message : null);
+                            }}
+                          />
+                        </td>
+                      </tr>
+                    )}
+                    </Fragment>
                   ))}
                 </tbody>
               </table>
             </div>
           )}
       </section>
+      {savings && terms && (
+        <SavingsRecordsSection client={client} csrfToken={csrfToken} bootstrap={bootstrap}
+                               goals={savings.goals} terms={terms.terms} onChanged={refreshSavings} />
+      )}
       <RecurringSection client={client} csrfToken={csrfToken} bootstrap={bootstrap}
                         onChanged={refreshPlanSummary} />
       <LoansSection client={client} csrfToken={csrfToken} bootstrap={bootstrap}
                     debt={plan.debt} onChanged={refreshPlanSummary} />
+      <PurchasesSection client={client} csrfToken={csrfToken} bootstrap={bootstrap}
+                        onChanged={refreshPlanSummary} />
       <div className="plan-grid">
         <section>
           <h2>Budgets</h2>
@@ -878,15 +910,6 @@ export function PlanPage({ client, live, csrfToken }: {
             <article className="activity-row" key={item.category}>
               <span>{item.category}<small className="muted">{' · '}{Math.round(item.utilization * 100)}% used</small></span>
               <strong>€{item.remaining_eur.toFixed(2)} left</strong>
-            </article>
-          ))}
-        </section>
-        <section>
-          <h2>Big purchases</h2>
-          {plan.big_purchases.length === 0 ? <EmptyState message="No big purchases in your list." /> : plan.big_purchases.map((item) => (
-            <article className="activity-row" key={item.id}>
-              <span>{item.name}<small className="muted">{' · '}{item.status}</small></span>
-              <strong>€{item.price_eur.toFixed(2)}</strong>
             </article>
           ))}
         </section>

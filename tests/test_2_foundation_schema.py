@@ -49,7 +49,7 @@ from auth import hash_password
 EXPECTED_TABLES = [
     "audit_log", "big_purchases", "budgets", "custom_milestones", "dashboards",
     "devices", "expenses", "holding_lots", "holding_prices", "holdings",
-    "households", "income", "income_templates", "loans", "ml_feedback_events",
+    "households", "income", "income_allocations", "income_templates", "loans", "ml_feedback_events",
     "ml_models", "mutation_idempotency", "portfolio_transactions", "recurring",
     "salary_raises", "savings", "savings_accounts", "sync_conflicts",
     "sync_extra_fields", "trips",

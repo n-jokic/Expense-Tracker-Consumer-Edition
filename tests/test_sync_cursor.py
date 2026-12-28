@@ -4,7 +4,9 @@ A lost response must be sent again, and an edit must be compared with the
 version the phone had when the user made it, not with the newest cursor.
 """
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
+from threading import Event, Thread
+from time import sleep
 
 import pytest
 from fastapi.testclient import TestClient
@@ -186,22 +188,37 @@ def test_cursor_is_sent_only_with_the_last_page(user, phone, monkeypatch):
     assert {r["id"] for p in (first, last) for r in p["snapshot"]["expenses"]} == ids
 
 
-def test_pc_edit_saved_during_a_sync_is_sent_next_time(user, phone, monkeypatch):
-    """NJO-30: the edit is stamped before the cursor but committed after it."""
+def test_pc_edit_open_during_a_sync_is_not_overwritten(user, phone):
+    """NJO-35: the edit is stamped before the cursor but committed after it."""
+    rid = _pc_expense(user)
+    phone.sync()
+    stamped = Event()
+
+    def pc_edit():
+        with db.get_session() as session:
+            session.get(db.Expense, rid).description = "PC"
+            session.flush()
+            stamped.set()
+            sleep(0.5)
+
+    pc = Thread(target=pc_edit)
+    pc.start()
+    assert stamped.wait(5)
+    phone.sync()
+    pc.join()
+    # Either the phone has the PC edit now, or its own edit is a conflict.
+    seen = phone.rows[rid]["description"]
+    result = phone.sync(phone.edit(rid, description="phone"))
+    assert seen == "PC" or result["conflicts"] == [{"id": rid, "table": "expenses"}]
+
+
+def test_row_stamped_shortly_before_the_cursor_is_sent(user, phone):
+    """NJO-30: an edit can wait for the database lock after it was stamped."""
     rid = _pc_expense(user)
     phone.sync()
     with db.get_session() as session:
-        session.get(db.Expense, rid).description = "PC"
-        session.flush()
-
-        def commit_then_touch(*args, touch=api.touch_device_sync):
-            session.commit()
-            touch(*args)
-
-        # The PC saves after the rows were read and before the sync ends.
-        monkeypatch.setattr(api, "touch_device_sync", commit_then_touch)
-        phone.sync()
-    assert phone.rows[rid]["description"] == "original"
-    monkeypatch.undo()
+        row = session.get(db.Expense, rid)
+        row.description = "PC"
+        row.updated_at = datetime.fromisoformat(phone.cursor) - timedelta(seconds=5)
     phone.sync()
     assert phone.rows[rid]["description"] == "PC"
