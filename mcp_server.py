@@ -283,7 +283,8 @@ async def _ask_data_impl(question: str) -> dict:
     try:
         from ai.orchestrator import orchestrate
 
-        result = orchestrate(uid, question or "", get_settings(uid))
+        result = orchestrate(uid, question or "", get_settings(uid),
+                             read_only=True)
         if result.get("answer"):
             return {"ok": True, "answer": result["answer"],
                     "tool_calls": result.get("tool_calls", [])}

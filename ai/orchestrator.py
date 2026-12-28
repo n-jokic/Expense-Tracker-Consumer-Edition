@@ -550,6 +550,10 @@ def orchestrate(
                         "diagnostic": "planner clarification: unresolved arguments",
                     }
 
+            # Only the user may confirm, with the button that calls
+            # tool_registry.execute_confirmed_mutation (NJO-28).
+            args.pop("confirm", None)
+
             # Deduplicate: don't call same tool with same args twice
             if any(tc.tool == tool and tc.arguments == args for tc in tool_calls):
                 break

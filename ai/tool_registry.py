@@ -38,25 +38,26 @@ TOOL_SCHEMAS: dict[str, dict] = {
     "forecast": {"required": [], "optional": []},
     "purchase_scenario": {"required": ["purchase_eur", "year", "month"], "optional": []},
     "spending_series": {"required": [], "optional": ["months"]},
-    # #26 E3 mutations — dry_run/confirm accepted on all of them
+    # #26 E3 mutations — dry_run accepted on all of them. The model must not
+    # send confirm: the planner loop drops it (NJO-28).
     "add_expense": {"required": ["description", "amount_eur"],
-                    "optional": ["category", "subcategory", "date", "notes", "dry_run", "confirm"]},
+                    "optional": ["category", "subcategory", "date", "notes", "dry_run"]},
     "add_income": {"required": ["source", "amount_eur"],
-                   "optional": ["income_type", "date", "notes", "dry_run", "confirm"]},
+                   "optional": ["income_type", "date", "notes", "dry_run"]},
     "update_expense": {"required": ["expense_id", "updates"],
-                       "optional": ["dry_run", "confirm"]},
+                       "optional": ["dry_run"]},
     "delete_expense": {"required": ["expense_id"],
-                       "optional": ["dry_run", "confirm"]},
+                       "optional": ["dry_run"]},
     "add_recurring_template": {"required": ["description", "amount_eur"],
-                               "optional": ["category", "subcategory", "due_day", "dry_run", "confirm"]},
+                               "optional": ["category", "subcategory", "due_day", "dry_run"]},
     "update_recurring_template": {"required": ["template_id", "updates"],
-                                  "optional": ["dry_run", "confirm"]},
+                                  "optional": ["dry_run"]},
     "delete_recurring_template": {"required": ["template_id"],
-                                  "optional": ["dry_run", "confirm"]},
+                                  "optional": ["dry_run"]},
     "link_purchase_to_goal": {"required": ["purchase_id", "goal_ref"],
-                              "optional": ["dry_run", "confirm"]},
+                              "optional": ["dry_run"]},
     "unlink_purchase_from_goal": {"required": ["purchase_id"],
-                                  "optional": ["dry_run", "confirm"]},
+                                  "optional": ["dry_run"]},
 }
 
 MAX_RESULT_ROWS = 100  # enforced by orchestrator too; kept here for reference
@@ -517,11 +518,9 @@ def tool_update_expense(user_id: int, expense_id: str, updates: dict,
     blocked = _mutation_guard(user_id, None)
     if blocked:
         return blocked
-    if C.mutation_requires_confirmation(
-            int(user_id),
-            float(updates.get("amount_eur") or 0) +
-            C.confirm_threshold_eur(int(user_id))) \
-            and not confirm and not dry_run:
+    if not confirm and not dry_run:
+        # edits always confirm, like deletes: amount or currency alone can
+        # also change the EUR value, so there is no single amount to compare.
         return {"needs_confirmation": True, "command": "update_expense",
                 "args": {"expense_id": str(expense_id),
                          "updates": dict(updates)},
@@ -596,7 +595,7 @@ def tool_update_recurring_template(user_id: int, template_id: str,
     blocked = _mutation_guard(user_id, None)
     if blocked:
         return blocked
-    if not confirm and not dry_run:
+    if not confirm:  # the command has no dry run; the card is the preview
         return {"needs_confirmation": True,
                 "command": "update_recurring_template",
                 "args": {"template_id": str(template_id),
@@ -619,7 +618,7 @@ def tool_delete_recurring_template(user_id: int, template_id: str,
     blocked = _mutation_guard(user_id, None)
     if blocked:
         return blocked
-    if not confirm and not dry_run:
+    if not confirm:  # the command has no dry run; the card is the preview
         return {"needs_confirmation": True,
                 "command": "delete_recurring_template",
                 "args": {"template_id": str(template_id)},
@@ -639,7 +638,7 @@ def tool_link_purchase_to_goal(user_id: int, purchase_id: str,
     blocked = _mutation_guard(user_id, None)
     if blocked:
         return blocked
-    if not confirm and not dry_run:
+    if not confirm:  # the command has no dry run; the card is the preview
         return {"needs_confirmation": True,
                 "command": "link_purchase_to_goal",
                 "args": {"purchase_id": str(purchase_id),
@@ -662,7 +661,7 @@ def tool_unlink_purchase_from_goal(user_id: int, purchase_id: str,
     blocked = _mutation_guard(user_id, None)
     if blocked:
         return blocked
-    if not confirm and not dry_run:
+    if not confirm:  # the command has no dry run; the card is the preview
         return {"needs_confirmation": True,
                 "command": "unlink_purchase_from_goal",
                 "args": {"purchase_id": str(purchase_id)},
