@@ -33,7 +33,13 @@ async function send(
 ): Promise<Response> {
   const [address = "", fingerprint = ""] = baseUrl.trim().split("#");
   const url = address.replace(/\/+$/, "") + path;
-  if (new URL(url).protocol !== "https:") return fetch(url, init);
+  if (new URL(url).protocol !== "https:") {
+    return fetch(url, init).catch((error: unknown) => {
+      // Android blocks plain HTTP in a release build of this app.
+      if (!/cleartext|security policy/i.test(String(error))) throw error;
+      throw new Error("The PC still uses plain HTTP, and this app allows only HTTPS. Update and restart the PC app, then scan a new QR code");
+    });
+  }
   if (!/^[0-9a-f]{64}$/.test(fingerprint)) {
     throw new Error("This HTTPS address has no certificate. Scan the pairing QR code of the PC");
   }

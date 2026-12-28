@@ -33,6 +33,20 @@ test("HTTPS goes only through the pinned request, never through fetch", async ()
   }
 });
 
+test("a blocked plain HTTP request says what to do on the PC", async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => {
+    throw new TypeError("fetch failed: CLEARTEXT communication to 192.168.1.4 not permitted by network security policy");
+  };
+  try {
+    await assert.rejects(pair("http://192.168.1.4:8502", "code"), /Update and restart the PC app/);
+    globalThis.fetch = async () => { throw new TypeError("Network request failed"); };
+    await assert.rejects(pair("http://192.168.1.4:8502", "code"), /Network request failed/);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
 test("bootstrap mismatch fails before pairing state can be accepted", async () => {
   const original = globalThis.fetch;
   globalThis.fetch = async () => response({

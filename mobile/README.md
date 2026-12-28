@@ -51,7 +51,7 @@ starts only the development server.
 1. Start the PC app, so that the sync API runs on port 8502. The phone must be
    in the same network.
 2. In the PC app, open Settings, then Sync, and create a pairing code.
-3. In the phone app, open the Data tab, scan the QR code and tap Pair.
+3. In the phone app, open the Data tab, scan the QR code and tap Pair with this PC.
 
 The sync uses HTTPS. The QR code holds the certificate fingerprint of the PC,
 and the phone accepts no other certificate, so an address typed by hand is not
