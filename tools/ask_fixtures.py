@@ -59,6 +59,11 @@ CASES = [
     ("how much did I spend in the last 3 months", {}),
     ("how much did I spend since October", {}),
     ("can i afford a 50 euro purchase in March", {"purchase_eur": "50,00"}),
+    # A request for a change is not a question for a report (NJO-14).
+    ("Delete my Lidl purchase", {}),
+    ("Could you please cancel my recurring gym bill", {}),
+    ("Add up my spending this month", {}),
+    ("Change in spending this month", {}),
 ]
 
 

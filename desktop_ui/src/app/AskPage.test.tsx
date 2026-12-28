@@ -287,4 +287,82 @@ describe('AskPage', () => {
       { title: 'Spending by category', recipe: 'category_spending', visualization: 'pie', limit: 10 }, 'csrf', expect.any(String)));
     expect(await screen.findByText('Chart saved to Home.')).toBeInTheDocument();
   });
+
+  describe('a change that the model offers', () => {
+    const edit: AskResponse = {
+      answer: 'Change an expense: Amount 15.00 EUR. Nothing is saved until you confirm it.',
+      tool_calls: [], proposal: null, error: null, requires_local_model: false,
+      change: {
+        action: 'update_expense', title: 'Change an expense', note: null, id: 'e1', revision: 'rev-1',
+        fields: [{ label: 'Description', value: 'Lunch', was: null }, { label: 'Amount', value: '15.00 EUR', was: '12.00 EUR' }],
+        body: { amount: 15 },
+      },
+    };
+    const saved = { changed: true, revision: 3, affected_ids: ['e1'], undo_token: 'undo-1', message: 'Expense updated.' };
+
+    async function offer(overrides: Partial<Record<keyof ApiClient, unknown>>, answer = edit) {
+      const client = baseClient({ ask: vi.fn().mockResolvedValue(answer), ...overrides });
+      render(<Page client={client} csrfToken="csrf" live />);
+      fireEvent.change(await screen.findByLabelText('Your question'), { target: { value: 'Change my lunch to 15' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Ask' }));
+      return { client, card: await screen.findByRole('group', { name: 'Offered change' }) };
+    }
+
+    it('is saved only by Confirm, once, and can be undone', async () => {
+      const updateExpense = vi.fn().mockResolvedValue(saved);
+      const undoExpense = vi.fn().mockResolvedValue({ ...saved, undo_token: null, message: null });
+      const { card } = await offer({ updateExpense, undoExpense });
+      expect(card).toHaveTextContent('Amount: 12.00 EUR → 15.00 EUR');
+      expect(updateExpense).not.toHaveBeenCalled();
+      fireEvent.click(within(card).getByRole('button', { name: 'Confirm' }));
+      expect(await within(card).findByText('Expense updated.')).toBeInTheDocument();
+      expect(updateExpense.mock.calls).toEqual([['e1', { amount: 15 }, 'csrf', 'rev-1', expect.any(String)]]);
+      expect(within(card).queryByRole('button', { name: 'Confirm' })).toBeNull();
+      fireEvent.click(within(card).getByRole('button', { name: 'Undo' }));
+      expect(await within(card).findByText('Change undone.')).toBeInTheDocument();
+      expect(undoExpense).toHaveBeenCalledWith('undo-1', 'csrf', expect.any(String));
+      expect(within(card).queryByRole('button', { name: 'Undo' })).toBeNull();
+    });
+
+    it('sends nothing after Dismiss', async () => {
+      const updateExpense = vi.fn();
+      const { card } = await offer({ updateExpense });
+      fireEvent.click(within(card).getByRole('button', { name: 'Dismiss' }));
+      expect(within(card).queryByRole('button', { name: 'Confirm' })).toBeNull();
+      expect(updateExpense).not.toHaveBeenCalled();
+    });
+
+    it('closes after a conflict', async () => {
+      const conflict = Object.assign(new Error('This was changed elsewhere.'), { status: 409 });
+      const { card } = await offer({ updateExpense: vi.fn().mockRejectedValue(conflict) });
+      fireEvent.click(within(card).getByRole('button', { name: 'Confirm' }));
+      expect(await within(card).findByText('This was changed elsewhere.')).toBeInTheDocument();
+      expect(within(card).queryByRole('button', { name: 'Confirm' })).toBeNull();
+    });
+
+    it('repeats a lost request with the same key', async () => {
+      const updateExpense = vi.fn().mockRejectedValueOnce(new Error('Failed to fetch')).mockResolvedValue(saved);
+      const { card } = await offer({ updateExpense });
+      fireEvent.click(within(card).getByRole('button', { name: 'Confirm' }));
+      await within(card).findByText('Failed to fetch');
+      fireEvent.click(within(card).getByRole('button', { name: 'Confirm' }));
+      await within(card).findByText('Expense updated.');
+      expect(updateExpense.mock.calls[1][4]).toBe(updateExpense.mock.calls[0][4]);
+    });
+
+    it.each([
+      ['add_expense', 'createExpense', [{ amount: 1 }, 'csrf']],
+      ['delete_expense', 'deleteExpense', ['e1', 'csrf', 'rev-1']],
+      ['add_income', 'logIncome', [{ amount: 1 }, 'csrf']],
+      ['add_recurring_template', 'createRecurring', [{ amount: 1 }, 'csrf']],
+      ['update_recurring_template', 'updateRecurring', ['e1', { amount: 1 }, 'csrf', 'rev-1']],
+      ['delete_recurring_template', 'removeRecurring', ['e1', 'csrf', 'rev-1']],
+    ])('%s uses the request of the normal form', async (action, method, args) => {
+      const request = vi.fn().mockResolvedValue({ ...saved, undo_token: null });
+      const change = { ...edit.change, action, body: { amount: 1 } } as AskResponse['change'];
+      const { card } = await offer({ [method]: request }, { ...edit, change });
+      fireEvent.click(within(card).getByRole('button', { name: 'Confirm' }));
+      await waitFor(() => expect(request).toHaveBeenCalledWith(...args, expect.any(String)));
+    });
+  });
 });

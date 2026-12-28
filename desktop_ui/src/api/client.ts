@@ -611,9 +611,21 @@ export type AskProposal = {
   // which apply sends back as If-Match. Absent when no category was found.
   current_eur?: number | null; revision?: string;
 };
+// A change that the model offers. Nothing is saved until the user confirms it:
+// then the page sends `body` to the endpoint of the normal form.
+export type AskChange = {
+  title: string; note: string | null; id: string | null; revision: string | null;
+  fields: Array<{ label: string; value: string; was: string | null }>;
+} & (
+  | { action: 'add_expense'; body: ExpenseCreateInput }
+  | { action: 'update_expense'; body: ExpensePatchInput }
+  | { action: 'add_income'; body: IncomeCreateInput }
+  | { action: 'add_recurring_template' | 'update_recurring_template'; body: RecurringInput }
+  | { action: 'delete_expense' | 'delete_recurring_template'; body: Record<string, never> }
+);
 export type AskResponse = {
   answer: string | null; tool_calls: AskToolCall[];
-  proposal: AskProposal | null; error: string | null;
+  proposal: AskProposal | null; change?: AskChange | null; error: string | null;
   diagnostic?: string | null; requires_local_model: boolean;
   message?: string | null;
 };

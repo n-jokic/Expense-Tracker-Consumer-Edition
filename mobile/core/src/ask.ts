@@ -44,6 +44,9 @@ const HISTORY_TOOLS = new Set([
 // Periods that the month-based tools cannot answer.
 const OTHER_PERIOD = /\b(?:yesterday|today|tonight|weeks?|weekend|quarters?|years?|days|months|since)\b/;
 
+// "Delete my Lidl purchase" asks for a change, so no report can answer it.
+const CHANGE_REQUEST = /^\W*(?:(?:please|can you|could you|i want to|i would like to|i'd like to)\s+)*(?:add(?! up)|log|record|book|enter|delete|remove|cancel|edit|update(?! me)|rename|correct|change(?! in))\b/;
+
 // Mirrors _COMPARED, _COMPARE_WORDS and _CATEGORY_HINTS in ai/router.py.
 const YEAR = (group: string) => `(?:(?: of|,)? (?<${group}>20\\d\\d|this year|last year))?`;
 const COMPARED = () => new RegExp(
@@ -87,6 +90,7 @@ export function namesComparedPeriods(question: string): boolean {
 
 export function fastRoute(question: string): string | null {
   const q = question.toLowerCase();
+  if (CHANGE_REQUEST.test(q)) return null;
   for (const [re, tool] of PATTERNS) {
     if (!re.test(q)) continue;
     const namesMonth = MONTHS.some(([name]) => new RegExp(`\\b${name}\\b`).test(q));

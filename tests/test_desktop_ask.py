@@ -201,7 +201,8 @@ def test_planner_question_without_provider_reports_requires_local_model(
     response = _ask(client, "What mindset should I have about money?", csrf)
     assert response.status_code == 200
     assert response.json() == {
-        "answer": None, "tool_calls": [], "proposal": None, "error": None,
+        "answer": None, "tool_calls": [], "proposal": None, "change": None,
+        "error": None,
         "diagnostic": None,
         "requires_local_model": True,
         "message": response.json()["message"],
@@ -602,31 +603,207 @@ def test_one_users_key_and_revision_do_not_reach_another_user(tmp_path) -> None:
         assert _ticks(uid) == 1 and len(_budget_rows(uid)) == 1
 
 
-def test_the_model_cannot_write_through_ask(tmp_path, monkeypatch) -> None:
-    client, csrf, uid = _web_session_user(tmp_path, "readonly")
+def _model(monkeypatch, uid: int, *replies: dict | str) -> list[str]:
+    """A stubbed API provider that gives ``replies``; returns its prompts."""
+    from types import SimpleNamespace
     from crypto import encrypt_str
     save_settings(uid, {"ai_provider": "api", "ai_api_kind": "openai_compatible",
                         "ai_api_base": "https://stub.invalid/v1",
                         "ai_api_model": "stub-model",
                         "ai_api_key_enc": encrypt_str("sk-test-key-1234567890")})
-    replies = iter([
-        json.dumps({"tool": "add_expense", "arguments": {
-            "description": "sk-test-key-1234567890", "amount_eur": 5,
-            "confirm": True}}),
-        json.dumps({"tool": "__answer__"}), "Done."])
+    queue = [reply if isinstance(reply, str) else json.dumps(reply) for reply in replies]
+    prompts: list[str] = []
 
-    def _fake_post(_url, **_kwargs):
-        from types import SimpleNamespace
-        reply = next(replies)
+    def _fake_post(_url, **kwargs):
+        prompts.append(json.dumps(kwargs["json"]))
+        content = queue.pop(0) if queue else "Done."
         return SimpleNamespace(status_code=200, headers={},
                                raise_for_status=lambda: None,
                                json=lambda: {"choices": [
-                                   {"message": {"content": reply}}]})
+                                   {"message": {"content": content}}]})
 
     monkeypatch.setattr(llm.requests, "post", _fake_post)
-    response = _ask(client, "What mindset should I have about money?", csrf)
-    assert response.status_code == 200
-    call = response.json()["tool_calls"][0]
-    assert call["error"] == "tool not allowed: add_expense"
-    assert "sk-test-key" not in response.text
+    return prompts
+
+
+def _call(tool: str, **arguments) -> dict:
+    return {"tool": tool, "arguments": arguments}
+
+
+def _send(client, method: str, path: str, csrf: str, body: dict | None = None,
+          key: str = "confirm-1", revision: str | None = None):
+    headers = {"X-CSRF-Token": csrf, "Idempotency-Key": key}
+    if revision:
+        headers["If-Match"] = revision
+    return client.request(method, f"/api/web/v1{path}", json=body, headers=headers)
+
+
+def test_a_small_expense_is_only_offered_and_saved_by_the_user(
+        tmp_path, monkeypatch) -> None:
+    client, csrf, uid = _web_session_user(tmp_path, "offeradd")
+    _model(monkeypatch, uid, _call(
+        "add_expense", description="Lunch", amount="5", category="dining out",
+        confirm=True, dry_run=False))
+    response = _ask(client, "Add 5 euro for lunch", csrf)
+    assert response.status_code == 200, response.text
+    body = response.json()
+    change = body["change"]
     assert get_expenses(uid).empty and _ticks(uid) == 0
+    assert "Nothing is saved until you confirm" in body["answer"]
+    assert (change["action"], change["id"], change["revision"]) == ("add_expense", None, None)
+    assert change["body"] == {"description": "Lunch", "amount": 5.0, "currency": "EUR",
+                              "category": "Dining Out", "subcategory": "",
+                              "date": DAY.isoformat()}
+    assert {"label": "Amount", "value": "5.00 EUR", "was": None} in change["fields"]
+
+    for _ in range(2):  # the retry of a lost response saves nothing more
+        saved = _send(client, "POST", "/activity/expenses", csrf, change["body"])
+        assert saved.status_code == 200, saved.text
+    assert list(get_expenses(uid)["amount_eur"]) == [5.0]
+    undone = _send(client, "POST", "/activity/undo", csrf,
+                   {"token_id": saved.json()["undo_token"]}, key="undo-1")
+    assert undone.status_code == 200 and get_expenses(uid).empty
+
+
+def test_an_edit_uses_a_reference_and_a_stale_offer_conflicts(
+        tmp_path, monkeypatch) -> None:
+    client, csrf, uid = _web_session_user(tmp_path, "offeredit")
+    _seed_expense(uid, 12.0, "Lidl")
+    expense_id = get_expenses(uid)["id"].iloc[0]
+    prompts = _model(monkeypatch, uid, _call("search_transactions", query="Lidl"),
+                     _call("update_expense", ref="E1", amount=15))
+    change = _ask(client, "Change my Lidl purchase to 15", csrf).json()["change"]
+    assert expense_id not in "".join(prompts), "an external provider sees no id"
+    assert '\\"ref\\": \\"E1\\"' in prompts[1]
+    assert (change["id"], change["body"]) == (expense_id, {"amount": 15.0})
+    assert {"label": "Amount", "value": "15.00 EUR", "was": "12.00 EUR"} in change["fields"]
+    assert list(get_expenses(uid)["amount_eur"]) == [12.0]
+
+    path = f"/activity/expenses/{expense_id}"
+    assert _send(client, "PATCH", path, csrf, change["body"]).status_code == 428
+    saved = _send(client, "PATCH", path, csrf, change["body"], "edit-1", change["revision"])
+    assert saved.status_code == 200, saved.text
+    stale = _send(client, "PATCH", path, csrf, {"amount": 20}, "edit-2", change["revision"])
+    assert stale.status_code == 409
+    assert list(get_expenses(uid)["amount_eur"]) == [15.0]
+
+
+def test_a_delete_is_offered_with_the_stored_values(tmp_path, monkeypatch) -> None:
+    client, csrf, uid = _web_session_user(tmp_path, "offerdelete")
+    _seed_expense(uid, 12.0, "Lidl")
+    _model(monkeypatch, uid, _call("search_transactions", query="Lidl"),
+           _call("delete_expense", ref="E1"))
+    change = _ask(client, "Delete my Lidl purchase", csrf).json()["change"]
+    assert {"label": "Description", "value": "Lidl", "was": None} in change["fields"]
+    assert len(get_expenses(uid)) == 1
+    deleted = _send(client, "DELETE", f"/activity/expenses/{change['id']}", csrf,
+                    revision=change["revision"])
+    assert deleted.status_code == 200 and get_expenses(uid).empty
+
+
+def test_income_and_recurring_offers_fit_their_endpoints(tmp_path, monkeypatch) -> None:
+    client, csrf, uid = _web_session_user(tmp_path, "offerother")
+    from services.recurring_commands import list_recurring
+
+    _model(monkeypatch, uid, _call("add_income", amount=300, income_type="Freelance"))
+    change = _ask(client, "Add 300 euro of freelance income", csrf).json()["change"]
+    saved = _send(client, "POST", "/income/entries", csrf, change["body"], "i1")
+    assert saved.status_code == 200, saved.text
+
+    _model(monkeypatch, uid, _call(
+        "add_recurring_template", description="Gym", amount=30, category="Health", due_day=5))
+    change = _ask(client, "Add a recurring bill for the gym, 30 euro", csrf).json()["change"]
+    saved = _send(client, "POST", "/plan/recurring", csrf, change["body"], "r1")
+    assert saved.status_code == 200, saved.text
+
+    _model(monkeypatch, uid, _call("recurring_costs"),
+           _call("update_recurring_template", ref="B1", amount=35))
+    change = _ask(client, "Change my recurring gym bill to 35", csrf).json()["change"]
+    assert list_recurring(uid)["items"][0]["amount"] == 30
+    path = f"/plan/recurring/{change['id']}"
+    saved = _send(client, "PATCH", path, csrf, change["body"], "r2", change["revision"])
+    assert saved.status_code == 200, saved.text
+    [item] = list_recurring(uid)["items"]
+    assert (item["amount"], item["due_day"], item["category"]) == (35, 5, "Health")
+
+    _model(monkeypatch, uid, _call("recurring_costs"),
+           _call("delete_recurring_template", ref="B1"))
+    change = _ask(client, "Remove my recurring gym bill", csrf).json()["change"]
+    assert list_recurring(uid)["items"][0]["active"]
+    saved = _send(client, "DELETE", path, csrf, key="r3", revision=change["revision"])
+    assert saved.status_code == 200 and not list_recurring(uid)["items"][0]["active"]
+
+
+@pytest.mark.parametrize("call, reason", [
+    (_call("update_expense", ref="E9", amount=5), "Unknown ref"),
+    (_call("update_expense", ref="E1", description="[EMAIL_REDACTED]"), "redacted"),
+    (_call("update_expense", ref="E1", amount=12), "already has these values"),
+    (_call("update_expense", ref="E1", amount="nan"), "finite"),
+    (_call("update_expense", ref="E1", date="soon"), "soon"),
+    (_call("delete_recurring_template", ref="E1"), "Unknown ref"),
+    (_call("add_expense", description=" ", amount=5), "description is empty"),
+    (_call("add_recurring_template", description="Gym", amount=5, category="Health",
+           due_day=[1]), "due_day must be"),
+    (_call("add_expense", description="Lunch", amount=5, category="Nonsense"), "Unknown category"),
+    # The arguments of the mutation tools that the old page runs.
+    (_call("add_expense", description="Lunch", amount_eur=5), "Missing: ['amount']"),
+    (_call("link_purchase_to_goal", purchase_id="p", goal_ref="g"), "tool not allowed"),
+])
+def test_a_wrong_offer_goes_back_to_the_model(tmp_path, monkeypatch, call, reason) -> None:
+    client, csrf, uid = _web_session_user(tmp_path, "offerwrong")
+    _seed_expense(uid, 12.0, "Lidl")
+    prompts = _model(monkeypatch, uid, _call("search_transactions", query="Lidl"),
+                     call, {"tool": "__answer__"})
+    response = _ask(client, "Please correct my last entry", csrf)
+    assert response.status_code == 200, response.text
+    assert response.json()["change"] is None
+    assert response.json()["answer"] == "No entry was changed. Done."
+    assert reason in response.json()["tool_calls"][1]["error"]
+    assert "PRIOR TOOL RESULTS" in prompts[2] and "error" in prompts[2]
+    assert list(get_expenses(uid)["amount_eur"]) == [12.0]
+
+
+@pytest.mark.parametrize("question, answer, notice", [
+    ("Delete my Lidl purchase", "Sure.", True),
+    ("Yes please", "I deleted it.", True),
+    ("Yes please", "Done.", True),
+    ("What mindset should I have about money?", "Be patient.", False),
+])
+def test_an_answer_cannot_claim_a_change(
+        tmp_path, monkeypatch, question, answer, notice) -> None:
+    client, csrf, uid = _web_session_user(tmp_path, "claim")
+    _model(monkeypatch, uid, _call("savings_status"), {"tool": "__answer__"}, answer)
+    body = _ask(client, question, csrf).json()
+    assert body["change"] is None
+    assert body["answer"] == ("No entry was changed. " if notice else "") + answer
+
+
+def test_a_repaired_call_cannot_write_either(tmp_path, monkeypatch) -> None:
+    client, csrf, uid = _web_session_user(tmp_path, "offerrepair")
+    _model(monkeypatch, uid, _call("search_transactions"),  # no query: one repair
+           _call("add_expense", description="Lunch", amount_eur=5, confirm=True),
+           {"tool": "__answer__"})
+    response = _ask(client, "Please correct my last entry", csrf)
+    assert response.json()["tool_calls"][0]["error"] == "tool not allowed: add_expense"
+    assert get_expenses(uid).empty and _ticks(uid) == 0
+
+
+def test_the_kill_switch_stops_an_offer(tmp_path, monkeypatch) -> None:
+    from ai import safety
+    client, csrf, uid = _web_session_user(tmp_path, "offerkill")
+    monkeypatch.setattr(safety, "ALLOWED_MUTATIONS", set())
+    _model(monkeypatch, uid, _call("add_expense", description="Lunch", amount=5),
+           {"tool": "__answer__"})
+    body = _ask(client, "Add 5 euro for lunch", csrf).json()
+    assert body["change"] is None
+    assert body["tool_calls"][0]["error"] == "tool not allowed: add_expense"
+
+
+@pytest.mark.parametrize("question, tool", [
+    ("Delete my Lidl purchase", None), ("Please cancel my recurring gym bill", None),
+    ("Add up my spending this month", "aggregate_spending"),
+    ("Update me on my spending this month", "aggregate_spending"),
+])
+def test_a_change_request_skips_the_reports(question, tool) -> None:
+    from ai.router import fast_route
+    assert fast_route(question) == tool
