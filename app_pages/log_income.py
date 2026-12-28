@@ -12,12 +12,13 @@ import streamlit as st
 
 import queries as q
 from db import (
-    add_income, update_income, soft_delete_income, restore_income,
+    add_income, get_session, update_income, soft_delete_income, restore_income,
     get_salary_raises, record_salary_raise,
     SALARY_TEMPLATE_NAME, add_income_template, update_income_template,
     delete_income_template, sync_salary_income_template,
 )
-from services.commands import apply_auto_allocations
+from services.commands import (apply_auto_allocations, income_allocations,
+                               undo_auto_allocations)
 from ui.panel import PanelSpec, page_kpi_band, panel
 from utils import (
     INCOME_SOURCES, INCOME_TYPES, SUPPORTED_CURRENCIES, MAX_AMOUNT,
@@ -190,7 +191,7 @@ def log_income_template_dialog(row):
             st.rerun()
         ae = to_eur(float(amount), cur, rates)
         try:
-            add_income(user_id, {
+            new_id = add_income(user_id, {
                 "date": pay_date, "source": str(row["description"]),
                 "income_type": str(row.get("income_type") or "Other"),
                 "hours": None, "rate": None,
@@ -203,7 +204,8 @@ def log_income_template_dialog(row):
             st.error(f"Couldn't save: {e}")
             return
         _alloc = apply_auto_allocations(
-            user_id, income_amount_eur=ae, income_date=pay_date)
+            user_id, income_amount_eur=ae, income_date=pay_date,
+            income_id=new_id)
         if _alloc.get("enabled"):
             st.session_state["last_auto_alloc"] = _alloc
             for _a in _alloc.get("applied", []):
@@ -466,13 +468,15 @@ if saved:
         st.toast("Already saved — duplicate prevented.", icon=":material/check:")
         st.rerun()
     try:
-        add_income(user_id, {
+        new_id = add_income(user_id, {
             "date": inc_date, "source": inc_type, "income_type": inc_type,
             "hours": hours_val, "rate": rate_val,
             "budgeted": budgeted_val, "actual": actual_val,
             "currency": cur, "budgeted_eur": be, "actual_eur": ae, "notes": notes,
         })
-        if inc_type == "Salary" and raise_cb and not use_fixed and actual_val > salary_amount + 0.005:
+        is_raise = (actual_val > salary_amount + 0.005 if cur == salary_currency
+                    else ae > to_eur(salary_amount, salary_currency, rates) + 0.005)
+        if inc_type == "Salary" and raise_cb and not use_fixed and is_raise:
             # C2: raises are history — one txn writes the SalaryRaise row AND
             # bumps the fixed salary (effective from this income's date).
             record_salary_raise(
@@ -485,7 +489,8 @@ if saved:
             st.toast("Raise recorded — fixed salary updated!", icon=":material/trending_up:")
         # D2: %-auto-allocation of this income (never aborts the save).
         _alloc = apply_auto_allocations(
-            user_id, income_amount_eur=ae, income_date=inc_date)
+            user_id, income_amount_eur=ae, income_date=inc_date,
+            income_id=new_id)
         if _alloc.get("enabled"):
             st.session_state["last_auto_alloc"] = _alloc
             for _a in _alloc.get("applied", []):
@@ -579,10 +584,19 @@ if not dfi.empty:
                       for _, r in dfi.iterrows()]
         sel_idx = st.selectbox("Select entry", range(len(del_labels)),
                                format_func=lambda i: del_labels[i], key="inc_del_sel")
+        del_id = del_ids[sel_idx]
+        with get_session() as s:
+            n_auto = len(income_allocations(s, user_id, [del_id]).get(del_id, []))
+        undo_auto = n_auto > 0 and st.checkbox(
+            f"Also undo the {n_auto} automatic deposit(s) and loan payment(s) made "
+            "from this income", value=False, key=f"inc_del_undo_{del_id}")
         if st.button("Move to trash", type="secondary", key="inc_del_btn", width="stretch",
                      icon=":material/delete:"):
             try:
-                soft_delete_income(user_id, del_ids[sel_idx])
+                with get_session() as s:
+                    if undo_auto:
+                        undo_auto_allocations(s, user_id, del_id)
+                    soft_delete_income(user_id, del_id, session=s)
             except Exception as e:
                 st.error(f"Couldn't save: {e}")
             else:

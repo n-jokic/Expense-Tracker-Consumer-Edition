@@ -86,3 +86,10 @@ class DesktopSessionStore:
         with self._lock:
             if token:
                 self._sessions.pop(token, None)
+
+    def revoke_user(self, user_id: int) -> None:
+        """End every session of one user."""
+        with self._lock:
+            self._sessions = {token: record for token, record
+                              in self._sessions.items()
+                              if record.user_id != int(user_id)}

@@ -80,6 +80,11 @@ E2E_INCOME_PASSWORD = "e2e-income-password-1234"
 E2E_PLAN_USERNAME = "e2e_plan_user"
 E2E_PLAN_PASSWORD = "e2e-plan-password-1234"
 
+# Kept in sync with desktop_ui/e2e/account.e2e.ts, which changes the password
+# and then deletes the account.
+E2E_ACCOUNT_USERNAME = "e2e_account_user"
+E2E_ACCOUNT_PASSWORD = "e2e-account-password-1234"
+
 
 def _configure_environment(db_dir: Path) -> None:
     """Point db/crypto at a throwaway plain-SQLite DB before they are imported.
@@ -146,6 +151,16 @@ def _seed_plan_actions_user() -> int:
     """Fourth harness identity: recurring, loan and planned purchase specs."""
     return _seed_income_user(E2E_PLAN_USERNAME, E2E_PLAN_PASSWORD,
                              "E2E Plan User", 5000.0, "e2e plan seed")
+
+
+def _seed_account_user() -> int:
+    """Fifth harness identity: password, category and account deletion spec."""
+    import db
+    user_id = _seed_income_user(E2E_ACCOUNT_USERNAME, E2E_ACCOUNT_PASSWORD,
+                                "E2E Account User", 1000.0, "e2e account seed")
+    for row in SEED_EXPENSES:
+        db.add_expense(user_id, dict(row))
+    return user_id
 
 
 def _seed_terms_user() -> int:
@@ -240,6 +255,7 @@ def main() -> int:
     _seed_income_user(E2E_INCOME_USERNAME, E2E_INCOME_PASSWORD,
                       "E2E Income User", 1000.0, "e2e income seed")
     _seed_plan_actions_user()
+    _seed_account_user()
     application = create_app(
         session_store=DesktopSessionStore(startup_secret=E2E_SECRET),
         assets_root=assets_root,

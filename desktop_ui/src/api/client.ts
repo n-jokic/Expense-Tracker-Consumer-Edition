@@ -159,6 +159,12 @@ export type PlanResponse = {
   debt: { total_debt_eur: number; monthly_payments_eur: number; debt_free_date: string | null; active_loan_count: number };
   big_purchases: Array<{ id: string; name: string; category: string; price_eur: number; status: string; importance: string; funding_source: string }>;
 };
+// Settings categories (NJO-14). Changes send the list `revision` as If-Match.
+export type SettingsCategory = {
+  name: string; subcategories: string[]; reserved: boolean;
+  expense_count: number; recurring_count: number; budget_count: number;
+};
+export type SettingsCategories = { categories: SettingsCategory[]; revision: string };
 // Plan recurring templates (NJO-13). Changes send `revision` as If-Match.
 export type RecurringInput = {
   description: string; category: string; subcategory: string;
@@ -564,6 +570,8 @@ export type IncomeEntry = {
   currency: string; budgeted_eur: number; actual_eur: number; notes: string;
   // read_only: the entry belongs to another money flow, such as term interest.
   read_only: boolean; revision: string;
+  // Automatic deposits and loan payments that were made from this income.
+  allocations: { type: 'goal' | 'loan'; name: string; amount_eur: number }[];
 };
 export type IncomeResponse = {
   start: string; end_exclusive: string; entries: IncomeEntry[]; total_eur: number;
@@ -874,8 +882,8 @@ export function createApiClient(baseUrl = '') {
       post<IncomeMutationResponse>('/api/web/v1/income/entries', body, csrfToken, idempotencyKey),
     updateIncome: (id: string, body: IncomePatchInput, csrfToken: string, revision: string, idempotencyKey?: string) =>
       patch<IncomeMutationResponse>(`/api/web/v1/income/entries/${encodeURIComponent(id)}`, body, csrfToken, revision, idempotencyKey),
-    deleteIncome: (id: string, csrfToken: string, revision: string, idempotencyKey?: string) =>
-      remove<IncomeMutationResponse>(`/api/web/v1/income/entries/${encodeURIComponent(id)}`, csrfToken, revision, idempotencyKey),
+    deleteIncome: (id: string, undoAllocations: boolean, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      remove<IncomeMutationResponse>(`/api/web/v1/income/entries/${encodeURIComponent(id)}?undo_allocations=${undoAllocations}`, csrfToken, revision, idempotencyKey),
     restoreIncome: (id: string, csrfToken: string, revision: string, idempotencyKey?: string) =>
       post<IncomeMutationResponse>(`/api/web/v1/income/entries/${encodeURIComponent(id)}/restore`, {}, csrfToken, idempotencyKey, revision),
     saveSalary: (body: { amount: number; currency: string; day: number; active: boolean }, csrfToken: string, revision: string, idempotencyKey?: string) =>
@@ -917,6 +925,19 @@ export function createApiClient(baseUrl = '') {
       patch<MutationResponse>('/api/web/v1/settings', body, csrfToken, revision, idempotencyKey),
     refreshRates: (csrfToken: string, idempotencyKey?: string) =>
       post<MutationResponse>('/api/web/v1/settings/rates/refresh', {}, csrfToken, idempotencyKey),
+    changePassword: (body: { current_password: string; new_password: string }, csrfToken: string, idempotencyKey?: string) =>
+      post<MutationResponse>('/api/web/v1/account/password', body, csrfToken, idempotencyKey),
+    deleteAccount: (csrfToken: string) =>
+      post<{ authenticated: boolean }>('/api/web/v1/account/delete', { confirm: 'DELETE' }, csrfToken),
+    categories: () => get<SettingsCategories>('/api/web/v1/settings/categories'),
+    addCategory: (body: { name: string; subcategories: string[] }, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      post<MutationResponse>('/api/web/v1/settings/categories', body, csrfToken, idempotencyKey, revision),
+    editCategory: (body: { name: string; new_name: string; subcategories: string[] }, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      post<MutationResponse>('/api/web/v1/settings/categories/edit', body, csrfToken, idempotencyKey, revision),
+    reorderCategories: (names: string[], csrfToken: string, revision: string, idempotencyKey?: string) =>
+      post<MutationResponse>('/api/web/v1/settings/categories/reorder', { names }, csrfToken, idempotencyKey, revision),
+    deleteCategory: (body: { name: string; move_to: string | null }, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      post<MutationResponse>('/api/web/v1/settings/categories/delete', body, csrfToken, idempotencyKey, revision),
     aiSettings: () => get<AiSettingsView>('/api/web/v1/settings/ai'),
     updateAiSettings: (body: AiSettingsUpdateInput, csrfToken: string, revision: string, idempotencyKey?: string) =>
       patch<MutationResponse>('/api/web/v1/settings/ai', body, csrfToken, revision, idempotencyKey),
