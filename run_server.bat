@@ -1,8 +1,7 @@
 @echo off
-rem ── Expense Tracker — run the server and make it reachable from your phone ──
-rem The app uses plain HTTP by default, the phone sync API uses HTTPS.
-rem HTTPS for both (self-signed certificate):  set EXPENSE_TRACKER_TLS=1
-rem Plain HTTP for both:                       set EXPENSE_TRACKER_TLS=0
+rem -- Expense Tracker: start the desktop app and its phone sync API --
+rem The phone sync API uses HTTPS. Plain HTTP:  set EXPENSE_TRACKER_TLS=0
+rem Data folder: "data" next to this file, or EXPENSE_TRACKER_DATA_DIR.
 cd /d "%~dp0"
 setlocal EnableExtensions
 
@@ -33,19 +32,15 @@ echo.
 echo  ============================================================
 echo    Expense Tracker
 echo  ============================================================
-echo    The app opens at http://localhost:8501
-echo    On your phone (same Wi-Fi), scan the QR code in the
-echo    sidebar or open the Network URL shown when the app starts.
-echo    (Optional) For HTTPS with a self-signed certificate, set
-echo    EXPENSE_TRACKER_TLS=1 before running this script.
+echo    The app opens in its own window. Keep this window open.
 echo.
 echo    FIRST RUN: if Windows Firewall asks, allow access on
-echo    Private networks.
+echo    Private networks. Your phone needs it to sync.
 echo  ============================================================
 echo.
 
-rem Install dependencies if Streamlit is missing
-"%PYTHON%" -c "import streamlit" >nul 2>nul
+rem Install dependencies if one is missing
+"%PYTHON%" -c "import streamlit, webview" >nul 2>nul
 if errorlevel 1 (
     echo Installing dependencies...
     where uv >nul 2>nul
@@ -70,72 +65,21 @@ if errorlevel 1 (
     echo.
 )
 
-rem EXPENSE_TRACKER_TLS=1 serves the app over HTTPS too. The sync API below
-rem uses HTTPS unless the variable is 0. Both share one certificate.
-set USE_TLS=0
-if "%EXPENSE_TRACKER_TLS%"=="1" set USE_TLS=1
-set "STATE_DIR=%EXPENSE_TRACKER_DATA_DIR%"
-if not defined STATE_DIR set "STATE_DIR=%CD%\data"
-set "EXPENSE_TRACKER_DATA_DIR=%STATE_DIR%"
-if not exist "%STATE_DIR%" mkdir "%STATE_DIR%"
-if not "%EXPENSE_TRACKER_TLS%"=="0" (
-    rem make_cert.py and Streamlit use the same configured state directory.
-    "%PYTHON%" make_cert.py
-    if errorlevel 1 (
-        echo Failed to create the TLS certificate. Install cryptography and retry.
-        pause
-        exit /b 1
-    )
+rem Build the pages when they are missing or older than their source files.
+"%PYTHON%" tools\build_desktop_ui.py
+if errorlevel 1 goto :ui_failed
+
+rem The launcher starts the phone sync API and opens the window. It also makes
+rem the TLS certificate once, in the data folder.
+"%PYTHON%" launcher.py
+if errorlevel 1 (
+    pause
+    exit /b 1
 )
+exit /b 0
 
-rem Start or validate the phone sync API. API_PORT takes precedence over the
-rem legacy SYNC_PORT name. An unknown listener is never silently reused.
-set "SYNC_PORT=%EXPENSE_TRACKER_API_PORT%"
-if not defined SYNC_PORT set "SYNC_PORT=%EXPENSE_TRACKER_SYNC_PORT%"
-if not defined SYNC_PORT set "SYNC_PORT=8502"
-set "EXPENSE_TRACKER_API_PORT=%SYNC_PORT%"
-set "EXPENSE_TRACKER_SYNC_PORT=%SYNC_PORT%"
-set "API_PID="
-powershell -NoProfile -Command "$p=[int]('%SYNC_PORT%'); if ($p -lt 1 -or $p -gt 65535) { exit 5 }; $listener=Get-NetTCPConnection -LocalPort $p -State Listen -ErrorAction SilentlyContinue | Where-Object { $_.LocalAddress -in @('0.0.0.0','127.0.0.1','::','::1') }; if (-not $listener) { exit 2 }"
-if errorlevel 5 goto :api_config_failed
-if errorlevel 2 (
-    for /f "delims=" %%P in ('powershell -NoProfile -Command "$p=Start-Process -FilePath '%PYTHON%' -ArgumentList 'api.py' -WorkingDirectory '%CD%' -WindowStyle Minimized -PassThru; $p.Id"') do set "API_PID=%%P"
-) else (
-    "%PYTHON%" launcher.py --api-health 3
-    if errorlevel 1 goto :api_unknown
-    echo.
-    echo    Verified Sync API already running on port %SYNC_PORT% - skipping.
-)
-
-rem A newly started API must prove it is Sync v4 before Streamlit starts.
-"%PYTHON%" launcher.py --api-health 60
-if errorlevel 1 goto :api_start_failed
-
-if "%USE_TLS%"=="1" (
-    "%PYTHON%" -m streamlit run app.py --server.address 0.0.0.0 --server.sslCertFile "%STATE_DIR%\certs\cert.pem" --server.sslKeyFile "%STATE_DIR%\certs\key.pem" --server.headless true
-) else (
-    "%PYTHON%" -m streamlit run app.py --server.address 0.0.0.0 --server.headless true
-)
-
-if defined API_PID powershell -NoProfile -Command "$p=Get-Process -Id %API_PID% -ErrorAction SilentlyContinue; if ($p -and $p.Path -eq '%PYTHON%') { Stop-Process -Id %API_PID% -Force }"
-
-pause
-exit /b %errorlevel%
-
-:api_config_failed
-echo EXPENSE_TRACKER_API_PORT or EXPENSE_TRACKER_SYNC_PORT must be between 1 and 65535.
-pause
-exit /b 1
-
-:api_unknown
-echo A listener exists on port %SYNC_PORT%, but it is not a healthy Sync API v4 service.
-echo Close the conflicting service and retry.
-pause
-exit /b 1
-
-:api_start_failed
-if defined API_PID powershell -NoProfile -Command "$p=Get-Process -Id %API_PID% -ErrorAction SilentlyContinue; if ($p -and $p.Path -eq '%PYTHON%') { Stop-Process -Id %API_PID% -Force }"
-echo Sync API v4 did not become healthy on port %SYNC_PORT%.
+:ui_failed
+echo The desktop pages could not be built. See the message above.
 pause
 exit /b 1
 

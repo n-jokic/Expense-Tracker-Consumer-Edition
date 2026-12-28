@@ -1,6 +1,6 @@
 # Architecture Overview — Expense Tracker Consumer Edition
 
-> **Entry:** `app.py` → `app_pages/*` for the Streamlit app, `launcher.py --desktop` → `server/desktop/app.py` + `desktop_ui/` for the desktop app. **Writes:** `services/`. **Persistence:** `db.py` + SQLCipher + `queries.py` versioned cache. **Domain:** `domain/`, `utils.py`, `finance.py`, `rates.py`. Read this first — one page to orient any agent.
+> **Entry:** `launcher.py --browser` → `app.py` → `app_pages/*` for the old Streamlit app, `launcher.py` → `server/desktop/app.py` + `desktop_ui/` for the desktop app. **Writes:** `services/`. **Persistence:** `db.py` + SQLCipher + `queries.py` versioned cache. **Domain:** `domain/`, `utils.py`, `finance.py`, `rates.py`. Read this first — one page to orient any agent.
 >
 > Sections 6 and 7 describe only the Streamlit app.
 

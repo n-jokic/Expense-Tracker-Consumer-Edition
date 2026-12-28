@@ -1,8 +1,7 @@
-# ── Expense Tracker — run the server and make it reachable from your phone ──
-# Usage:  .\run_server.ps1   (or right-click → "Run with PowerShell")
-# The app uses plain HTTP by default, the phone sync API uses HTTPS.
-# HTTPS for both (self-signed certificate):  $env:EXPENSE_TRACKER_TLS = "1"
-# Plain HTTP for both:                       $env:EXPENSE_TRACKER_TLS = "0"
+# -- Expense Tracker: start the desktop app and its phone sync API --
+# Usage:  .\run_server.ps1   (or right-click, "Run with PowerShell")
+# The phone sync API uses HTTPS. Plain HTTP:  $env:EXPENSE_TRACKER_TLS = "0"
+# Data folder: "data" next to this file, or $env:EXPENSE_TRACKER_DATA_DIR.
 
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
@@ -55,19 +54,15 @@ Write-Host ""
 Write-Host " ============================================================"
 Write-Host "   Expense Tracker"
 Write-Host " ============================================================"
-Write-Host "   The app opens at http://localhost:8501"
-Write-Host "   On your phone (same Wi-Fi), scan the QR code in the"
-Write-Host "   sidebar or open the Network URL shown when the app starts."
-Write-Host "   (Optional) For HTTPS with a self-signed certificate, set"
-Write-Host "   EXPENSE_TRACKER_TLS=1 before running this script."
+Write-Host "   The app opens in its own window. Keep this window open."
 Write-Host ""
 Write-Host "   FIRST RUN: if Windows Firewall asks, allow access on"
-Write-Host "   Private networks."
+Write-Host "   Private networks. Your phone needs it to sync."
 Write-Host " ============================================================"
 Write-Host ""
 
-# Install dependencies if Streamlit is missing
-& $python -c "import streamlit" 2>$null
+# Install dependencies if one is missing
+& $python -c "import streamlit, webview" 2>$null
 if ($LASTEXITCODE -ne 0) {
     Write-Host "Installing dependencies..."
     if ($uv) {
@@ -94,72 +89,15 @@ if ($LASTEXITCODE -ne 0) {
     Write-Host ""
 }
 
-# EXPENSE_TRACKER_TLS=1 serves the app over HTTPS too. The sync API below uses
-# HTTPS unless the variable is 0. Both share one certificate.
-$useTls = ($env:EXPENSE_TRACKER_TLS -eq "1")
-$stateDir = if ([string]::IsNullOrWhiteSpace($env:EXPENSE_TRACKER_DATA_DIR)) {
-    Join-Path $PSScriptRoot "data"
-} else { $env:EXPENSE_TRACKER_DATA_DIR }
-$env:EXPENSE_TRACKER_DATA_DIR = $stateDir
-New-Item -ItemType Directory -Force -Path $stateDir | Out-Null
-
-if ($env:EXPENSE_TRACKER_TLS -ne "0") {
-    # make_cert.py and Streamlit use the same configured state directory.
-    & $python make_cert.py
-    if ($LASTEXITCODE -ne 0) {
-        Write-Host "Failed to create the TLS certificate. Install cryptography and retry." -ForegroundColor Red
-        Read-Host "Press Enter to exit"
-        exit 1
-    }
-}
-
-# Start or validate the phone sync API. API_PORT takes precedence over the
-# legacy SYNC_PORT name. An unknown listener is never silently reused.
-$syncPortText = if (-not [string]::IsNullOrWhiteSpace($env:EXPENSE_TRACKER_API_PORT)) { $env:EXPENSE_TRACKER_API_PORT } elseif (-not [string]::IsNullOrWhiteSpace($env:EXPENSE_TRACKER_SYNC_PORT)) { $env:EXPENSE_TRACKER_SYNC_PORT } else { "8502" }
-$syncPort = 0
-if (-not [int]::TryParse($syncPortText, [ref]$syncPort) -or $syncPort -lt 1 -or $syncPort -gt 65535) {
-    Write-Host "EXPENSE_TRACKER_API_PORT or EXPENSE_TRACKER_SYNC_PORT must be between 1 and 65535." -ForegroundColor Red
-    exit 1
-}
-$env:EXPENSE_TRACKER_API_PORT = "$syncPort"
-$env:EXPENSE_TRACKER_SYNC_PORT = "$syncPort"
-$apiProcess = $null
-$apiAlreadyUp = Get-NetTCPConnection -LocalPort $syncPort -State Listen -ErrorAction SilentlyContinue | Where-Object { $_.LocalAddress -in @("0.0.0.0", "127.0.0.1", "::", "::1") }
-if (-not $apiAlreadyUp) {
-    $apiProcess = Start-Process -FilePath $python -ArgumentList "api.py" -WorkingDirectory $PSScriptRoot -WindowStyle Minimized -PassThru
-} else {
-    & $python launcher.py --api-health 3
-    if ($LASTEXITCODE -ne 0) {
-        Write-Host "A listener exists on port $syncPort, but it is not a healthy Sync API v4 service. Close the conflicting service and retry." -ForegroundColor Red
-        exit 1
-    }
-    Write-Host ""
-    Write-Host "   Verified Sync API already running on port $syncPort - skipping."
-}
-
-& $python launcher.py --api-health 60
+# Build the pages when they are missing or older than their source files.
+& $python tools\build_desktop_ui.py
 if ($LASTEXITCODE -ne 0) {
-    if ($apiProcess -and -not $apiProcess.HasExited) {
-        Stop-Process -Id $apiProcess.Id -Force -ErrorAction SilentlyContinue
-    }
-    Write-Host "Sync API v4 did not become healthy on port $syncPort." -ForegroundColor Red
+    Write-Host "The desktop pages could not be built. See the message above." -ForegroundColor Red
+    Read-Host "Press Enter to exit"
     exit 1
 }
 
-$streamlitArgs = @(
-    "run", "app.py",
-    "--server.address", "0.0.0.0",
-    "--server.headless", "true"
-)
-if ($useTls) {
-    $streamlitArgs += "--server.sslCertFile", (Join-Path $stateDir "certs\cert.pem")
-    $streamlitArgs += "--server.sslKeyFile", (Join-Path $stateDir "certs\key.pem")
-}
-try {
-    & $python -m streamlit @streamlitArgs
-} finally {
-    if ($apiProcess -and -not $apiProcess.HasExited) {
-        Stop-Process -Id $apiProcess.Id -Force -ErrorAction SilentlyContinue
-    }
-}
-
+# The launcher starts the phone sync API and opens the window. It also makes
+# the TLS certificate once, in the data folder.
+& $python launcher.py
+exit $LASTEXITCODE

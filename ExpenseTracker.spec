@@ -11,9 +11,8 @@ for package in ("streamlit", "llama_cpp", "sqlcipher3", "pandas", "plotly",
     # llama.cpp is an optional local-AI runtime and is intentionally absent
     # from the base requirements. Include it when installed, but keep the
     # standard desktop build reproducible without the optional wheel.
-    # pywebview is a declared requirement, but a stripped venv should degrade
-    # to a Streamlit-only bundle instead of crashing the build (review-wave1:142).
-    if package in ("llama_cpp", "webview") and importlib.util.find_spec(package) is None:
+    # pywebview is required: without it the default app cannot open its window.
+    if package == "llama_cpp" and importlib.util.find_spec(package) is None:
         continue
     collected_datas, collected_binaries, collected_hiddenimports = collect_all(package)
     datas += collected_datas

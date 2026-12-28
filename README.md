@@ -9,8 +9,8 @@ There are three ways to use it. All of them work on one database on your PC:
 
 | Interface | What it is | State |
 |---|---|---|
-| **Browser app** (Streamlit) | A server on your PC. Any device on the same Wi-Fi opens it in a browser, so there is nothing to sync | The default. The [feature guide](#feature-guide) describes it |
-| **Desktop app** (React, own window) | The new interface, [started with `--desktop`](#new-desktop-app-preview) | Preview. It covers almost all pages; the open points are in [IMPLEMENTATION_STATUS.md](./IMPLEMENTATION_STATUS.md) |
+| **Desktop app** (React, own window) | Runs on your PC, only for this PC | The default. The open points are in [IMPLEMENTATION_STATUS.md](./IMPLEMENTATION_STATUS.md) |
+| **Browser app** (Streamlit) | A server on your PC. Any device on the same Wi-Fi opens it in a browser, so there is nothing to sync | Old, started with [`--browser`](#old-browser-app). The [feature guide](#feature-guide) describes it |
 | **Phone app** (Expo/React Native) | Works offline and [syncs with the PC](#phone-sync-api-experimental--exporeact-native-companion) | Experimental, not tested on a physical phone |
 
 ---
@@ -128,7 +128,7 @@ app is used every day without claiming a complete visual reskin:
 
 ### Source preview versus the installed desktop app
 
-The browser view started by `run_server.bat` reads the current checkout. An
+The app started by `run_server.bat` reads the current checkout. An
 already-installed `ExpenseTracker.exe` reads the files bundled when that
 installer was built, so editing the repository—or restarting an old shortcut—
 does not update its UI. Use the source preview while developing; rebuild and
@@ -223,35 +223,27 @@ run_server.bat
 ```
 
 `run_server.bat` (or `run_server.ps1`) validates `.venv` (then
-`.venv-managed`), can create `.venv` with `uv` when neither is usable, installs
-missing dependencies, and starts the server on `0.0.0.0:8501` over plain
-**HTTP**. It does not silently use an unrelated global Python interpreter.
+`.venv-managed`), can create `.venv` with `uv` when neither is usable, and
+installs missing dependencies. It does not silently use an unrelated global
+Python interpreter. Then it starts the desktop app:
 
-Open **http://localhost:8501** on the PC.
+- The app opens in its own window. It also starts the phone sync API on port
+  8502 and stops it when you close the window.
+- The pages need [Node.js](https://nodejs.org/) (CI uses 26.7.0). The script
+  builds them on the first start and after each update of the source files.
+- **It uses the same data as before:** the `data\` folder of the checkout, with
+  the same entries, key, certificate and paired phones. Set
+  `EXPENSE_TRACKER_DATA_DIR` to use another folder.
+- An installed copy keeps its own data in `%LOCALAPPDATA%\ExpenseTracker`. To
+  move there from a checkout, close both apps and copy the content of `data\`
+  into that folder, **before** the installed copy has entries of its own.
 
-### New desktop app (preview)
+### Old browser app
 
-The new interface needs one build with [Node.js](https://nodejs.org/) (CI uses
-26.7.0). Repeat the build after the frontend changes:
-
-```bat
-cd desktop_ui
-npm ci
-npm run build
-cd ..
-.venv\Scripts\python.exe launcher.py --desktop
-```
-
-- It opens its own window, and starts the phone sync API on port 8502. It
-  listens only on this PC, so a phone browser cannot open it.
-- Close the server of `run_server.bat` first, because both use port 8502.
-- **It uses another data folder than `run_server.bat`:**
-  `%LOCALAPPDATA%\ExpenseTracker` instead of `data\`. If that folder is empty,
-  the first start copies `data\` into it. Later changes in one folder do not
-  appear in the other. Set `EXPENSE_TRACKER_DATA_DIR` to use the same folder
-  for both.
-- Without `--desktop`, `launcher.py` and the installed shortcut start the
-  browser app. In an installed copy, run `ExpenseTracker.exe --desktop`.
+`.venv\Scripts\python.exe launcher.py --browser` (installed:
+`ExpenseTracker.exe --browser`) starts the old Streamlit app and opens
+**http://localhost:8501**. It uses the same data folder. Close the desktop app
+first, because both use port 8502. The old app will be removed.
 
 > **First run on an existing installation:** the database is encrypted once,
 > automatically (SQLCipher, AES-256). The key lives in `data/.secret_key` —
@@ -276,8 +268,7 @@ py -3.12 -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-Then preview the current source with `run_server.bat` and open
-`http://localhost:8501`. If `py -3.12` is unavailable, install `uv` and let
+Then start the current source with `run_server.bat`. If `py -3.12` is unavailable, install `uv` and let
 the launcher create `.venv` with `uv venv --clear --python 3.12 .venv`.
 If the launcher reports a missing interpreter or dependency, repair the
 environment first instead of falling back to an older packaged executable.
@@ -313,9 +304,9 @@ live.
 > run the verified source build, or sign the release artifacts with a publisher
 > certificate trusted by that policy before distributing them.
 
-> The app serves **plain HTTP** on your home network by default. Want HTTPS
+> The old browser app serves **plain HTTP** on your home network by default. Want HTTPS
 > for browsers instead? Set `EXPENSE_TRACKER_TLS=1` before you start
-> `run_server.bat`, `run_server.ps1` or the launcher — it generates a
+> it — it generates a
 > self-signed certificate in the `certs` folder of the data folder (once) and
 > serves the app over HTTPS. Your browser will ask you to
 > accept the certificate the first time. The phone sync API uses HTTPS with
@@ -325,7 +316,7 @@ live.
 ## 📱 Using it from your phone
 
 1. Make sure the phone is on the **same Wi-Fi** as the PC.
-2. Start the server with `run_server.bat`.
+2. Start the [old browser app](#old-browser-app).
 3. In the app sidebar you'll see a **QR code** under "Phone access" — scan it
    with the phone camera (Android: Google Lens; iOS: camera app) and the app
    opens in the phone's browser.
@@ -1195,7 +1186,7 @@ silently interpreted as a 1:1 conversion.
 | `EXPENSE_TRACKER_NO_ENCRYPT` | `1` disables SQLCipher (escape hatch; encryption is the default) | unset (encrypted) |
 | `EXPENSE_TRACKER_MCP_USERNAME` | Account the MCP server reads/writes | first-created account |
 | `EXPENSE_TRACKER_TLS` | `1` serves the app over HTTPS too (self-signed cert) and advertises `https://` LAN URLs; `0` serves the phone sync API over plain HTTP | unset (app HTTP, sync API HTTPS) |
-| `EXPENSE_TRACKER_DATA_DIR` | Folder for the database, key, certificates, backups and models | `data/` from source; `%LOCALAPPDATA%\ExpenseTracker` for the launcher and the installed app |
+| `EXPENSE_TRACKER_DATA_DIR` | Folder for the database, key, certificates, backups and models | `data/` from source; `%LOCALAPPDATA%\ExpenseTracker` for the installed app |
 | `EXPENSE_TRACKER_API_PORT` | Port of the phone sync API (older name: `EXPENSE_TRACKER_SYNC_PORT`) | 8502 |
 | `STREAMLIT_SERVER_PORT` | Streamlit port | 8501 |
 
@@ -1206,7 +1197,7 @@ app.py, app_pages/      # browser app (Streamlit): entry, sidebar, pages
 auth.py, onboarding.py  # login/registration, first-run wizard
 desktop_ui/             # new desktop app: React pages, unit and browser tests
 server/desktop/         # its local API (sessions, CSRF, one module per page)
-launcher.py             # Windows start: browser app, or --desktop
+launcher.py             # start: desktop app, or --browser for the old app
 mobile/                 # phone app (Expo/React Native) and its shared core
 api.py, sync_core.py    # phone sync API (port 8502) and sync protocol v4
 protocol/               # API contracts and golden files shared by PC and phone
@@ -1227,7 +1218,7 @@ market_data.py, rates.py       # price and exchange-rate refresh
 mcp_server.py           # MCP server for AI assistants (stdio or local HTTP)
 github_backup.py        # encrypted backups to GitHub + restore CLI
 make_cert.py            # self-signed certificate generator
-run_server.bat/.ps1     # start the browser app + sync API (HTTP by default)
+run_server.bat/.ps1     # start the desktop app + sync API from source
 build_exe.bat, ExpenseTracker.spec, installer.iss  # Windows package
 compose.yaml, Caddyfile, Dockerfile                # server deployment
 tests/, tools/          # Python tests; golden-file and test helpers
@@ -1311,9 +1302,8 @@ Cloudflare Tunnel) and disable open registration as above.
 
 Active work is tracked in Linear, not here. The next steps are:
 
-- **Desktop app as the default** — after the open points in
-  [IMPLEMENTATION_STATUS.md](./IMPLEMENTATION_STATUS.md), a test of the Windows
-  package (NJO-17) and a release decision (NJO-19).
+- **Remove the old browser app** (NJO-19), and test the Windows package
+  (NJO-17).
 - **Phone app** — a test on a physical phone (NJO-18).
 - **OCR** — an optional document model must first pass the
   [receipt benchmark](./reports/ocr-model-evaluation.md).
