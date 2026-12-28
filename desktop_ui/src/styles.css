@@ -45,6 +45,7 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 .inline-form input { flex: 1; }
 .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-3); }
 .kpi-grid .state-card { margin-top: 0; }
+.kpi-grid + .activity-actions { margin-top: var(--space-4); }
 .kpi-value { display: block; font-size: 1.5rem; margin-top: var(--space-2); }
 .activity-row { display: flex; justify-content: space-between; gap: var(--space-3); padding: var(--space-3) 0; border-bottom: 1px solid var(--border); }
 .activity-form { display: grid; gap: var(--space-2); max-width: 32rem; }
