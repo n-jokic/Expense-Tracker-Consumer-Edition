@@ -32,7 +32,7 @@ from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from db import (init_db, complete_pairing, device_by_token, touch_device_sync,
-                bump_data_revision, get_settings, effective_taxonomy,
+                new_sync_cursor, bump_data_revision, get_settings, effective_taxonomy,
                 get_data_revision, get_household_by_member,
                 get_sync_conflicts, resolve_sync_conflict_atomic)
 from utils import get_rates
@@ -279,13 +279,14 @@ def sync_v2(req: SyncRequest, authorization: Optional[str] = Header(default=None
                                      dev.get("last_sync_at"))
     _bump_after_sync(dev["user_id"], result)
     if req.snapshot_page == 0:
+        started_at = new_sync_cursor(dev["id"])
         with _snapshot_lock:
             current = _snapshot_sessions.get(dev["id"])
             if current is None or current["page"] != 0:
                 raise HTTPException(status_code=409, detail={
                     "code": "SNAPSHOT_SESSION_REPLACED",
                     "message": "snapshot session was replaced; restart at page 0"})
-            current["started_at"] = datetime.now(timezone.utc).replace(tzinfo=None)
+            current["started_at"] = started_at
             state = deepcopy(current)
     snap, truncated, next_after = sync_core.snapshot_page(
         dev["user_id"], since, after=state["after"],

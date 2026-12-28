@@ -909,17 +909,35 @@ def list_goals(user_id: int, limit: int = 100) -> dict:
     pending accrual is display-only and never surfaces as a posted total."""
     import pandas as pd
 
-    from db import get_savings
+    from db import Savings, get_savings, get_session
     from services import finance_queries as finance
+    from services.savings_edit_commands import goal_revision
     summary = finance.get_savings_summary(int(user_id))
     frame = get_savings(int(user_id))
     currency_by_goal: dict[str, str] = {}
+    target_by_goal: dict[str, float] = {}
+    rate_by_goal: dict[str, float] = {}
+    revision_by_goal: dict[str, str] = {}
     if not frame.empty:
         ordered = frame.sort_values("date", kind="stable")
         for name, rows in ordered.groupby(
                 ordered["goal_name"].fillna("")):
             last = rows.iloc[-1]
             currency_by_goal[str(name)] = str(last.get("currency") or "EUR")
+            # Interest and term entries can carry a target or rate of 0, so
+            # the last entry alone does not tell what the goal is set to.
+            targets = rows.loc[rows["target_eur"] > 0, "target_eur"]
+            earning = rows.loc[rows["deposited_eur"] > 0, "interest_rate"]
+            target_by_goal[str(name)] = float(targets.iloc[-1]) if len(targets) else 0.0
+            rate_by_goal[str(name)] = float(earning.iloc[-1]) if len(earning) else 0.0
+        with get_session() as s:
+            live: dict[str, list] = {}
+            for row in s.query(Savings).filter(
+                    Savings.user_id == int(user_id),
+                    Savings.is_deleted.is_not(True)):
+                live.setdefault(str(row.goal_name or ""), []).append(row)
+            revision_by_goal = {name: goal_revision(rows)
+                                for name, rows in live.items()}
     interest_total = 0.0
     if not frame.empty and "accrual_key" in frame.columns:
         credits = frame.loc[frame["accrual_key"].notna(), "deposited_eur"]
@@ -929,14 +947,15 @@ def list_goals(user_id: int, limit: int = 100) -> dict:
     for goal in summary.get("goals", []):
         name = str(goal.get("goal_name") or "")
         balance = float(goal.get("balance_eur") or 0.0)
-        target = float(goal.get("target_eur") or 0.0)
+        target = target_by_goal[name]
         goals.append({
             "goal_name": name,
             "balance_eur": round(balance, 2),
             "target_eur": target,
-            "interest_rate_pct": float(goal.get("interest_rate_pct") or 0.0),
+            "interest_rate_pct": rate_by_goal[name],
             "progress": round(balance / target, 4) if target > 0 else 0.0,
             "currency": currency_by_goal.get(name, "EUR"),
+            "revision": revision_by_goal[name],
         })
     goals.sort(key=lambda item: item["goal_name"])
     return {
@@ -960,10 +979,15 @@ def list_terms(user_id: int, limit: int = 100) -> dict:
     import pandas as pd
 
     from finance import accrued_value, maturity_value
-    from db import get_savings_accounts
+    from db import SavingsAccount, get_savings_accounts, get_session
     from services import finance_queries as finance
+    from services.plan_commands import row_revision
     today = date.today()
     frame = get_savings_accounts(int(user_id))
+    with get_session() as s:
+        revisions = {str(term.id): row_revision(term) for term in
+                     s.query(SavingsAccount).filter(
+                         SavingsAccount.user_id == int(user_id))}
     terms: list[dict] = []
     if frame is not None and not frame.empty:
         for _, row in frame.head(max(1, int(limit))).iterrows():
@@ -989,9 +1013,12 @@ def list_terms(user_id: int, limit: int = 100) -> dict:
                 "id": str(row["id"]),
                 "goal_name": str(row["goal_name"] or ""),
                 "name": str(row["name"] or ""),
+                "amount": float(row["amount"] or 0.0),
                 "amount_eur": round(amount_eur, 2),
                 "currency": str(row["currency"] or "EUR"),
                 "annual_rate": rate,
+                "early_annual_rate": (None if pd.isna(row["early_annual_rate"])
+                                      else float(row["early_annual_rate"])),
                 "current_value_eur": round(float(current_value), 2),
                 "maturity_value_eur": round(float(maturity_value_eur), 2),
                 "days_left": days_left,
@@ -1000,6 +1027,7 @@ def list_terms(user_id: int, limit: int = 100) -> dict:
                 "status": status,
                 "start_date": start,
                 "maturity_date": maturity,
+                "revision": revisions[str(row["id"])],
             })
     return {
         "terms": terms,

@@ -168,7 +168,7 @@ export type SettingsCategory = {
 // `revision` as If-Match.
 export type SyncConflict = {
   id: number; table_name: string; record_id: string; title: string; created_at: string | null;
-  record_exists: boolean; fields: Array<{ name: string; device: unknown; server: unknown }>;
+  record_exists: boolean; in_trash: boolean; fields: Array<{ name: string; device: unknown; server: unknown }>;
   revision: string;
 };
 export type SyncOverview = {
@@ -227,6 +227,25 @@ export type EarlyRepaymentInput = {
   principal: number; fee_type: FeeType; fee_value: number; date: string;
   save_fee_as_default: boolean;
 };
+// Planned purchases (NJO-13). `funding_goal_ref` is a `ref` of `goals`.
+export type PurchaseStatus = 'wishlist' | 'saving' | 'bought';
+export type PurchaseInput = {
+  name: string; category: string; price: number; currency: string;
+  usage_hours: number; importance: number; status: PurchaseStatus; notes: string;
+  funding_source: 'unallocated' | 'savings_goal' | 'new_goal' | null;
+  funding_goal_ref: string | null;
+  new_goal_name?: string; new_goal_target_eur?: number;
+};
+export type PurchaseItem = Omit<PurchaseInput, 'funding_source' | 'new_goal_name' | 'new_goal_target_eur'> & {
+  id: string; funding_source: 'unallocated' | 'savings_goal' | null;
+  price_eur: number; buy_price_eur: number; funding_summary: string;
+  work_hours: number | null; quadrant: string | null; revision: string;
+};
+export type PurchasesResponse = {
+  items: PurchaseItem[]; goals: Array<{ ref: string; name: string }>;
+  hourly_rate_eur: number; hourly_rate_source: 'income' | 'salary' | 'none';
+  median_work_hours: number; median_usage_hours: number; order_revision: string;
+};
 // Pinned contracts for the Plan budget-mutation endpoints (Wave 5C-2).
 export type BudgetRow = {
   id: number; year: number; month: number;
@@ -242,7 +261,7 @@ export type OverallBudgetInput = { amount: number; currency: string };
 // Pinned contracts for the Plan savings money-flow endpoints (Wave 5D-2).
 export type SavingsGoalRow = {
   goal_name: string; balance_eur: number; target_eur: number;
-  interest_rate_pct: number; progress: number; currency: string;
+  interest_rate_pct: number; progress: number; currency: string; revision: string;
 };
 export type PlanSavingsGoalsResponse = {
   goals: SavingsGoalRow[];
@@ -269,12 +288,12 @@ export type SavingsArchiveInput = { goal_name: string };
 // today); maturity_value_eur projects to maturity; days_left/matured come
 // from the same read).
 export type SavingsTermRow = {
-  id: string; goal_name: string; name: string;
-  amount_eur: number; currency: string; annual_rate: number;
+  id: string; goal_name: string; name: string; amount: number;
+  amount_eur: number; currency: string; annual_rate: number; early_annual_rate: number | null;
   current_value_eur: number; maturity_value_eur: number;
   days_left: number | null; matured: boolean;
   status: string;
-  start_date: string | null; maturity_date: string | null;
+  start_date: string | null; maturity_date: string | null; revision: string;
 };
 export type PlanSavingsTermsResponse = {
   terms: SavingsTermRow[];
@@ -286,6 +305,28 @@ export type SavingsTermOpenInput = {
   notes?: string;
 };
 export type SavingsInterestPostInput = { asof?: string };
+export type SavingsEntry = {
+  id: string; date: string | null; goal_name: string; amount: number; currency: string;
+  amount_eur: number; target_eur: number; interest_rate: number; notes: string;
+  balance_eur: number; owner: string | null; revision: string;
+};
+export type SavingsRecords = {
+  entries: SavingsEntry[]; trash: SavingsEntry[];
+  term_trash: { id: string; name: string; goal_name: string; amount_eur: number }[];
+  goals: {
+    goal_name: string; interest_eur: number; average_entry_eur: number; target_eur: number;
+    months_to_goal: number | null; projected_date: string | null;
+  }[];
+  saved_this_year_eur: number; interest_eur: number;
+};
+export type SavingsGoalEditInput = { goal_name: string; target_eur: number; interest_rate: number };
+export type SavingsEntryEditInput = {
+  date: string; amount: number; currency: string; target_eur: number; interest_rate: number; notes: string;
+};
+export type SavingsTermEditInput = {
+  goal_name: string; name: string; amount: number; currency: string;
+  annual_rate: number; start_date: string; maturity_date: string;
+};
 export type InsightsResponse = {
   period: { start: string; end_exclusive: string };
   trend: { current_eur: number; previous_eur: number; change_pct: number; direction: string };
@@ -583,6 +624,8 @@ export type IncomeEntry = {
   currency: string; budgeted_eur: number; actual_eur: number; notes: string;
   // read_only: the entry belongs to another money flow, such as term interest.
   read_only: boolean; revision: string;
+  // Automatic deposits and loan payments that were made from this income.
+  allocations: { type: 'goal' | 'loan'; name: string; amount_eur: number }[];
 };
 export type IncomeResponse = {
   start: string; end_exclusive: string; entries: IncomeEntry[]; total_eur: number;
@@ -864,6 +907,19 @@ export function createApiClient(baseUrl = '') {
       post<MutationResponse>(`/api/web/v1/plan/loans/${encodeURIComponent(id)}/early-repayment`, body, csrfToken, idempotencyKey, revision),
     setLoanArchived: (id: string, archived: boolean, csrfToken: string, revision: string, idempotencyKey?: string) =>
       post<MutationResponse>(`/api/web/v1/plan/loans/${encodeURIComponent(id)}/${archived ? 'archive' : 'reopen'}`, {}, csrfToken, idempotencyKey, revision),
+    purchases: () => get<PurchasesResponse>('/api/web/v1/plan/purchases'),
+    createPurchase: (body: PurchaseInput, csrfToken: string, idempotencyKey?: string) =>
+      post<MutationResponse>('/api/web/v1/plan/purchases', body, csrfToken, idempotencyKey),
+    updatePurchase: (id: string, body: PurchaseInput, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      patch<MutationResponse>(`/api/web/v1/plan/purchases/${encodeURIComponent(id)}`, body, csrfToken, revision, idempotencyKey),
+    deletePurchase: (id: string, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      remove<MutationResponse>(`/api/web/v1/plan/purchases/${encodeURIComponent(id)}`, csrfToken, revision, idempotencyKey),
+    buyPurchase: (id: string, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      post<MutationResponse>(`/api/web/v1/plan/purchases/${encodeURIComponent(id)}/buy`, {}, csrfToken, idempotencyKey, revision),
+    refundPurchase: (id: string, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      post<MutationResponse>(`/api/web/v1/plan/purchases/${encodeURIComponent(id)}/refund`, {}, csrfToken, idempotencyKey, revision),
+    reorderPurchases: (body: { category: string; ids: string[] }, csrfToken: string, orderRevision: string, idempotencyKey?: string) =>
+      post<MutationResponse>('/api/web/v1/plan/purchases/reorder', body, csrfToken, idempotencyKey, orderRevision),
     savingsGoals: () => get<PlanSavingsGoalsResponse>('/api/web/v1/plan/savings/goals'),
     createSavingsGoal: (body: SavingsCreateInput, csrfToken: string, idempotencyKey?: string) =>
       post<MutationResponse>('/api/web/v1/plan/savings/goals', body, csrfToken, idempotencyKey),
@@ -877,6 +933,15 @@ export function createApiClient(baseUrl = '') {
       post<MutationResponse>('/api/web/v1/plan/savings/withdraw', body, csrfToken, idempotencyKey),
     restoreSavingsRow: (savingsId: string, csrfToken: string, idempotencyKey?: string) =>
       post<MutationResponse>(`/api/web/v1/plan/savings/rows/${encodeURIComponent(savingsId)}/restore`, {}, csrfToken, idempotencyKey),
+    savingsRecords: () => get<SavingsRecords>('/api/web/v1/plan/savings/entries'),
+    editSavingsGoal: (body: SavingsGoalEditInput, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      patch<MutationResponse>('/api/web/v1/plan/savings/goals', body, csrfToken, revision, idempotencyKey),
+    editSavingsEntry: (id: string, body: SavingsEntryEditInput, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      patch<MutationResponse>(`/api/web/v1/plan/savings/entries/${encodeURIComponent(id)}`, body, csrfToken, revision, idempotencyKey),
+    trashSavingsEntry: (id: string, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      remove<MutationResponse>(`/api/web/v1/plan/savings/entries/${encodeURIComponent(id)}`, csrfToken, revision, idempotencyKey),
+    editSavingsTerm: (id: string, body: SavingsTermEditInput, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      patch<MutationResponse>(`/api/web/v1/plan/savings/terms/${encodeURIComponent(id)}`, body, csrfToken, revision, idempotencyKey),
     savingsTerms: () => get<PlanSavingsTermsResponse>('/api/web/v1/plan/savings/terms'),
     openSavingsTerm: (body: SavingsTermOpenInput, csrfToken: string, idempotencyKey?: string) =>
       post<MutationResponse>('/api/web/v1/plan/savings/terms', body, csrfToken, idempotencyKey),
@@ -895,8 +960,8 @@ export function createApiClient(baseUrl = '') {
       post<IncomeMutationResponse>('/api/web/v1/income/entries', body, csrfToken, idempotencyKey),
     updateIncome: (id: string, body: IncomePatchInput, csrfToken: string, revision: string, idempotencyKey?: string) =>
       patch<IncomeMutationResponse>(`/api/web/v1/income/entries/${encodeURIComponent(id)}`, body, csrfToken, revision, idempotencyKey),
-    deleteIncome: (id: string, csrfToken: string, revision: string, idempotencyKey?: string) =>
-      remove<IncomeMutationResponse>(`/api/web/v1/income/entries/${encodeURIComponent(id)}`, csrfToken, revision, idempotencyKey),
+    deleteIncome: (id: string, undoAllocations: boolean, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      remove<IncomeMutationResponse>(`/api/web/v1/income/entries/${encodeURIComponent(id)}?undo_allocations=${undoAllocations}`, csrfToken, revision, idempotencyKey),
     restoreIncome: (id: string, csrfToken: string, revision: string, idempotencyKey?: string) =>
       post<IncomeMutationResponse>(`/api/web/v1/income/entries/${encodeURIComponent(id)}/restore`, {}, csrfToken, idempotencyKey, revision),
     saveSalary: (body: { amount: number; currency: string; day: number; active: boolean }, csrfToken: string, revision: string, idempotencyKey?: string) =>

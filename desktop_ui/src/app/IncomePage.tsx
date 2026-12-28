@@ -38,6 +38,7 @@ export function IncomePage({ client, live, csrfToken }: {
   const [type, setType] = useState('Salary');
   const [useFixed, setUseFixed] = useState(true);
   const [editing, setEditing] = useState<IncomeEntry | null>(null);
+  const [deleting, setDeleting] = useState<string | null>(null);
   const [editingCard, setEditingCard] = useState<IncomeCard | null>(null);
   const [rulesOn, setRulesOn] = useState(false);
   const [targets, setTargets] = useState<AllocationTarget[]>([]);
@@ -143,6 +144,11 @@ export function IncomePage({ client, live, csrfToken }: {
     };
     await change(`edit:${entry.id}`, (key) => client.updateIncome(entry.id, body, token, entry.revision, key));
     setEditing(null);
+  }
+
+  async function deleteEntry(entry: IncomeEntry, undo: boolean) {
+    setDeleting(null);
+    await change(`delete:${entry.id}:${undo}`, (key) => client.deleteIncome(entry.id, undo, token, entry.revision, key));
   }
 
   async function saveCard(event: FormEvent<HTMLFormElement>) {
@@ -258,7 +264,7 @@ export function IncomePage({ client, live, csrfToken }: {
         <h2>Income history</h2>
         <label htmlFor="income-month">Month </label>
         <input id="income-month" type="month" value={month} onChange={(event) => { if (event.target.value) setMonth(event.target.value); }} />
-        <p className="muted">Editing or deleting income does not change the deposits and loan payments that were made from it.</p>
+        <p className="muted">Editing income does not change the deposits and loan payments that were made from it. When you delete income, you can choose to undo them.</p>
         {income.entries.length === 0 ? <EmptyState message="No income in this month." /> : (
           <div aria-label="Income list">
             {income.entries.map((entry) => (editing?.id === entry.id ? (
@@ -280,7 +286,20 @@ export function IncomePage({ client, live, csrfToken }: {
                 {entry.read_only ? <small className="muted">Automatic entry</small> : (
                   <div className="activity-actions">
                     <button type="button" disabled={disabled} aria-label={`Edit ${entry.source} ${entry.date}`} onClick={() => setEditing(entry)}>Edit</button>
-                    <button type="button" disabled={disabled} aria-label={`Delete ${entry.source} ${entry.date}`} onClick={() => void change(`delete:${entry.id}`, (key) => client.deleteIncome(entry.id, token, entry.revision, key))}>Delete</button>
+                    <button type="button" disabled={disabled} aria-label={`Delete ${entry.source} ${entry.date}`} onClick={() => (entry.allocations.length > 0 ? setDeleting(entry.id) : void deleteEntry(entry, false))}>Delete</button>
+                  </div>
+                )}
+                {deleting === entry.id && (
+                  <div role="group" aria-label={`Delete ${entry.source} ${entry.date}?`}>
+                    <p>This income was split automatically. Keep these deposits and loan payments?</p>
+                    <ul className="import-issues">
+                      {entry.allocations.map((made, index) => <li key={index}>{`€${made.amount_eur.toFixed(2)} · ${made.name}`}</li>)}
+                    </ul>
+                    <div className="activity-actions">
+                      <button type="button" autoFocus disabled={disabled} onClick={() => void deleteEntry(entry, false)}>Delete income, keep them</button>
+                      <button type="button" disabled={disabled} onClick={() => void deleteEntry(entry, true)}>Delete income and undo them</button>
+                      <button type="button" disabled={busy} onClick={() => setDeleting(null)}>Cancel</button>
+                    </div>
                   </div>
                 )}
               </article>
