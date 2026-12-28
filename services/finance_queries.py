@@ -381,7 +381,7 @@ def expense_history(user_id: int, *, search: str = "",
                     categories: list[str] | None = None,
                     currencies: list[str] | None = None,
                     deleted: bool = False, limit: int = 50,
-                    offset: int = 0) -> dict:
+                    offset: int = 0, expense_id: str | None = None) -> dict:
     """One page of all active (or all trashed) expenses, newest first. An
     offset past the end gives the last page. ``search`` looks only in the
     description, as on the legacy page."""
@@ -395,7 +395,8 @@ def expense_history(user_id: int, *, search: str = "",
         rows = [row for row in session.query(Expense)
                 .filter(Expense.user_id == int(user_id),
                         Expense.is_deleted.is_(True) if deleted
-                        else Expense.is_deleted.isnot(True))
+                        else Expense.is_deleted.isnot(True),
+                        *([Expense.id == expense_id] if expense_id else []))
                 .order_by(*order, Expense.id)
                 if needle in (row.description or "").lower()
                 and (not categories or row.category in categories)
@@ -607,8 +608,11 @@ def project_savings_goal(user_id: int, goal_name: str) -> dict:
 def recurring_costs(user_id: int, limit: int = 100) -> dict:
     df = db.get_recurring(user_id)
     active = df[df["active"] == True] if not df.empty and "active" in df else df  # noqa: E712
-    bills = [{"description": str(row.get("description", "")),
+    bills = [{"id": str(row.get("id", "")),
+              "description": str(row.get("description", "")),
               "amount_eur": float(row.get("amount_eur", 0) or 0),
+              "amount": float(row.get("amount", 0) or 0),
+              "currency": str(row.get("currency") or "EUR"),
               "category": str(row.get("category", ""))}
              for _, row in active.head(limit).iterrows()]
     return {"monthly_total_eur": get_recurring_monthly_total(user_id), "bills": bills}

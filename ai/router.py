@@ -116,9 +116,19 @@ def _extract_month(question: str, today: date, tool: str = "") -> tuple[int, int
     return today.year, today.month
 
 
+# "Delete my Lidl purchase" asks for a change, so no report can answer it.
+# The phone has the same expression (mobile/core/src/ask.ts).
+_CHANGE_REQUEST = re.compile(
+    r"\W*(?:(?:please|can you|could you|i want to|i would like to|i'd like to)\s+)*"
+    r"(?:add(?! up)|log|record|book|enter|delete|remove|cancel|edit|update(?! me)"
+    r"|rename|correct|change(?! in))\b")
+
+
 def fast_route(question: str) -> str | None:
     """Return a tool name for deterministic fast-path, or None to use planner."""
     q = question.lower()
+    if _CHANGE_REQUEST.match(q):
+        return None
     for pat, tool in DETERMINISTIC_PATTERNS:
         if re.search(pat, q):
             if tool in _HISTORY_TOOLS and (

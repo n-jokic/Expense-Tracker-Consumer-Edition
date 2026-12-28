@@ -35,8 +35,11 @@ DESKTOP DELTAS from the mobile wire (each deliberate):
    transaction rows). A
    LOCAL provider counts as usable only when ``llm.local_runtime_status``
    is ready; anything else reports ``requires_local_model=true`` honestly.
-   The planner runs with ``read_only=True``: this page has no confirm or
-   undo card, so a model may not run a mutation tool.
+   The planner runs with ``offer_changes=True``: a model never writes. Its
+   mutation call comes back as ``change``, whatever the amount. The page shows
+   it, and only the user's Confirm button sends it, to the same endpoint as the
+   form for such an entry (Idempotency-Key, and the ``revision`` as If-Match
+   for an edit or a delete). So these changes do not count as agent changes.
 2. Idempotency and revision. Apply accepts an OPTIONAL Idempotency-Key and
    REQUIRES the proposal's ``revision`` as If-Match (428 without it, 409
    PROPOSAL_REVISION_CONFLICT when that budget changed since). The claim,
@@ -142,6 +145,31 @@ class AskToolCallView(BaseModel):
     chart: AskChart | None = None
 
 
+class ChangeField(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    label: str
+    value: str
+    was: str | None = None  # the value before an edit, only if it changes
+
+
+class AskChange(BaseModel):
+    """A change that the model offers (ai.changes.describe_change). ``body``
+    is the request that the page sends after the user confirms."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    action: Literal["add_expense", "update_expense", "delete_expense",
+                    "add_income", "add_recurring_template",
+                    "update_recurring_template", "delete_recurring_template"]
+    title: str
+    note: str | None = None
+    id: str | None = None
+    revision: str | None = None
+    fields: list[ChangeField]
+    body: dict[str, Any]
+
+
 class AskResponse(BaseModel):
     """The pinned ask shape — mobile's keys, plus the desktop-only
     ``message`` (the helpful requires_local_model hint) and
@@ -152,6 +180,7 @@ class AskResponse(BaseModel):
     answer: str | None = None
     tool_calls: list[AskToolCallView] = Field(default_factory=list)
     proposal: dict[str, Any] | None = None
+    change: AskChange | None = None
     error: str | None = None
     diagnostic: str | None = None
     requires_local_model: bool = False
@@ -275,10 +304,10 @@ def _planner_turn(user_id: int, question: str,
                 "Settings → AI assistant.")
     from ai.orchestrator import orchestrate
 
-    # Ask only reads: a model must not write, not even with confirm=true.
+    # A model must not write, not even with confirm=true: it only offers.
     # An earlier answer can hold data that an external provider must not get.
     return dict(orchestrate(
-        user_id, question, settings, read_only=True,
+        user_id, question, settings, offer_changes=True,
         history=[{"role": message.role, "content": _outbound_text(message.content)}
                  for message in history]))
 
@@ -309,6 +338,12 @@ def register_ask_routes(
         result = try_deterministic(user_id, body.question, settings={})
         if result is None:
             result = _planner_turn(user_id, body.question, body.history)
+        change = result.pop("change", None)
+        if change:
+            shown = ", ".join(f"{field['label']} {field['value']}"
+                              for field in change["fields"])
+            result["answer"] = (f"{change['title']}: {shown}. "
+                                "Nothing is saved until you confirm it.")
         sanitized = _sanitize_ask_result(dict(result))
         proposal = sanitized.get("proposal")
         if proposal and proposal.get("category"):
@@ -322,6 +357,9 @@ def register_ask_routes(
             answer=sanitized.get("answer"),
             tool_calls=sanitized.get("tool_calls") or [],
             proposal=sanitized.get("proposal"),
+            # Not sanitized: the user must see exactly what is saved, and the
+            # id and revision are long hex strings.
+            change=change,
             error=sanitized.get("error"),
             diagnostic=sanitized.get("diagnostic"),
             requires_local_model=bool(sanitized.get("requires_local_model",

@@ -143,6 +143,32 @@
       },
       "q": "can i afford a 50 euro purchase in March",
       "tool": "purchase_scenario"
+    },
+    {
+      "q": "Delete my Lidl purchase",
+      "tool": null
+    },
+    {
+      "q": "Could you please cancel my recurring gym bill",
+      "tool": null
+    },
+    {
+      "ambiguous": false,
+      "args": {
+        "month": 6,
+        "year": 2025
+      },
+      "q": "Add up my spending this month",
+      "tool": "aggregate_spending"
+    },
+    {
+      "ambiguous": false,
+      "args": {
+        "month": 6,
+        "year": 2025
+      },
+      "q": "Change in spending this month",
+      "tool": "aggregate_spending"
     }
   ],
   "meta": {

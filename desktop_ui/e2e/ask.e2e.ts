@@ -90,3 +90,41 @@ test('Ask: apply survives a lost response, and a stale proposal conflicts', asyn
   await page.getByRole('link', { name: 'Ask', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Earlier in this chat' })).toContainText('Show my spending trend chart');
 });
+
+test('Ask: a change that the model offers is saved only by Confirm, and can be undone', async ({ page }) => {
+  await page.goto(`/#startup_secret=${STARTUP_SECRET}`);
+  await page.locator('input[autocomplete="username"]').fill(USERNAME);
+  await page.locator('input[type="password"]').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
+  await page.getByRole('link', { name: 'Ask', exact: true }).click();
+
+  const saved = async () => {
+    const response = await page.request.get('/api/web/v1/activity/history?search=Offered%20lunch');
+    expect(response.ok()).toBeTruthy();
+    return (await response.json() as { total: number }).total;
+  };
+  // No model runs here, so only its answer is replaced. The rest is real; the
+  // same shape comes from the server in tests/test_desktop_ask.py.
+  await page.route('**/api/web/v1/ask', (route) => route.fulfill({ json: {
+    answer: 'Add an expense: Description Offered lunch. Nothing is saved until you confirm it.',
+    tool_calls: [], proposal: null, error: null, diagnostic: null, requires_local_model: false, message: null,
+    change: {
+      action: 'add_expense', title: 'Add an expense', note: null, id: null, revision: null,
+      fields: [{ label: 'Description', value: 'Offered lunch', was: null }, { label: 'Amount', value: '5.00 EUR', was: null },
+               { label: 'Date', value: '2026-01-15', was: null }, { label: 'Category', value: 'Dining Out', was: null }],
+      body: { description: 'Offered lunch', amount: 5, currency: 'EUR', category: 'Dining Out', subcategory: '', date: '2026-01-15' },
+    },
+  } }));
+  await page.getByLabel('Your question').fill('Add 5 euro for lunch');
+  await page.getByRole('button', { name: 'Ask', exact: true }).click();
+  const card = page.getByRole('group', { name: 'Offered change' });
+  await expect(card).toContainText('Amount: 5.00 EUR');
+  expect(await saved(), 'an offer writes nothing').toBe(0);
+  await card.getByRole('button', { name: 'Confirm' }).click();
+  await expect(card.getByText('Expense added.')).toBeVisible();
+  expect(await saved()).toBe(1);
+  await card.getByRole('button', { name: 'Undo' }).click();
+  await expect(card.getByRole('button', { name: 'Undo' })).toHaveCount(0);
+  expect(await saved()).toBe(0);
+});

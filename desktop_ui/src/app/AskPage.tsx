@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { createOperationKeys, withOperationKey,
-         type AiSettingsView, type ApiClient, type AskApplyInput,
+         type AiSettingsView, type ApiClient, type AskApplyInput, type AskChange,
          type AskMessage, type AskProposal, type AskResponse } from '../api/client';
 import { ChartView } from './ChartView';
 import { usePlanActions } from './planActions';
@@ -43,6 +43,26 @@ const PAGE_CAPTION =
 const PROPOSAL_CAPTION =
   'Proposals are never auto-executed — Apply calls one audited command (single transaction, single audit record).';
 
+const CHANGE_CAPTION =
+  'Nothing is saved until you press Confirm. The assistant offers one change at a time.';
+const CHANGE_HINT =
+  'You can also ask to add income, or to add, change or delete an expense or a recurring bill. Every change waits for your confirmation.';
+
+// The same requests as the forms of the Activity, Income and Plan pages.
+function sendChange(client: ApiClient, change: AskChange, csrfToken: string, key: string) {
+  const id = change.id ?? '';
+  const revision = change.revision ?? '';
+  switch (change.action) {
+    case 'add_expense': return client.createExpense(change.body, csrfToken, key);
+    case 'update_expense': return client.updateExpense(id, change.body, csrfToken, revision, key);
+    case 'delete_expense': return client.deleteExpense(id, csrfToken, revision, key);
+    case 'add_income': return client.logIncome(change.body, csrfToken, key);
+    case 'add_recurring_template': return client.createRecurring(change.body, csrfToken, key);
+    case 'update_recurring_template': return client.updateRecurring(id, change.body, csrfToken, revision, key);
+    case 'delete_recurring_template': return client.removeRecurring(id, csrfToken, revision, key);
+  }
+}
+
 function ProviderBanner({ ai }: { ai: AiSettingsView | null }) {
   if (!ai) return null;
   if (ai.ai_provider === 'local') {
@@ -54,6 +74,7 @@ function ProviderBanner({ ai }: { ai: AiSettingsView | null }) {
           <p className="muted">{ai.ai_local_runtime_diagnostic}</p>
         )}
         <p className="muted">{AI_DISCLOSURE_LOCAL}</p>
+        <p className="muted">{CHANGE_HINT}</p>
       </div>
     );
   }
@@ -62,6 +83,7 @@ function ProviderBanner({ ai }: { ai: AiSettingsView | null }) {
       <div>
         <p className="muted">{`Provider: API — ${ai.api_key_set ? 'ready' : 'key missing'} — ${ai.ai_api_model || 'configured model'}`}</p>
         <p className="muted">{AI_DISCLOSURE_API}</p>
+        <p className="muted">{CHANGE_HINT}</p>
       </div>
     );
   }
@@ -107,6 +129,9 @@ export function AskPage({ client, csrfToken, live, chat, onChat }: {
   const [asked, setAsked] = useState('');
   const [savedFrom, setSavedFrom] = useState<AskResponse | null>(null);
   const { busy: saving, error: saveError, message: saved, run } = usePlanActions('ask-chart', async () => {});
+  const changes = usePlanActions('ask-change', async () => {});
+  // The offer on screen: open, or saved with a possible undo.
+  const [offer, setOffer] = useState<{ change: AskChange; state: 'open' | 'saved' | 'closed'; undo: string | null; tried: boolean } | null>(null);
   const applyKeys = useMemo(() => createOperationKeys('ask-apply'), []);
 
   useEffect(() => {
@@ -126,16 +151,18 @@ export function AskPage({ client, csrfToken, live, chat, onChat }: {
 
   async function submit(event?: FormEvent) {
     event?.preventDefault();
-    if (!csrfToken || busy || !question.trim()) return;
+    if (!csrfToken || busy || changes.busy || !question.trim()) return;
     setBusy('ask');
     setError(null);
     setAnswer(null);
+    setOffer(null);
     setApplied(null);
     try {
       const text = question.trim();
       const result = await client.ask(text, csrfToken, chat.slice(-4).map(
         (message) => ({ ...message, content: message.content.slice(0, 2000) })));
       setAnswer(result);
+      if (result.change) setOffer({ change: result.change, state: 'open', undo: null, tried: false });
       setAsked(text);
       if (result.answer) onChat([...chat, { role: 'user', content: text }, { role: 'assistant', content: result.answer }]);
     } catch (reason) {
@@ -176,6 +203,28 @@ export function AskPage({ client, csrfToken, live, chat, onChat }: {
     }
   }
 
+  async function confirmChange() {
+    if (!csrfToken || offer?.state !== 'open') return;
+    const { change } = offer;
+    let undo: string | null = null;
+    setOffer({ ...offer, tried: true });
+    const outcome = await changes.run(JSON.stringify(change), async (key) => {
+      const result = await sendChange(client, change, csrfToken, key);
+      undo = 'undo_token' in result ? result.undo_token : null;
+      return { message: result.message ?? 'Nothing had to change.' };
+    });
+    // After a conflict the values on the card are out of date.
+    if (outcome !== 'failed') setOffer({ change, state: outcome === 'saved' ? 'saved' : 'closed', undo, tried: true });
+  }
+
+  async function undoChange() {
+    const token = offer?.undo;
+    if (!csrfToken || !offer || !token) return;
+    const outcome = await changes.run(`undo:${token}`, async (key) => ({
+      message: (await client.undoExpense(token, csrfToken, key)).message ?? 'Change undone.' }));
+    if (outcome !== 'failed') setOffer({ ...offer, undo: null });
+  }
+
   function saveChart(chart: AskResponse['tool_calls'][number]['chart']) {
     if (!csrfToken || !chart?.recipe || !chart.limit) return;
     const panel = { title: chart.title, recipe: chart.recipe, visualization: chart.type, limit: chart.limit };
@@ -198,7 +247,7 @@ export function AskPage({ client, csrfToken, live, chat, onChat }: {
         <input id="ask-question" value={question} maxLength={2000}
                placeholder="Ask about your finances…"
                onChange={(event) => setQuestion(event.target.value)} />
-        <button type="submit" disabled={!csrfToken || busy !== null || !question.trim()}>
+        <button type="submit" disabled={!csrfToken || busy !== null || changes.busy || !question.trim()}>
           {busy === 'ask' ? 'Thinking…' : 'Ask'}
         </button>
       </form>
@@ -225,7 +274,7 @@ export function AskPage({ client, csrfToken, live, chat, onChat }: {
           ))}
         </section>
       )}
-      {chat.length > 0 && <button type="button" disabled={busy !== null} onClick={() => { onChat([]); setAnswer(null); setApplied(null); }}>Clear chat</button>}
+      {chat.length > 0 && <button type="button" disabled={busy !== null || changes.busy} onClick={() => { onChat([]); setAnswer(null); setOffer(null); setApplied(null); }}>Clear chat</button>}
       {answer && (
         <section aria-label="Assistant answer">
           <p><strong>You:</strong> {asked}</p>
@@ -248,6 +297,28 @@ export function AskPage({ client, csrfToken, live, chat, onChat }: {
               ))}
               {savedFrom === answer && saveError && <ErrorState message={saveError} />}
               {savedFrom === answer && saved && <p role="status">{saved}</p>}
+              {offer && (
+                <div className="state-card" role="group" aria-label="Offered change">
+                  <strong>{offer.change.title}</strong>
+                  <ul>
+                    {offer.change.fields.map(({ label, value, was }) => (
+                      <li key={label}>{label}: {was !== null && <><del>{was}</del>{' → '}</>}{was === null ? value : <strong>{value}</strong>}</li>
+                    ))}
+                  </ul>
+                  {offer.change.note && <p className="muted">{offer.change.note}</p>}
+                  {offer.state === 'open' && (
+                    <>
+                      <p className="muted">{CHANGE_CAPTION}</p>
+                      <button type="button" disabled={!csrfToken || changes.busy} onClick={() => void confirmChange()}>{changes.busy ? 'Saving…' : 'Confirm'}</button>
+                      <button type="button" disabled={changes.busy} onClick={() => setOffer({ ...offer, state: 'closed' })}>Dismiss</button>
+                    </>
+                  )}
+                  {offer.undo && <button type="button" disabled={!csrfToken || changes.busy} onClick={() => void undoChange()}>Undo</button>}
+                  {offer.state === 'closed' && <p className="muted">This card is closed. Ask again if you still want the change.</p>}
+                  {offer.state === 'saved' && changes.message && <p role="status">{changes.message}</p>}
+                  {offer.tried && changes.error && <ErrorState message={changes.error} />}
+                </div>
+              )}
               {answer.proposal && (
                 <div className="state-card" aria-label="Proposed change">
                   <strong>{answer.proposal.message || 'Proposed change requires confirmation.'}</strong>

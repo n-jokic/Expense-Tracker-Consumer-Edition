@@ -291,7 +291,7 @@ Formatting: `fmt(amount, DC, rates)`, `get_currency_symbol(DC)`, `to_display`. A
 - `api`: `API ready` + `settings[ai_api_model]`.
 - `none`: an `st.info` text; the page stays usable, because the deterministic routes need no provider.
 
-**Desktop app:** `POST /api/web/v1/ask` (`server/desktop/ask.py`) tries `try_deterministic` first and calls `orchestrate(..., read_only=True)` only when a provider is usable. `POST /ask/apply` applies a confirmed budget proposal with its revision.
+**Desktop app:** `POST /api/web/v1/ask` (`server/desktop/ask.py`) tries `try_deterministic` first and calls `orchestrate(..., offer_changes=True)` only when a provider is usable. A mutation tool never runs there: `ai/changes.py` checks the call and returns a `change`, and only the user's Confirm button sends it, to the endpoint of the normal form. `POST /ask/apply` applies a confirmed budget proposal with its revision.
 
 ---
 

@@ -40,7 +40,6 @@ No legacy page is deletion-safe. These points are open:
 | Item | Ticket |
 |---|---|
 | Plan page: reorder and collapse the category groups, drag an item to another category | NJO-13, waits for the owner's decision |
-| Ask: AI bookings, edits and undo | NJO-14, approved, in progress |
 | Security and regression check of the final commit | NJO-15 |
 | Revision checks on budget and savings actions | NJO-55, waits for the owner's decision |
 | Transport of the phone sync on the home network | NJO-56, waits for the owner's decision |
@@ -84,7 +83,7 @@ or G2 are from the reviews of September and October 2026.
 | Recurring/loans/big purchases | Plan route | all actions @NJO-13 (coverage tables below) |
 | Travel | `/travel` | all actions @NJO-45 (coverage table below) |
 | Portfolio+terms / Insights+forecast / Household / Settings+AI | respective routes | Portfolio+terms = wealth @G1 (Option A), portfolio actions @NJO-14 (coverage table below); Insights @G6, all forecast actions @NJO-47 and the rest of the insights page @NJO-52 (coverage tables below); Household = full mutations @G2 (share prefs owner-only household-level, join-switch pinned; CAS waived decision 9); Settings = currency/rates/display-name @G3 (secrets-safe allowlist; If-Match since NJO-10, see #54), the AI assistant settings (Wave 8-B @4149759) and the other tabs of the legacy page @NJO-14 (coverage tables below); ML versions (Wave 8-A @cda111f): activate or discard any version from the history @NJO-14 |
-| ask, audit_log, rewards, log_income | ask @NJO-11 (`/ask`: read-only answers, budget proposals with idempotent, revision-checked apply; charts, saving a chart to Home and chat history @NJO-14; no agent add/edit/undo cards, see below); audit_log @G4 (GET /audit-log + AuditLogPage); rewards @G5 (GET /rewards + RewardsPage; writes @NJO-14); log_income @NJO-12 (`/income`: log, edit, delete, undo, fixed salary, raises, income cards, auto-allocation rules; idempotent and revision-checked; totals compared with the legacy page in `tests/test_desktop_income.py`; xlsx export and type filter @NJO-14; phone sync of income rows checked through the sync API, not on a physical phone) | audit_log ✅; rewards ✅ (Optionals #55); ask ✅ except agent bookings; log_income ✅, a physical phone is not proven |
+| ask, audit_log, rewards, log_income | ask @NJO-11 (`/ask`: read-only answers, budget proposals with idempotent, revision-checked apply; charts, saving a chart to Home, chat history and changes that the model offers and the user confirms @NJO-14, see below); audit_log @G4 (GET /audit-log + AuditLogPage); rewards @G5 (GET /rewards + RewardsPage; writes @NJO-14); log_income @NJO-12 (`/income`: log, edit, delete, undo, fixed salary, raises, income cards, auto-allocation rules; idempotent and revision-checked; totals compared with the legacy page in `tests/test_desktop_income.py`; xlsx export and type filter @NJO-14; phone sync of income rows checked through the sync API, not on a physical phone) | audit_log ✅; rewards ✅ (Optionals #55); ask ✅; log_income ✅, a physical phone is not proven |
 | Dashboards (new 2.0 capability) | `/dashboards` full CRUD | never a deletion basis |
 
 ### Wave 8: AI and model settings
@@ -358,7 +357,9 @@ Evidence: `tests/test_desktop_ask.py`, `AskPage.test.tsx`, browser run
 | Save the chart | yes, the same three charts as before; it appears on Home |
 | Chat history, clear chat | yes. It lives until sign-out and is never stored. A model gets the last 4 messages, redacted first |
 | Sources with transactions and raw result, budget proposal | yes |
-| Let the model add, edit or undo entries | no, decided in NJO-11: desktop Ask only reads. Not yet approved as a deferral |
+| Let the model add an expense, income or recurring bill, and change or delete an expense or recurring bill | yes, approved by the owner on 2026-12-28. The model only offers the change (`ai/changes.py`). A card shows the values, and the Confirm button sends it to the endpoint of the normal form, with an Idempotency-Key and, for an edit or a delete, the revision. The old page saves an entry up to the threshold without a question; desktop always asks |
+| Undo | yes for expenses. Income and recurring bills can be changed on their own pages |
+| Let the model link a planned purchase to a goal | no. No tool shows the purchases to the model, so it could not name one on the old page either. The Plan page has this link |
 
 ### NJO-14: action coverage of the portfolio page
 

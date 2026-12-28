@@ -32,8 +32,9 @@ from ai.router import (
     repair_missing_dates,
 )
 from ai.schemas import AdvisorToolCall, AdvisorResponse
-from ai.safety import sanitize_tool_result, sanitize_untrusted_text
-from ai import prompts as P
+from ai.safety import (is_allowed_tool, sanitize_tool_result,
+                       sanitize_untrusted_text)
+from ai import changes, prompts as P
 
 log = logging.getLogger("ai.orchestrator")
 
@@ -361,11 +362,14 @@ def orchestrate(
     settings: dict,
     history: list | None = None,
     read_only: bool = False,
+    offer_changes: bool = False,
 ) -> dict:
     """Run one advisor turn. Returns {answer, tool_calls, error, diagnostic, proposal}.
 
     With ``read_only`` the planner cannot run a mutation tool, whatever
-    arguments the model sends."""
+    arguments the model sends. With ``offer_changes`` a mutation tool never
+    runs either: whatever the amount, the turn ends with a ``change`` for the
+    user to confirm in the app (ai.changes)."""
     from ai.safety import sanitize_question, check_mutation_proposal
 
     q_raw = question or ""
@@ -490,10 +494,13 @@ def orchestrate(
     # Planner iterations bounded by MAX_TOOL_CALLS
     external = _external_provider(settings)  # AI-01 sanitizer mode
     executed_mutations: list = []             # #26 E4: undo offers for the UI
+    system = P.PLANNER_SYSTEM + (changes.CHANGE_INSTRUCTIONS if offer_changes else "")
     for iteration in range(MAX_TOOL_CALLS):
         # Build planner prompt with context so far
         prior_results = ""
-        if tool_calls:
+        if offer_changes:
+            prior_results, refs = changes.planner_results(tool_calls, external)
+        elif tool_calls:
             prior_results = "\nPRIOR TOOL RESULTS:\n" + "\n".join(
                 f"- {tc.tool}({json.dumps(tc.arguments, default=str)}) -> {json.dumps(sanitize_tool_result(tc.result, external=external), default=str)[:800]}"
                 for tc in tool_calls
@@ -514,8 +521,9 @@ def orchestrate(
             from ai.router import parse_local_tool_json
             from ai.tool_registry import MUTATION_TOOLS
 
-            planner_user = P.planner_user_prompt(q, today, hist_block, prior_results)
-            req = GenerationRequest(system=P.PLANNER_SYSTEM, user=planner_user,
+            planner_user = P.planner_user_prompt(q, today, hist_block, prior_results,
+                                                 offer_changes)
+            req = GenerationRequest(system=system, user=planner_user,
                                     max_tokens=256, wants_json=True)
             res = provider.generate(req)
             text = (res.text or "").strip()
@@ -538,7 +546,7 @@ def orchestrate(
                 # One repair attempt — with full context: original question,
                 # tool schema, previous output (AI-02).
                 repair_req = GenerationRequest(
-                    system=P.PLANNER_SYSTEM,
+                    system=system,
                     user=P.repair_prompt(q, text),
                     max_tokens=256, wants_json=True,
                 )
@@ -550,6 +558,21 @@ def orchestrate(
 
             tool = parsed["tool"]
             args = parsed.get("arguments", {})
+            if offer_changes and tool in MUTATION_TOOLS:
+                if any(tc.tool == tool and tc.arguments == args for tc in tool_calls):
+                    break
+                try:
+                    if not is_allowed_tool(tool):
+                        raise ValueError(f"tool not allowed: {tool}")
+                    change = changes.describe_change(user_id, tool, args, refs)
+                except ValueError as exc:
+                    # The next iteration shows the reason to the planner.
+                    tool_calls.append(AdvisorToolCall(
+                        tool=tool, arguments=args, result={"error": str(exc)},
+                        error=str(exc)))
+                    continue
+                return {"answer": None, "error": None, "change": change,
+                        "tool_calls": [tc.__dict__ for tc in tool_calls]}
             # AI-02: deterministic repair FIRST — fill missing year/month
             # from the question/current date and coerce numeric strings.
             # Ambiguous periods (two different months named) become a clear
@@ -575,7 +598,7 @@ def orchestrate(
                 except Exception:
                     pass
                 repair_req = GenerationRequest(
-                    system=P.PLANNER_SYSTEM,
+                    system=system,
                     user=P.repair_prompt(q, text, error=err,
                                          schema_text=schema_text),
                     max_tokens=256, wants_json=True,
@@ -610,7 +633,8 @@ def orchestrate(
             if any(tc.tool == tool and tc.arguments == args for tc in tool_calls):
                 break
 
-            if read_only and tool in MUTATION_TOOLS:
+            # An offered change has returned above; a repair can still name one.
+            if (read_only or offer_changes) and tool in MUTATION_TOOLS:
                 result, exec_err = None, f"tool not allowed: {tool}"
             else:
                 result, exec_err = _execute_tool(tool, args, user_id)
