@@ -300,18 +300,18 @@ async def _add_expense_impl(amount: float, category: str, description: str = "",
                             date_str: str | None = None, subcategory: str = "",
                             currency: str = "EUR") -> dict:
     try:
-        from domain.validation import (validate_amount, validate_category,
-                                       validate_category_subcategory,
+        from db import known_taxonomy
+        from domain.validation import (validate_amount, validate_category_in,
                                        validate_currency, normalize_description)
         from domain.periods import parse_date as _canon_parse_date
         uid = _resolve_user()
         amt = validate_amount(amount, field="amount")
-        cat = validate_category(category)
-        sub_val = (subcategory or "").strip()
-        if sub_val:
-            _, sub = validate_category_subcategory(cat, sub_val)
-        else:
-            sub = ""
+        taxonomy = known_taxonomy(uid)
+        cat = validate_category_in(category, taxonomy)
+        sub = (subcategory or "").strip()
+        if sub and sub not in taxonomy[cat]:
+            raise ValueError(f"unknown subcategory '{sub}' for {cat} "
+                             f"(valid: {', '.join(sorted(taxonomy[cat]))})")
         desc = normalize_description(description, required=True)
         cur = validate_currency(currency or "EUR")
         when = _canon_parse_date(date_str)

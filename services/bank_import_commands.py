@@ -481,12 +481,14 @@ def _clean_nan_text(value) -> str:
     return "" if sv.strip().lower() == "nan" else sv
 
 
-def _category_issue(cat: str, sub: str) -> str | None:
+def _category_issue(cat: str, sub: str, taxonomy: dict) -> str | None:
     """Legacy category validation (bank_import.py:366-384): strict when the
     pair is under the current taxonomy, forgiving for legacy category names,
     rejecting only real errors (empty category / unknown subcategory)."""
     if not cat:
         return "category is empty"
+    if cat in taxonomy and (not sub or sub in taxonomy[cat]):
+        return None
     from domain.validation import validate_category_subcategory
     try:
         validate_category_subcategory(cat, sub)
@@ -502,7 +504,8 @@ def _category_issue(cat: str, sub: str) -> str | None:
     return None
 
 
-def _prepare_row(raw: dict, statement_currency: str | None, rates: dict):
+def _prepare_row(raw: dict, statement_currency: str | None, rates: dict,
+                 taxonomy: dict):
     """Validate one reviewed row; returns (prepared_dict, issue_or_None).
 
     Mirrors legacy _save_edited_row (bank_import.py:341-403): first failing
@@ -527,7 +530,7 @@ def _prepare_row(raw: dict, statement_currency: str | None, rates: dict):
 
     cat = str(get("category") or "").strip()
     sub = str(get("subcategory") or "").strip()
-    issue = _category_issue(cat, sub)
+    issue = _category_issue(cat, sub, taxonomy)
     if issue:
         return None, issue
 
@@ -754,6 +757,7 @@ def preview_bank_import(user_id: int, filename: str, content_bytes: bytes,
             if key is not None:
                 existing_keys.add(key)
 
+    taxonomy = db_module.known_taxonomy(user_id)
     rows: list[dict] = []
     seen_keys: set = set()
     for (idx, df_row), suggestion in zip(expenses_only.iterrows(), suggestions):
@@ -762,7 +766,7 @@ def preview_bank_import(user_id: int, filename: str, content_bytes: bytes,
              "amount": df_row["amount"], "currency": df_row["currency"],
              "category": suggestion["category"],
              "subcategory": suggestion["subcategory"]},
-            parsed["statement_currency"], rates)
+            parsed["statement_currency"], rates, taxonomy)
         amount_eur = None
         if prepared is not None:
             amount_eur = prepared["amount_eur"]
@@ -958,8 +962,9 @@ def _apply_import(user_id, rows, idempotency_key, statement_currency, *,
         stmt_cur = (str(statement_currency).strip().upper() or None) \
             if statement_currency else None
 
+        taxonomy = db_module.known_taxonomy(int(user_id), session)
         prepared_rows: list[tuple[dict, str | None]] = [
-            _prepare_row(row, stmt_cur, rates) for row in clean_rows]
+            _prepare_row(row, stmt_cur, rates, taxonomy) for row in clean_rows]
         candidates = [prepared for prepared, issue in prepared_rows
                       if issue is None]
         if review_rates is None:

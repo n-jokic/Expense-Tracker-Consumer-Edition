@@ -2073,7 +2073,7 @@ def add_expense(user_id, row):
     return exp_id
 
 
-def _sanitize_expense_updates(obj, updates):
+def _sanitize_expense_updates(session, obj, updates):
     # T4-004: coerce NaN/"nan" strings to '' before setattr (mirrors bank_import:351)
     import pandas as _pd
     sanitized = {}
@@ -2098,25 +2098,17 @@ def _sanitize_expense_updates(obj, updates):
         category = str(sanitized.get("category", getattr(obj, "category", "") or ""))
         subcategory = str(sanitized.get("subcategory") or "")
         if subcategory and subcategory != "—":
-            try:
-                from utils import CATEGORIES
-                if subcategory not in CATEGORIES.get(category, []):
-                    sanitized["subcategory"] = ""
-            except Exception:
-                pass
+            if subcategory not in known_taxonomy(obj.user_id, session).get(category, ()):
+                sanitized["subcategory"] = ""
         elif subcategory == "—":
             sanitized["subcategory"] = ""
     # T4-001 extra: if only category changed, existing sub may now be invalid
     elif "category" in sanitized:
         category = str(sanitized.get("category") or "")
         subcategory = str(getattr(obj, "subcategory", "") or "")
-        if subcategory:
-            try:
-                from utils import CATEGORIES
-                if subcategory not in CATEGORIES.get(category, []):
-                    sanitized["subcategory"] = ""
-            except Exception:
-                pass
+        if subcategory and subcategory not in known_taxonomy(
+                obj.user_id, session).get(category, ()):
+            sanitized["subcategory"] = ""
     return sanitized
 
 
@@ -2142,7 +2134,7 @@ def _update_expense_in_session(session, user_id, expense_id, updates,
                 "selected_category": updates.get("category"),
                 "model_version": obj.suggest_model_version,
             }
-    sanitized = _sanitize_expense_updates(obj, updates)
+    sanitized = _sanitize_expense_updates(session, obj, updates)
     updated_at = _utcnow()
     if expected_updated_at is None:
         for key, value in sanitized.items():
@@ -3362,6 +3354,21 @@ def effective_taxonomy(user_id):
             {c: subs for c, subs in cats.items()})
 
 
+def known_taxonomy(user_id, session=None) -> dict[str, set[str]]:
+    """Every category that a row of this user may have, with its subcategories:
+    the built-in ones and the user's own. It never seeds the registry, so it is
+    safe inside a write transaction."""
+    from domain.taxonomy import CATEGORIES
+    known = {cat: set(subs) for cat, subs in CATEGORIES.items()}
+    known[TAXONOMY_RESERVED_CATEGORY] = set()
+    with (nullcontext(session) if session is not None else get_session()) as s:
+        for cat, sub in (s.query(UserTaxonomy.category, UserTaxonomy.subcategory)
+                         .filter(UserTaxonomy.user_id == user_id,
+                                 UserTaxonomy.is_deleted.is_not(True))):
+            known.setdefault(cat, set()).update({sub} - {""})
+    return known
+
+
 def reorder_user_categories(user_id, ordered_names, session=None):
     """#16 Settings UI: assign category-level order. Rows keep their
     intra-category subcategory order; each category gets a 1000-wide band so
@@ -3503,8 +3510,7 @@ def update_recurring(user_id, rec_id, updates):
         if not obj:
             return False
         if "category" in updates and "subcategory" not in updates:
-            from utils import CATEGORIES
-            if getattr(obj, "subcategory", "") not in CATEGORIES.get(updates["category"], []):
+            if obj.subcategory not in known_taxonomy(user_id, s).get(updates["category"], ()):
                 updates = dict(updates, subcategory="")
         for k, v in updates.items():
             if hasattr(obj, k):
@@ -5144,7 +5150,8 @@ def resolve_sync_conflict_atomic(user_id, conflict_id, choice, session=None):
                 known, extra = sync_core.split_unknown_fields(
                     existing.table_name, device_value)
                 clean, errors = sync_core.validate_fields(
-                    existing.table_name, known, rates=rates)
+                    existing.table_name, known, rates=rates,
+                    taxonomy=known_taxonomy(user_id, s))
                 clean.update(extra)
                 if errors:
                     # Do not let a dashboard claim survive invalid definition
