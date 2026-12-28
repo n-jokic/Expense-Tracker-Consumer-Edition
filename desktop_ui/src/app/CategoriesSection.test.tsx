@@ -6,14 +6,14 @@ import { CategoriesSection } from './CategoriesSection';
 afterEach(cleanup);
 
 const item = (name: string, overrides: Partial<SettingsCategory> = {}): SettingsCategory => ({
-  name, subcategories: [], reserved: false, expense_count: 0, recurring_count: 0, budget_count: 0, ...overrides,
+  name, subcategories: [], reserved: false, expense_count: 0, recurring_count: 0, budget_count: 0, purchase_count: 0, ...overrides,
 });
 
 async function open() {
   const ok = { changed: true, revision: 2, affected_ids: [], message: 'Done.' };
   const client = {
     categories: vi.fn().mockResolvedValue({
-      categories: [item('Food', { subcategories: ['Lunch'], expense_count: 3 }), item('Fun'),
+      categories: [item('Food', { subcategories: ['Lunch'], expense_count: 3 }), item('Fun', { purchase_count: 1 }),
         item('Uncategorized', { reserved: true })],
       revision: 'rev-1',
     }),
@@ -53,6 +53,13 @@ describe('CategoriesSection', () => {
     click('Move and delete');
     await waitFor(() => expect(client.deleteCategory).toHaveBeenCalledWith(
       { name: 'Food', move_to: 'Fun' }, 'csrf', 'rev-1', expect.any(String)));
+  });
+
+  it('counts a planned purchase as use', async () => {
+    await open();
+    click('Delete Fun');
+    expect(screen.getByRole('button', { name: 'Move and delete' })).toBeDisabled();
+    expect(screen.getByRole('form', { name: 'Delete Fun' })).toHaveTextContent('1 planned purchases');
   });
 
   it('reorders, and leaves the reserved category without actions', async () => {

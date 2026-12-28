@@ -47,7 +47,8 @@ def list_categories(user_id: int) -> dict:
                 "reserved": not usage["deletable"],
                 "expense_count": usage["expense_count"],
                 "recurring_count": usage["recurring_count"],
-                "budget_count": usage["budget_count"]})
+                "budget_count": usage["budget_count"],
+                "purchase_count": usage["purchase_count"]})
     return {"categories": items, "revision": _revision(order, subs)}
 
 
@@ -147,7 +148,7 @@ def delete_category(user_id: int, name: str, move_to: str | None, *,
                     if_match: str | None,
                     idempotency_key: str | None) -> PlanOutcome:
     """Delete a category. If data uses it, ``move_to`` names the category
-    that receives the expenses, recurring templates and budgets."""
+    that receives them."""
     import db as db_module
 
     def change(session, order, subs):
@@ -156,7 +157,7 @@ def delete_category(user_id: int, name: str, move_to: str | None, *,
         usage = db_module.can_delete_user_category(int(user_id), name,
                                                    session=session)
         used = (usage["expense_count"] + usage["recurring_count"]
-                + usage["budget_count"])
+                + usage["budget_count"] + usage["purchase_count"])
         if not used:
             db_module.soft_delete_user_category(int(user_id), name,
                                                 session=session)

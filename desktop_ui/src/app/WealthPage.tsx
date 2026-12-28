@@ -1,14 +1,20 @@
 import { useEffect, useState } from 'react';
+import { PortfolioSection } from './PortfolioSection';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import type { ApiClient, PlanSavingsTermsResponse, WealthResponse } from '../api/client';
 
-export function WealthPage({ client, live }: { client: ApiClient; live: boolean }) {
+export function WealthPage({ client, live, csrfToken = null }: { client: ApiClient; live: boolean; csrfToken?: string | null }) {
   const [wealth, setWealth] = useState<WealthResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
   // Term deposits come from the canonical term read (GET /plan/savings/terms),
   // not from /wealth — the Wealth response no longer duplicates them.
   const [terms, setTerms] = useState<PlanSavingsTermsResponse | null>(null);
   const [termsError, setTermsError] = useState<string | null>(null);
+
+  // After a trade, a failed reload keeps the page: the old totals stay.
+  async function reloadWealth() {
+    setWealth(await client.wealth().catch(() => wealth));
+  }
 
   useEffect(() => {
     if (!live) return;
@@ -36,41 +42,7 @@ export function WealthPage({ client, live }: { client: ApiClient; live: boolean 
         <section className="state-card"><p className="muted">Portfolio</p><strong className="kpi-value">€{wealth.portfolio_eur.toFixed(2)}</strong></section>
         <section className="state-card"><p className="muted">Debt</p><strong className="kpi-value">€{wealth.debt_eur.toFixed(2)}</strong></section>
       </div>
-      <section>
-        <h2>Holdings</h2>
-        {wealth.holdings.length === 0 ? <EmptyState message="No portfolio holdings yet." /> : (
-          <div className="table-scroll">
-            <table aria-label="Portfolio holdings" className="import-table">
-              <thead>
-                <tr>
-                  <th scope="col">Symbol</th>
-                  <th scope="col">Name</th>
-                  <th scope="col">Quantity</th>
-                  <th scope="col">Currency</th>
-                  <th scope="col">Cost (EUR)</th>
-                  <th scope="col">Last price</th>
-                  <th scope="col">Value (EUR)</th>
-                  <th scope="col">Gain (EUR)</th>
-                </tr>
-              </thead>
-              <tbody>
-                {wealth.holdings.map((holding) => (
-                  <tr key={holding.id}>
-                    <td>{holding.symbol}</td>
-                    <td>{holding.name}</td>
-                    <td>{holding.quantity}</td>
-                    <td>{holding.currency}</td>
-                    <td>€{holding.cost_eur.toFixed(2)}</td>
-                    <td>{holding.last_price}{holding.last_price_date ? <small className="muted">{` · ${holding.last_price_date}`}</small> : null}</td>
-                    <td>€{holding.value_eur.toFixed(2)}</td>
-                    <td>{formatGain(holding.value_eur - holding.cost_eur)}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
-        )}
-      </section>
+      <PortfolioSection client={client} csrfToken={csrfToken} onChanged={reloadWealth} />
       <section>
         <h2>Term deposits</h2>
         {termsError && <ErrorState message={termsError} />}
@@ -111,13 +83,6 @@ export function WealthPage({ client, live }: { client: ApiClient; live: boolean 
       </section>
     </main>
   );
-}
-
-// Legacy portfolio Gain column: signed EUR, sign before the currency;
-// zero (incl. -0) renders unsigned, never as "-€0.00".
-function formatGain(gain: number): string {
-  if (gain === 0) return '€0.00'; // -0 === 0, so this guards negative zero too
-  return gain > 0 ? `+€${gain.toFixed(2)}` : `-€${Math.abs(gain).toFixed(2)}`;
 }
 
 // days-left chip, or the matured flag once the maturity date has passed;
