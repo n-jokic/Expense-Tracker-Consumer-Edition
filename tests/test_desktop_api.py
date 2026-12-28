@@ -331,6 +331,7 @@ def test_openapi_contains_only_the_desktop_slice() -> None:
                 "/api/web/v1/data/exports/{name}", "/api/web/v1/data/backup",
                 "/api/web/v1/data/github", "/api/web/v1/data/github/run",
                 "/api/web/v1/data/inbox",
+                "/api/web/v1/data/email", "/api/web/v1/data/email/test",
                 "/api/web/v1/sync", "/api/web/v1/sync/pairing-codes",
                 "/api/web/v1/sync/devices/{device_id}/revoke",
                 "/api/web/v1/sync/conflicts/{conflict_id}/resolve",
