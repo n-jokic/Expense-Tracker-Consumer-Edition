@@ -40,7 +40,8 @@ def test_a_shop_question_finds_the_shop(user):
 
 @pytest.mark.parametrize("question", [
     "How much did I spend yesterday?", "How much did I spend this week?",
-    "How much did I spend this year?", "How much did I spend in 2024?"])
+    "How much did I spend this year?", "How much did I spend in 2024?",
+    "How much did I spend in the last 3 months?", "How much did I spend since October?"])
 def test_a_period_that_is_not_a_month_is_not_answered_with_the_month(question):
     assert fast_route(question) is None
 
@@ -109,3 +110,21 @@ def test_found_expenses_can_be_sent_to_the_page(desktop):
     assert "1 matching expense" in response.json()["answer"]
     row = response.json()["tool_calls"][0]["result"]["expenses"][0]
     assert row["description"] == "Lidl" and row["deleted_at"] is None
+
+
+def test_a_purchase_names_its_month_and_refuses_a_future_one(user):
+    today = date.today()
+    answer = _answer(user, "Can I afford €500?")
+    assert f"income minus spending of {today:%Y-%m}" in answer
+    ahead = today.replace(day=1) + timedelta(days=32)
+    result = try_deterministic(user, f"Can I afford €500 in {ahead:%B %Y}?")
+    assert f"{ahead:%Y-%m} has no complete income" in str(result)
+    # Without a year, a month that is over means the next one.
+    args = infer_deterministic_args(
+        "purchase_scenario", "Can I afford €500 in March?", date(2026, 12, 28))
+    assert (args["year"], args["month"]) == (2027, 3)
+
+
+def test_find_my_shop_purchases_searches_for_the_shop(user):
+    _spend(user, "Amazon order", 20.0)
+    assert "1 matching expense in all months" in _answer(user, "Find my Amazon purchases")

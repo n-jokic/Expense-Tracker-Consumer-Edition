@@ -229,8 +229,8 @@ def _deterministic_answer(tool: str, result: dict) -> str:
                 f"net €{result.get('net_eur', 0):.2f} [{calc}].")
     if tool == "purchase_scenario":
         fits = "fits" if result.get("affordable_from_monthly_cashflow") else "does not fit"
-        return (f"A purchase of €{result['purchase_eur']:.2f} {fits} into this month's income "
-                f"minus spending (€{result['projected_free_cash_before_purchase']:.2f}). "
+        return (f"A purchase of €{result['purchase_eur']:.2f} {fits} into the income minus "
+                f"spending of {result['month']} (€{result['projected_free_cash_before_purchase']:.2f}). "
                 f"Savings: €{result['savings_balance_eur']:.2f} [{calc}].")
     if tool in ("anomalies", "subscription_changes") and not result.get("count"):
         found = "unusual expenses" if tool == "anomalies" else "subscription price changes"

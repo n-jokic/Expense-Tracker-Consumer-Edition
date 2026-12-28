@@ -91,22 +91,26 @@ _HISTORY_TOOLS = frozenset({
 
 # Periods that the month-based tools cannot answer. Without this check they
 # would answer with the whole current month.
-_OTHER_PERIOD = r"\b(?:yesterday|today|tonight|weeks?|weekend|quarters?|years?|days)\b"
+_OTHER_PERIOD = r"\b(?:yesterday|today|tonight|weeks?|weekend|quarters?|years?|days|months|since)\b"
 
 
 def _extract_month(question: str, today: date, tool: str = "") -> tuple[int, int]:
     """Return the month named by the question, defaulting to the current month.
 
     For a history tool, a month without a year is its latest occurrence:
-    "in December" asked in January is the December of last year."""
+    "in December" asked in January is the December of last year. A purchase
+    looks forward, to the next occurrence."""
     q = re.sub(_MAY_VERB, "", question.lower())
     explicit = re.search(r"\b(" + "|".join(_MONTHS) + r")\s+(20\d{2})\b", q)
     if explicit:
         return int(explicit.group(2)), _MONTHS[explicit.group(1)]
     for name, month in _MONTHS.items():
         if re.search(rf"\b{name}\b", q):
-            past = tool in _HISTORY_TOOLS and month > today.month
-            return today.year - 1 if past else today.year, month
+            if tool in _HISTORY_TOOLS and month > today.month:
+                return today.year - 1, month
+            if tool == "purchase_scenario" and month < today.month:
+                return today.year + 1, month
+            return today.year, month
     if "last month" in q or "previous month" in q:
         return (today.year - 1, 12) if today.month == 1 else (today.year, today.month - 1)
     return today.year, today.month
@@ -317,7 +321,8 @@ def infer_deterministic_args(tool: str, question: str, today: date | None = None
         year, month = _extract_month(question, today, tool)
         return {"year": year, "month": month}
     if tool == "search_transactions":
-        match = re.search(r"\b(?:at|for)\s+(?:the\s+)?['\"]?([\w .&-]+?)(?:['\"]?\s+(?:this|last|in)\b|[?!.]?$)", question, re.I)
+        match = re.search(r"\b(?:at|for)\s+(?:the\s+)?['\"]?([\w .&-]+?)(?:['\"]?\s+(?:this|last|in)\b|[?!.]?$)", question, re.I) \
+            or re.search(r"\bmy\s+([\w .&-]+?)\s+(?:purchase|transaction|expense)s?\b", question, re.I)
         return {"query": (match.group(1) if match else question).strip(), "limit": 20}
     if tool == "purchase_scenario":
         amount = re.search(r"(?:€|eur\s*|euro\s*)([\d.,]+)|([\d.,]+)\s*(?:€|eur|euro)", question, re.I)

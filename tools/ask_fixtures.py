@@ -44,6 +44,9 @@ CASES = [
     ("how much did I spend in December", {}),
     ("how much did I spend yesterday", {}),
     ("how much did I spend in 2024", {}),
+    ("how much did I spend in the last 3 months", {}),
+    ("how much did I spend since October", {}),
+    ("can i afford a 50 euro purchase in March", {"purchase_eur": "50,00"}),
 ]
 
 

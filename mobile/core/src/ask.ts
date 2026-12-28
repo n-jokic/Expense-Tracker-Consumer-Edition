@@ -42,7 +42,7 @@ const HISTORY_TOOLS = new Set([
 ]);
 
 // Periods that the month-based tools cannot answer.
-const OTHER_PERIOD = /\b(?:yesterday|today|tonight|weeks?|weekend|quarters?|years?|days)\b/;
+const OTHER_PERIOD = /\b(?:yesterday|today|tonight|weeks?|weekend|quarters?|years?|days|months|since)\b/;
 
 export function fastRoute(question: string): string | null {
   const q = question.toLowerCase();
@@ -74,8 +74,14 @@ export function extractMonth(question: string, today: Date, tool = ""): YearMont
   for (const [name, month] of MONTHS) {
     if (new RegExp(`\\b${name}\\b`).test(q)) {
       // For a history tool, a month without a year is its latest occurrence.
-      const past = HISTORY_TOOLS.has(tool) && month > today.getMonth() + 1;
-      return { year: today.getFullYear() - (past ? 1 : 0), month };
+      if (HISTORY_TOOLS.has(tool) && month > today.getMonth() + 1) {
+        return { year: today.getFullYear() - 1, month };
+      }
+      // A purchase looks forward, to the next occurrence.
+      if (tool === "purchase_scenario" && month < today.getMonth() + 1) {
+        return { year: today.getFullYear() + 1, month };
+      }
+      return { year: today.getFullYear(), month };
     }
   }
   if (q.includes("last month") || q.includes("previous month")) {

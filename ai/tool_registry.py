@@ -376,7 +376,13 @@ def forecast(user_id: int) -> dict:
 
 @_register("purchase_scenario")
 def purchase_scenario(user_id: int, purchase_eur: float, year: int, month: int) -> dict:
+    today = date.today()
+    if (int(year), int(month)) > (today.year, today.month):
+        raise ValueError(
+            f"{int(year)}-{int(month):02d} has no complete income and spending yet. "
+            "Ask without a month to check this month.")
     result = fq.purchase_scenario(user_id, purchase_eur, year, month)
+    result["month"] = f"{int(year)}-{int(month):02d}"
     result["_provenance"] = _prov("purchase_scenario", period_start=date(int(year), int(month), 1))
     return result# ── Mutation tools (#26 E3) ──────────────────────────────────────────────
 # Every mutation goes through services.commands (audit + revision + undo
