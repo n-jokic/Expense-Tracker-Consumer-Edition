@@ -1626,7 +1626,8 @@ def record_loan_payment(user_id: int, loan_id: str, amount_eur: float, date, *,
                         currency: str = "EUR",
                         amount: float | None = None,
                         notes: str = "",
-                        income_id: str | None = None) -> CommandResult:
+                        income_id: str | None = None,
+                        session=None) -> CommandResult:
     """Log one loan payment atomically (expense + split + payoff flip).
 
     ``income_id`` is the income that an automatic payment is made from.
@@ -1642,11 +1643,15 @@ def record_loan_payment(user_id: int, loan_id: str, amount_eur: float, date, *,
     available for principal (amount − surcharge); principal takes the rest, so
     principal + interest + surcharge == amount_eur cent-exact.
 
+    With ``session``, the caller owns the transaction: it commits and bumps
+    the revision (also in archive_loan and reopen_loan).
+
     Raises CommandError subclasses: LoanNotFound, LoanArchived (paying a
     paid-off loan), LoanOverpayment (principal beyond balance + tolerance),
     and generic CommandError for invalid amounts/types.
     """
     import finance as fin
+    from datetime import date as _date
     from db import Expense, IncomeAllocation, log_audit
     total = _q2(_finite_amount(amount_eur, "Payment amount"))
     if total <= 0:
@@ -1659,7 +1664,7 @@ def record_loan_payment(user_id: int, loan_id: str, amount_eur: float, date, *,
         raise CommandError("Surcharge cannot exceed the payment amount.")
     if payment_type not in {"regular", "early"}:
         raise CommandError("Payment type must be 'regular' or 'early'.")
-    s = _session()
+    s = session or _session()
     try:
         loan = _loan_in_session(s, user_id, loan_id)
         if loan is None:
@@ -1671,7 +1676,7 @@ def record_loan_payment(user_id: int, loan_id: str, amount_eur: float, date, *,
         history = _loan_history_records(s, user_id, loan_id)
         split = fin.loan_payment_split(
             float(loan.principal_eur or 0.0), float(loan.annual_rate or 0.0),
-            int(loan.term_months or 1), loan.start_date,
+            int(loan.term_months or 1), loan.start_date or _date.today(),
             int(loan.payment_day or 1), history, date, total, surcharge)
         bal_before = float(split["balance_before"])
         if interest_component is None:
@@ -1725,18 +1730,20 @@ def record_loan_payment(user_id: int, loan_id: str, amount_eur: float, date, *,
             log_audit(s, user_id, "UPDATE", "loans", str(loan.id),
                       {"status": "paid_off", "payoff_expense": eid,
                        "remaining_eur": round(bal_before - principal_component, 2)})
-        s.commit()
+        if session is None:
+            s.commit()
     except Exception:
         s.rollback()
         raise
     finally:
-        s.close()
+        if session is None:
+            s.close()
     affected = (eid, str(loan_id)) if flipped else (eid,)
-    return CommandResult(changed=True, revision=_bump(user_id),
+    return CommandResult(changed=True, revision=None if session else _bump(user_id),
                          affected_ids=affected)
 
 
-def archive_loan(user_id: int, loan_id: str) -> CommandResult:
+def archive_loan(user_id: int, loan_id: str, session=None) -> CommandResult:
     """Archive a fully paid loan (status → paid_off, history retained).
 
     Gated on the payoff invariant: the canonically computed remaining balance
@@ -1747,13 +1754,12 @@ def archive_loan(user_id: int, loan_id: str) -> CommandResult:
     """
     from datetime import date as _date
     from db import log_audit
-    s = _session()
+    s = session or _session()
     try:
         loan = _loan_in_session(s, user_id, loan_id)
         if loan is None:
             raise LoanNotFound(f"Loan {loan_id} not found.")
         if str(loan.status) != "active":
-            s.rollback()
             return CommandResult(changed=False, revision=None,
                                  affected_ids=(str(loan_id),))
         sched = _loan_schedule_for(
@@ -1768,40 +1774,43 @@ def archive_loan(user_id: int, loan_id: str) -> CommandResult:
         log_audit(s, user_id, "UPDATE", "loans", str(loan.id),
                   {"status": "paid_off", "archived": True,
                    "remaining_eur": remaining})
-        s.commit()
+        if session is None:
+            s.commit()
     except Exception:
         s.rollback()
         raise
     finally:
-        s.close()
-    return CommandResult(changed=True, revision=_bump(user_id),
+        if session is None:
+            s.close()
+    return CommandResult(changed=True, revision=None if session else _bump(user_id),
                          affected_ids=(str(loan_id),))
 
 
-def reopen_loan(user_id: int, loan_id: str) -> CommandResult:
+def reopen_loan(user_id: int, loan_id: str, session=None) -> CommandResult:
     """Reopen an archived loan (status → active); calculations resume.
 
     Idempotent on already-active loans. Audited + one revision bump."""
     from db import log_audit
-    s = _session()
+    s = session or _session()
     try:
         loan = _loan_in_session(s, user_id, loan_id)
         if loan is None:
             raise LoanNotFound(f"Loan {loan_id} not found.")
         if str(loan.status) == "active":
-            s.rollback()
             return CommandResult(changed=False, revision=None,
                                  affected_ids=(str(loan_id),))
         loan.status = "active"
         log_audit(s, user_id, "UPDATE", "loans", str(loan.id),
                   {"status": "active", "reopened": True})
-        s.commit()
+        if session is None:
+            s.commit()
     except Exception:
         s.rollback()
         raise
     finally:
-        s.close()
-    return CommandResult(changed=True, revision=_bump(user_id),
+        if session is None:
+            s.close()
+    return CommandResult(changed=True, revision=None if session else _bump(user_id),
                          affected_ids=(str(loan_id),))
 
 
