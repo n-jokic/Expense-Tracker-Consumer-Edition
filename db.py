@@ -2675,6 +2675,8 @@ def sync_salary_income_template(user_id, session=None):
     active = bool(st.get("salary_active", False))
     amount = float(st.get("salary_amount") or 0.0)
     currency = str(st.get("salary_currency") or "EUR")
+    from utils import get_rates, to_eur
+    amount_eur = to_eur(amount, currency, get_rates(st))
     day = int(st.get("salary_day") or 1)
     with (nullcontext(session) if session is not None else get_session()) as s:
         obj = (s.query(IncomeTemplate)
@@ -2687,7 +2689,7 @@ def sync_salary_income_template(user_id, session=None):
             s.add(IncomeTemplate(
                 user_id=user_id, description=SALARY_TEMPLATE_NAME,
                 income_type="Salary", amount=amount, currency=currency,
-                amount_eur=amount,  # salary settings store EUR-equivalent
+                amount_eur=amount_eur,
                 due_day=day, active=True, sort_order=-1000,
                 notes="Synced from My fixed salary"))
             log_audit(s, user_id, "CREATE", "income_templates",
@@ -2700,7 +2702,7 @@ def sync_salary_income_template(user_id, session=None):
             changed = True
         if active:
             for attr, val in (("income_type", "Salary"), ("amount", amount),
-                              ("currency", currency), ("amount_eur", amount),
+                              ("currency", currency), ("amount_eur", amount_eur),
                               ("due_day", day)):
                 if getattr(obj, attr) != val:
                     setattr(obj, attr, val)

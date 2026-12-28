@@ -472,7 +472,9 @@ if saved:
             "budgeted": budgeted_val, "actual": actual_val,
             "currency": cur, "budgeted_eur": be, "actual_eur": ae, "notes": notes,
         })
-        if inc_type == "Salary" and raise_cb and not use_fixed and actual_val > salary_amount + 0.005:
+        is_raise = (actual_val > salary_amount + 0.005 if cur == salary_currency
+                    else ae > to_eur(salary_amount, salary_currency, rates) + 0.005)
+        if inc_type == "Salary" and raise_cb and not use_fixed and is_raise:
             # C2: raises are history — one txn writes the SalaryRaise row AND
             # bumps the fixed salary (effective from this income's date).
             record_salary_raise(
