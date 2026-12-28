@@ -162,7 +162,7 @@ export type PlanResponse = {
 // Settings categories (NJO-14). Changes send the list `revision` as If-Match.
 export type SettingsCategory = {
   name: string; subcategories: string[]; reserved: boolean;
-  expense_count: number; recurring_count: number; budget_count: number;
+  expense_count: number; recurring_count: number; budget_count: number; purchase_count: number;
 };
 // Paired phones and sync conflicts (NJO-14). A resolve sends the conflict's
 // `revision` as If-Match.
@@ -365,6 +365,39 @@ export type InsightsResponse = {
 export type WealthResponse = {
   as_of: string; net_worth_eur: number; savings_eur: number; locked_eur: number; portfolio_eur: number; debt_eur: number;
   holdings: Array<{ id: string; symbol: string; name: string; quantity: number; currency: string; cost_eur: number; last_price: number; last_price_date: string | null; value_eur: number }>;
+};
+// GET /portfolio: open holdings with their lots, all trades and value per day.
+export type PortfolioHolding = {
+  id: string; symbol: string; name: string; quantity: number; currency: string;
+  cost_eur: number; last_price: number; last_price_date: string | null; value_eur: number;
+  basis_rate: number; revision: string;
+  lots: Array<{ date: string | null; quantity: number; cost_eur: number; rate: number }>;
+};
+export type PortfolioResponse = {
+  holdings: PortfolioHolding[];
+  trades: Array<{
+    id: string; date: string; side: string; symbol: string; quantity: number; price: number;
+    currency: string; fees_eur: number; tax_eur: number; net_cash_eur: number; basis_eur: number;
+    broker: string; external_id: string | null;
+  }>;
+  value_history: Array<{ date: string; value_eur: number }>;
+  history_estimated: boolean;
+};
+export type PortfolioBuyInput = {
+  symbol: string; name: string; quantity: number; total: number; currency: string; trade_date: string;
+};
+export type PortfolioSellInput = {
+  quantity: number; price: number; sell_date: string; withheld_tax_eur: number;
+};
+export type PortfolioImportInput = { content: string; format: 'generic' | 'ibkr'; account_ref: string };
+export type PortfolioImportPreview = {
+  accepted: Array<{
+    row: number; date: string; side: string; symbol: string; quantity: number; price: number;
+    currency: string; fees: number; tax: number; fx_rate: number;
+  }>;
+  rejected: Array<{ row: number; issue: string }>;
+  unsupported: Array<{ row: number; issue: string }>;
+  duplicates: number; cash_change_eur: number;
 };
 // Pinned contracts for the Household endpoints (Wave 5G, unit G2). GET
 // /household exposes owner_id, invite_code (legacy parity: visible to ALL
@@ -980,6 +1013,19 @@ export function createApiClient(baseUrl = '') {
       const params = new URLSearchParams({ period, limit: String(limit) });
       return get<InsightsResponse>('/api/web/v1/insights?' + params.toString());
     },
+    portfolio: () => get<PortfolioResponse>('/api/web/v1/portfolio'),
+    buyHolding: (body: PortfolioBuyInput, csrfToken: string, idempotencyKey?: string) =>
+      post<MutationResponse>('/api/web/v1/portfolio/buys', body, csrfToken, idempotencyKey),
+    sellHolding: (id: string, body: PortfolioSellInput, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      post<MutationResponse>(`/api/web/v1/portfolio/holdings/${encodeURIComponent(id)}/sell`, body, csrfToken, idempotencyKey, revision),
+    removeHolding: (id: string, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      remove<MutationResponse>(`/api/web/v1/portfolio/holdings/${encodeURIComponent(id)}`, csrfToken, revision, idempotencyKey),
+    refreshPrices: (csrfToken: string, idempotencyKey?: string) =>
+      post<MutationResponse>('/api/web/v1/portfolio/prices/refresh', {}, csrfToken, idempotencyKey),
+    previewPortfolioImport: (body: PortfolioImportInput, csrfToken: string) =>
+      post<PortfolioImportPreview>('/api/web/v1/portfolio/import/preview', body, csrfToken),
+    importPortfolio: (body: PortfolioImportInput, csrfToken: string, idempotencyKey?: string) =>
+      post<MutationResponse>('/api/web/v1/portfolio/import', body, csrfToken, idempotencyKey),
     wealth: (asOf?: string, limit = 50) => {
       const params = new URLSearchParams({ limit: String(limit) });
       if (asOf) params.set('as_of', asOf);
