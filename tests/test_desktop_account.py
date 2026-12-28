@@ -3,9 +3,10 @@
 from datetime import date
 
 import pytest
+from fastapi.testclient import TestClient
 
 import db
-from auth import login_user
+from auth import hash_password, login_user
 from desktop_client import API, code as _code
 
 CATEGORIES = "/settings/categories"
@@ -46,6 +47,40 @@ def test_rejected_password_change_keeps_the_password(desktop, current, new, mess
     assert _code(response) == (422, "MUTATION_REJECTED")
     assert response.json()["error"]["message"] == message
     assert login_user("desktop_account", "test1234")[0]
+
+
+def test_password_change_signs_out_only_the_other_sessions(desktop):
+    def sign_in(username, password):
+        client = TestClient(desktop.client.app)
+        client.headers["Origin"] = "http://testserver"
+        client.post(f"{API}/session/exchange", json={"secret": "s"})
+        login = client.post(f"{API}/session/login",
+                            json={"username": username, "password": password})
+        assert login.status_code == 200, login.text
+        return client
+
+    other_name = "desktop_account_other"
+    if db.username_exists(other_name):
+        db.delete_user_account(db.get_user_by_username(other_name)["id"])
+    other_id = db.create_user(other_name, f"{other_name}@example.test",
+                              hash_password("test1234"), other_name)
+    try:
+        second = sign_in("desktop_account", "test1234")
+        other_user = sign_in(other_name, "test1234")
+        rejected = desktop.post("/account/password", {
+            "current_password": "wrong", "new_password": "better5678"})
+        assert rejected.status_code == 422
+        assert second.get(f"{API}/me").status_code == 200
+
+        changed = desktop.post("/account/password", {
+            "current_password": "test1234", "new_password": "better5678"})
+        assert changed.status_code == 200, changed.text
+        assert _code(second.get(f"{API}/me")) == (401, "UNAUTHENTICATED")
+        assert desktop.client.get(f"{API}/me").status_code == 200
+        assert change(desktop, "", {"name": "Coffee"}).status_code == 200
+        assert other_user.get(f"{API}/me").status_code == 200
+    finally:
+        db.delete_user_account(other_id)
 
 
 def test_sign_out_allows_a_new_sign_in(desktop):
