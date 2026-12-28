@@ -215,8 +215,9 @@ def _row_view(row) -> dict:
 
 def list_entries(user_id: int, period: str = "current") -> dict:
     """Income of one month, newest first, plus the last deleted entries."""
-    from db import Income
+    from db import Income, Savings
     from services import finance_queries as fq
+    from services.commands import income_allocations
     start, end = fq.month_bounds(period)
     with _session() as s:
         mine = s.query(Income).filter(Income.user_id == int(user_id))
@@ -224,6 +225,15 @@ def list_entries(user_id: int, period: str = "current") -> dict:
             Income.is_deleted.is_not(True), Income.date >= start,
             Income.date < end).order_by(Income.date.desc(),
                                         Income.created_at.desc())]
+        made = income_allocations(s, int(user_id), [e["id"] for e in entries])
+        for entry in entries:
+            entry["allocations"] = [
+                {"type": "goal", "name": row.goal_name or "",
+                 "amount_eur": float(row.deposited_eur or 0.0)}
+                if isinstance(row, Savings) else
+                {"type": "loan", "name": row.description or "",
+                 "amount_eur": float(row.amount_eur or 0.0)}
+                for row in made.get(entry["id"], [])]
         deleted = [_row_view(row) for row in mine.filter(
             Income.is_deleted.is_(True)).order_by(
                 Income.deleted_at.desc()).limit(DELETED_LIMIT)]
@@ -406,7 +416,7 @@ def log_income(user_id: int, *, income_type: str = "Other",
                 db.sync_salary_income_template(user_id, session=s)
         allocation = apply_auto_allocations(
             user_id, income_amount_eur=entry["actual_eur"],
-            income_date=entry["date"])
+            income_date=entry["date"], income_id=income_id)
         return IncomeOutcome(
             revision=db.get_data_revision(user_id), affected_ids=(income_id,),
             message=("Income saved and raise recorded." if is_raise
@@ -475,22 +485,36 @@ def update_income(user_id: int, income_id: str, updates: dict, *,
                 idempotency_key, _execute)
 
 
-def delete_income(user_id: int, income_id: str, *, if_match: str | None = None,
+def delete_income(user_id: int, income_id: str, *,
+                  undo_allocations: bool = False, if_match: str | None = None,
                   idempotency_key: str | None = None) -> IncomeOutcome:
     """Move one entry to the deleted list. Deposits and loan payments that its
-    auto-allocation made stay in place (legacy behavior)."""
+    auto-allocation made stay in place, unless ``undo_allocations`` is set.
+    Restoring the entry does not bring undone ones back."""
     import db
+    from services.commands import CommandError, undo_auto_allocations
     user_id = int(user_id)
 
     def _execute(_validated) -> IncomeOutcome:
         with _session() as s:
             revision = db.bump_data_revision(user_id, session=s)
             _editable_row(s, user_id, income_id, if_match, deleted=False)
+            undone = 0
+            if undo_allocations:
+                try:
+                    undone = undo_auto_allocations(s, user_id, str(income_id))
+                except CommandError as exc:
+                    raise _rejected(str(exc)) from exc
             db.soft_delete_income(user_id, str(income_id), session=s)
-        return IncomeOutcome(revision=revision, affected_ids=(str(income_id),),
-                             message="Income entry deleted.")
+        return IncomeOutcome(
+            revision=revision, affected_ids=(str(income_id),),
+            message=("Income entry deleted. Automatic deposits and loan "
+                     f"payments undone: {undone}." if undone
+                     else "Income entry deleted."))
 
-    return _run(DELETE_OPERATION, user_id, {"income_id": str(income_id)},
+    return _run(DELETE_OPERATION, user_id,
+                {"income_id": str(income_id),
+                 "undo_allocations": undo_allocations},
                 idempotency_key, _execute)
 
 

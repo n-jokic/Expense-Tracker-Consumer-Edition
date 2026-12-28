@@ -434,6 +434,15 @@ class Income(Base):
     updated_at   = Column(DateTime, default=_utcnow, onupdate=_utcnow)
 
 
+class IncomeAllocation(Base):
+    """Which income an automatic deposit or loan payment was made from, so
+    that deleting the income can offer to undo it. Older ones have no row."""
+    __tablename__ = "income_allocations"
+    record_id = Column(String, primary_key=True)  # savings.id or expenses.id
+    income_id = Column(String, nullable=False, index=True)
+    user_id   = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+
+
 class Savings(Base):
     __tablename__ = "savings"
     id            = Column(String, primary_key=True, default=lambda: str(uuid.uuid4()))
@@ -2675,6 +2684,8 @@ def sync_salary_income_template(user_id, session=None):
     active = bool(st.get("salary_active", False))
     amount = float(st.get("salary_amount") or 0.0)
     currency = str(st.get("salary_currency") or "EUR")
+    from utils import get_rates, to_eur
+    amount_eur = to_eur(amount, currency, get_rates(st))
     day = int(st.get("salary_day") or 1)
     with (nullcontext(session) if session is not None else get_session()) as s:
         obj = (s.query(IncomeTemplate)
@@ -2687,7 +2698,7 @@ def sync_salary_income_template(user_id, session=None):
             s.add(IncomeTemplate(
                 user_id=user_id, description=SALARY_TEMPLATE_NAME,
                 income_type="Salary", amount=amount, currency=currency,
-                amount_eur=amount,  # salary settings store EUR-equivalent
+                amount_eur=amount_eur,
                 due_day=day, active=True, sort_order=-1000,
                 notes="Synced from My fixed salary"))
             log_audit(s, user_id, "CREATE", "income_templates",
@@ -2700,7 +2711,7 @@ def sync_salary_income_template(user_id, session=None):
             changed = True
         if active:
             for attr, val in (("income_type", "Salary"), ("amount", amount),
-                              ("currency", currency), ("amount_eur", amount),
+                              ("currency", currency), ("amount_eur", amount_eur),
                               ("due_day", day)):
                 if getattr(obj, attr) != val:
                     setattr(obj, attr, val)
@@ -4450,6 +4461,8 @@ def delete_user_account(user_id):
             synchronize_session=False)
         s.query(SyncConflict).filter(SyncConflict.user_id == user_id).delete(
             synchronize_session=False)
+        s.query(IncomeAllocation).filter(IncomeAllocation.user_id == user_id).delete(
+            synchronize_session=False)
         s.query(SyncExtraFields).filter(SyncExtraFields.user_id == user_id).delete(
             synchronize_session=False)
         s.query(Loan).filter(Loan.user_id == user_id).delete(
@@ -4711,6 +4724,17 @@ def device_by_token(token):
             return None  # token expired — re-pair the device
         return {"id": dev.id, "user_id": dev.user_id, "name": dev.name,
                 "last_sync_at": _naive_utc(dev.last_sync_at)}
+
+
+def new_sync_cursor(device_id):
+    """The current time, taken while no other write is open.
+
+    An edit gets its updated_at before its commit. The write below waits for
+    such an edit, so the sync that uses this cursor sees it (NJO-35)."""
+    with get_session() as s:
+        s.query(Device).filter(Device.id == device_id).update(
+            {Device.last_sync_at: Device.last_sync_at}, synchronize_session=False)
+        return _utcnow().replace(tzinfo=None)
 
 
 def touch_device_sync(device_id, synced_at=None):
