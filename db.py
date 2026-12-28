@@ -3136,7 +3136,7 @@ def get_user_taxonomy(user_id, include_deleted=False):
     return _parse_dates(df, ["created_at"])
 
 
-def upsert_user_category(user_id, category, subcategories, sort_order=0):
+def upsert_user_category(user_id, category, subcategories, sort_order=0, session=None):
     """Create a category or replace its whole subcategory set. Reserved and
     empty names are refused; returns the category name."""
     cat = str(category or "").strip()
@@ -3146,7 +3146,7 @@ def upsert_user_category(user_id, category, subcategories, sort_order=0):
         raise ValueError(f"{TAXONOMY_RESERVED_CATEGORY!r} is reserved")
     subs = [str(x or "").strip() for x in (subcategories or [])]
     subs = [x for x in subs if x] or [""]
-    with get_session() as s:
+    with (nullcontext(session) if session is not None else get_session()) as s:
         existing = (s.query(UserTaxonomy)
                     .filter(UserTaxonomy.user_id == user_id,
                             UserTaxonomy.category == cat).all())
@@ -3162,7 +3162,7 @@ def upsert_user_category(user_id, category, subcategories, sort_order=0):
                  .filter(UserTaxonomy.user_id == user_id,
                          UserTaxonomy.category == cat,
                          UserTaxonomy.subcategory == sub)
-                 .update({"sort_order": sort_order + i},
+                 .update({"sort_order": sort_order + i, "is_deleted": False},
                          synchronize_session=False))
             else:
                 s.add(UserTaxonomy(user_id=user_id, category=cat,
@@ -3185,6 +3185,21 @@ def _bulk_remap_category(s, user_id, old, new):
     n_bud = (s.query(Budget)
              .filter(Budget.user_id == user_id, Budget.category == old)
              .update({"category": new}, synchronize_session=False))
+    # The fun and travel pools name categories too. Without this, their totals
+    # would silently lose the renamed category.
+    from domain.money import DEFAULT_FUN_CATEGORIES, DEFAULT_TRAVEL_CATEGORIES
+    settings = get_settings(user_id, session=s)
+    pools = {}
+    for key, default in (("fun_categories", DEFAULT_FUN_CATEGORIES),
+                         ("travel_categories", DEFAULT_TRAVEL_CATEGORIES)):
+        pool = [str(entry) for entry in settings.get(key) or default]
+        moved = [new + entry[len(old):]
+                 if entry == old or entry.startswith(f"{old} \u203a ") else entry
+                 for entry in pool]
+        if moved != pool:
+            pools[key] = list(dict.fromkeys(moved))
+    if pools:
+        save_settings(user_id, pools, session=s)
     if n_exp:
         log_audit(s, user_id, "UPDATE", "expenses", f"remap:{old}->{new}",
                   {"rows": int(n_exp)})
@@ -3197,7 +3212,7 @@ def _bulk_remap_category(s, user_id, old, new):
     return int(n_exp) + int(n_rec) + int(n_bud)
 
 
-def rename_user_category(user_id, old, new):
+def rename_user_category(user_id, old, new, session=None):
     """Rename a category everywhere (registry + expenses + recurring +
     budgets) atomically. The reserved name can be neither source nor target;
     renaming onto an existing different category is refused — remap instead."""
@@ -3208,13 +3223,19 @@ def rename_user_category(user_id, old, new):
         raise ValueError(f"{TAXONOMY_RESERVED_CATEGORY!r} cannot be renamed")
     if new_c == TAXONOMY_RESERVED_CATEGORY:
         raise ValueError(f"cannot rename onto {TAXONOMY_RESERVED_CATEGORY!r}")
-    with get_session() as s:
+    with (nullcontext(session) if session is not None else get_session()) as s:
         clash = (s.query(UserTaxonomy)
                  .filter(UserTaxonomy.user_id == user_id,
                          UserTaxonomy.category == new_c,
                          UserTaxonomy.is_deleted.is_not(True)).first())
         if clash:
             raise ValueError(f"{new_c!r} already exists — use remap instead")
+        # Hidden rows of an earlier category with this name would break the
+        # unique (category, subcategory) pair.
+        (s.query(UserTaxonomy)
+         .filter(UserTaxonomy.user_id == user_id,
+                 UserTaxonomy.category == new_c)
+         .delete(synchronize_session=False))
         moved = _bulk_remap_category(s, user_id, old_c, new_c)
         (s.query(UserTaxonomy)
          .filter(UserTaxonomy.user_id == user_id,
@@ -3225,12 +3246,12 @@ def rename_user_category(user_id, old, new):
     return new_c
 
 
-def soft_delete_user_category(user_id, category):
+def soft_delete_user_category(user_id, category, session=None):
     """Hide a category from pickers/effective lists without touching data."""
     cat = str(category or "").strip()
     if cat == TAXONOMY_RESERVED_CATEGORY:
         raise ValueError(f"{TAXONOMY_RESERVED_CATEGORY!r} cannot be deleted")
-    with get_session() as s:
+    with (nullcontext(session) if session is not None else get_session()) as s:
         n = (s.query(UserTaxonomy)
              .filter(UserTaxonomy.user_id == user_id,
                      UserTaxonomy.category == cat,
@@ -3242,7 +3263,7 @@ def soft_delete_user_category(user_id, category):
     return bool(n)
 
 
-def remap_user_category(user_id, old, new):
+def remap_user_category(user_id, old, new, session=None):
     """Force-move every expense/recurring/budget row from one category to
     another, then drop the source's registry rows entirely. Intended for the
     delete-with-usage flow after can_delete reports usage."""
@@ -3251,8 +3272,9 @@ def remap_user_category(user_id, old, new):
         raise ValueError("remap needs two distinct non-empty categories")
     if old_c == TAXONOMY_RESERVED_CATEGORY:
         raise ValueError(f"cannot move out of {TAXONOMY_RESERVED_CATEGORY!r}")
-    with get_session() as s:
-        ensure_user_taxonomy_seeded(user_id)
+    with (nullcontext(session) if session is not None else get_session()) as s:
+        if session is None:
+            ensure_user_taxonomy_seeded(user_id)
         has_target = (s.query(UserTaxonomy)
                       .filter(UserTaxonomy.user_id == user_id,
                               UserTaxonomy.category == new_c).first())
@@ -3297,11 +3319,11 @@ def effective_taxonomy(user_id):
             {c: subs for c, subs in cats.items()})
 
 
-def reorder_user_categories(user_id, ordered_names):
+def reorder_user_categories(user_id, ordered_names, session=None):
     """#16 Settings UI: assign category-level order. Rows keep their
     intra-category subcategory order; each category gets a 1000-wide band so
     single-row sort_orders stay stable in between."""
-    with get_session() as s:
+    with (nullcontext(session) if session is not None else get_session()) as s:
         for idx, cat in enumerate(ordered_names):
             rows = (s.query(UserTaxonomy)
                     .filter(UserTaxonomy.user_id == user_id,
@@ -3315,11 +3337,11 @@ def reorder_user_categories(user_id, ordered_names):
     return True
 
 
-def can_delete_user_category(user_id, category):
+def can_delete_user_category(user_id, category, session=None):
     """Usage census for the delete dialog: counts across expenses, recurring
     templates and budgets. deletable=False only for the reserved category."""
     cat = str(category or "").strip()
-    with get_session() as s:
+    with (nullcontext(session) if session is not None else get_session()) as s:
         n_exp = (s.query(Expense)
                  .filter(Expense.user_id == user_id, Expense.category == cat)
                  .count())
@@ -4360,8 +4382,8 @@ def set_onboarding_complete(user_id):
                       {"onboarding_complete": True})
 
 
-def update_user_password(user_id, new_hash):
-    with get_session() as s:
+def update_user_password(user_id, new_hash, session=None):
+    with (nullcontext(session) if session is not None else get_session()) as s:
         u = s.query(User).filter(User.id == user_id).first()
         if u:
             u.password_hash = new_hash

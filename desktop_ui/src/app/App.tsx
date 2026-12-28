@@ -291,7 +291,17 @@ function DashboardsPage({ client, csrfToken, live }: { client: ReturnType<typeof
   );
 }
 
-function DesktopShell({ client, csrfToken, live }: { client: ReturnType<typeof createApiClient>; csrfToken: string | null; live: boolean }) {
+function DesktopShell({ client, csrfToken, live, onSignedOut = () => {} }: { client: ReturnType<typeof createApiClient>; csrfToken: string | null; live: boolean; onSignedOut?: () => void }) {
+  const [signOutError, setSignOutError] = useState<string | null>(null);
+
+  async function signOut() {
+    if (!csrfToken) return;
+    try {
+      await client.logout(csrfToken);
+      onSignedOut();
+    } catch (reason) { setSignOutError(reason instanceof Error ? reason.message : 'Could not sign out'); }
+  }
+
   return (
     <BrowserRouter>
       <div className="app-shell">
@@ -304,11 +314,13 @@ function DesktopShell({ client, csrfToken, live }: { client: ReturnType<typeof c
               <span>{label}</span>
             </NavLink>
           ))}
+          {live && <button type="button" onClick={() => void signOut()} disabled={!csrfToken}>Sign out</button>}
+          {signOutError && <p className="form-error" role="alert">{signOutError}</p>}
         </nav>
         <Routes>
           <Route path="/" element={<HomePage client={client} live={live} />} />
           {navItems.slice(1).map(({ path, label }) => (
-            <Route key={path} path={path} element={path === '/dashboards' ? <DashboardsPage client={client} csrfToken={csrfToken} live={live} /> : path === '/activity' ? (live ? <LiveActivityPage client={client} live csrfToken={csrfToken} /> : <ActivityPage client={client} live={live} />) : path === '/income' ? <IncomePage client={client} live={live} csrfToken={csrfToken} /> : path === '/import' ? (live ? <ImportPage client={client} csrfToken={csrfToken} live /> : <PlaceholderPage label="Import" />) : path === '/travel' ? <TravelPage client={client} live={live} csrfToken={csrfToken} /> : path === '/plan' ? <PlanPage client={client} live={live} csrfToken={csrfToken} /> : path === '/insights' ? <InsightsPage client={client} live={live} /> : path === '/ask' ? <AskPage client={client} csrfToken={csrfToken} live={live} /> : path === '/wealth' ? <WealthPage client={client} live={live} /> : path === '/household' ? <HouseholdPage client={client} live={live} csrfToken={csrfToken} /> : path === '/settings' ? <SettingsPage client={client} live={live} /> : path === '/audit-log' ? <AuditLogPage client={client} live={live} /> : path === '/rewards' ? <RewardsPage client={client} live={live} /> : <PlaceholderPage label={label} />} />
+            <Route key={path} path={path} element={path === '/dashboards' ? <DashboardsPage client={client} csrfToken={csrfToken} live={live} /> : path === '/activity' ? (live ? <LiveActivityPage client={client} live csrfToken={csrfToken} /> : <ActivityPage client={client} live={live} />) : path === '/income' ? <IncomePage client={client} live={live} csrfToken={csrfToken} /> : path === '/import' ? (live ? <ImportPage client={client} csrfToken={csrfToken} live /> : <PlaceholderPage label="Import" />) : path === '/travel' ? <TravelPage client={client} live={live} csrfToken={csrfToken} /> : path === '/plan' ? <PlanPage client={client} live={live} csrfToken={csrfToken} /> : path === '/insights' ? <InsightsPage client={client} live={live} /> : path === '/ask' ? <AskPage client={client} csrfToken={csrfToken} live={live} /> : path === '/wealth' ? <WealthPage client={client} live={live} /> : path === '/household' ? <HouseholdPage client={client} live={live} csrfToken={csrfToken} /> : path === '/settings' ? <SettingsPage client={client} live={live} onAccountDeleted={onSignedOut} /> : path === '/audit-log' ? <AuditLogPage client={client} live={live} /> : path === '/rewards' ? <RewardsPage client={client} live={live} /> : <PlaceholderPage label={label} />} />
           ))}
           <Route path="*" element={<PlaceholderPage label="Page not found" />} />
         </Routes>
@@ -347,7 +359,10 @@ function AuthenticatedApp() {
       setCsrfToken(result.csrf_token);
     }} />;
   }
-  return <DesktopShell client={client} csrfToken={csrfToken} live />;
+  return <DesktopShell client={client} csrfToken={csrfToken} live onSignedOut={() => {
+    setSession({ authenticated: false, user: null, csrf_token: null });
+    setCsrfToken(null);
+  }} />;
 }
 
 function App() {

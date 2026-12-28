@@ -70,6 +70,20 @@ an existing item needs its `revision` as If-Match.
 | Delete (payments remain as expenses) | yes, after a confirmation |
 | Remaining debt, next interest and principal, payoff date, overdue, payment history | yes |
 
+### NJO-14: account and categories
+
+Evidence: `tests/test_desktop_account.py`, `AccountSection.test.tsx`,
+`CategoriesSection.test.tsx`, browser run `desktop_ui/e2e/account.e2e.ts`.
+
+| Legacy action (`app_pages/settings.py`, sidebar) | Desktop |
+|---|---|
+| Change password (current password needed) | yes |
+| Delete the account with all data (type DELETE) | yes |
+| Sign out | yes, and signing in again needs no restart |
+| Add, rename and reorder categories, edit subcategories | yes, one revision covers the whole list |
+| Delete a category and move its entries | yes. A move is refused if both categories have a budget in the same month |
+| Register and first-run setup | no, legacy only |
+
 ## Accepted slices (pre-incident; work survives in the restored tree)
 
 Wave 0 audit + ledger (0.3/0.4); S1 golden regen; S2 concurrent-seed race fix
