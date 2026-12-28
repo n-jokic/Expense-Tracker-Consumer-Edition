@@ -630,6 +630,11 @@ def ai_update(user_id: int, *, ai_provider: str | None = None,
     Identical supplied values are no-ops (changed=False, no revision bump)
     like settings.update; the revision bump rides the write flow (legacy
     q.bump_db_version parity)."""
+    if ai_api_key:
+        try:
+            ai_api_key.encode("utf-8")
+        except UnicodeEncodeError:  # a lone surrogate
+            raise _reject("The API key contains an invalid character.") from None
     payload = {
         "ai_provider": ai_provider, "ai_api_kind": ai_api_kind,
         "ai_api_base": ai_api_base, "ai_api_model": ai_api_model,

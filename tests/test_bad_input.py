@@ -102,6 +102,15 @@ def test_a_changed_ai_server_needs_a_new_key(desktop):
                 ai_api_key="sk-two").status_code == 200
 
 
+def test_an_ai_key_that_cannot_be_stored_is_rejected(desktop):
+    revision = desktop.get("/settings/ai")["revision"]
+    response = desktop.client.request(
+        "PATCH", "/api/web/v1/settings/ai", content='{"ai_api_key": "\\ud800"}',
+        headers={"X-CSRF-Token": desktop.csrf, "If-Match": str(revision),
+                 "Content-Type": "application/json"})
+    assert code(response) == (422, "MUTATION_REJECTED")
+
+
 def test_a_failed_backup_does_not_store_the_token(desktop, monkeypatch):
     def send(self, request, **_kwargs):
         raise requests.ConnectionError("offline")
@@ -154,10 +163,10 @@ def test_an_id_beyond_the_database_range_is_rejected(desktop, method, path):
     assert code(response) == (422, "VALIDATION_ERROR")
 
 
-def _sync(desktop, table, fields):
+def _sync(desktop, table, fields, row_id="bad-row"):
     _device, pairing_code = db.create_pairing_device(desktop.user_id)
     token = db.complete_pairing(pairing_code)
-    changes = [{"table": table, "id": "bad-row", "fields": fields}]
+    changes = [{"table": table, "id": row_id, "fields": fields}]
     with TestClient(api.app) as phone:
         # json.dumps, as httpx refuses to encode these values
         return phone.post("/api/v2/sync", content=json.dumps({"changes": changes}),
@@ -167,6 +176,8 @@ def _sync(desktop, table, fields):
 
 @pytest.mark.parametrize("table,fields", [
     ("savings", {"goal_name": "Trip", "deposited": 5}),  # no date
+    ("expenses", {"description": "Shop", "amount": 5}),  # no date
+    ("income", {"source": "Job", "actual": 5}),  # no date
     ("loans", {"name": "Car", "start_date": "9999-12-31"}),
     ("loans", {"name": "Car", "term_months": float("inf")}),
     ("recurring", {"description": "Rent", "sort_order": 10**24}),
@@ -180,3 +191,11 @@ def test_the_phone_sync_reports_a_bad_row(desktop, table, fields):
     assert [row["id"] for row in response.json()["failed"]] == ["bad-row"]
     for page in ("/home", "/plan", "/plan/loans", "/travel", "/wealth"):
         desktop.get(page)
+
+
+def test_the_phone_sync_survives_a_bad_id(desktop):
+    long = _sync(desktop, "trips", {"name": "Rome"}, row_id="x" * 65)
+    assert long.json()["failed"] == [
+        {"id": "x" * 65, "table": "trips", "error": "id too long"}]
+    assert _sync(desktop, "trips", {"name": "Rome"}, row_id="\ud800").status_code == 200
+    assert len(desktop.get("/travel")["trips"]) == 1
