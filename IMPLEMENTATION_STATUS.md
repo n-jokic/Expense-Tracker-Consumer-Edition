@@ -82,7 +82,7 @@ No legacy page is deletion-safe. These points are open:
 | Agent instruction files describe the app of August 2026 | NJO-63 |
 | Windows package, upgrade and recovery | NJO-17 |
 | Physical phone | NJO-18 |
-| Release decision and change of the default app | NJO-19 |
+| Removal of the legacy app, and the release decision. The desktop app is the default since 2026-12-28 (ADR-034) | NJO-19 |
 
 ## Earlier baseline (2026-09-08, post-restoration)
 

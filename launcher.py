@@ -33,6 +33,10 @@ def _state_dir() -> str:
     configured = os.environ.get("EXPENSE_TRACKER_DATA_DIR")
     if configured:
         return os.path.abspath(os.path.expandvars(os.path.expanduser(configured)))
+    # The same folder as app_paths.state_dir: `data` next to the source files, or
+    # the user folder of an installed copy.
+    if not getattr(sys, "frozen", False):
+        return os.path.join(os.path.dirname(os.path.abspath(__file__)), "data")
     return os.path.join(os.environ.get("LOCALAPPDATA") or os.path.expanduser("~"), "ExpenseTracker")
 
 
@@ -200,7 +204,9 @@ def _acquire_instance_guard(ports: dict, *, version: str = LAUNCHER_VERSION,
             time.sleep(0.1)
     try:
         if any(not port_available(port) for port in ports.values()):
-            raise RuntimeError("A required service port is already occupied")
+            raise RuntimeError(
+                f"A required service port is already occupied ({', '.join(map(str, ports.values()))}). "
+                "Close the other Expense Tracker window or server, then start again.")
         occupied = any(check(ports[key]) for key, (check, _label) in health_checks.items()
                        if key in ports)
     except Exception:
@@ -210,7 +216,8 @@ def _acquire_instance_guard(ports: dict, *, version: str = LAUNCHER_VERSION,
     if occupied:
         _release_mutex(handle, owned=True)
         _remove_stale_metadata()
-        raise RuntimeError("Cannot safely start: a target Expense Tracker endpoint is already healthy")
+        raise RuntimeError("Cannot safely start: a target Expense Tracker endpoint is already healthy. "
+                           "Close the other Expense Tracker window or server, then start again.")
     try:
         _write_instance_metadata(ports, version)
     except Exception:
@@ -786,18 +793,11 @@ def _fail(message: str) -> None:
 def main(*, supervise: bool = True) -> None:
     if len(sys.argv) == 2 and sys.argv[1] == "--streamlit": _run_streamlit(); return
     if len(sys.argv) == 2 and sys.argv[1] == "--api": _run_api(); return
-    if len(sys.argv) == 3 and sys.argv[1] == "--api-health":
-        # For the server scripts: wait until the sync API answers.
-        deadline = time.monotonic() + float(sys.argv[2])
-        while not _api_healthy(_configured_sync_port()):
-            if time.monotonic() > deadline:
-                raise SystemExit(1)
-            time.sleep(0.5)
-        return
     if len(sys.argv) == 2 and sys.argv[1] == "--smoke": _smoke_check(); return
     if len(sys.argv) == 3 and sys.argv[1] == "--db-smoke": _database_smoke_check(sys.argv[2]); return
     if len(sys.argv) == 2 and sys.argv[1] == "--ocr-smoke": _ocr_smoke_check(); return
-    if len(sys.argv) == 2 and sys.argv[1] == "--desktop":
+    # The desktop app is the default. --desktop still works, for old shortcuts.
+    if sys.argv[1:] != ["--browser"]:
         try: _run_desktop()
         except Exception as exc: _fail(str(exc))
         return

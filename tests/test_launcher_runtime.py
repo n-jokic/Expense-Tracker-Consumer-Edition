@@ -261,7 +261,7 @@ def test_normal_startup_failure_cleans_owned_metadata_and_mutex(monkeypatch, tmp
     handle = object()
     released = []
     failures = []
-    monkeypatch.setattr(launcher.sys, "argv", ["launcher.py"])
+    monkeypatch.setattr(launcher.sys, "argv", ["launcher.py", "--browser"])
     monkeypatch.setattr(launcher, "_project_dir", lambda: str(tmp_path))
     monkeypatch.setattr(launcher, "_state_dir", lambda: str(tmp_path))
     monkeypatch.setattr(launcher, "_configured_ports",
@@ -423,20 +423,15 @@ def test_api_health_uses_loopback_tls_url_and_context(monkeypatch):  # HTTPS is 
     assert seen[1][0][0] == "http://127.0.0.1:8502/health"
 
 
-@pytest.mark.parametrize("healthy", [True, False])
-def test_api_health_command_for_the_server_scripts(monkeypatch, healthy):
-    ports = []
-    monkeypatch.setenv("EXPENSE_TRACKER_API_PORT", "9123")
-    monkeypatch.setattr(launcher, "_api_healthy", lambda port: ports.append(port) or healthy)
-    monkeypatch.setattr(launcher.sys, "argv", ["launcher.py", "--api-health", "0"])
-    monkeypatch.setattr(launcher.time, "sleep", lambda seconds: None)
-    if healthy:
-        launcher.main()
-    else:
-        with pytest.raises(SystemExit) as stopped:
-            launcher.main()
-        assert stopped.value.code == 1
-    assert ports[0] == 9123
+@pytest.mark.parametrize("arguments", [[], ["--desktop"]])
+def test_the_desktop_app_is_the_default(monkeypatch, arguments):
+    started = []
+    monkeypatch.setattr(launcher.sys, "argv", ["launcher.py", *arguments])
+    monkeypatch.setattr(launcher, "_run_desktop", lambda: started.append("desktop"))
+    monkeypatch.setattr(launcher, "_start_services",
+                        lambda *args, **kwargs: pytest.fail("the browser app was started"))
+    launcher.main()
+    assert started == ["desktop"]
 
 
 def test_streamlit_health_uses_loopback_tls_url_and_context(monkeypatch):
@@ -481,6 +476,7 @@ def test_invalid_configured_ports_raise_clear_exception(monkeypatch, name, value
 
 def test_invalid_normal_mode_port_reaches_fail(monkeypatch):
     monkeypatch.setenv("STREAMLIT_SERVER_PORT", "bad")
+    monkeypatch.setattr(launcher.sys, "argv", ["launcher.py", "--browser"])
     failures = []
     monkeypatch.setattr(launcher, "_fail", failures.append)
     monkeypatch.setattr(launcher, "_project_dir", lambda: "unused")

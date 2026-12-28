@@ -1,4 +1,9 @@
+import os
+import subprocess
+import time
 from pathlib import Path
+
+from tools import build_desktop_ui
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -21,8 +26,11 @@ def test_windows_launchers_use_validated_repo_python():
     assert "uv pip install --python" in build
     assert "uv pip install --python" in server_bat
     assert "pip install --python" in server_ps1
-    assert '"%PYTHON%" -m streamlit run app.py' in server_bat
-    assert "& $python -m streamlit @streamlitArgs" in server_ps1
+    # Both build the pages first, then start the desktop app (the default).
+    for source, command in ((server_bat, '"%PYTHON%" '), (server_ps1, "& $python ")):
+        start = source.index(command + "launcher.py\n")
+        assert source.index("import streamlit, webview") < start
+        assert source.index(command + "tools\\build_desktop_ui.py\n") < start
 
 
 def test_pytest_runner_resolves_python_and_anchors_repo_root():
@@ -65,33 +73,42 @@ def test_release_121_installer_contract_and_packaged_diagnostics():
     assert smoke < installer_step and ocr_smoke < installer_step
 
 
-def test_source_server_scripts_honor_api_port_override():
-    batch = (ROOT / "run_server.bat").read_text(encoding="utf-8")
-    powershell = (ROOT / "run_server.ps1").read_text(encoding="utf-8")
-    assert 'set "SYNC_PORT=%EXPENSE_TRACKER_API_PORT%"' in batch
-    assert 'Get-NetTCPConnection -LocalPort $p -State Listen' in batch
-    assert "LocalAddress -in @('0.0.0.0','127.0.0.1','::','::1')" in batch
-    assert 'Verified Sync API already running on port %SYNC_PORT% - skipping.' in batch
-    assert 'not a healthy Sync API v4 service' in batch
-    assert "$syncPortText = if" in powershell
-    assert "-LocalPort $syncPort -State Listen" in powershell
-    assert 'LocalAddress -in @("0.0.0.0", "127.0.0.1", "::", "::1")' in powershell
-    assert "Verified Sync API already running on port $syncPort - skipping." in powershell
-    assert "not a healthy Sync API v4 service" in powershell
-    assert "EXPENSE_TRACKER_SYNC_PORT" in batch
-    assert "EXPENSE_TRACKER_SYNC_PORT" in powershell
-    assert "%EXPENSE_TRACKER_DATA_DIR%" in batch
-    assert 'set "EXPENSE_TRACKER_DATA_DIR=%STATE_DIR%"' in batch
-    assert 'set "STATE_DIR=%CD%\\data"' in batch
-    assert "$env:EXPENSE_TRACKER_DATA_DIR" in powershell
-    assert "$env:EXPENSE_TRACKER_DATA_DIR = $stateDir" in powershell
-    assert 'Join-Path $PSScriptRoot "data"' in powershell
-    assert '"%STATE_DIR%\\certs\\cert.pem"' in batch
-    assert 'Join-Path $stateDir "certs\\cert.pem"' in powershell
-    assert "did not become healthy" in batch
-    assert "did not become healthy" in powershell
-    assert 'set "API_PID="' in batch
-    assert "if defined API_PID" in batch
-    assert "Stop-Process -Id %API_PID%" in batch
-    assert "$apiProcess = Start-Process" in powershell
-    assert "Stop-Process -Id $apiProcess.Id" in powershell
+def _desktop_ui_tree(tmp_path, monkeypatch):
+    ui = tmp_path / "desktop_ui"
+    for relative, age in (("src/App.tsx", 300), ("index.html", 300), ("package-lock.json", 300),
+                          ("node_modules/.package-lock.json", 200), ("dist/index.html", 100)):
+        path = ui / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text("x")
+        os.utime(path, (time.time() - age,) * 2)
+    monkeypatch.setattr(build_desktop_ui, "UI", ui)
+    monkeypatch.setattr(build_desktop_ui.shutil, "which", lambda name: name)
+    commands = []
+    monkeypatch.setattr(build_desktop_ui.subprocess, "run", lambda command, **kwargs: (
+        commands.append(command[1]), subprocess.CompletedProcess(command, 0))[1])
+    return ui, commands
+
+
+def test_current_pages_are_not_built_again(tmp_path, monkeypatch):
+    _ui, commands = _desktop_ui_tree(tmp_path, monkeypatch)
+    assert build_desktop_ui.main() == 0
+    assert commands == []
+
+
+def test_pages_older_than_their_source_are_built(tmp_path, monkeypatch):
+    ui, commands = _desktop_ui_tree(tmp_path, monkeypatch)
+    os.utime(ui / "src" / "App.tsx")
+    assert build_desktop_ui.main() == 0
+    assert commands == ["run"]
+    os.utime(ui / "package-lock.json")
+    assert build_desktop_ui.main() == 0
+    assert commands == ["run", "ci", "run"]
+
+
+def test_missing_pages_without_npm_stop_the_start(tmp_path, monkeypatch, capsys):
+    ui, commands = _desktop_ui_tree(tmp_path, monkeypatch)
+    (ui / "dist" / "index.html").unlink()
+    monkeypatch.setattr(build_desktop_ui.shutil, "which", lambda name: None)
+    assert build_desktop_ui.main() == 1
+    assert commands == []
+    assert "Node.js" in capsys.readouterr().out

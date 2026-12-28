@@ -9,7 +9,7 @@
 - **Key never leaves the machine** — deliberately **never included in `.db` backups or GitHub backups** (see §13). Back it up separately.
 - **Household is experimental** — encryption and key scope are per-installation, not per-household; household membership (see `data-model.md §4`) does not change the master secret or per-user ciphertext boundary.
 
-**Desktop app:** it uses the same code. The packaged app and `launcher.py --desktop` keep their database and `.secret_key` in `%LOCALAPPDATA%\ExpenseTracker`, so they do not share data with a `run_server.bat` installation, which uses `data\`. The desktop routes never return a stored secret, only a flag that says whether one is set (`services/settings_commands.py`, `services/data_commands.py`).
+**Desktop app:** it uses the same code. The packaged app keeps its database and `.secret_key` in `%LOCALAPPDATA%\ExpenseTracker`. From source, `launcher.py` and `run_server.bat` use `data\`. The desktop routes never return a stored secret, only a flag that says whether one is set (`services/settings_commands.py`, `services/data_commands.py`).
 
 ## 2. Architecture — One Master Secret, Two Derivations
 

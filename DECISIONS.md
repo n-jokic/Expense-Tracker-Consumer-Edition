@@ -8,7 +8,7 @@
 
 **Reason:** The existing code, command services, sync protocol, and Python/TypeScript golden parity are valuable working assets. Rewrites would delay the requested product improvements without solving a demonstrated framework limitation.
 
-**Status (2026-12-28):** Partly out of date for the desktop. A React desktop app (`desktop_ui/`, `server/desktop/`) is built beside Streamlit and uses the same Python services. No ADR records why this was started. Streamlit stays the default until the release decision in NJO-19. The mobile part is unchanged.
+**Status (2026-12-28):** Partly out of date for the desktop. A React desktop app (`desktop_ui/`, `server/desktop/`) is built beside Streamlit and uses the same Python services. No ADR records why this was started. The desktop app is the default since ADR-034. The mobile part is unchanged.
 
 ## ADR-002 — Available cash remains a virtual sources-minus-uses invariant
 
@@ -281,3 +281,11 @@
 **Alternatives considered:** Stay on plain HTTP at home; trust the certificate on first use; install a private certificate authority on the phone; a public host name with a CA certificate.
 
 **Reason:** The bearer token and all entries crossed the home network in plain text. The QR code is already a trusted channel from the PC screen to the phone, so pinning needs no extra step from the user and has no first request that could be intercepted. React Native's `fetch` has no pinning, so native code is needed. The module exists only for Android, because the app is built only for Android today.
+
+## ADR-034 — The desktop app is the default, on the same data folder
+
+**Decision:** `run_server.bat`, `launcher.py` and the installed shortcut start the React desktop app. The Streamlit app starts only with `--browser`, until it is removed. The owner decided on 2026-12-28 that the desktop app replaces the browser app and that no fallback is needed, because this is not a live product (NJO-19). From source, the launcher now uses the `data` folder of the checkout, as `run_server.bat` always did.
+
+**Alternatives considered:** Copy `data` to `%LOCALAPPDATA%\ExpenseTracker` on the first start; keep the browser app as the default until the installer is tested (NJO-17).
+
+**Reason:** The old launcher used `%LOCALAPPDATA%\ExpenseTracker` also from source, and copied `data` only into an empty folder. One old log file there was enough to start with an empty database. With one folder there is nothing to copy or merge: entries, key, certificate and paired phones stay as they are. The pages are built from source on start when they are out of date, because old pages against a newer API can fail.
