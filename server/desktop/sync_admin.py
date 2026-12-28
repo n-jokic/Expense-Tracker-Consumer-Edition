@@ -45,6 +45,7 @@ class Conflict(BaseModel):
     title: str
     created_at: datetime | None
     record_exists: bool
+    in_trash: bool
     fields: list[ConflictField]
     revision: str
 

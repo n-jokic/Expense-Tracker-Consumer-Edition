@@ -1,0 +1,283 @@
+"""NJO-14 — portfolio on the desktop Wealth page: buy, sell, remove, broker
+import, price refresh and the read model."""
+
+from datetime import date, timedelta
+
+import pytest
+from fastapi.testclient import TestClient
+
+import db
+import market_data
+import services.finance_queries as fq
+from plan_client import PlanClient, code, new_user, signed_in
+from server.desktop.app import create_app
+from server.desktop.sessions import DesktopSessionStore
+
+TODAY = date.today()
+HEADER = ("external_id,trade_date,side,symbol,name,quantity,price,currency,"
+          "fees,tax,fx_rate,account_ref,broker\n")
+
+
+class Portfolio(PlanClient):
+    def read(self):
+        response = self.client.get(self.url)
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    def holding(self, symbol="VWCE"):
+        return next((h for h in self.read()["holdings"]
+                     if h["symbol"] == symbol), None)
+
+    def buy(self, symbol="VWCE", quantity=10.0, total=1000.0, *, key=None,
+            **fields):
+        return self.send("POST", "/buys", {
+            "symbol": symbol, "quantity": quantity, "total": total,
+            "currency": "EUR", "trade_date": TODAY.isoformat(), **fields},
+            key=key)
+
+    def sell(self, holding, quantity, price, *, key=None, **fields):
+        return self.send("POST", f"/holdings/{holding['id']}/sell", {
+            "quantity": quantity, "price": price,
+            "sell_date": TODAY.isoformat(), **fields},
+            rev=holding["revision"], key=key)
+
+    def load(self, action, content, file_format="generic", *, key=None):
+        return self.send("POST", action, {
+            "content": content, "format": file_format}, key=key)
+
+    def cash(self):
+        return round(fq.unallocated_funds_eur(self.user_id), 2)
+
+
+@pytest.fixture
+def portfolio():
+    with signed_in("portfolio_actions_user", "/api/web/v1/portfolio",
+                   Portfolio) as client:
+        db.add_income(client.user_id, {
+            "date": TODAY, "source": "Salary", "income_type": "Salary",
+            "budgeted": 5000.0, "budgeted_eur": 5000.0, "actual": 5000.0,
+            "actual_eur": 5000.0, "currency": "EUR", "notes": ""})
+        yield client
+
+
+def quotes(monkeypatch, prices):
+    monkeypatch.setattr(market_data, "fetch_price", prices.get)
+
+
+def test_buy_adds_a_lot_and_takes_the_cash_once(portfolio):
+    first = portfolio.buy(" vwce ", key="buy-1", name="All-World")
+    assert first.status_code == 200, first.text
+    assert portfolio.buy(" vwce ", key="buy-1", name="All-World").json() == first.json()
+    assert portfolio.buy(total=1100, quantity=10).status_code == 200
+    data = portfolio.read()
+    [holding] = data["holdings"]
+    assert (holding["symbol"], holding["name"], holding["quantity"]) == (
+        "VWCE", "All-World", 20)
+    assert holding["cost_eur"] == 2100
+    assert holding["value_eur"] == pytest.approx(20 * 110)
+    assert [lot["cost_eur"] for lot in holding["lots"]] == [1000, 1100]
+    assert [trade["net_cash_eur"] for trade in data["trades"]] == [-1100, -1000]
+    assert portfolio.cash() == 2900
+
+
+def test_buy_in_another_currency_uses_the_rate_of_the_user(portfolio):
+    db.save_settings(portfolio.user_id, {"currency_rates": {"USD": 1.25}})
+    assert portfolio.buy("AAPL", 4, 500, currency="USD").status_code == 200
+    holding = portfolio.holding("AAPL")
+    assert (holding["cost_eur"], holding["value_eur"], holding["basis_rate"]) == (
+        400, 400, 1.25)
+    assert code(portfolio.buy("AAPL", 1, 100)) == (422, "MUTATION_REJECTED")
+    assert code(portfolio.buy("X", 1, 1, currency="JPY")) == (
+        422, "MUTATION_REJECTED")
+    assert portfolio.buy("X", 0, 1).status_code == 422
+
+
+def test_sell_is_fifo_and_moves_the_net_proceeds_to_cash(portfolio):
+    portfolio.buy(quantity=10, total=1000,
+                  trade_date=(TODAY - timedelta(30)).isoformat())
+    portfolio.buy(quantity=10, total=1100)
+    holding = portfolio.holding()
+    sale = portfolio.sell(holding, 15, 115, withheld_tax_eur=25, key="sell-1")
+    assert sale.status_code == 200, sale.text
+    # A retry with the old revision must replay, not fail.
+    assert portfolio.sell(holding, 15, 115, withheld_tax_eur=25,
+                          key="sell-1").json() == sale.json()
+    left = portfolio.holding()
+    assert (left["quantity"], left["cost_eur"]) == (5, 550)
+    assert [lot["quantity"] for lot in left["lots"]] == [5]
+    assert portfolio.cash() == 5000 - 2100 + 15 * 115 - 25
+    assert portfolio.read()["trades"][0]["basis_eur"] == 1550
+
+
+def test_two_equal_sales_on_one_day_both_count(portfolio):
+    portfolio.buy()
+    for _ in range(2):
+        assert portfolio.sell(portfolio.holding(), 2, 100).status_code == 200
+    assert portfolio.holding()["quantity"] == 6
+    assert portfolio.cash() == 4400
+
+
+def test_a_small_fraction_can_be_sold_completely(portfolio):
+    portfolio.buy("BTC", 0.12345678, 1000)
+    holding = portfolio.holding("BTC")
+    sale = portfolio.sell(holding, holding["quantity"], holding["last_price"])
+    assert sale.status_code == 200, sale.text
+    assert portfolio.holding("BTC") is None
+    assert portfolio.cash() == 5000
+
+
+def test_rejected_sales_change_nothing(portfolio):
+    portfolio.buy()
+    holding = portfolio.holding()
+    assert code(portfolio.sell(holding, 11, 100)) == (422, "MUTATION_REJECTED")
+    assert code(portfolio.sell(holding, 1, 150)) == (422, "MUTATION_REJECTED")
+    assert code(portfolio.sell(holding, 1, 100, withheld_tax_eur=101)) == (
+        422, "MUTATION_REJECTED")
+    assert portfolio.holding() == holding
+    assert code(portfolio.sell({**holding, "revision": None}, 1, 100)) == (
+        428, "PORTFOLIO_REVISION_REQUIRED")
+    portfolio.buy()
+    assert code(portfolio.sell(holding, 1, 100)) == (
+        409, "PORTFOLIO_REVISION_CONFLICT")
+
+
+def test_remove_releases_the_invested_cash(portfolio):
+    portfolio.buy()
+    holding = portfolio.holding()
+    path = f"/holdings/{holding['id']}"
+    assert code(portfolio.send("DELETE", path, rev="old")) == (
+        409, "PORTFOLIO_REVISION_CONFLICT")
+    assert portfolio.send("DELETE", path, rev=holding["revision"]).status_code == 200
+    assert portfolio.read()["holdings"] == []
+    assert portfolio.cash() == 5000
+    assert len(portfolio.read()["trades"]) == 1
+    assert code(portfolio.sell(holding, 1, 100)) == (404, "HOLDING_NOT_FOUND")
+
+
+def test_refresh_saves_prices_and_one_point_per_day(portfolio, monkeypatch):
+    db.save_settings(portfolio.user_id, {"currency_rates": {"USD": 2.0}})
+    assert code(portfolio.send("POST", "/prices/refresh")) == (
+        422, "MUTATION_REJECTED")
+    portfolio.buy()
+    portfolio.buy("AAPL", 4, 400, currency="USD")
+    quotes(monkeypatch, {})
+    assert code(portfolio.send("POST", "/prices/refresh")) == (
+        503, "PRICES_UNAVAILABLE")
+    quotes(monkeypatch, {"VWCE": 120.0})
+    response = portfolio.send("POST", "/prices/refresh")
+    assert response.json()["message"] == (
+        "Updated 1 of 2 prices. No price found for AAPL.")
+    quotes(monkeypatch, {"VWCE": 130.0, "AAPL": 150.0})
+    assert portfolio.send("POST", "/prices/refresh").status_code == 200
+    data = portfolio.read()
+    assert [h["value_eur"] for h in data["holdings"]] == [300, 1300]
+    assert data["value_history"] == [
+        {"date": TODAY.isoformat(), "value_eur": 1600}]
+    assert data["history_estimated"] is False
+    # The history keeps the quantity of that day.
+    portfolio.sell(portfolio.holding(), 5, 130)
+    assert portfolio.read()["value_history"][0]["value_eur"] == 1600
+
+
+def test_a_price_refresh_keeps_an_open_sale_valid(portfolio, monkeypatch):
+    portfolio.buy()
+    holding = portfolio.holding()
+    quotes(monkeypatch, {"VWCE": 101.0})
+    portfolio.send("POST", "/prices/refresh")
+    assert portfolio.sell(holding, 1, 101).status_code == 200
+
+
+def test_sign_in_refreshes_old_prices(portfolio, monkeypatch):
+    asked = []
+    monkeypatch.setattr(market_data, "maybe_refresh_in_background", asked.append)
+    app = create_app(session_store=DesktopSessionStore(startup_secret="s"))
+    with TestClient(app) as client:
+        client.headers["Origin"] = "http://testserver"
+        client.post("/api/web/v1/session/exchange", json={"secret": "s"})
+        assert client.post("/api/web/v1/session/login", json={
+            "username": "portfolio_actions_user",
+            "password": "test1234"}).status_code == 200
+    assert asked == [portfolio.user_id]
+
+
+def test_old_snapshots_are_estimated_and_a_rebuy_starts_a_new_history(portfolio):
+    portfolio.buy()
+    holding = portfolio.holding()
+    db.add_holding_price(holding["id"], 90.0, when=TODAY - timedelta(3))
+    data = portfolio.read()
+    assert (data["value_history"][0]["value_eur"], data["history_estimated"]) == (
+        900, True)
+    portfolio.send("DELETE", f"/holdings/{holding['id']}",
+                   rev=holding["revision"])
+    portfolio.buy()
+    assert portfolio.read()["value_history"] == []
+
+
+def test_import_previews_then_commits_all_or_nothing(portfolio):
+    trades = (HEADER
+              + "1,2026-01-02,buy,MSFT,Microsoft,10,100,EUR,5,0,,,\n"
+              + "2,2026-02-02,sell,MSFT,,4,150,EUR,1,10,,,\n"
+              + "2,2026-02-02,sell,MSFT,,4,150,EUR,1,10,,,\n")
+    preview = portfolio.load("/import/preview", trades).json()
+    assert len(preview["accepted"]) == 2
+    assert (preview["duplicates"], preview["cash_change_eur"]) == (1, -416)
+    before = portfolio.cash()
+    result = portfolio.load("/import", trades, key="import-1")
+    assert result.json()["message"] == "Imported 2 trades."
+    assert portfolio.load("/import", trades, key="import-1").json() == result.json()
+    assert portfolio.cash() == before - 416
+    assert "Nothing changed" in portfolio.load("/import", trades).json()["message"]
+    more = trades + "3,2026-03-02,buy,MSFT,,1,100,EUR,0,0,,,\n"
+    assert portfolio.load("/import", more).json()["message"] == (
+        "Imported 1 trades. 2 were already imported before.")
+
+    state = portfolio.read()
+    oversold = (HEADER + "8,2026-04-01,buy,NEW,,1,10,EUR,0,0,,,\n"
+                + "9,2026-04-02,sell,MSFT,,999,100,EUR,0,0,,,\n")
+    assert code(portfolio.load("/import", oversold)) == (422, "MUTATION_REJECTED")
+    rejected = HEADER + "10,not-a-date,buy,NEW,,1,10,EUR,0,0,,,\n"
+    assert portfolio.load("/import/preview", rejected).json()["rejected"] == [
+        {"row": 2, "issue": "invalid trade_date"}]
+    assert code(portfolio.load("/import", rejected)) == (422, "MUTATION_REJECTED")
+    assert code(portfolio.load("/import", HEADER)) == (422, "MUTATION_REJECTED")
+    assert portfolio.read() == state
+
+
+def test_import_reads_an_ibkr_file(portfolio):
+    content = (
+        "Statement,Data,Title,Activity\n"
+        "Trades,Header,Asset Category,Currency,Symbol,Date/Time,Quantity,"
+        "T. Price,Comm/Fee,Buy/Sell,Trade ID\n"
+        'Trades,Data,Stocks,EUR,ASML,"2026-01-02, 10:00:00",2,600,-1,BUY,77\n')
+    preview = portfolio.load("/import/preview", content, "ibkr").json()
+    assert [row["symbol"] for row in preview["accepted"]] == ["ASML"]
+    assert len(preview["unsupported"]) == 1
+    assert portfolio.load("/import", content, "ibkr").status_code == 200
+    assert portfolio.holding("ASML")["cost_eur"] == 1201
+
+
+def test_a_long_imported_symbol_does_not_break_the_wealth_page(portfolio):
+    row = "1,2026-01-02,buy," + "L" * 60 + ",,1,10,EUR,0,0,,,\n"
+    assert portfolio.load("/import", HEADER + row).status_code == 200
+    assert portfolio.client.get("/api/web/v1/wealth").status_code == 200
+
+
+def test_writes_need_csrf_and_the_own_holding(portfolio):
+    portfolio.buy()
+    other = new_user("portfolio_actions_other")
+    try:
+        from services.portfolio_commands import record_portfolio_buy
+        record_portfolio_buy(other, symbol="VWCE", quantity=1, price=1,
+                             trade_date=TODAY)
+        foreign = str(db.get_holdings(other).iloc[0]["id"])
+        assert len(portfolio.read()["holdings"]) == 1
+        for method, path, body in (
+                ("DELETE", f"/holdings/{foreign}", None),
+                ("POST", f"/holdings/{foreign}/sell", {
+                    "quantity": 1, "price": 1, "sell_date": TODAY.isoformat()})):
+            assert code(portfolio.send(method, path, body, rev="x")) == (
+                404, "HOLDING_NOT_FOUND")
+    finally:
+        db.delete_user_account(other)
+    portfolio.csrf = "wrong"
+    assert portfolio.buy().status_code == 403

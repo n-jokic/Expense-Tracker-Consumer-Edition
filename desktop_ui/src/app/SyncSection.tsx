@@ -111,6 +111,7 @@ export function SyncSection({ client, csrfToken }: { client: ApiClient; csrfToke
           <article key={conflict.id} className="state-card" aria-label={`Conflict: ${name}`}>
             <h4>{name} · {time(conflict.created_at)}</h4>
             {!conflict.record_exists && <p>This record no longer exists on this PC, so only the PC version can be kept.</p>}
+            {conflict.in_trash && <p>This record is in the trash on this PC. Neither choice restores it.</p>}
             {conflict.record_exists && conflict.fields.length === 0 && <p>Both versions are now the same.</p>}
             {conflict.fields.length > 0 && (
               <div className="table-scroll">

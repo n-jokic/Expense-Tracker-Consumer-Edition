@@ -20,7 +20,7 @@ from services.plan_commands import (_ENGINE_ERRORS, PlanCommandError,
 _DIGEST_KEY = secrets.token_bytes(32)
 
 
-def _digest(password: str) -> str:
+def secret_digest(password: str) -> str:
     return hmac.new(_DIGEST_KEY, password.encode(), hashlib.sha256).hexdigest()
 
 
@@ -56,7 +56,7 @@ def register(username: str, email: str, password: str, display_name: str, *,
         release_policy=ReleasePolicy.NEVER_RELEASE_ON_UNKNOWN,
         hash_allow_nan=False)
     payload_hash = engine.request_hash({
-        "username": username, "email": email, "password": _digest(password),
+        "username": username, "email": email, "password": secret_digest(password),
         "display_name": display_name})
     password_hash = auth.hash_password(password)
     try:
@@ -110,7 +110,7 @@ def change_password(user_id: int, current: str, new: str, *,
 
     return run_plan_command(
         user_id, "account.password",
-        {"current": _digest(current), "new": _digest(new)}, idempotency_key,
+        {"current": secret_digest(current), "new": secret_digest(new)}, idempotency_key,
         prepare=prepare, execute=execute)
 
 
