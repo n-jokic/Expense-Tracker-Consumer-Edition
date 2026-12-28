@@ -11,8 +11,8 @@ import { useThemeColors } from "../../src/theme";
 export default function SyncSecurityScreen() {
   const colors = useThemeColors();
   const {
-    biometricAvailable, biometricEnabled, bootstrap, conflicts, lastSyncAt, pair, pendingCount,
-    pull, pullInfo, push, resolveConflict, setSyncCode, setSyncUrl, syncCode,
+    biometricAvailable, biometricEnabled, bootstrap, conflicts, expenses, lastSyncAt, pair, pendingCount,
+    pull, pullInfo, push, rejected, resolveConflict, setSyncCode, setSyncUrl, syncCode,
     syncBusy, syncError, syncInfo, syncToken, syncUrl, toggleBiometric,
   } = useApp();
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
@@ -126,6 +126,25 @@ export default function SyncSecurityScreen() {
           </Text>
         )}
         {syncError && <Text style={{ color: colors.danger }}>{syncError}</Text>}
+
+        {rejected.length > 0 && (
+          <View style={[styles.conflict, { borderColor: colors.danger }]}>
+            <Text style={[styles.subtitle, { color: colors.text }]}>Not accepted by the PC</Text>
+            <Text style={{ color: colors.muted }}>
+              These entries are still only on the phone. Correct them in the Track tab, then sync again.
+            </Text>
+            {rejected.map((entry) => {
+              const expense = entry.table === "expenses" ? expenses.find((e) => e.id === entry.id) : undefined;
+              return (
+                <Text key={`${entry.table}-${entry.id}`} style={{ color: colors.text }}>
+                  {expense
+                    ? `€${expense.amountEur.toFixed(2)} · ${expense.category || "no category"}${expense.note ? ` · ${expense.note}` : ""}`
+                    : `${entry.table} · ${entry.id}`}: <Text style={{ color: colors.danger }}>{entry.error}</Text>
+                </Text>
+              );
+            })}
+          </View>
+        )}
 
         {conflicts.map((conflict) => {
           const fields = formatConflictFields(conflict.device_value, conflict.server_value);

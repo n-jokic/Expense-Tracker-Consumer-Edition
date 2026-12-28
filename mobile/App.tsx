@@ -11,6 +11,7 @@ import {
 import { StatusBar } from "expo-status-bar";
 
 import { useApp } from "./src/AppProvider";
+import { CategoryPicker } from "./src/CategoryPicker";
 import { unallocatedBreakdown } from "./core/src/invariant";
 import { changedFields, deletionFields, expenseToFields, holdingDeletionFields,
   incomeToFields, loanDeletionFields, loanToFields, newHoldingFields, savingsEntryToFields,
@@ -34,7 +35,9 @@ function shiftMonth(iso: string, delta: number): string {
 
 export default function App() {
   const colors = useThemeColors();
-  const { store, account, error, expenses, incomes, savings, accounts, loans, holdings, refreshLedger, queue } = useApp();
+  const { store, account, error, expenses, incomes, savings, accounts, loans, holdings, refreshLedger, queue, bootstrap, rejected } = useApp();
+  // The PC's list. Before the first pairing it is unknown, so the category is free text.
+  const categories = bootstrap?.taxonomy.categories ?? [];
   const [mode, setMode] = useState<
     "expense" | "income" | "savings" | "account" | "loan" | "holding"
   >("expense");
@@ -432,7 +435,9 @@ export default function App() {
             onChangeText={setAmount}
             placeholderTextColor={colors.muted}
           />
-          {mode === "expense" && (
+          {mode === "expense" && (categories.length > 0 ? (
+            <CategoryPicker label="Expense category" value={category} categories={categories} onChange={setCategory} />
+          ) : (
             <TextInput
               accessibilityLabel="Expense category"
               style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.background }]}
@@ -442,7 +447,7 @@ export default function App() {
               onChangeText={setCategory}
               autoCapitalize="words"
             />
-          )}
+          ))}
           <TextInput
             accessibilityLabel={mode === "expense" ? "Expense note" : mode === "income" ? "Income source" : mode === "holding" ? "Asset symbol" : mode === "loan" ? "Loan name" : "Goal or account name"}
             style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.background }]}
@@ -461,6 +466,9 @@ export default function App() {
             <Text key={e.id} accessibilityRole="button" style={[st.row, { color: colors.text, borderBottomColor: colors.border }]} onPress={() => openEditor("expense", e.id)}>
               €{e.amountEur.toFixed(2)}{e.category ? ` · ${e.category}` : ""}
               {e.note ? ` — ${e.note}` : ""}
+              {rejected.filter((r) => r.table === "expenses" && r.id === e.id).map((r) => (
+                <Text key={r.id} style={{ color: colors.danger }}>{`\n`}Not accepted by the PC: {r.error}. Tap to correct.</Text>
+              ))}
             </Text>
           ))}
           {inMonthIncomes.length > 0 && (
@@ -524,7 +532,9 @@ export default function App() {
                   onChangeText={setEditAmount}
                 />
               )}
-              <TextInput
+              {editing?.kind === "expense" && categories.length > 0 ? (
+                <CategoryPicker label="Edit expense category" value={editLabel} categories={categories} onChange={setEditLabel} />
+              ) : <TextInput
                 accessibilityLabel="Edit record label"
                 style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.background }]}
                 placeholder={editing?.kind === "expense" ? "Category" : editing?.kind === "income" ? "Source" : editing?.kind === "savings" ? "Goal" : editing?.kind === "holding" ? "Symbol" : editing?.kind === "loan" ? "Loan name" : "Goal / deposit name"}
@@ -532,7 +542,7 @@ export default function App() {
                 value={editLabel}
                 onChangeText={setEditLabel}
                 autoCapitalize="words"
-              />
+              />}
               {editing?.kind === "expense" && (
                 <TextInput
                   accessibilityLabel="Edit expense note"

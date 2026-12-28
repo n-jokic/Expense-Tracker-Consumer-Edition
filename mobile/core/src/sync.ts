@@ -113,7 +113,11 @@ export type SyncResultSummary = {
   conflicts: number;
   failed: number;
   failedIds: string[];
+  /** Entries that the server rejected, with its reason. They stay queued. */
+  failedEntries: RejectedEntry[];
 };
+
+export type RejectedEntry = { table: string; id: string; error: string };
 
 /** Summarize a /api/v2/sync response envelope. */
 export function summarizeSyncResult(raw: unknown): SyncResultSummary {
@@ -127,5 +131,9 @@ export function summarizeSyncResult(raw: unknown): SyncResultSummary {
     failedIds: failed
       .map((f) => ((f as Record<string, unknown>) ?? {}).id)
       .filter((v): v is string => typeof v === "string"),
+    failedEntries: failed
+      .map((f) => (f as Record<string, unknown>) ?? {})
+      .filter((f) => typeof f.id === "string" && typeof f.table === "string")
+      .map((f) => ({ table: f.table as string, id: f.id as string, error: String(f.error ?? "rejected") })),
   };
 }
