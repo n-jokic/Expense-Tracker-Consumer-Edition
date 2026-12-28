@@ -72,6 +72,9 @@ E2E_TERMS_PASSWORD = "e2e-terms-password-1234"
 E2E_TERMS_DISPLAY_NAME = "E2E Terms User"
 E2E_TERMS_INCOME_EUR = 1000.0
 
+# Kept in sync with desktop_ui/e2e/income.e2e.ts (own balances, as above).
+E2E_INCOME_USERNAME = "e2e_income_user"
+E2E_INCOME_PASSWORD = "e2e-income-password-1234"
 # Kept in sync with desktop_ui/e2e/recurring.e2e.ts and loans.e2e.ts.
 E2E_PLAN_USERNAME = "e2e_plan_user"
 E2E_PLAN_PASSWORD = "e2e-plan-password-1234"
@@ -233,6 +236,8 @@ def main() -> int:
     user_id = _seed_user()
     _seed_savings_user()
     _seed_terms_user()
+    _seed_income_user(E2E_INCOME_USERNAME, E2E_INCOME_PASSWORD,
+                      "E2E Income User", 1000.0, "e2e income seed")
     _seed_plan_actions_user()
     application = create_app(
         session_store=DesktopSessionStore(startup_secret=E2E_SECRET),

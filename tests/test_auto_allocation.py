@@ -95,6 +95,21 @@ def test_goal_target_deposits_and_keeps_fin01(user):
     assert round(float(hol["deposited_eur"].sum()), 2) == 450.0  # 200 + 250
 
 
+def test_goal_target_keeps_the_goal_target_and_interest_rate(user):
+    """The newest deposit defines both, so an automatic deposit must repeat them."""
+    from services.commands import deposit_to_goal
+    from services.finance_queries import get_savings_summary
+    _income(user, 1000)
+    deposit_to_goal(user, goal_name="Holiday", amount_eur=200.0, entry_date=D1,
+                    target_eur=3000.0, interest_rate=3.65)
+    _set_rules(user, {"enabled": True,
+                      "targets": [{"type": "goal", "ref": "Holiday", "pct": 10}]})
+    apply_auto_allocations(user, income_amount_eur=1000.0, income_date=date(2025, 7, 1))
+    goal = get_savings_summary(user)["goals"][0]
+    assert (goal["balance_eur"], goal["target_eur"], goal["interest_rate_pct"]) \
+        == (300.0, 3000.0, 3.65)
+
+
 def test_loan_target_moves_real_money_capped(user):
     uid = user
     _income(uid, 1000)                       # pool = 1000
