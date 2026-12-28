@@ -5,8 +5,8 @@ import type { ApiClient, PlanSavingsTermsResponse, WealthResponse } from '../api
 
 afterEach(cleanup);
 
-// Pinned GET /api/web/v1/wealth shape (Wave 5G): KPIs + holdings with the
-// EUR value column — term_accounts is GONE; terms come from savingsTerms().
+// Pinned GET /api/web/v1/wealth shape (Wave 5G): KPIs and holdings. The page shows
+// the holdings from /portfolio — term_accounts is GONE; terms come from savingsTerms().
 const data: WealthResponse = {
   as_of: '2026-09-05',
   net_worth_eur: 12500, savings_eur: 9000, locked_eur: 2000, portfolio_eur: 2500, debt_eur: 1000,
@@ -44,6 +44,8 @@ function baseClient(overrides: Partial<Record<keyof ApiClient, unknown>> = {}) {
   return {
     wealth: vi.fn().mockResolvedValue(data),
     savingsTerms: vi.fn().mockResolvedValue(termsData),
+    portfolio: vi.fn().mockResolvedValue({ holdings: [], trades: [], value_history: [], history_estimated: false }),
+    bootstrap: vi.fn().mockResolvedValue({ rates: { EUR: 1 } }),
     ...overrides,
   } as unknown as ApiClient;
 }
@@ -67,33 +69,6 @@ describe('WealthPage', () => {
     expect(client.wealth).toHaveBeenCalledWith();
   });
 
-  it('lists holdings with the Value and Gain columns (signed gain)', async () => {
-    const client = baseClient();
-    render(<WealthPage client={client} live />);
-    const table = await screen.findByRole('table', { name: 'Portfolio holdings' });
-    expect(client.savingsTerms).toHaveBeenCalledWith();
-    const gain = within(table).getByRole('row', { name: /VWCE/ });
-    expect(gain).toHaveTextContent('€1300.00');      // Value = quantity * price
-    expect(gain).toHaveTextContent('+€100.00');      // Gain = value - cost
-    const loss = within(table).getByRole('row', { name: /AAPL/ });
-    expect(loss).toHaveTextContent('€360.00');
-    expect(loss).toHaveTextContent('-€40.00');       // losses keep the minus
-  });
-
-  it('renders a zero gain unsigned, not as "-€0.00"', async () => {
-    const client = baseClient({
-      wealth: vi.fn().mockResolvedValue({
-        ...data,
-        holdings: [{ ...data.holdings[0], id: 'h-flat', cost_eur: 1300, value_eur: 1300 }],
-      }),
-    });
-    render(<WealthPage client={client} live />);
-    const table = await screen.findByRole('table', { name: 'Portfolio holdings' });
-    const flat = within(table).getByRole('row', { name: /VWCE/ });
-    expect(flat).toHaveTextContent('€1300.00');                    // Value = cost, gain is 0
-    expect(within(flat).getByText('€0.00')).toBeInTheDocument();   // exact match: no sign, no negative zero
-  });
-
   it('serves term deposits from the canonical terms read, not /wealth', async () => {
     const client = baseClient();
     render(<WealthPage client={client} live />);
@@ -109,7 +84,6 @@ describe('WealthPage', () => {
 
   it('preserves the holdings and term empty states', async () => {
     const client = baseClient({
-      wealth: vi.fn().mockResolvedValue({ ...data, holdings: [] }),
       savingsTerms: vi.fn().mockResolvedValue({ terms: [], locked_eur: 0, count: 0 }),
     });
     render(<WealthPage client={client} live />);
@@ -123,7 +97,7 @@ describe('WealthPage', () => {
     });
     render(<WealthPage client={client} live />);
     expect(await screen.findByRole('alert')).toHaveTextContent('terms offline');
-    expect(screen.getByRole('table', { name: 'Portfolio holdings' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Portfolio' })).toBeInTheDocument();
     expect(screen.queryByRole('table', { name: 'Term deposits' })).not.toBeInTheDocument();
   });
 
@@ -133,6 +107,6 @@ describe('WealthPage', () => {
     });
     render(<WealthPage client={client} live />);
     expect(await screen.findByRole('alert')).toHaveTextContent('boom');
-    expect(screen.queryByRole('table', { name: 'Portfolio holdings' })).not.toBeInTheDocument();
+    expect(screen.queryByRole('heading', { name: 'Portfolio' })).not.toBeInTheDocument();
   });
 });

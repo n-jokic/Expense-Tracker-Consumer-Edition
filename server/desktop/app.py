@@ -302,6 +302,9 @@ def create_app(auth_dependency: Callable[..., dict[str, Any]] = get_current_user
                             samesite="strict", secure=request.url.scheme == "https",
                             max_age=sessions.session_ttl_seconds, path="/")
         response.delete_cookie(_BOOTSTRAP_COOKIE, path="/api/web/v1/session")
+        # Like the legacy app: old portfolio prices refresh at sign-in.
+        from market_data import maybe_refresh_in_background
+        maybe_refresh_in_background(int(user["id"]))
         return LoginResponse(user=_user_record({"user_id": int(user["id"]), "user": user}),
                              csrf_token=csrf_token,
                              setup_complete=_setup_complete(int(user["id"])))
@@ -372,10 +375,14 @@ def create_app(auth_dependency: Callable[..., dict[str, Any]] = get_current_user
     register_insights_routes(api, web_current_user)
     from .wealth import register_wealth_routes
     register_wealth_routes(api, web_current_user)
+    from .portfolio import register_portfolio_routes
+    register_portfolio_routes(api, web_current_user, require_csrf)
     from .household import register_household_routes
     register_household_routes(api, web_current_user, require_csrf)
     from .settings import register_settings_routes
     register_settings_routes(api, web_current_user, require_csrf)
+    from .data import register_data_routes
+    register_data_routes(api, web_current_user, require_csrf)
     from .sync_admin import register_sync_admin_routes
     register_sync_admin_routes(api, web_current_user, require_csrf)
     from .account import register_account_routes

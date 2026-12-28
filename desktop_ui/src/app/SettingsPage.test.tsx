@@ -103,6 +103,7 @@ function baseClient(overrides: Partial<Record<keyof ApiClient, unknown>> = {}) {
     discardMlModel: vi.fn().mockResolvedValue(mutationResult('Candidate discarded.')),
     aiSettings: vi.fn().mockResolvedValue(aiData),
     categories: vi.fn().mockResolvedValue({ categories: [], revision: 'c1' }),
+    dataSettings: vi.fn().mockResolvedValue(null),
     syncOverview: vi.fn().mockResolvedValue({ devices: [], conflicts: [], conflict_count: 0 }),
     updateAiSettings: vi.fn().mockResolvedValue(mutationResult('AI settings saved.')),
     testAiSummary: vi.fn().mockResolvedValue(

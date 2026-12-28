@@ -103,6 +103,16 @@ def test_a_phone_version_that_cannot_be_applied_stays_open(desktop, device_value
     assert resolve(desktop, conflict_id, "server").status_code == 200
 
 
+def test_a_record_in_the_trash_is_marked_and_stays_there(desktop):
+    record, conflict_id = conflict_on(desktop, {"description": "Phone"})
+    assert desktop.get("/sync")["conflicts"][0]["in_trash"] is False
+    db.soft_delete_expense(desktop.user_id, record)
+    assert desktop.get("/sync")["conflicts"][0]["in_trash"] is True
+    assert resolve(desktop, conflict_id, "device").status_code == 200
+    with db.get_session() as session:
+        assert session.get(db.Expense, record).is_deleted
+
+
 def test_writes_need_the_csrf_token(desktop):
     _record, conflict_id = conflict_on(desktop, {"description": "Phone"})
     desktop.csrf = "wrong"
