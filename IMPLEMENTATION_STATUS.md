@@ -230,7 +230,9 @@ If-Match.
 ### NJO-44: action coverage of the log expense page
 
 Evidence: `tests/test_desktop_activity_history.py`,
-`tests/test_desktop_activity_mutations.py`, `LiveActivityPage.test.tsx`,
+`tests/test_desktop_activity_mutations.py`,
+`tests/test_desktop_activity_email.py`, `LiveActivityPage.test.tsx`,
+`EmailCandidates.test.tsx`,
 browser run `desktop_ui/e2e/activity.e2e.ts`. Every change takes an
 Idempotency-Key, and a change to an existing expense needs its `revision` as
 If-Match (428 without it, 409 when stale).
@@ -246,8 +248,9 @@ If-Match (428 without it, 409 when stale).
 | Move several rows to the trash | yes, all or none |
 | Restore a trashed expense | yes, newest deletion first |
 | Scan a receipt | yes (5A) |
-| Download expenses.xlsx | not on this page yet |
-| Paste an order email, fetch unseen emails | not yet |
+| Download expenses.xlsx | yes, the `expenses` file of the Settings export. It also holds the trashed rows, marked in `is_deleted` |
+| Paste an order email and book or discard each item | yes, with a currency per item; legacy books every amount as EUR |
+| Fetch unseen emails from the inbox | yes. An email is marked as read only after each of its items is booked or discarded, or if it has none; legacy marks it at once and can lose it |
 
 ## Accepted slices (pre-incident; work survives in the restored tree)
 

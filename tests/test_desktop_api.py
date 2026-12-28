@@ -272,6 +272,8 @@ def test_openapi_contains_only_the_desktop_slice() -> None:
                 "/api/web/v1/activity/expenses/{expense_id}", "/api/web/v1/activity/undo",
                 "/api/web/v1/activity/expenses/{expense_id}/restore",
                 "/api/web/v1/activity/expenses/trash", "/api/web/v1/activity/history",
+                "/api/web/v1/activity/email/parse", "/api/web/v1/activity/email/fetch",
+                "/api/web/v1/activity/email/seen",
                 "/api/web/v1/activity/import/parse", "/api/web/v1/activity/import/apply",
                 "/api/web/v1/activity/categorization/suggest",
                 "/api/web/v1/activity/receipts/analyze", "/api/web/v1/activity/receipts/items",
