@@ -211,7 +211,7 @@ class SyncRequest(BaseModel):
     snapshot_page: int = Field(default=0, ge=0, le=1000)
 
 
-def _auth(authorization: Optional[str]) -> dict:
+def _auth(request: Request, authorization: Optional[str]) -> dict:
     if not authorization or not authorization.startswith("Bearer "):
         raise HTTPException(status_code=401, detail={
             "code": "UNAUTHORIZED", "message": "Missing token"})
@@ -220,6 +220,11 @@ def _auth(authorization: Optional[str]) -> dict:
     if not dev:
         raise HTTPException(status_code=401, detail={
             "code": "UNAUTHORIZED", "message": "Invalid or expired token"})
+    # Its token was sent in plain text before, so others can know it (NJO-76).
+    if request.url.scheme == "https" and not dev["paired_over_https"]:
+        raise HTTPException(status_code=401, detail={
+            "code": "UNAUTHORIZED",
+            "message": "This phone was paired without HTTPS. Pair it again with a new QR code"})
     return dev
 
 
@@ -253,7 +258,8 @@ def pair(req: PairRequest, request: Request):
         raise HTTPException(status_code=429, detail={
             "code": "PAIRING_RATE_LIMITED",
             "message": "Too many pairing attempts — try again in 10 minutes"})
-    token = complete_pairing(req.code, req.device_name)
+    token = complete_pairing(req.code, req.device_name,
+                             over_https=request.url.scheme == "https")
     if not token:
         raise HTTPException(status_code=400, detail={
             "code": "PAIRING_CODE_INVALID",
@@ -289,10 +295,10 @@ def _bump_after_sync(user_id: int, result: dict) -> None:
         **_error_responses(400, 401, 409, 413, 422, 500),
     },
 )
-def sync_v2(req: SyncRequest, authorization: Optional[str] = Header(default=None)):
+def sync_v2(request: Request, req: SyncRequest, authorization: Optional[str] = Header(default=None)):
     init_db()
     _check_schema_version(req.schema_version, req.client_name)
-    dev = _auth(authorization)
+    dev = _auth(request, authorization)
     if req.snapshot_page > 0 and req.changes:
         raise HTTPException(status_code=400, detail={
             "code": "SNAPSHOT_PAGE_INVALID",
@@ -357,7 +363,7 @@ def sync_v2(req: SyncRequest, authorization: Optional[str] = Header(default=None
 
 
 @app.get("/api/v2/bootstrap", responses=_error_responses(401, 422, 500))
-def bootstrap(authorization: Optional[str] = Header(default=None)):
+def bootstrap(request: Request, authorization: Optional[str] = Header(default=None)):
     """One-shot pull for a freshly paired phone (Sync v4).
 
     Returns everything a client needs before its first delta sync: an
@@ -367,7 +373,7 @@ def bootstrap(authorization: Optional[str] = Header(default=None)):
     the client can detect divergence. Read-only; requires a valid token.
     """
     init_db()
-    dev = _auth(authorization)
+    dev = _auth(request, authorization)
     uid = dev["user_id"]
     settings = get_settings(uid)
     mobile_settings = {key: settings.get(key) for key in _MOBILE_SETTINGS_KEYS}
@@ -394,14 +400,14 @@ class AskIn(BaseModel):
 
 
 @app.post("/api/v2/ask", responses=_error_responses(401, 413, 422, 500))
-def ask_question(req: AskIn,
+def ask_question(request: Request, req: AskIn,
                  authorization: Optional[str] = Header(default=None)):
     """Deterministic Ask over Sync v4: mutation proposals (A7, never
     executed server-side) and fast-route tool answers computed against
     THIS user's data. Questions needing the local LLM return
     requires_local_model=true so the phone can say so honestly."""
     init_db()
-    dev = _auth(authorization)
+    dev = _auth(request, authorization)
     result = try_deterministic(dev["user_id"], req.question, settings={})
     if result is None:
         return {"answer": None, "tool_calls": [], "proposal": None,
@@ -432,7 +438,7 @@ class ApplyProposalIn(BaseModel):
 
 
 @app.post("/api/v2/ask/apply", responses=_error_responses(400, 401, 409, 413, 422, 429, 500))
-def apply_proposal(req: ApplyProposalIn,
+def apply_proposal(request: Request, req: ApplyProposalIn,
                    idempotency_key: Optional[str] = Header(
                        default=None, alias="Idempotency-Key"),
                    if_match: Optional[str] = Header(
@@ -449,7 +455,7 @@ def apply_proposal(req: ApplyProposalIn,
     proposal's revision: a budget that changed since then is a 409. Older
     phones send neither and keep the unchecked behavior."""
     init_db()
-    dev = _auth(authorization)
+    dev = _auth(request, authorization)
     uid = dev["user_id"]
     from services import budget_commands
     from services.commands import confirm_threshold_eur
@@ -482,27 +488,27 @@ class ResolveRequest(BaseModel):
 
 
 @app.get("/api/v2/conflicts", responses=_error_responses(401, 422, 500))
-def list_conflicts(resolved: bool = False,
+def list_conflicts(request: Request, resolved: bool = False,
                    authorization: Optional[str] = Header(default=None)):
     """Unresolved sync conflicts for this device's user (newest first),
     capped at 100. Additive Sync v4 surface: until now only the desktop
     Settings UI could see these."""
     init_db()
-    dev = _auth(authorization)
+    dev = _auth(request, authorization)
     rows = get_sync_conflicts(dev["user_id"], resolved=resolved)[:100]
     return {"conflicts": rows, "count": len(rows)}
 
 
 @app.post("/api/v2/conflicts/{conflict_id}/resolve",
           responses=_error_responses(401, 404, 409, 413, 422, 500))
-def resolve_conflict(conflict_id: Annotated[int, Path(ge=0, le=2**63 - 1)],
+def resolve_conflict(request: Request, conflict_id: Annotated[int, Path(ge=0, le=2**63 - 1)],
                      req: ResolveRequest,
                      authorization: Optional[str] = Header(default=None)):
     """Resolve one conflict. choice="device" writes the device value into
     the server record first; choice="server" keeps the PC version. Both
     mark the conflict resolved. Cross-user ids resolve to 404."""
     init_db()
-    dev = _auth(authorization)
+    dev = _auth(request, authorization)
     if req.choice not in ("device", "server"):
         raise HTTPException(status_code=422, detail={
             "code": "CONFLICT_CHOICE_INVALID",
