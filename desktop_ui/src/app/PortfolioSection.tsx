@@ -5,12 +5,12 @@ import type {
 import { DateLineChart, DonutChart } from '../components/charts';
 import { ConfirmState, EmptyState, ErrorState, LoadingState } from '../components/States';
 import { todayIso, usePlanActions, withCurrent } from './planActions';
+import { fromEur } from './money';
 
 const TEMPLATE = 'external_id,trade_date,side,symbol,name,quantity,price,currency,fees,tax,fx_rate,account_ref,broker\n';
 
-const eur = (value: number) => `${value < 0 ? '-' : ''}€${Math.abs(value).toFixed(2)}`;
 // A zero gain (also -0) has no sign.
-const signed = (value: number) => (value > 0 ? `+${eur(value)}` : eur(value || 0));
+const signed = (value: number) => (value > 0 ? `+${fromEur(value)}` : fromEur(value || 0));
 
 export function PortfolioSection({ client, csrfToken, onChanged }: {
   client: ApiClient;
@@ -116,8 +116,8 @@ export function PortfolioSection({ client, csrfToken, onChanged }: {
       {holdings.length === 0 ? <EmptyState message="No portfolio holdings yet." /> : (
         <>
           <div className="kpi-grid">
-            <section className="state-card"><p className="muted">Market value</p><strong className="kpi-value">{eur(value)}</strong></section>
-            <section className="state-card"><p className="muted">Invested</p><strong className="kpi-value">{eur(invested)}</strong></section>
+            <section className="state-card"><p className="muted">Market value</p><strong className="kpi-value">{fromEur(value)}</strong></section>
+            <section className="state-card"><p className="muted">Invested</p><strong className="kpi-value">{fromEur(invested)}</strong></section>
             <section className="state-card"><p className="muted">Gain / loss</p><strong className="kpi-value">{signed(value - invested)}</strong></section>
           </div>
           <p>
@@ -146,8 +146,8 @@ export function PortfolioSection({ client, csrfToken, onChanged }: {
               <thead>
                 <tr>
                   <th scope="col">Symbol</th><th scope="col">Name</th><th scope="col">Quantity</th>
-                  <th scope="col">Last price</th><th scope="col">Invested (EUR)</th><th scope="col">Value (EUR)</th>
-                  <th scope="col">Gain (EUR)</th><th scope="col">Actions</th>
+                  <th scope="col">Last price</th><th scope="col">Invested</th><th scope="col">Value</th>
+                  <th scope="col">Gain</th><th scope="col">Actions</th>
                 </tr>
               </thead>
               <tbody>
@@ -161,8 +161,8 @@ export function PortfolioSection({ client, csrfToken, onChanged }: {
                         <td>{holding.name}</td>
                         <td>{holding.quantity}</td>
                         <td>{holding.last_price} {holding.currency}{holding.last_price_date && <small className="muted">{` · ${holding.last_price_date}`}</small>}</td>
-                        <td>{eur(holding.cost_eur)}</td>
-                        <td>{eur(holding.value_eur)}</td>
+                        <td>{fromEur(holding.cost_eur)}</td>
+                        <td>{fromEur(holding.value_eur)}</td>
                         <td><span>{signed(gain)}</span>{holding.cost_eur > 0 && <small className="muted">{` ${((gain / holding.cost_eur) * 100).toFixed(1)}%`}</small>}</td>
                         <td>
                           <button type="button" disabled={busy} aria-label={`Sell ${holding.symbol}`} onClick={() => {
@@ -196,7 +196,7 @@ export function PortfolioSection({ client, csrfToken, onChanged }: {
                                          onChange={(event) => setSale({ ...sale, tax: event.target.value })} />
                                 </label>
                                 <p className="muted">
-                                  Proceeds before tax: about {eur((Number(sale.quantity) * Number(sale.price)) / holding.basis_rate)}.
+                                  Proceeds before tax: about {fromEur((Number(sale.quantity) * Number(sale.price)) / holding.basis_rate)}.
                                   {holding.currency !== 'EUR' && ' This uses the average exchange rate of your buys.'}
                                   {' '}The oldest units are sold first.
                                 </p>
@@ -208,7 +208,7 @@ export function PortfolioSection({ client, csrfToken, onChanged }: {
                               <div role="group" aria-label={`Remove ${holding.symbol}?`}>
                                 <p>
                                   Remove {holding.quantity} {holding.symbol} and its price history? This is not a sale: no income is recorded,
-                                  and the invested {eur(holding.cost_eur)} counts as unallocated cash again. You cannot undo this.
+                                  and the invested {fromEur(holding.cost_eur)} counts as unallocated cash again. You cannot undo this.
                                 </p>
                                 <button type="button" disabled={!csrfToken || busy} onClick={() => void confirmRemove(holding)}>Remove holding</button>
                                 <button type="button" onClick={() => setOpen(null)}>Cancel</button>
@@ -216,10 +216,10 @@ export function PortfolioSection({ client, csrfToken, onChanged }: {
                             )}
                             {view === 'lots' && (holding.lots.length === 0 ? <p className="muted">This holding has no separate lots.</p> : (
                               <table aria-label={`Open lots of ${holding.symbol}`} className="import-table">
-                                <thead><tr><th scope="col">Bought</th><th scope="col">Quantity</th><th scope="col">Cost (EUR)</th><th scope="col">Exchange rate</th></tr></thead>
+                                <thead><tr><th scope="col">Bought</th><th scope="col">Quantity</th><th scope="col">Cost</th><th scope="col">Exchange rate</th></tr></thead>
                                 <tbody>
                                   {holding.lots.map((lot, index) => (
-                                    <tr key={index}><td>{lot.date ?? '—'}</td><td>{lot.quantity}</td><td>{eur(lot.cost_eur)}</td><td>{lot.rate}</td></tr>
+                                    <tr key={index}><td>{lot.date ?? '—'}</td><td>{lot.quantity}</td><td>{fromEur(lot.cost_eur)}</td><td>{lot.rate}</td></tr>
                                   ))}
                                 </tbody>
                               </table>
@@ -326,8 +326,8 @@ export function PortfolioSection({ client, csrfToken, onChanged }: {
                 {trades.map((trade) => (
                   <tr key={trade.id}>
                     <td>{trade.date}</td><td>{trade.side}</td><td>{trade.symbol}</td><td>{trade.quantity}</td>
-                    <td>{Number(trade.price.toFixed(4))} {trade.currency}</td><td>{eur(trade.fees_eur)}</td><td>{eur(trade.tax_eur)}</td>
-                    <td>{signed(trade.net_cash_eur)}</td><td>{eur(trade.basis_eur)}</td><td>{trade.broker}</td><td>{trade.external_id ?? ''}</td>
+                    <td>{Number(trade.price.toFixed(4))} {trade.currency}</td><td>{fromEur(trade.fees_eur)}</td><td>{fromEur(trade.tax_eur)}</td>
+                    <td>{signed(trade.net_cash_eur)}</td><td>{fromEur(trade.basis_eur)}</td><td>{trade.broker}</td><td>{trade.external_id ?? ''}</td>
                   </tr>
                 ))}
               </tbody>

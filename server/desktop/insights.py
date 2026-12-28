@@ -12,9 +12,11 @@ from pydantic import BaseModel, ConfigDict, Field
 
 import db
 import llm
+from domain.money import get_rates
 from forecasting import detect_anomalies
 from services import finance_queries as finance
 from services.insight_cards import insight_cards
+from ui.formatting import fmt
 from .contracts import ErrorResponse
 from .home_activity import PeriodResponse, _period
 
@@ -371,11 +373,13 @@ def register_insights_routes(api, current_user: Callable[..., dict[str, Any]],
         are about the current month."""
         uid, today = int(user["user_id"]), Date.today()
         expenses = db.get_expenses(uid)
+        settings = db.get_settings(uid) or {}
+        currency, rates = settings.get("default_currency") or "EUR", get_rates(settings)
         cards = insight_cards(
             expenses, db.get_income(uid), db.get_savings(uid),
-            db.get_settings(uid) or {}, db.get_recurring(uid),
+            settings, db.get_recurring(uid),
             db.get_loans(uid), detect_anomalies(expenses),
-            lambda eur: f"€{eur:,.2f}")
+            lambda eur: fmt(eur, currency, rates))
         categories = []
         for category in ([] if expenses.empty else expenses["category"].unique()):
             change = finance.month_over_month(

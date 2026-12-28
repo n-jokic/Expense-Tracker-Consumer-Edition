@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import type { ApiClient, Bootstrap, FeeType, LoanItem, PlanResponse } from '../api/client';
 import { EmptyState, ErrorState } from '../components/States';
 import { todayIso, usePlanActions, withCurrent } from './planActions';
+import { fromEur, fromRecord } from './money';
 
 function emptyTerms() {
   return {
@@ -129,20 +130,19 @@ export function LoansSection({ client, csrfToken, bootstrap, debt, onChanged }: 
         {' '}{Math.round(loan.repaid_ratio * 100)}% repaid
         {loan.overdue && <strong> · Payment overdue</strong>}
         <p>
-          Remaining €{loan.remaining_eur.toFixed(2)}
-          {loan.currency !== 'EUR' && ` (${loan.remaining.toFixed(2)} ${loan.currency})`}
+          Remaining {fromRecord(loan.remaining_eur, loan.remaining, loan.currency)}
           {' · '}{loan.annual_rate}% · {loan.term_months} months · payment day {loan.payment_day}
         </p>
         {loan.status === 'active' && (
           <p>
-            Monthly €{loan.monthly_payment_eur.toFixed(2)}
-            {' '}(next: €{loan.next_interest_eur.toFixed(2)} interest, €{loan.next_principal_eur.toFixed(2)} principal)
+            Monthly {fromEur(loan.monthly_payment_eur)}
+            {' '}(next: {fromEur(loan.next_interest_eur)} interest, {fromEur(loan.next_principal_eur)} principal)
             {' · '}
             {loan.payoff_date ? `Paid off by ${loan.payoff_date} (${loan.remaining_months} months)`
               : 'Never paid off at this payment'}
           </p>
         )}
-        <p>Interest and fees paid €{loan.interest_paid_eur.toFixed(2)} · Total cost €{loan.total_cost_eur.toFixed(2)}</p>
+        <p>Interest and fees paid {fromEur(loan.interest_paid_eur)} · Total cost {fromEur(loan.total_cost_eur)}</p>
         {loan.notes && <p>{loan.notes}</p>}
         <div>
           {loan.status === 'active' ? (
@@ -173,8 +173,8 @@ export function LoansSection({ client, csrfToken, bootstrap, debt, onChanged }: 
             <article className="activity-row" key={payment.id}>
               <span>{payment.date}<small className="muted">{payment.type === 'early' ? ' · Early repayment' : ' · Payment'}</small></span>
               <strong>
-                €{payment.amount_eur.toFixed(2)}
-                {payment.surcharge_eur > 0 && ` (fee €${payment.surcharge_eur.toFixed(2)})`}
+                {fromEur(payment.amount_eur)}
+                {payment.surcharge_eur > 0 && ` (fee ${fromEur(payment.surcharge_eur)})`}
               </strong>
             </article>
           ))}
@@ -188,7 +188,7 @@ export function LoansSection({ client, csrfToken, bootstrap, debt, onChanged }: 
       <h2>Loans</h2>
       {debt.active_loan_count > 0 && (
         <p className="muted">
-          Total debt €{debt.total_debt_eur.toFixed(2)} · €{debt.monthly_payments_eur.toFixed(2)} per month
+          Total debt {fromEur(debt.total_debt_eur)} · {fromEur(debt.monthly_payments_eur)} per month
           {debt.debt_free_date && ` · debt-free by ${debt.debt_free_date}`}
         </p>
       )}

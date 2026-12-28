@@ -8,6 +8,7 @@ import {
   type ActivityExpenses, type ApiClient, type Bootstrap, type CategorySuggestion, type ExpenseCreateInput,
   type ReceiptAnalyzeResponse, type ReceiptField,
 } from '../api/client';
+import { fromEur } from './money';
 
 type ReceiptRowState = { description: string; amount: string; keep: boolean };
 
@@ -252,7 +253,7 @@ export function LiveActivityPage({ client, live, csrfToken }: {
     <main className="page" id="main-content">
       <p className="eyebrow">Expense Tracker 2.0</p>
       <h1>Activity</h1>
-      <p className="muted">{activity.period.start} – {activity.period.end_exclusive} · €{activity.total_eur.toFixed(2)} spent</p>
+      <p className="muted">{activity.period.start} – {activity.period.end_exclusive} · {fromEur(activity.total_eur)} spent</p>
       <form className="state-card activity-form" aria-label="Add expense" onChange={() => setDuplicate(null)} onSubmit={(event) => { event.preventDefault(); void addExpense(true); }}>
         <h2>Quick add</h2>
         <label htmlFor="expense-description">Description</label>

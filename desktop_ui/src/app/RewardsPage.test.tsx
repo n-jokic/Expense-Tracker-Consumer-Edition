@@ -112,7 +112,7 @@ describe('RewardsPage', () => {
     )).toBeInTheDocument();
     expect(customs.getByText('🎯 Save a buffer')).toBeInTheDocument();
     expect(customs.getByText(
-      'Savings balance (EUR): 40.0/100.0 · +€20 fun money',
+      'Savings balance (EUR): 40.0/100.0 · +€20.00 fun money',
     )).toBeInTheDocument();
     expect(customs.getByRole('progressbar', { name: 'Save a buffer progress' }))
       .toHaveAttribute('aria-valuenow', '40');

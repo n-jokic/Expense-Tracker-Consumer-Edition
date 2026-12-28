@@ -132,7 +132,7 @@ describe('PlanPage', () => {
     const row = screen.getByRole('row', { name: /Housing & Utilities/ });
     expect(row).toHaveTextContent('Whole category');
     expect(row).toHaveTextContent('September');
-    expect(row).toHaveTextContent('€1200.00€300.00 (25%)');
+    expect(row).toHaveTextContent('€1,200.00€300.00 (25%)');
     expect(screen.getByRole('button', { name: 'Delete Housing & Utilities budget for September 2026' })).toBeInTheDocument();
   });
 
@@ -216,7 +216,7 @@ describe('PlanPage', () => {
       budgetSuggestions: vi.fn().mockResolvedValue([]),
     });
     await openPlanPage(client);
-    expect(await screen.findByText('€1250.00 of €1000.00 spent (125%). €250.00 over this month.')).toBeInTheDocument();
+    expect(await screen.findByText('€1,250.00 of €1,000.00 spent (125%). €250.00 over this month.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Suggest from my history' }));
     expect(await screen.findByText(/Not enough history yet/)).toBeInTheDocument();
   });
@@ -367,7 +367,7 @@ describe('PlanPage savings money-flow', () => {
     expect(client.savingsGoals).toHaveBeenCalledWith();
     const row = screen.getByRole('row', { name: /Emergency/ });
     expect(row).toHaveTextContent('€500.00');
-    expect(row).toHaveTextContent('€10000.00');
+    expect(row).toHaveTextContent('€10,000.00');
     expect(row).toHaveTextContent('5%');
     expect(row).toHaveTextContent('1.5%');
     expect(row).toHaveTextContent('EUR');
@@ -376,7 +376,7 @@ describe('PlanPage savings money-flow', () => {
     expect(screen.getByRole('button', { name: 'Rename Emergency' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Archive Emergency' })).toBeInTheDocument();
     // Unallocated cash from the goals endpoint (distinct from the page KPI).
-    expect(screen.getByText('€1200.00')).toBeInTheDocument();
+    expect(screen.getByText('€1,200.00')).toBeInTheDocument();
   });
 
   it('creates a goal with the pinned body shape, CSRF, and an idempotency key', async () => {

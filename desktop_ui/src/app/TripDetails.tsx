@@ -2,16 +2,17 @@ import { useState, type FormEvent } from 'react';
 import type { ApiClient, TravelPlace, TravelTrip, TravelWeatherDay } from '../api/client';
 import { LineChart } from '../components/charts';
 import { usePlanActions } from './planActions';
+import { fromEur } from './money';
 
 export function paceLabel(trip: TravelTrip): string {
   if (trip.days === 0) return 'No dates';
   if (trip.status === 'PAST') return 'Complete';
   if (trip.envelope_eur <= 0) return 'No envelope';
-  if (trip.status === 'UPCOMING') return `Not started · ${trip.days} days · €${trip.per_day_eur.toFixed(2)}/day`;
+  if (trip.status === 'UPCOMING') return `Not started · ${trip.days} days · ${fromEur(trip.per_day_eur)}/day`;
   const day = `Day ${trip.elapsed_days}/${trip.days}`;
   return trip.pace === 'fast'
-    ? `Faster than plan · ${day} · €${trip.planned_to_date_eur.toFixed(2)} planned so far`
-    : `On pace · ${day} · €${trip.per_day_eur.toFixed(2)}/day`;
+    ? `Faster than plan · ${day} · ${fromEur(trip.planned_to_date_eur)} planned so far`
+    : `On pace · ${day} · ${fromEur(trip.per_day_eur)}/day`;
 }
 
 export function TripDetails({ trip, client, csrfToken, onChanged }: {
@@ -66,15 +67,15 @@ export function TripDetails({ trip, client, csrfToken, onChanged }: {
         {trip.participants.length > 0 && ` · With ${trip.participants.join(', ')}`}
       </p>
       {trip.savings_gap_eur > 0 && (
-        <p>Savings gap €{trip.savings_gap_eur.toFixed(2)}. Set aside about €{trip.savings_per_month_eur.toFixed(2)} per month to be ready.</p>
+        <p>Savings gap {fromEur(trip.savings_gap_eur)}. Set aside about {fromEur(trip.savings_per_month_eur)} per month to be ready.</p>
       )}
       {trip.pace_series.length > 0 && (
         <LineChart
-          ariaLabel={`Spending of ${trip.name} against the plan: €${trip.pace_series[trip.pace_series.length - 1].spent_eur.toFixed(2)} spent, €${trip.pace_series[trip.pace_series.length - 1].planned_eur.toFixed(2)} planned`}
+          ariaLabel={`Spending of ${trip.name} against the plan: ${fromEur(trip.pace_series[trip.pace_series.length - 1].spent_eur)} spent, ${fromEur(trip.pace_series[trip.pace_series.length - 1].planned_eur)} planned`}
           xLabels={trip.pace_series.map((point) => point.date.slice(5))}
           series={[
-            { label: 'Spent (EUR)', points: trip.pace_series.map((point) => point.spent_eur) },
-            { label: 'Even plan (EUR)', points: trip.pace_series.map((point) => point.planned_eur), dashed: true },
+            { label: 'Spent', points: trip.pace_series.map((point) => point.spent_eur) },
+            { label: 'Even plan', points: trip.pace_series.map((point) => point.planned_eur), dashed: true },
           ]} />
       )}
       <h3>Destination and weather</h3>

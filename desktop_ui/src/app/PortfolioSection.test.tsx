@@ -48,9 +48,9 @@ describe('PortfolioSection', () => {
     const table = screen.getByRole('table', { name: 'Portfolio holdings' });
     expect(within(table).getByRole('row', { name: /VWCE/ })).toHaveTextContent('+€100.00 8.3%');
     expect(within(table).getByRole('row', { name: /AAPL/ })).toHaveTextContent('-€40.00 -10.0%');
-    expect(screen.getByText('Market value').parentElement).toHaveTextContent('€1660.00');
+    expect(screen.getByText('Market value').parentElement).toHaveTextContent('€1,660.00');
     expect(screen.getByRole('img', { name: 'Allocation: VWCE 78.3%, AAPL 21.7%' })).toBeInTheDocument();
-    expect(screen.getByRole('img', { name: 'Value over time: Portfolio €1660.00 on 2026-09-04' })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Value over time: Portfolio €1,660.00 on 2026-09-04' })).toBeInTheDocument();
     expect(screen.getByText('Some days are estimated from the quantity of today.')).toBeInTheDocument();
   });
 

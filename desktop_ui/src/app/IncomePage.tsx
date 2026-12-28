@@ -5,6 +5,7 @@ import {
   type AllocationTarget, type ApiClient, type IncomeCard, type IncomeCreateInput,
   type IncomeEntry, type IncomeMutationResponse, type IncomeResponse, type IncomeSetup,
 } from '../api/client';
+import { fromEur, fromRecord } from './money';
 
 // Same lists as domain/taxonomy.py INCOME_TYPES and services/income_commands.py BUDGETED_TYPES.
 const INCOME_TYPES = ['Salary', 'Hourly', 'Bonus / Raise', 'Freelance', 'Investment', 'Rental', 'Other'];
@@ -16,7 +17,7 @@ function todayIso(): string {
 }
 
 function money(amount: number, currency: string): string {
-  return currency === 'EUR' ? `€${amount.toFixed(2)}` : `${amount.toFixed(2)} ${currency}`;
+  return currency === 'EUR' ? fromEur(amount) : `${amount.toFixed(2)} ${currency}`;
 }
 
 function options(values: string[]) {
@@ -196,9 +197,9 @@ export function IncomePage({ client, live, csrfToken }: {
       <p className="eyebrow">Expense Tracker 2.0</p>
       <h1>Income</h1>
       <div className="kpi-grid">
-        <section className="state-card"><p className="muted">income in this month</p><strong className="kpi-value">€{income.total_eur.toFixed(2)}</strong></section>
+        <section className="state-card"><p className="muted">income in this month</p><strong className="kpi-value">{fromEur(income.total_eur)}</strong></section>
         <section className="state-card"><p className="muted">entries</p><strong className="kpi-value">{income.entries.length}</strong></section>
-        <section className="state-card"><p className="muted">unallocated cash</p><strong className="kpi-value">€{income.unallocated_eur.toFixed(2)}</strong></section>
+        <section className="state-card"><p className="muted">unallocated cash</p><strong className="kpi-value">{fromEur(income.unallocated_eur)}</strong></section>
         <section className="state-card"><p className="muted">fixed salary</p><strong className="kpi-value">{hasSalary ? money(salary.amount, salary.currency) : 'Off'}</strong></section>
       </div>
 
@@ -208,7 +209,7 @@ export function IncomePage({ client, live, csrfToken }: {
           {result.message}
           {result.allocation && (
             <ul className="import-issues">
-              {result.allocation.applied.map((target, index) => <li key={`applied-${index}`}>{`Moved €${target.amount_eur.toFixed(2)} to ${targetName(target)}`}</li>)}
+              {result.allocation.applied.map((target, index) => <li key={`applied-${index}`}>{`Moved ${fromEur(target.amount_eur)} to ${targetName(target)}`}</li>)}
               {result.allocation.skipped.map((target, index) => <li key={`skipped-${index}`}>{`Nothing to move to ${targetName(target)}`}</li>)}
               {result.allocation.errors.map((target, index) => <li className="form-error" key={`error-${index}`}>{`Not moved to ${targetName(target)}: ${target.error}`}</li>)}
               {result.allocation.scaled && <li>There was not enough unallocated cash, so all parts were reduced.</li>}
@@ -292,7 +293,7 @@ export function IncomePage({ client, live, csrfToken }: {
             ) : (
               <article className="activity-row" key={entry.id}>
                 <span>{entry.source}<small className="muted">{` · ${entry.date} · ${entry.income_type}${entry.hours ? ` · ${entry.hours} h × ${entry.rate}` : ''}${entry.notes ? ` · ${entry.notes}` : ''}`}</small></span>
-                <strong>€{entry.actual_eur.toFixed(2)}{entry.currency === 'EUR' ? '' : ` (${money(entry.actual, entry.currency)})`}</strong>
+                <strong>{fromRecord(entry.actual_eur, entry.actual, entry.currency)}</strong>
                 {entry.read_only ? <small className="muted">Automatic entry</small> : (
                   <div className="activity-actions">
                     <button type="button" disabled={disabled} aria-label={`Edit ${entry.source} ${entry.date}`} onClick={() => setEditing(entry)}>Edit</button>
@@ -303,7 +304,7 @@ export function IncomePage({ client, live, csrfToken }: {
                   <div role="group" aria-label={`Delete ${entry.source} ${entry.date}?`}>
                     <p>This income was split automatically. Keep these deposits and loan payments?</p>
                     <ul className="import-issues">
-                      {entry.allocations.map((made, index) => <li key={index}>{`€${made.amount_eur.toFixed(2)} · ${made.name}`}</li>)}
+                      {entry.allocations.map((made, index) => <li key={index}>{`${fromEur(made.amount_eur)} · ${made.name}`}</li>)}
                     </ul>
                     <div className="activity-actions">
                       <button type="button" autoFocus disabled={disabled} onClick={() => void deleteEntry(entry, false)}>Delete income, keep them</button>
@@ -322,7 +323,7 @@ export function IncomePage({ client, live, csrfToken }: {
             {income.deleted.map((entry) => (
               <article className="activity-row" key={entry.id}>
                 <span>{entry.source}<small className="muted">{` · ${entry.date}`}</small></span>
-                <strong>€{entry.actual_eur.toFixed(2)}</strong>
+                <strong>{fromEur(entry.actual_eur)}</strong>
                 {!entry.read_only && <button type="button" disabled={disabled} aria-label={`Restore ${entry.source} ${entry.date}`} onClick={() => void change(`restore:${entry.id}`, (key) => client.restoreIncome(entry.id, token, entry.revision, key))}>Restore</button>}
               </article>
             ))}

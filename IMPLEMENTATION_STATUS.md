@@ -345,7 +345,7 @@ restore routes, which need the key only.
 | Edit a term deposit | yes, active terms only. **Different on purpose:** a changed amount also debits or credits the goal, so the total stays the same; legacy changes only the term |
 | Progress with locked money, interest earned, average entry, projection | yes. Interest is counted once per goal |
 | Charts: balance, interest rate, projections | yes |
-| Values in the display currency | no, not yet approved as a deferral. EUR like the rest of the Plan page |
+| Values in the display currency | yes, see "NJO-59: display currency" |
 | Excel export | on the Settings page |
 
 ### NJO-14: Ask
@@ -376,7 +376,24 @@ If-Match.
 | Refresh prices | yes, on request and once a day at sign-in. A refresh on request saves the quotes together and names the symbols without a quote. Tests use fake quotes; the live price services were not reached |
 | Totals, gain in EUR and %, open lots, trade list | yes |
 | Charts: allocation, value over time | yes. A symbol that is removed and bought again starts a new history |
-| Values in the display currency | no, not yet approved as a deferral. EUR like the rest of the page |
+| Values in the display currency | yes, see "NJO-59: display currency" |
+
+### NJO-59: display currency
+
+Evidence: `money.test.tsx`, `tests/test_desktop_insights.py`, browser run
+`desktop_ui/e2e/settings.e2e.ts`.
+
+Amounts are stored, calculated and sent in EUR. `desktop_ui/src/app/money.ts`
+converts them for display on every page, with the rates of `GET /bootstrap`
+and the rounding of the legacy `fmt` (`ui/formatting.py`). A record in another
+currency shows the typed amount in brackets. If the typed currency is the
+display currency, only the typed amount is shown, as in legacy `fmt_row`.
+
+These stay in EUR and say so: input fields for EUR values, the "In EUR" column
+of the import preview, the budget proposal on Ask, setup, error messages of the
+services, AI texts, badge texts, the note on a recurring price change and the
+funding line of a purchase. Legacy also shows the last three in EUR. **Different on purpose:** a
+negative amount reads `-€5.00`; legacy prints `€-5.00`.
 
 ### NJO-44: action coverage of the log expense page
 

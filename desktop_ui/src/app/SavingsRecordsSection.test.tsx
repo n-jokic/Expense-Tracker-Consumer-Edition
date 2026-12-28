@@ -58,12 +58,12 @@ describe('SavingsRecordsSection', () => {
   it('shows progress with locked money, interest and the projection', async () => {
     await open();
     const card = screen.getByRole('article', { name: 'Trip progress' });
-    expect(card).toHaveTextContent('60% of €1000.00');
+    expect(card).toHaveTextContent('60% of €1,000.00');
     expect(card).toHaveTextContent('Balance €200.00 + €400.00 locked · Interest earned €3.50');
     expect(card).toHaveTextContent('Goal in about 8 months (2027-08)');
     expect(screen.getByRole('img', { name: 'Balance over time: Trip €200.00 on 2026-02-01' })).toBeInTheDocument();
     expect(screen.getByRole('img', { name: 'Interest rate over time: Trip 2% on 2026-02-01' })).toBeInTheDocument();
-    expect(screen.getByRole('img', { name: 'Goal projections: Trip €1000.00 on 2027-08-01' })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Goal projections: Trip €1,000.00 on 2027-08-01' })).toBeInTheDocument();
   });
 
   it('edits the target and rate with the goal revision', async () => {

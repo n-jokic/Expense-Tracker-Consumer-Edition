@@ -4,6 +4,7 @@ import type { ApiClient, InsightsResponse } from '../api/client';
 import { InsightsForecast } from './InsightsForecast';
 import { InsightsOverview } from './InsightsOverview';
 import { usePlanActions } from './planActions';
+import { fromEur } from './money';
 
 export function InsightsPage({ client, live, csrfToken }: { client: ApiClient; live: boolean; csrfToken: string | null }) {
   const [insights, setInsights] = useState<InsightsResponse | null>(null);
@@ -29,24 +30,24 @@ export function InsightsPage({ client, live, csrfToken }: { client: ApiClient; l
       <h1>Insights</h1>
       <p className="muted">{insights.period.start} – {insights.period.end_exclusive} · {insights.trend.direction} versus the previous period</p>
       <div className="kpi-grid">
-        <section className="state-card"><p className="muted">This period</p><strong className="kpi-value">€{insights.trend.current_eur.toFixed(2)}</strong></section>
-        <section className="state-card"><p className="muted">Previous period</p><strong className="kpi-value">€{insights.trend.previous_eur.toFixed(2)}</strong></section>
+        <section className="state-card"><p className="muted">This period</p><strong className="kpi-value">{fromEur(insights.trend.current_eur)}</strong></section>
+        <section className="state-card"><p className="muted">Previous period</p><strong className="kpi-value">{fromEur(insights.trend.previous_eur)}</strong></section>
         <section className="state-card"><p className="muted">Change</p><strong className="kpi-value">{insights.trend.change_pct.toFixed(1)}%</strong></section>
-        <section className="state-card"><p className="muted">Next period forecast</p><strong className="kpi-value">{insights.forecast.total_eur === null ? '—' : <>€{insights.forecast.total_eur.toFixed(2)}</>}</strong></section>
+        <section className="state-card"><p className="muted">Next period forecast</p><strong className="kpi-value">{insights.forecast.total_eur === null ? '—' : <>{fromEur(insights.forecast.total_eur)}</>}</strong></section>
       </div>
       <div className="plan-grid">
         <InsightsOverview client={client} csrfToken={csrfToken} />
         <section>
           <h2>Top categories</h2>
-          {insights.top_categories.length === 0 ? <EmptyState message="No category data yet." /> : insights.top_categories.map((item) => <p className="activity-row" key={item.category}><span>{item.category}</span><strong>€{item.amount_eur.toFixed(2)}</strong></p>)}
+          {insights.top_categories.length === 0 ? <EmptyState message="No category data yet." /> : insights.top_categories.map((item) => <p className="activity-row" key={item.category}><span>{item.category}</span><strong>{fromEur(item.amount_eur)}</strong></p>)}
         </section>
         <section>
           <h2>Unusual expenses</h2>
-          {insights.unusual_expenses.length === 0 ? <EmptyState message="No unusual expenses found." /> : insights.unusual_expenses.map((item) => <p className="activity-row" key={item.id}><span>{item.description || item.category}<small className="muted">{' · '}{item.date}</small></span><strong>€{item.amount_eur.toFixed(2)}</strong></p>)}
+          {insights.unusual_expenses.length === 0 ? <EmptyState message="No unusual expenses found." /> : insights.unusual_expenses.map((item) => <p className="activity-row" key={item.id}><span>{item.description || item.category}<small className="muted">{' · '}{item.date}</small></span><strong>{fromEur(item.amount_eur)}</strong></p>)}
         </section>
         <section>
           <h2>Anomalies</h2>
-          {insights.anomalies.length === 0 ? <EmptyState message="No anomaly flags found." /> : insights.anomalies.map((item) => <p className="activity-row" key={item.date + '-' + item.description}><span>{item.description || item.category}<small className="muted">{` · ${item.date ?? ''} · ${item.severity} · ${item.reasons.join(' • ')}`}</small></span><strong>€{item.amount_eur.toFixed(2)}</strong></p>)}
+          {insights.anomalies.length === 0 ? <EmptyState message="No anomaly flags found." /> : insights.anomalies.map((item) => <p className="activity-row" key={item.date + '-' + item.description}><span>{item.description || item.category}<small className="muted">{` · ${item.date ?? ''} · ${item.severity} · ${item.reasons.join(' • ')}`}</small></span><strong>{fromEur(item.amount_eur)}</strong></p>)}
         </section>
         <InsightsForecast client={client} insights={insights} />
         <section>
@@ -61,7 +62,7 @@ export function InsightsPage({ client, live, csrfToken }: { client: ApiClient; l
                 <small className="muted">{` · ${item.cadence} · ${item.months_seen} months · every ~${Math.round(item.avg_gap_days)} days`}</small>
                 {item.price_change_narrative ? <small className="muted">{item.price_change_narrative}</small> : null}
               </span>
-              <strong>€{item.amount_eur.toFixed(2)}</strong>
+              <strong>{fromEur(item.amount_eur)}</strong>
               <button type="button" aria-label={`Add ${item.description} to recurring bills`} disabled={!csrfToken || adding.busy}
                 onClick={() => void adding.run(item.description, (key) => client.createRecurring({
                   description: item.description, category: item.category, subcategory: '', amount: item.amount_eur,

@@ -200,7 +200,7 @@ describe('TravelPage', () => {
     const client = { ...onLoad(), travel: vi.fn().mockResolvedValue(data) } as unknown as ApiClient;
     render(<TravelPage client={client} live csrfToken="csrf" />);
     expect(await screen.findByText('125% used. The budget for this period is exceeded by €300.00.')).toBeInTheDocument();
-    expect(screen.getByRole('img', { name: /2026-03 1500.00/ })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: /2026-03 €1,500.00/ })).toBeInTheDocument();
 
     fireEvent.change(screen.getByLabelText('Travel period'), { target: { value: 'Quarter' } });
     fireEvent.change(screen.getByLabelText('Year'), { target: { value: '2025' } });

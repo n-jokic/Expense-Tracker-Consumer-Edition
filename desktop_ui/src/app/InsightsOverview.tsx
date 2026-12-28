@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import type { AiSettingsView, ApiClient, InsightsOverview as Overview } from '../api/client';
+import { fromEur } from './money';
 
 const ICONS = { success: '✓', info: 'i', warning: '!', error: '✕' };
 // The figures of finance_queries.build_narrative_stats.
@@ -70,7 +71,7 @@ export function InsightsOverview({ client, csrfToken }: { client: ApiClient; csr
               <tbody>
                 {overview.categories.map((item) => (
                   <tr key={item.category}>
-                    <td>{item.category}</td><td>€{item.current_eur.toFixed(2)}</td><td>€{item.previous_eur.toFixed(2)}</td>
+                    <td>{item.category}</td><td>{fromEur(item.current_eur)}</td><td>{fromEur(item.previous_eur)}</td>
                     <td>{{ up: '▲', down: '▼', same: '—' }[item.direction]} {Math.abs(item.change_pct).toFixed(0)}%</td>
                   </tr>
                 ))}

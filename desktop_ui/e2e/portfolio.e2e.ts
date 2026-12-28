@@ -23,7 +23,7 @@ test('portfolio: buy, sell, import a broker file and remove a holding', async ({
   await page.getByRole('button', { name: 'Record buy' }).click();
   const holdings = page.getByRole('table', { name: 'Portfolio holdings' });
   const row = holdings.getByRole('row').filter({ hasText: 'VWCE' });
-  await expect(row).toContainText('€1000.00');
+  await expect(row).toContainText('€1,000.00');
   expect(await unallocated()).toBe(4000);
 
   await page.getByRole('button', { name: 'Sell VWCE' }).click();

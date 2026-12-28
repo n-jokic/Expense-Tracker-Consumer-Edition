@@ -23,7 +23,7 @@ test('insights: change the method, try a savings scenario, read the model qualit
   expect(model.method).toBe('model');
   await expect(page.getByText(`€${model.lower_eur.toFixed(2)} – €${model.upper_eur.toFixed(2)}`)).toBeVisible();
 
-  await expect(page.getByText('Monthly income: €1000.00')).toBeVisible();
+  await expect(page.getByText('Monthly income: €1,000.00')).toBeVisible();
   await page.getByLabel(/Monthly income/).press('Home');
   await expect(page.getByText('Monthly income: €0.00')).toBeVisible();
   await expect(page.getByText('This scenario spends more than you earn.')).toBeVisible();

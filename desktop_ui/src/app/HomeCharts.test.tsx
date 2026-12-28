@@ -71,12 +71,12 @@ describe('HomeCharts', () => {
     // Monthly trend + client-derived cumulative net cash flow.
     expect(screen.getByRole('img', { name: 'Monthly trend: income, expenses and savings across 3 months' })).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Cumulative net cash flow' })).toBeInTheDocument();
-    expect(screen.getByRole('img', { name: 'Cumulative net cash flow across 3 months, ending at €1200.00' })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Cumulative net cash flow across 3 months, ending at €1,200.00' })).toBeInTheDocument();
 
     // Client-derived savings rate with the pinned target/goal lines. BarChart
     // appends every bar's value to the aria-label (text channel carries data).
     expect(screen.getByRole('heading', { name: 'Savings rate by month' })).toBeInTheDocument();
-    expect(screen.getByRole('img', { name: 'Savings rate by month; target 10%, goal 20%: 2026-07 5.00, 2026-08 0.00, 2026-09 9.09' })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: 'Savings rate by month; target 10%, goal 20%: 2026-07 5.00%, 2026-08 0.00%, 2026-09 9.09%' })).toBeInTheDocument();
     expect(container.querySelectorAll('line[stroke-dasharray]')).toHaveLength(2);
     expect(screen.getByText('Target 10%')).toBeInTheDocument();
     expect(screen.getByText('Goal 20%')).toBeInTheDocument();

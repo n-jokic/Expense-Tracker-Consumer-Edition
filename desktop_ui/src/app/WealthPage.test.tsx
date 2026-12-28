@@ -62,10 +62,10 @@ describe('WealthPage', () => {
     const client = baseClient();
     render(<WealthPage client={client} live />);
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Wealth' })).toBeInTheDocument());
-    expect(screen.getByText('€12500.00')).toBeInTheDocument();
-    expect(screen.getByText('€9000.00')).toBeInTheDocument();
-    expect(screen.getByText('€2500.00')).toBeInTheDocument();
-    expect(screen.getByText('€1000.00')).toBeInTheDocument();
+    expect(screen.getByText('€12,500.00')).toBeInTheDocument();
+    expect(screen.getByText('€9,000.00')).toBeInTheDocument();
+    expect(screen.getByText('€2,500.00')).toBeInTheDocument();
+    expect(screen.getByText('€1,000.00')).toBeInTheDocument();
     expect(client.wealth).toHaveBeenCalledWith();
   });
 
@@ -74,8 +74,8 @@ describe('WealthPage', () => {
     render(<WealthPage client={client} live />);
     const table = await screen.findByRole('table', { name: 'Term deposits' });
     const live = within(table).getByRole('row', { name: /Festgeld 12m/ });
-    expect(live).toHaveTextContent('€2035.50');      // current value
-    expect(live).toHaveTextContent('€2063.21');      // maturity value
+    expect(live).toHaveTextContent('€2,035.50');      // current value
+    expect(live).toHaveTextContent('€2,063.21');      // maturity value
     expect(live).toHaveTextContent('89 days left');
     expect(live).toHaveTextContent('active');
     const ripe = within(table).getByRole('row', { name: /Altgeld/ });

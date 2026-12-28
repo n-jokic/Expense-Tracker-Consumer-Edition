@@ -1054,6 +1054,23 @@ def test_the_overview_matches_the_legacy_page(users):
         for c in body["categories"]]
 
 
+def test_the_cards_use_the_display_currency_like_the_legacy_page(users):
+    """NJO-59."""
+    _expense(users[0], date.today(), "Food", 150.0)
+    db.save_settings(users[0], {
+        "default_currency": "RSD", "currency_rates": {"RSD": 100.0},
+        "rates_updated_at": datetime.now()})
+    with _client(users[0]) as client:
+        body = client.get(_INSIGHTS + "/overview").json()
+    texts = [card["text"] for card in body["cards"]]
+    assert any(text.startswith("You've spent **15,000 din**") for text in texts)
+    # The numbers of the API stay in EUR; the page converts them.
+    assert body["categories"][0]["current_eur"] == 150.0
+
+    shown = [item.value for item in _legacy_page(users[0], "insights_view.py").markdown]
+    assert [text for text in shown if text in texts] == texts
+
+
 def test_expenses_without_a_category_do_not_break_the_page(users):
     """NJO-53: there is no "biggest spend" card then."""
     today = date.today()

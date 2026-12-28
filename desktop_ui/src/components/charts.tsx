@@ -1,10 +1,10 @@
+import { fromEur } from '../app/money';
 // Hand-rolled, dependency-free SVG chart primitives (Wave 5B-2).
 // Purely presentational: no fetching, no state, no external chart library —
 // the project is deliberately dependency-light. Every component is
 // keyboard/screen-reader accessible via role="img" + a data-summarizing
 // aria-label, renders null on empty input (the parent shows an EmptyState)
 // and degrades gracefully for one- or two-point datasets.
-const eur = (value: number): string => `€${value.toFixed(2)}`;
 
 /** Deterministic categorical palette; charts pick by index, never at random. */
 export const CHART_PALETTE = [
@@ -146,7 +146,7 @@ export function LineChart({ series, xLabels, ariaLabel }: {
 }
 
 /** Lines on a real time axis: series can have different dates and lengths. */
-export function DateLineChart({ series, ariaLabel, format = eur }: {
+export function DateLineChart({ series, ariaLabel, format = fromEur }: {
   series: Array<{ label: string; points: Array<{ date: string; value: number }> }>;
   ariaLabel: string;
   format?: (value: number) => string;
@@ -199,10 +199,11 @@ export function DateLineChart({ series, ariaLabel, format = eur }: {
   );
 }
 
-export function BarChart({ bars, targetLines, ariaLabel }: {
+export function BarChart({ bars, targetLines, ariaLabel, format = fromEur }: {
   bars: Array<{ label: string; value: number; tone?: ChartTone }>;
   targetLines?: Array<{ value: number; label: string }>;
   ariaLabel: string;
+  format?: (value: number) => string;
 }) {
   if (bars.length === 0) return null;
   const width = 320;
@@ -220,7 +221,7 @@ export function BarChart({ bars, targetLines, ariaLabel }: {
   const slot = (width - padL - padR) / bars.length;
   const barWidth = Math.min(slot * 0.6, 48);
   // The text channel must carry the data: every bar's label + value is appended.
-  const fullAriaLabel = `${ariaLabel}: ${bars.map((bar) => `${bar.label} ${bar.value.toFixed(2)}`).join(', ')}`;
+  const fullAriaLabel = `${ariaLabel}: ${bars.map((bar) => `${bar.label} ${format(bar.value)}`).join(', ')}`;
   return (
     <figure className="chart-figure">
       <svg role="img" aria-label={fullAriaLabel} viewBox={`0 0 ${width} ${height}`} focusable="false">
@@ -231,7 +232,7 @@ export function BarChart({ bars, targetLines, ariaLabel }: {
           return (
             <g key={`${bar.label}-${index}`}>
               <rect x={x.toFixed(2)} y={Math.min(barY, zeroY).toFixed(2)} width={barWidth.toFixed(2)} height={Math.abs(zeroY - barY).toFixed(2)} rx={2} fill={CHART_TONE_COLORS[bar.tone ?? 'neutral']}>
-                <title>{`${bar.label}: ${eur(bar.value)}`}</title>
+                <title>{`${bar.label}: ${format(bar.value)}`}</title>
               </rect>
               <text className="chart-label" x={(x + barWidth / 2).toFixed(2)} y={height - 8} textAnchor="middle">{truncate(bar.label)}</text>
             </g>
@@ -284,7 +285,7 @@ export function DonutChart({ slices, ariaLabel }: {
                 strokeDasharray={`${dash} ${(circumference - Number(dash)).toFixed(2)}`}
                 strokeDashoffset={(-accumulated * circumference).toFixed(2)}
               >
-                <title>{`${slice.label}: ${eur(slice.value)}`}</title>
+                <title>{`${slice.label}: ${fromEur(slice.value)}`}</title>
               </circle>
             );
             accumulated += fraction;
@@ -292,7 +293,7 @@ export function DonutChart({ slices, ariaLabel }: {
           })}
         </g>
       </svg>
-      <Legend items={slices.map((slice, index) => ({ label: `${slice.label} ${eur(slice.value)}`, color: CHART_PALETTE[index % CHART_PALETTE.length] }))} />
+      <Legend items={slices.map((slice, index) => ({ label: `${slice.label} ${fromEur(slice.value)}`, color: CHART_PALETTE[index % CHART_PALETTE.length] }))} />
     </figure>
   );
 }
@@ -336,7 +337,7 @@ export function GroupedBarsChart({ groups, ariaLabel }: {
                     stroke={CHART_TONE_COLORS.neutral}
                     strokeDasharray="3 3"
                   >
-                    <title>{`${group.label} budget: ${eur(bar.value)}`}</title>
+                    <title>{`${group.label} budget: ${fromEur(bar.value)}`}</title>
                   </rect>
                 ) : (
                   <rect
@@ -348,7 +349,7 @@ export function GroupedBarsChart({ groups, ariaLabel }: {
                     rx={2}
                     fill={CHART_TONE_COLORS[bar.tone ?? 'neutral']}
                   >
-                    <title>{`${group.label}: ${eur(bar.value)}`}</title>
+                    <title>{`${group.label}: ${fromEur(bar.value)}`}</title>
                   </rect>
                 );
               })}

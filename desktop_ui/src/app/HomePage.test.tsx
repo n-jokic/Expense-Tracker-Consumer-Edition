@@ -50,7 +50,7 @@ describe('HomePage', () => {
     setup();
     expect(await screen.findByText('+100% vs previous period')).toBeInTheDocument();
     expect(screen.getByText('-50% vs previous period')).toBeInTheDocument();
-    for (const text of ['25.0%', '€1200.00', 'Debt-free by 2028-03', '€-300.00', 'Rent',
+    for (const text of ['25.0%', '€1,200.00', 'Debt-free by 2028-03', '-€300.00', 'Rent',
       'Received €100.00 − spent €60.00 − allocated €30.00 = unallocated €10.00',
       'Budgets €80.00, €40.00 spent · bills still to pay €100.00 (1)',
       'Fun money €5.00 of €25.00 · incl. +€5.00 milestone bonus']) {

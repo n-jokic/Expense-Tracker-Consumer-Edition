@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import type { ApiClient, Bootstrap, PurchaseInput, PurchaseItem, PurchasesResponse } from '../api/client';
 import { EmptyState, ErrorState } from '../components/States';
 import { usePlanActions, withCurrent } from './planActions';
+import { fromEur, fromRecord } from './money';
 
 const RATE_LABELS: Record<PurchasesResponse['hourly_rate_source'], string> = {
   income: 'from your hourly income',
@@ -163,7 +164,7 @@ export function PurchasesSection({ client, csrfToken, bootstrap, onChanged }: {
   }
 
   const price = (item: PurchaseItem) =>
-    `€${item.price_eur.toFixed(2)}${item.currency !== 'EUR' ? ` (${item.price.toFixed(2)} ${item.currency})` : ''}`;
+    fromRecord(item.price_eur, item.price, item.currency);
 
   return (
     <section>
@@ -172,7 +173,7 @@ export function PurchasesSection({ client, csrfToken, bootstrap, onChanged }: {
         <p className="muted">
           {data.hourly_rate_source === 'none'
             ? 'Add hourly income or a salary to see how many hours of work an item costs.'
-            : `One hour of work is €${data.hourly_rate_eur.toFixed(2)}, ${RATE_LABELS[data.hourly_rate_source]}.`}
+            : `One hour of work is ${fromEur(data.hourly_rate_eur)}, ${RATE_LABELS[data.hourly_rate_source]}.`}
         </p>
       )}
       {panel?.kind === 'edit' && (
@@ -255,7 +256,7 @@ export function PurchasesSection({ client, csrfToken, bootstrap, onChanged }: {
           <h3>{panel.kind === 'buy' ? 'Buy' : 'Delete'} {panel.item.name}?</h3>
           {panel.kind === 'buy' ? (
             <p>
-              This logs an expense of €{panel.item.buy_price_eur.toFixed(2)} with today&apos;s date.
+              This logs an expense of {fromEur(panel.item.buy_price_eur)} with today&apos;s date.
               {panel.item.funding_summary && ` ${panel.item.funding_summary}.`}
             </p>
           ) : (
