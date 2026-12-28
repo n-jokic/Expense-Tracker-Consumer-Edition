@@ -123,7 +123,17 @@ export function computeSalaryCycle(
   };
   let ps: Date;
   if (latestSalaryISO) {
-    ps = new Date(parseDate(latestSalaryISO) + "T00:00:00");
+    const latest = new Date(parseDate(latestSalaryISO) + "T00:00:00");
+    ps = latest;
+    // An ended cycle moves on by whole months until it contains today.
+    for (const m of [tm, tm - 1]) {
+      const last = new Date(ty, m, 0).getDate();
+      const start = new Date(ty, m - 1, Math.min(latest.getDate(), last));
+      if (start > latest && iso(start) <= t) {
+        ps = start;
+        break;
+      }
+    }
   } else if (td >= salaryDay) {
     ps = clamp(ty, tm);
   } else if (tm > 1) {

@@ -58,3 +58,14 @@ def test_month_end_salary_day_clamps_previous_month_start():
 
     start, end = compute_salary_cycle(date(2025, 3, 1), salary_day=30)
     assert start == date(2025, 2, 28)  # non-leap February clamp
+
+
+def test_ended_cycle_moves_on_until_it_contains_today():
+    """NJO-67: the next salary is not logged yet."""
+    assert compute_salary_cycle(date(2027, 1, 2), latest_salary=date(2026, 12, 1)) == (
+        date(2027, 1, 1), date(2027, 1, 31))
+    assert compute_salary_cycle(date(2026, 6, 20), latest_salary=date(2026, 2, 25)) == (
+        date(2026, 5, 25), date(2026, 6, 24))
+    # On its last day, the cycle has not ended.
+    assert compute_salary_cycle(date(2026, 12, 31), latest_salary=date(2026, 12, 1)) == (
+        date(2026, 12, 1), date(2026, 12, 31))
