@@ -101,22 +101,22 @@ def test_add_edit_and_reorder(desktop):
 
 @pytest.mark.parametrize("deleted", [0, 3])
 def test_every_change_keeps_the_order(desktop, deleted):
-    for name in desktop.names()[:deleted]:
-        assert desktop.change("/delete", {"name": name}).status_code == 200
-    before = desktop.client.get(API + CATEGORIES).json()["categories"]
+    for name in names(desktop)[:deleted]:
+        assert change(desktop, "/delete", {"name": name}).status_code == 200
+    before = desktop.get(CATEGORIES)["categories"]
     order = [c["name"] for c in before]
     for category in before:  # an edit that changes nothing
         if not category["reserved"]:
-            assert desktop.change("/edit", {
+            assert change(desktop, "/edit", {
                 "name": category["name"], "new_name": category["name"],
                 "subcategories": category["subcategories"]}).status_code == 200
-    assert desktop.client.get(API + CATEGORIES).json()["categories"] == before
+    assert desktop.get(CATEGORIES)["categories"] == before
 
     third = before[2]
-    desktop.change("/edit", {"name": third["name"], "new_name": "Renamed",
+    change(desktop, "/edit", {"name": third["name"], "new_name": "Renamed",
                              "subcategories": third["subcategories"][::-1]})
-    desktop.change("", {"name": "Added", "subcategories": ["B", "A"]})
-    after = desktop.client.get(API + CATEGORIES).json()["categories"]
+    change(desktop, "", {"name": "Added", "subcategories": ["B", "A"]})
+    after = desktop.get(CATEGORIES)["categories"]
     order[2] = "Renamed"
     assert [c["name"] for c in after] == [*order, "Added"]
     assert after[2]["subcategories"] == third["subcategories"][::-1]
