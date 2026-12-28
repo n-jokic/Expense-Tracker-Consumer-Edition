@@ -32,7 +32,7 @@ from pydantic import BaseModel, ConfigDict, Field
 from domain.errors import error_responses as _error_responses
 from services import ml_commands
 from .activity_mutations import MutationResponse
-from .contracts import ErrorResponse
+from .contracts import ErrorResponse, RowId
 
 _ERROR_RESPONSES = {status: {"model": ErrorResponse}
                     for status in (401, 404, 405, 422, 500)}
@@ -155,7 +155,7 @@ def register_ml_routes(
                  response_model=MlMutationResponse,
                  responses=_ML_MUTATION_ERROR_RESPONSES, tags=["ml"])
     def activate_model(
-        model_id: int,
+        model_id: RowId,
         body: MlActionRequest,
         if_match: str | None = Header(default=None, alias="If-Match"),
         idempotency_key: str | None = Header(
@@ -174,7 +174,7 @@ def register_ml_routes(
                  response_model=MlMutationResponse,
                  responses=_ML_MUTATION_ERROR_RESPONSES, tags=["ml"])
     def deactivate_model(
-        model_id: int,
+        model_id: RowId,
         body: MlActionRequest,
         if_match: str | None = Header(default=None, alias="If-Match"),
         idempotency_key: str | None = Header(
@@ -193,7 +193,7 @@ def register_ml_routes(
                  response_model=MlMutationResponse,
                  responses=_ML_MUTATION_ERROR_RESPONSES, tags=["ml"])
     def discard_model(
-        model_id: int,
+        model_id: RowId,
         body: MlActionRequest,
         if_match: str | None = Header(default=None, alias="If-Match"),
         idempotency_key: str | None = Header(

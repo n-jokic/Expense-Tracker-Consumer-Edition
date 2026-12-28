@@ -24,9 +24,9 @@ import time
 import threading
 from copy import deepcopy
 from datetime import date, datetime, timezone
-from typing import Optional
+from typing import Annotated, Optional
 
-from fastapi import FastAPI, HTTPException, Header, Request
+from fastapi import FastAPI, HTTPException, Header, Path, Request
 from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
@@ -449,7 +449,8 @@ def list_conflicts(resolved: bool = False,
 
 @app.post("/api/v2/conflicts/{conflict_id}/resolve",
           responses=_error_responses(401, 404, 409, 422, 500))
-def resolve_conflict(conflict_id: int, req: ResolveRequest,
+def resolve_conflict(conflict_id: Annotated[int, Path(ge=0, le=2**63 - 1)],
+                     req: ResolveRequest,
                      authorization: Optional[str] = Header(default=None)):
     """Resolve one conflict. choice="device" writes the device value into
     the server record first; choice="server" keeps the PC version. Both
