@@ -162,7 +162,7 @@ export type PlanResponse = {
 // Settings categories (NJO-14). Changes send the list `revision` as If-Match.
 export type SettingsCategory = {
   name: string; subcategories: string[]; reserved: boolean;
-  expense_count: number; recurring_count: number; budget_count: number;
+  expense_count: number; recurring_count: number; budget_count: number; purchase_count: number;
 };
 export type SettingsCategories = { categories: SettingsCategory[]; revision: string };
 // Plan recurring templates (NJO-13). Changes send `revision` as If-Match.

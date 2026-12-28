@@ -401,6 +401,31 @@ def test_stale_ml_click_does_not_change_the_models(ui_user, label):
     assert [m.version for m in list_ml_models(ui_user)] == versions
 
 
+def test_category_edits_keep_the_order_of_the_list(ui_user):
+    """NJO-37: an edit that changes nothing leaves the list as it was, and a
+    new category is the last one, also after a deletion."""
+    from db import (effective_taxonomy, ensure_user_taxonomy_seeded,
+                    soft_delete_user_category, upsert_user_category)
+
+    ensure_user_taxonomy_seeded(ui_user)
+    upsert_user_category(ui_user, "Plain", [], 5000)
+    soft_delete_user_category(ui_user, "Transport")
+    before = effective_taxonomy(ui_user)
+    at = _authenticated(ui_user)
+    at.switch_page(os.path.join(APP_DIR, "app_pages", "settings.py"))
+    at.run()
+    for category in ("Groceries", "Plain"):
+        at.button(key=f"cat_ren_{category}").click().run()
+        _widget(at.button, "Save changes").click().run()
+        assert not at.exception
+        assert effective_taxonomy(ui_user) == before
+
+    _widget(at.text_input, "New category name").set_value("Newest")
+    _widget(at.button, "Add category").click().run()
+    assert not at.exception
+    assert effective_taxonomy(ui_user)[0] == [*before[0], "Newest"]
+
+
 def test_settings_page_renders_ai_section(ui_user):
     """The AI assistant settings moved to app_pages/settings_ai.py must still
     render inside the Settings → Notifications tab (C2)."""

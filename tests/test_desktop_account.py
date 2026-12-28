@@ -182,6 +182,15 @@ def test_a_used_category_moves_its_data_first(desktop):
     assert row["category"] == "Dining Out"
 
 
+def test_a_planned_purchase_counts_as_use(desktop):
+    """NJO-38"""
+    db.add_big_purchase(desktop.user_id, {"name": "Freezer", "category": "Groceries"})
+    body = {"name": "Groceries"}
+    assert _code(desktop.change("/delete", body)) == (422, "MUTATION_REJECTED")
+    assert desktop.change("/delete", {**body, "move_to": "Dining Out"}).status_code == 200
+    assert set(db.get_big_purchases(desktop.user_id)["category"]) == {"Dining Out"}
+
+
 def test_a_budget_clash_moves_nothing(desktop):
     expense = desktop.expense()
     for category in ("Groceries", "Dining Out"):
