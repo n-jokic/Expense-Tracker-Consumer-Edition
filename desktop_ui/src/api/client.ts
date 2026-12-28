@@ -113,11 +113,24 @@ export type MutationResponse = {
   changed: boolean; revision: number | null; affected_ids: string[];
   undo_token: string | null; message: string | null;
 };
+// The server converts `amount` in `currency` to EUR with the user's rates.
 export type ExpenseCreateInput = {
-  description: string; amount_eur: number; category?: string; subcategory?: string;
-  date?: string; notes?: string; currency?: string; amount?: number;
+  description: string; amount: number; currency: string; category?: string; subcategory?: string;
+  date?: string; notes?: string; recurring?: boolean; reject_duplicate?: boolean;
+  suggestion?: { source: string; category: string; confidence: number | null };
 };
-export type ExpensePatchInput = Partial<ExpenseCreateInput>;
+export type ExpensePatchInput = Partial<Pick<ExpenseCreateInput,
+  'description' | 'amount' | 'currency' | 'category' | 'subcategory' | 'date' | 'notes'>>;
+// Activity history over all months (NJO-44). Changes send `revision` as If-Match.
+export type HistoryExpense = {
+  id: string; date: string | null; category: string; subcategory: string; description: string;
+  amount: number; currency: string; amount_eur: number; notes: string; revision: string;
+};
+export type ExpenseHistory = { total: number; offset: number; items: HistoryExpense[] };
+export type ExpenseHistoryQuery = {
+  search?: string; categories?: string[]; currencies?: string[];
+  deleted?: boolean; limit?: number; offset?: number;
+};
 export type TravelTrip = {
   id: string; name: string; destination: string; start_date: string | null; end_date: string | null;
   envelope_eur: number; envelope_amount: number | null; envelope_currency: string; dest_currency: string;
@@ -861,8 +874,16 @@ export function createApiClient(baseUrl = '') {
       return get<ActivityExpenses>(`/api/web/v1/activity/expenses?${params.toString()}`);
     },
     createExpense: (body: ExpenseCreateInput, csrfToken: string, idempotencyKey?: string) => post<MutationResponse>('/api/web/v1/activity/expenses', body, csrfToken, idempotencyKey),
-    updateExpense: (id: string, body: ExpensePatchInput, csrfToken: string, idempotencyKey?: string) => patch<MutationResponse>(`/api/web/v1/activity/expenses/${encodeURIComponent(id)}`, body, csrfToken, undefined, idempotencyKey),
-    deleteExpense: (id: string, csrfToken: string, idempotencyKey?: string) => remove<MutationResponse>(`/api/web/v1/activity/expenses/${encodeURIComponent(id)}`, csrfToken, undefined, idempotencyKey),
+    expenseHistory: ({ search = '', categories = [], currencies = [], deleted = false, limit = 50, offset = 0 }: ExpenseHistoryQuery = {}) => {
+      const params = new URLSearchParams({ search, deleted: String(deleted), limit: String(limit), offset: String(offset) });
+      categories.forEach((category) => params.append('category', category));
+      currencies.forEach((currency) => params.append('currency', currency));
+      return get<ExpenseHistory>(`/api/web/v1/activity/history?${params.toString()}`);
+    },
+    updateExpense: (id: string, body: ExpensePatchInput, csrfToken: string, revision: string, idempotencyKey?: string) => patch<MutationResponse>(`/api/web/v1/activity/expenses/${encodeURIComponent(id)}`, body, csrfToken, revision, idempotencyKey),
+    deleteExpense: (id: string, csrfToken: string, revision: string, idempotencyKey?: string) => remove<MutationResponse>(`/api/web/v1/activity/expenses/${encodeURIComponent(id)}`, csrfToken, revision, idempotencyKey),
+    trashExpenses: (items: Array<{ id: string; revision: string }>, csrfToken: string, idempotencyKey?: string) => post<MutationResponse>('/api/web/v1/activity/expenses/trash', { items }, csrfToken, idempotencyKey),
+    restoreExpense: (id: string, csrfToken: string, revision: string, idempotencyKey?: string) => post<MutationResponse>(`/api/web/v1/activity/expenses/${encodeURIComponent(id)}/restore`, {}, csrfToken, idempotencyKey, revision),
     undoExpense: (tokenId: string, csrfToken: string, idempotencyKey?: string) => post<MutationResponse>('/api/web/v1/activity/undo', { token_id: tokenId }, csrfToken, idempotencyKey),
     analyzeReceipt: (file: File, csrfToken?: string) => {
       const form = new FormData();
