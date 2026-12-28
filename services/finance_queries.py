@@ -983,7 +983,7 @@ def savings_balance_series(savings: pd.DataFrame, period: Period) -> list[dict]:
     frame = _period_frame(savings, period)
     if frame is None or frame.empty or "goal_name" not in frame.columns:
         return []
-    frame = frame.sort_values("date")
+    frame = frame.sort_values("date", kind="stable")
     series = []
     for goal in frame["goal_name"].dropna().unique():
         rows = frame[frame["goal_name"] == goal]

@@ -1102,7 +1102,7 @@ if personal_view:
     with r3b:
         st.subheader("Savings balance")
         if not sv_period.empty:
-            sp  = sv_period.sort_values("date").copy()
+            sp  = sv_period.sort_values("date", kind="stable").copy()
             sp["bd"] = sp["balance_eur"].apply(lambda x: to_display(x, DC, rates))
             fig = px.area(sp, x="date", y="bd", color="goal_name",
                           labels={"bd": f"Balance ({SYM})", "goal_name": "Goal"},
