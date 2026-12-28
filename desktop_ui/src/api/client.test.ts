@@ -122,7 +122,7 @@ describe('desktop API client', () => {
     );
     vi.stubGlobal('fetch', fetchMock);
     await createApiClient('http://127.0.0.1:9000').createExpense(
-      { description: 'Coffee', amount_eur: 2.5 }, 'csrf',
+      { description: 'Coffee', amount: 2.5, currency: 'EUR' }, 'csrf',
     );
     expect(fetchMock.mock.calls[0][1]).toMatchObject({
       method: 'POST', credentials: 'include',
@@ -140,7 +140,7 @@ describe('desktop API client', () => {
     );
     vi.stubGlobal('fetch', fetchMock);
     await createApiClient().createExpense(
-      { description: 'Coffee', amount_eur: 2.5 }, 'csrf', 'activity-create-1',
+      { description: 'Coffee', amount: 2.5, currency: 'EUR' }, 'csrf', 'activity-create-1',
     );
     expect(fetchMock.mock.calls[0][1].headers).toMatchObject({
       'X-CSRF-Token': 'csrf', 'Idempotency-Key': 'activity-create-1',

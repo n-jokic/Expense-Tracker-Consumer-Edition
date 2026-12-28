@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
+import { ExpenseHistory } from './ExpenseHistory';
+import { todayIso, withCurrent } from './planActions';
 import {
   createOperationKeys, withOperationKey,
-  type ActivityExpenses, type ApiClient, type CategorySuggestion, type ExpenseCreateInput,
+  type ActivityExpenses, type ApiClient, type Bootstrap, type CategorySuggestion, type ExpenseCreateInput,
   type ReceiptAnalyzeResponse, type ReceiptField,
 } from '../api/client';
 
@@ -39,10 +41,15 @@ export function LiveActivityPage({ client, live, csrfToken }: {
   const [amount, setAmount] = useState('');
   const [category, setCategory] = useState('Other');
   const [subcategory, setSubcategory] = useState('');
+  const [currency, setCurrency] = useState('EUR');
+  const [date, setDate] = useState(todayIso());
+  const [notes, setNotes] = useState('');
+  const [recurring, setRecurring] = useState(false);
+  const [duplicate, setDuplicate] = useState<string | null>(null);
+  const [saved, setSaved] = useState<string | null>(null);
+  const [bootstrap, setBootstrap] = useState<Bootstrap | null>(null);
+  const [version, setVersion] = useState(0);
   const [undoToken, setUndoToken] = useState<string | null>(null);
-  const [editingId, setEditingId] = useState<string | null>(null);
-  const [editDescription, setEditDescription] = useState('');
-  const [editAmount, setEditAmount] = useState('');
   const [suggestion, setSuggestion] = useState<CategorySuggestion | null>(null);
   const [suggestBusy, setSuggestBusy] = useState(false);
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
@@ -65,6 +72,7 @@ export function LiveActivityPage({ client, live, csrfToken }: {
   async function refresh() {
     try {
       setActivity(await client.activityExpenses());
+      setVersion((current) => current + 1);
       setError(null);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not load Activity');
@@ -72,7 +80,11 @@ export function LiveActivityPage({ client, live, csrfToken }: {
   }
 
   useEffect(() => {
-    if (live) void refresh();
+    if (!live) return;
+    void refresh();
+    client.bootstrap().then(setBootstrap).catch((reason) => {
+      setError(reason instanceof Error ? reason.message : 'Could not load the categories and currencies');
+    });
   }, [client, live]);
 
   if (!live) return <EmptyState message="Activity is ready for the native session." />;
@@ -84,26 +96,43 @@ export function LiveActivityPage({ client, live, csrfToken }: {
   const receiptMismatch = analysis !== null && analysis.total_stated !== null
     && Math.abs(keptReceiptSum - analysis.total_stated) > EUR_TOLERANCE;
 
-  async function addExpense(event: FormEvent) {
-    event.preventDefault();
+  const categories = bootstrap?.taxonomy.categories ?? [];
+  const subcategories = bootstrap?.taxonomy.subcategories[category] ?? [];
+  const currencies = Object.keys(bootstrap?.rates ?? {}).sort();
+
+  async function addExpense(rejectDuplicate: boolean) {
     if (!csrfToken || !description.trim() || !amount) return;
     setBusy(true);
     setError(null);
+    setDuplicate(null);
+    setSaved(null);
     try {
       const input: ExpenseCreateInput = {
-        description: description.trim(), amount_eur: Number(amount), category,
+        description: description.trim(), amount: Number(amount), currency, category, subcategory,
+        date, notes: notes.trim(), recurring, reject_duplicate: rejectDuplicate,
       };
-      if (subcategory.trim()) input.subcategory = subcategory.trim();
+      if (suggestion) {
+        input.suggestion = {
+          source: suggestion.source, category: suggestion.category, confidence: suggestion.confidence,
+        };
+      }
       const result = await withOperationKey(operationKeys, 'create', () =>
         client.createExpense(input, csrfToken, operationKey('create')));
       setUndoToken(result.undo_token);
+      setSaved(result.message);
       await refresh();
       releaseOperationKey('create');
       setDescription('');
       setAmount('');
       setSubcategory('');
+      setNotes('');
+      setRecurring(false);
       setSuggestion(null);
     } catch (reason) {
+      if ((reason as { code?: string }).code === 'DUPLICATE_EXPENSE') {
+        setDuplicate((reason as Error).message);
+        return;
+      }
       setError(reason instanceof Error ? reason.message : 'Could not add expense');
     } finally {
       setBusy(false);
@@ -119,7 +148,7 @@ export function LiveActivityPage({ client, live, csrfToken }: {
       setSuggestion(result);
       if (result.confidence === null || result.confidence >= CONFIDENT) {
         setCategory(result.category);
-        if (result.subcategory) setSubcategory(result.subcategory);
+        setSubcategory(result.subcategory);
       }
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not suggest a category');
@@ -194,56 +223,6 @@ export function LiveActivityPage({ client, live, csrfToken }: {
     }
   }
 
-  function beginEdit(expense: ActivityExpenses['expenses'][number]) {
-    setEditingId(expense.id);
-    setEditDescription(expense.description);
-    setEditAmount(String(expense.amount_eur));
-  }
-
-  function cancelEdit(id: string) {
-    releaseOperationKey(`update:${id}`);
-    setEditingId(null);
-  }
-
-  async function saveEdit(event: FormEvent) {
-    event.preventDefault();
-    if (!csrfToken || !editingId) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const result = await withOperationKey(operationKeys, `update:${editingId}`, () =>
-        client.updateExpense(editingId, {
-          description: editDescription.trim(), amount_eur: Number(editAmount),
-        }, csrfToken, operationKey(`update:${editingId}`)));
-      setUndoToken(result.undo_token);
-      await refresh();
-      releaseOperationKey(`update:${editingId}`);
-      setEditingId(null);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not update expense');
-    } finally {
-      setBusy(false);
-    }
-  }
-
-  async function deleteExpense(id: string) {
-    if (!csrfToken) return;
-    setBusy(true);
-    setError(null);
-    try {
-      const scope = `delete:${id}`;
-      const result = await withOperationKey(operationKeys, scope, () =>
-        client.deleteExpense(id, csrfToken, operationKey(scope)));
-      setUndoToken(result.undo_token);
-      await refresh();
-      releaseOperationKey(scope);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not delete expense');
-    } finally {
-      setBusy(false);
-    }
-  }
-
   async function undoLast() {
     if (!csrfToken || !undoToken) return;
     setBusy(true);
@@ -260,6 +239,7 @@ export function LiveActivityPage({ client, live, csrfToken }: {
       await refresh();
       releaseOperationKey(scope);
       setUndoToken(null);
+      setSaved(null);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not undo expense');
     } finally {
@@ -272,16 +252,33 @@ export function LiveActivityPage({ client, live, csrfToken }: {
       <p className="eyebrow">Expense Tracker 2.0</p>
       <h1>Activity</h1>
       <p className="muted">{activity.period.start} – {activity.period.end_exclusive} · €{activity.total_eur.toFixed(2)} spent</p>
-      <form className="state-card activity-form" aria-label="Add expense" onSubmit={addExpense}>
+      <form className="state-card activity-form" aria-label="Add expense" onChange={() => setDuplicate(null)} onSubmit={(event) => { event.preventDefault(); void addExpense(true); }}>
         <h2>Quick add</h2>
         <label htmlFor="expense-description">Description</label>
-        <input id="expense-description" value={description} onChange={(event) => setDescription(event.target.value)} maxLength={240} required />
-        <label htmlFor="expense-amount">Amount (€)</label>
+        <input id="expense-description" value={description} onChange={(event) => { setDescription(event.target.value); setSuggestion(null); }} maxLength={240} required />
+        <label htmlFor="expense-date">Date</label>
+        <input id="expense-date" type="date" value={date} onChange={(event) => setDate(event.target.value)} required />
+        <label htmlFor="expense-currency">Currency</label>
+        <select id="expense-currency" value={currency} onChange={(event) => setCurrency(event.target.value)}>
+          {withCurrent(currencies, currency).map((option) => <option key={option}>{option}</option>)}
+        </select>
+        <label htmlFor="expense-amount">Amount ({currency})</label>
         <input id="expense-amount" type="number" min="0.01" max="1000000" step="0.01" value={amount} onChange={(event) => setAmount(event.target.value)} required />
         <label htmlFor="expense-category">Category</label>
-        <input id="expense-category" value={category} onChange={(event) => setCategory(event.target.value)} maxLength={80} />
+        <select id="expense-category" value={category} onChange={(event) => { setCategory(event.target.value); setSubcategory(''); }}>
+          {withCurrent(categories, category).map((option) => <option key={option}>{option}</option>)}
+        </select>
         <label htmlFor="expense-subcategory">Subcategory</label>
-        <input id="expense-subcategory" value={subcategory} onChange={(event) => setSubcategory(event.target.value)} maxLength={80} />
+        <select id="expense-subcategory" value={subcategory} onChange={(event) => setSubcategory(event.target.value)}>
+          <option value="">None</option>
+          {withCurrent(subcategories, subcategory).map((option) => <option key={option}>{option}</option>)}
+        </select>
+        <label htmlFor="expense-notes">Notes (optional)</label>
+        <input id="expense-notes" value={notes} onChange={(event) => setNotes(event.target.value)} maxLength={1000} />
+        <label>
+          <input type="checkbox" checked={recurring} onChange={(event) => setRecurring(event.target.checked)} />
+          {' '}Also save as recurring template
+        </label>
         <div className="inline-form">
           <button type="submit" disabled={!csrfToken || busy || !description.trim() || !amount}>{busy ? 'Saving…' : 'Add expense'}</button>
           <button type="button" onClick={() => void suggestCategoryForDescription()} disabled={suggestBusy || !description.trim()} aria-label="Suggest category">{suggestBusy ? 'Suggesting…' : 'Suggest'}</button>
@@ -292,6 +289,12 @@ export function LiveActivityPage({ client, live, csrfToken }: {
             {suggestion.confidence === null ? '' : ` (${Math.round(suggestion.confidence * 100)}% confidence)`}
             {suggestion.confidence !== null && suggestion.confidence < CONFIDENT ? ' — low confidence, please review.' : ''}
           </p>
+        )}
+        {duplicate && (
+          <div role="alert">
+            <p className="form-error">{duplicate}</p>
+            <button type="button" onClick={() => void addExpense(false)} disabled={busy}>Add it anyway</button>
+          </div>
         )}
       </form>
       <details className="state-card receipt-panel">
@@ -376,30 +379,17 @@ export function LiveActivityPage({ client, live, csrfToken }: {
         )}
       </details>
       {error && <ErrorState message={error} />}
-      {undoToken && <p className="undo-bar"><span>Action saved.</span><button type="button" onClick={() => void undoLast()} disabled={busy}>Undo</button></p>}
-      {activity.expenses.length === 0 ? <EmptyState message="No expenses in this period." /> : (
-        <div aria-label="Expense list">
-          {activity.expenses.map((expense) => editingId === expense.id ? (
-            <form className="activity-row activity-edit-form" key={expense.id} onSubmit={saveEdit}>
-              <label htmlFor={'edit-description-' + expense.id}>Description</label>
-              <input id={'edit-description-' + expense.id} value={editDescription} onChange={(event) => setEditDescription(event.target.value)} required />
-              <label htmlFor={'edit-amount-' + expense.id}>Amount (€)</label>
-              <input id={'edit-amount-' + expense.id} type="number" min="0.01" step="0.01" value={editAmount} onChange={(event) => setEditAmount(event.target.value)} required />
-              <button type="submit" disabled={busy}>Save</button>
-              <button type="button" onClick={() => cancelEdit(expense.id)} disabled={busy}>Cancel</button>
-            </form>
-          ) : (
-            <article className="activity-row" key={expense.id}>
-              <span>{expense.description || expense.category}<small className="muted">{' · '}{expense.date}</small></span>
-              <strong>€{expense.amount_eur.toFixed(2)}</strong>
-              <div className="activity-actions">
-                <button type="button" onClick={() => beginEdit(expense)} disabled={busy} aria-label={'Edit ' + (expense.description || expense.category)}>Edit</button>
-                <button type="button" onClick={() => void deleteExpense(expense.id)} disabled={busy} aria-label={'Delete ' + (expense.description || expense.category)}>Delete</button>
-              </div>
-            </article>
-          ))}
-        </div>
-      )}
+      {undoToken && <p className="undo-bar"><span>{saved ?? 'Action saved.'}</span><button type="button" onClick={() => void undoLast()} disabled={busy}>Undo</button></p>}
+      <ExpenseHistory
+        client={client} csrfToken={csrfToken} bootstrap={bootstrap} version={version}
+        onChanged={async (token) => {
+          if (token !== undefined) {
+            setSaved(null);
+            setUndoToken(token);
+          }
+          await refresh();
+        }}
+      />
     </main>
   );
 }

@@ -86,10 +86,10 @@ describe('SavingsRecordsSection', () => {
     click('Save entry');
     await waitFor(() => expect(client.editSavingsEntry).toHaveBeenCalledWith('s1', {
       date: '2026-01-01', amount: -50, currency: 'EUR', target_eur: 1000, interest_rate: 2, notes: 'fixed',
-    }, 'csrf', 'rev-s', key));
+    }, 'csrf', 'rev-s', key, false));
     await screen.findByText('Done.');
     click('Move Trip entry of 2026-01-01, €600.00 to trash');
-    await waitFor(() => expect(client.trashSavingsEntry).toHaveBeenCalledWith('s1', 'csrf', 'rev-s', key));
+    await waitFor(() => expect(client.trashSavingsEntry).toHaveBeenCalledWith('s1', 'csrf', 'rev-s', key, false));
   });
 
   it('protects the money of an entry that a term deposit owns', async () => {
@@ -110,7 +110,7 @@ describe('SavingsRecordsSection', () => {
     expect(screen.getByText('Savings trash (3)')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Restore Trip entry of 2026-03-03' })).toBeNull();
     click('Restore Trip entry of 2026-01-01');
-    await waitFor(() => expect(client.restoreSavingsRow).toHaveBeenCalledWith('s9', 'csrf', key));
+    await waitFor(() => expect(client.restoreSavingsRow).toHaveBeenCalledWith('s9', 'csrf', key, false));
     await screen.findByText('Done.');
     click('Restore term deposit Old CD');
     await waitFor(() => expect(client.restoreSavingsTerm).toHaveBeenCalledWith('t9', 'csrf', key));
