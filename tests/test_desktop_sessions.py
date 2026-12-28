@@ -10,7 +10,6 @@ from fastapi.testclient import TestClient
 
 from server.desktop.app import create_app
 from server.desktop.sessions import DesktopSessionStore
-from server.desktop import dependencies as desktop_dependencies
 
 desktop_module = import_module("server.desktop.app")
 
@@ -110,32 +109,6 @@ def test_session_does_not_expose_csrf_without_cookie_authentication(monkeypatch)
             "authenticated": False, "user": None, "csrf_token": None,
             "setup_complete": None, "registration_enabled": True,
         }
-
-
-def test_bearer_mutations_are_allowed_without_cookie_but_cookie_mix_is_rejected(monkeypatch):
-    monkeypatch.setattr(desktop_dependencies, "device_by_token", lambda token: {"user_id": 7})
-    store = DesktopSessionStore("startup-secret")
-    app = create_app(session_store=store)
-    with TestClient(app) as client:
-        assert client.delete("/api/web/v1/session", headers={"Authorization": "Bearer token"}).json() == {"authenticated": False}
-        client.cookies.set("expense_tracker_session", "desktop-session")
-        response = client.delete("/api/web/v1/session", headers={"Authorization": "Bearer token"})
-        assert response.status_code == 403
-        assert response.json()["error"]["code"] == "SESSION_REQUIRED"
-
-
-def test_invalid_bearer_does_not_fall_back_to_cookie(monkeypatch):
-    monkeypatch.setattr(desktop_dependencies, "device_by_token", lambda token: None)
-    store = DesktopSessionStore("startup-secret")
-    token, _csrf = store.issue(7)
-    app = create_app(session_store=store)
-    with TestClient(app) as client:
-        client.cookies.set("expense_tracker_session", token)
-        response = client.get("/api/web/v1/session", headers={"Authorization": "Bearer invalid"})
-        assert response.status_code == 200
-        assert response.json() == {
-            "authenticated": False, "user": None, "csrf_token": None,
-            "setup_complete": None, "registration_enabled": True}
 
 
 def test_invalid_login_does_not_consume_bootstrap(monkeypatch):

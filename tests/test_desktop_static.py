@@ -12,7 +12,7 @@ def client_with_assets(tmp_path: Path) -> TestClient:
     (tmp_path / "index.html").write_text("<html>desktop-shell</html>", encoding="utf-8")
     (tmp_path / "assets").mkdir()
     (tmp_path / "assets" / "app.js").write_text("console.log('ok')", encoding="utf-8")
-    return TestClient(create_app(auth_dependency=lambda: None, assets_root=tmp_path))
+    return TestClient(create_app(assets_root=tmp_path))
 
 
 def test_serves_index_and_bundled_assets(tmp_path: Path) -> None:
@@ -63,7 +63,7 @@ def test_static_mount_rejects_traversal_and_preserves_api_routes(tmp_path: Path)
 
 
 def test_missing_assets_return_clear_404(tmp_path: Path) -> None:
-    with TestClient(create_app(auth_dependency=lambda: None, assets_root=tmp_path)) as client:
+    with TestClient(create_app(assets_root=tmp_path)) as client:
         response = client.get("/")
         assert response.status_code == 404
         assert response.headers["content-type"].startswith("application/json")

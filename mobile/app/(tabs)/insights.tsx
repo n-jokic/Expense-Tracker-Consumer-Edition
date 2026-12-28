@@ -15,7 +15,7 @@ export default function InsightsScreen() {
   }
   const ranked = [...categoryTotals].sort((a, b) => b[1] - a[1]);
   const income = incomes.filter((row) => inPeriod(row.createdAt)).reduce((sum, row) => sum + row.amountEur, 0);
-  const saved = savings.filter((row) => inPeriod(row.createdAt)).reduce((sum, row) => sum + row.amountEur, 0);
+  const saved = savings.filter((row) => !row.termTransfer && inPeriod(row.createdAt)).reduce((sum, row) => sum + row.amountEur, 0);
   const savingsRate = income > 0 ? saved / income * 100 : null;
   const card = [styles.card, { backgroundColor: colors.surface, borderColor: colors.border }];
 

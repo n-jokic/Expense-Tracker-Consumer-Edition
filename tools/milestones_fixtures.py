@@ -47,8 +47,8 @@ E = ["date", "category", "subcategory", "amount_eur", "currency", "created_at"]
 def exp(rows): return frame(rows, E)
 I = ["date", "income_type", "source", "actual_eur"]
 def inc(rows): return frame(rows, I)
-S = ["date", "goal_name", "deposited_eur", "target_eur", "balance_eur"]
-def sav(rows): return frame(rows, S)
+S = ["date", "goal_name", "deposited_eur", "target_eur", "balance_eur", "notes"]
+def sav(rows): return frame([(*r, "")[:6] for r in rows], S)
 B = ["year", "month", "category", "subcategory", "budgeted_eur"]
 def bud(rows): return frame(rows, B)
 
@@ -72,6 +72,13 @@ SCENARIOS = [
         ("2026-01-10", "Emergency Fund", 400.0, 500.0, 400.0),
         ("2026-03-10", "Emergency Fund", 150.0, 500.0, 550.0),
         ("2025-11-02", "Vacation / Travel", 700.0, 700.0, 700.0),
+        ]), bud([]), {}, None),
+    # Locking money in a term deposit is not a withdrawal.
+    ("term_deposit_keeps_saved", exp([]), inc([]), sav([
+        ("2026-03-10", "Car", 60.0, 0.0, 60.0),
+        ("2026-04-10", "Car", 60.0, 0.0, 120.0),
+        ("2026-05-10", "Car", 60.0, 0.0, 180.0),
+        ("2026-05-11", "Car", -150.0, 0.0, 30.0, "Term opened: Lock (0a1b2c3d)"),
         ]), bud([]), {}, None),
     ("no_luxury_prev_month", exp([
 

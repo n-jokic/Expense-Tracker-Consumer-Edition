@@ -15,6 +15,7 @@ import llm
 import queries as q
 from db import add_expense, get_active_ml_model, list_ml_models
 from forecasting import MIN_HISTORY_MONTHS, MIN_LABELLED_FOR_TRAINING, MIN_ROWS_FOR_ANOMALIES
+from finance import without_term_transfers
 from services.finance_queries import (
     get_savings_summary, unallocated_breakdown, allocation_donut_slices,
     effective_category_budgets_for_period,
@@ -658,13 +659,15 @@ def _delta(cur, prev):
 exp   = flt(dfe)
 inc   = flt(dfi)
 sv_period = flt(dfs)
+# Money moved between a goal and its term deposits is not saved again.
+deposits_period = without_term_transfers(sv_period)
 prev_exp = flt(dfe, previous_period)
 prev_inc = flt(dfi, previous_period)
 period_budgets = effective_category_budgets_for_period(dfb, selected_period)
 
 ie = float(inc["actual_eur"].sum())  if not inc.empty  else 0.0
 ee = float(exp["amount_eur"].sum())  if not exp.empty  else 0.0
-sd = float(sv_period["deposited_eur"].sum()) if not sv_period.empty else 0.0
+sd = float(deposits_period["deposited_eur"].sum()) if not deposits_period.empty else 0.0
 ne = ie - ee - sd
 sr = (sd / ie * 100) if ie > 0 else 0.0
 
@@ -1047,7 +1050,7 @@ if personal_view:
         "Month":    month.strftime("%b '%y"),
         "Income":   to_display(mv(inc, "actual_eur", month),    DC, rates),
         "Expenses": to_display(mv(exp, "amount_eur", month),    DC, rates),
-        "Savings":  to_display(mv(sv_period, "deposited_eur", month), DC, rates),
+        "Savings":  to_display(mv(deposits_period, "deposited_eur", month), DC, rates),
     } for month in _trend_months])
     fig = go.Figure()
     for col3, clr, dsh in [("Income", C_POS, "solid"), ("Expenses", C_NEG, "solid"),
@@ -1063,7 +1066,7 @@ if personal_view:
     with st.expander("Cumulative net cash flow", expanded=False):
         cf = pd.DataFrame([{
             "Month": month.strftime("%b '%y"),
-            "Net": to_display(mv(inc, "actual_eur", month) - mv(exp, "amount_eur", month) - mv(sv_period, "deposited_eur", month),
+            "Net": to_display(mv(inc, "actual_eur", month) - mv(exp, "amount_eur", month) - mv(deposits_period, "deposited_eur", month),
                               DC, rates),
         } for month in _trend_months])
         cf["Cumulative"] = cf["Net"].cumsum()
@@ -1083,7 +1086,7 @@ if personal_view:
         st.subheader("Savings rate by month")
         rts = pd.DataFrame([{
             "Month": month.strftime("%b '%y"),
-            "Rate%": round(mv(sv_period, "deposited_eur", month) / mv(inc, "actual_eur", month) * 100, 1)
+            "Rate%": round(mv(deposits_period, "deposited_eur", month) / mv(inc, "actual_eur", month) * 100, 1)
                      if mv(inc, "actual_eur", month) > 0 else 0
         } for month in _trend_months])
         fig = px.bar(rts, x="Month", y="Rate%",

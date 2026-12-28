@@ -19,7 +19,8 @@ from db import (
     soft_delete_savings_account,
     rename_savings_goal, update_savings_goal, soft_delete_savings_goal,
 )
-from finance import accrued_value, maturity_value, calculate_term_payout
+from finance import (accrued_value, maturity_value, calculate_term_payout,
+                     without_term_transfers)
 from services.commands import (
     CommandError, ConfirmationRequired, InsufficientFunds,
     deposit_to_goal, withdraw_from_goal, open_term_from_goal,
@@ -612,7 +613,7 @@ if not dfs.empty:
         pending_int = float(rows.iloc[-1]["pending_interest_eur"])
         interest_total += posted_int + pending_int
         total_balance  += bal
-    saved_year = float(ydf["deposited_eur"].sum()) if not ydf.empty else 0.0
+    saved_year = float(without_term_transfers(ydf)["deposited_eur"].sum()) if not ydf.empty else 0.0
 
     locked_eur = 0.0
     for _, a in accs.iterrows():
@@ -732,7 +733,8 @@ if not dfs.empty:
         _net_goal = bal + g_locked
         ratio = progress_ratio(_net_goal, tgtv)
         pct = ratio * 100
-        avg_dep = float(rows["deposited_eur"].tail(3).mean()) if not rows.empty else 0.0
+        _recent = without_term_transfers(rows)["deposited_eur"].tail(3)
+        avg_dep = float(_recent.mean()) if len(_recent) else 0.0
 
         spec = PanelSpec(id=f"sav_goal_{g}", title=g,
                          collapsible=True, default_expanded=True)

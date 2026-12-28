@@ -13,17 +13,19 @@ from auth import hash_password
 from db import create_user, delete_user_account, init_db
 
 desktop_app = import_module("server.desktop.app")
-desktop_dependencies = import_module("server.desktop.dependencies")
 from server.desktop.app import app
-from server.desktop.dependencies import get_current_user
-from server.desktop.sessions import DesktopSessionStore
+from server.desktop.sessions import SESSION_COOKIE, DesktopSessionStore
 
 
-def _authorized() -> dict[str, object]:
-    return {
-        "id": 7, "user_id": 7, "username": "luna", "email": "luna@example.test",
-        "display_name": "Luna", "household_id": None,
-    }
+def _signed_in_client(monkeypatch) -> TestClient:
+    """A client with a session of user 7, who exists only in the patched reads."""
+    monkeypatch.setattr(desktop_app, "get_session", lambda: _session_for_user({
+        "id": 7, "username": "luna", "email": "luna@example.test", "display_name": "Luna", "household_id": None,
+    }))
+    store = DesktopSessionStore()
+    client = TestClient(desktop_app.create_app(session_store=store))
+    client.cookies.set(SESSION_COOKIE, store.issue(7)[0])
+    return client
 
 
 @contextmanager
@@ -83,29 +85,6 @@ def test_health_has_stable_payload() -> None:
         assert client.get("/health").json() == {"status": "ok"}
 
 
-def test_invalid_bearer_token_has_exact_error_envelope(monkeypatch) -> None:
-    monkeypatch.setattr(desktop_dependencies, "device_by_token", lambda token: None)
-    with TestClient(app) as client:
-        response = client.get("/api/web/v1/me", headers={"Authorization": "Bearer invalid"})
-        assert response.status_code == 401
-        assert response.json() == {"error": {"code": "UNAUTHENTICATED", "message": "Authentication required", "details": None}}
-
-
-def test_bearer_device_id_is_not_treated_as_user_id(monkeypatch) -> None:
-    monkeypatch.setattr(desktop_dependencies, "device_by_token", lambda token: {
-        "id": 99, "user_id": 7, "name": "Desktop", "last_sync_at": None,
-    })
-    monkeypatch.setattr(desktop_app, "get_session", lambda: _session_for_user({
-        "id": 7, "username": "luna", "email": "luna@example.test", "display_name": "Luna", "household_id": None,
-    }))
-    monkeypatch.setattr(desktop_app, "get_household_by_member", lambda uid: None)
-    with TestClient(app) as client:
-        response = client.get("/api/web/v1/me", headers={"Authorization": "Bearer device-token"})
-    assert response.status_code == 200
-    assert response.json()["id"] == 7
-    assert "device_id" not in response.json()
-
-
 def test_validation_error_details_are_json_safe() -> None:
     response = desktop_app._validation_error(None, RequestValidationError([{
         "type": "value_error", "loc": ("body", "token"), "msg": "invalid value",
@@ -116,24 +95,6 @@ def test_validation_error_details_are_json_safe() -> None:
     assert body == {"error": {"code": "VALIDATION_ERROR", "message": "Request validation failed", "details": [{
         "loc": ["body", "token"], "type": "value_error", "msg": "invalid value",
     }]}}
-
-
-def test_malformed_and_conflicting_principals_are_structured_errors():
-    for principal, code, message in (
-        ({"user_id": "7"}, "INVALID_PRINCIPAL", "Authentication principal is invalid"),
-        ({"id": 7, "user_id": 8}, "CONFLICTING_PRINCIPAL_IDS", "Authentication principal IDs conflict"),
-        ({"user": {"id": 7, "user_id": 8}}, "CONFLICTING_PRINCIPAL_IDS", "Authentication principal IDs conflict"),
-        ({"id": 7, "user": {"id": 8}}, "CONFLICTING_PRINCIPAL_IDS", "Authentication principal IDs conflict"),
-        ({"user_id": 7, "user": {"user_id": 8}}, "CONFLICTING_PRINCIPAL_IDS", "Authentication principal IDs conflict"),
-    ):
-        app.dependency_overrides[get_current_user] = lambda principal=principal: principal
-        try:
-            with TestClient(app) as client:
-                response = client.get("/api/web/v1/bootstrap")
-                assert response.status_code == 422
-                assert response.json() == {"error": {"code": code, "message": message, "details": None}}
-        finally:
-            app.dependency_overrides.clear()
 
 
 def test_unknown_route_and_wrong_method_use_exact_error_envelope() -> None:
@@ -175,43 +136,18 @@ def test_health_head_is_reserved_for_structured_method_error() -> None:
         assert response.headers["content-type"] == "application/json"
 
 
-def test_user_id_only_principal_uses_safe_defaults(monkeypatch) -> None:
-    monkeypatch.setattr(desktop_app, "get_session", lambda: _session_for_user({
-        "id": 7, "username": "luna", "email": "luna@example.test", "display_name": "Luna", "household_id": None,
-    }))
+def test_me_reads_the_user_of_the_session(monkeypatch) -> None:
     monkeypatch.setattr(desktop_app, "get_household_by_member", lambda uid: None)
-    app.dependency_overrides[get_current_user] = lambda: {"user_id": 7}
-    try:
-        with TestClient(app) as client:
-            response = client.get("/api/web/v1/me")
-            assert response.status_code == 200
-            assert response.json() == {
-                "id": 7, "username": "luna", "email": "luna@example.test", "display_name": "Luna", "household_id": None,
-                "household": None,
-            }
-    finally:
-        app.dependency_overrides.clear()
+    with _signed_in_client(monkeypatch) as client:
+        response = client.get("/api/web/v1/me")
+        assert response.status_code == 200
+        assert response.json() == {
+            "id": 7, "username": "luna", "email": "luna@example.test", "display_name": "Luna", "household_id": None,
+            "household": None,
+        }
 
 
-def test_malformed_principal_fields_are_structured_errors() -> None:
-    for field, value in (
-        ("username", 7), ("email", 7), ("display_name", 7),
-        ("household_id", "3"), ("id", "7"), ("id", None),
-    ):
-        principal = {"user_id": 7, field: value}
-        app.dependency_overrides[get_current_user] = lambda principal=principal: principal
-        try:
-            with TestClient(app) as client:
-                response = client.get("/api/web/v1/bootstrap")
-                assert response.status_code == 422
-                assert response.json() == {
-                    "error": {"code": "INVALID_PRINCIPAL", "message": "Authentication principal is invalid", "details": None}
-                }
-        finally:
-            app.dependency_overrides.clear()
-
-
-def test_authorized_session_and_bootstrap_use_injected_auth(monkeypatch) -> None:
+def test_session_and_bootstrap_of_a_signed_in_user(monkeypatch) -> None:
     monkeypatch.setattr(desktop_app, "get_settings", lambda uid: {
         "default_currency": "EUR", "monthly_budget": 1000.0, "fun_money": 50.0,
         "fun_categories": ["Dining Out"], "travel_budget": 0.0,
@@ -223,23 +159,19 @@ def test_authorized_session_and_bootstrap_use_injected_auth(monkeypatch) -> None
     monkeypatch.setattr(desktop_app, "get_data_revision", lambda uid: 3)
     monkeypatch.setattr(desktop_app, "_setup_complete", lambda uid: True)
     monkeypatch.setattr(desktop_app, "get_household_by_member", lambda uid: None)
-    app.dependency_overrides[get_current_user] = _authorized
-    try:
-        with TestClient(app) as client:
-            session = client.get("/api/web/v1/session")
-            assert session.status_code == 200
-            assert session.json()["user"]["username"] == "luna"
-            assert client.get("/api/web/v1/me").status_code == 200
-            response = client.get("/api/web/v1/bootstrap")
-            assert response.status_code == 200
-            body = response.json()
-            assert body["user_id"] == 7
-            assert body["revision"] == 3
-            assert body["taxonomy"] == {"categories": ["Groceries"], "subcategories": {"Groceries": ["Groceries"]}}
-            assert body["settings"]["monthly_budget"] == 1000.0
-            assert "currency_rates" not in body["settings"]
-    finally:
-        app.dependency_overrides.clear()
+    with _signed_in_client(monkeypatch) as client:
+        session = client.get("/api/web/v1/session")
+        assert session.status_code == 200
+        assert session.json()["user"]["username"] == "luna"
+        assert client.get("/api/web/v1/me").status_code == 200
+        response = client.get("/api/web/v1/bootstrap")
+        assert response.status_code == 200
+        body = response.json()
+        assert body["user_id"] == 7
+        assert body["revision"] == 3
+        assert body["taxonomy"] == {"categories": ["Groceries"], "subcategories": {"Groceries": ["Groceries"]}}
+        assert body["settings"]["monthly_budget"] == 1000.0
+        assert "currency_rates" not in body["settings"]
 
 
 def test_household_members_are_allowlisted(monkeypatch) -> None:
@@ -247,13 +179,9 @@ def test_household_members_are_allowlisted(monkeypatch) -> None:
     monkeypatch.setattr(desktop_app, "get_household_members", lambda household_id: [
         {"id": 7, "display_name": "Luna", "password_hash": "SECRET", "invite_code": "SECRET"},
     ])
-    app.dependency_overrides[get_current_user] = _authorized
-    try:
-        with TestClient(app) as client:
-            body = client.get("/api/web/v1/me").json()
-            assert body["household"] == {"id": 3, "name": "Home", "members": [{"id": 7, "display_name": "Luna"}]}
-    finally:
-        app.dependency_overrides.clear()
+    with _signed_in_client(monkeypatch) as client:
+        body = client.get("/api/web/v1/me").json()
+        assert body["household"] == {"id": 3, "name": "Home", "members": [{"id": 7, "display_name": "Luna"}]}
 
 
 def test_openapi_contains_only_the_desktop_slice() -> None:

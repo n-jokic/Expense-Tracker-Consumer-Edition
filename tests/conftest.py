@@ -46,6 +46,11 @@ os.environ["BACKUP_DIR"] = os.path.join(_TMP, "backups")
 os.environ["EXPENSE_TRACKER_DB_KEY"] = "9f2c8e6a1b4d7f3e5c8a2b6d4f1e7c3a5b8d2f6e1a4c7b3d5f8e2a6c1b4d7f3"
 
 
+# The name that TestClient sends as Host.
+from server.desktop.sessions import ALLOWED_HOSTS  # noqa: E402
+ALLOWED_HOSTS.add("testserver")
+
+
 @pytest.fixture()
 def desktop():
     """A signed-in desktop client. Imported here because db reads the

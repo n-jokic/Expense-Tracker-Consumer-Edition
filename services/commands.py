@@ -34,9 +34,8 @@ def reorder_recurring_items(user_id: int, moves: list[ItemMove]) -> CommandResul
     """Reorder recurring templates (+ optional category moves) in one transaction."""
     if not moves:
         return CommandResult(changed=False, revision=None, affected_ids=())
-    from db import get_engine, Recurring, log_audit
+    from db import get_engine, known_taxonomy, Recurring, log_audit
     from sqlalchemy.orm import sessionmaker
-    from domain.taxonomy import CATEGORIES
     engine = get_engine()
     Session = sessionmaker(bind=engine, expire_on_commit=False)
     s = Session()
@@ -51,7 +50,7 @@ def reorder_recurring_items(user_id: int, moves: list[ItemMove]) -> CommandResul
             if str(obj.category) != str(mv.group):
                 updates["category"] = str(mv.group)
                 cur_sub = str(getattr(obj, "subcategory", "") or "")
-                if cur_sub and cur_sub not in CATEGORIES.get(mv.group, []):
+                if cur_sub and cur_sub not in known_taxonomy(user_id, s).get(mv.group, ()):
                     updates["subcategory"] = ""
             changed = False
             for k, v in updates.items():

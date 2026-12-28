@@ -7,6 +7,8 @@ from datetime import date, timedelta
 import pandas as pd
 import streamlit as st
 
+from finance import without_term_transfers
+
 
 # ── Milestone definitions ─────────────────────────────────────────────────────
 
@@ -203,6 +205,7 @@ def _saver_streak(df: pd.DataFrame, n: int = 3) -> bool:
     net deposits were positive. Gaps break the streak: a month with no rows
     counts as net zero, and the streak must reach all the way to the
     previous month."""
+    df = without_term_transfers(df)
     if df.empty:
         return False
     net = df.groupby(df["date"].dt.to_period("M"))["deposited_eur"].sum()
@@ -299,7 +302,7 @@ def get_earned_milestones(expenses_df: pd.DataFrame, income_df: pd.DataFrame,
 
     # savings totals
     if not savings_df.empty:
-        total_saved = float(savings_df["deposited_eur"].sum())
+        total_saved = float(without_term_transfers(savings_df)["deposited_eur"].sum())
         if total_saved >= 100:
             earned.append(MILESTONE_INDEX["saver_100"])
         if total_saved >= 1000:

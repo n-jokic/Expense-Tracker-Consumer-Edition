@@ -197,6 +197,7 @@ def list_records(user_id: int) -> dict:
     """Every entry with its running balance, the trash, and per goal the
     interest, the average entry and the projection."""
     import db as db_module
+    from finance import without_term_transfers
     from services.finance_queries import savings_projection
     frame = db_module.get_savings(int(user_id))
     balances = {row["id"]: float(row["balance_eur"])
@@ -233,18 +234,19 @@ def list_records(user_id: int) -> dict:
         group = group.sort_values("date", kind="stable", na_position="first")
         posted = group.loc[group["accrual_key"].notna(), "deposited_eur"].sum()
         projection = savings_projection(frame, name)
+        recent = without_term_transfers(group)["deposited_eur"].tail(3)
         goals.append({
             "goal_name": name,
             # Every row carries the pending interest of the whole goal.
             "interest_eur": round(float(
                 posted + group["pending_interest_eur"].iloc[-1]), 2),
-            "average_entry_eur": round(float(
-                group["deposited_eur"].tail(3).mean()), 2),
+            "average_entry_eur": round(float(recent.mean()), 2) if len(recent) else 0.0,
             "target_eur": projection["target"],
             "months_to_goal": projection["months_to_goal"],
             "projected_date": projection["projected_date"]})
-    this_year = (frame.loc[frame["date"].dt.year == date.today().year,
-                           "deposited_eur"].sum() if not frame.empty else 0.0)
+    deposits = without_term_transfers(frame)
+    this_year = (deposits.loc[deposits["date"].dt.year == date.today().year,
+                              "deposited_eur"].sum() if not frame.empty else 0.0)
     return {"entries": entries, "trash": trash, "term_trash": term_trash,
             "goals": goals, "saved_this_year_eur": round(float(this_year), 2),
             "interest_eur": round(sum(g["interest_eur"] for g in goals), 2)}

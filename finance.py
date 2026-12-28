@@ -526,3 +526,21 @@ def portfolio_metrics(holdings: list) -> dict:
         "gain_pct": gain_pct,
         "live_count": live_count,
     }
+
+
+TERM_TRANSFER_NOTES = ("Term opened: ", "Term amount changed: ",
+                       "Term settlement: ", "Opening term allocation: ")
+
+
+def without_term_transfers(savings):
+    """The savings entries without the moves between a goal and its term
+    deposits. Locking or releasing money that is already saved is not a
+    deposit or a withdrawal. The interest of a term is a real deposit."""
+    if savings is None or savings.empty or "notes" not in savings.columns:
+        return savings
+    transfer = savings["notes"].fillna("").astype(str).str.startswith(TERM_TRANSFER_NOTES)
+    if "settlement_ref" in savings.columns:
+        # The note of these entries can be edited, the reference cannot.
+        transfer |= savings["settlement_ref"].fillna("").astype(str).str.match(
+            r"term-edit:|term-settle:.*:p$")
+    return savings[~transfer]

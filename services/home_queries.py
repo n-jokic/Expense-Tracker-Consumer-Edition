@@ -12,6 +12,7 @@ import db
 from domain.money import SUPPORTED_CURRENCIES
 from domain.periods import (Period, due_date_for, filter_started_templates,
                             quarter_period, unlogged_templates, year_period)
+from finance import without_term_transfers
 from services import finance_queries as finance
 from services.dashboard_panels import load_dashboard_panels
 
@@ -135,7 +136,8 @@ def overview(user_id: int, period: Period, today: date | None = None) -> dict:
     expenses = finance._period_frame(all_expenses, period)
     income = _total(finance._period_frame(all_income, period), "actual_eur")
     spent = _total(expenses, "amount_eur")
-    saved = _total(finance._period_frame(db.get_savings(user_id), period), "deposited_eur")
+    saved = _total(without_term_transfers(
+        finance._period_frame(db.get_savings(user_id), period)), "deposited_eur")
     recurring = db.get_recurring(user_id)
     fixed, bill_count = fixed_costs_this_year(recurring, today)
     debt = finance.get_debt_summary(user_id)

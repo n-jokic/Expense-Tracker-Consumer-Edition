@@ -13,12 +13,12 @@ const TABLES = ["expenses", "income", "savings", "savings_accounts", "loans", "h
 type Table = typeof TABLES[number];
 /** Bump additively only: fresh installs create this shape directly; existing
  *  stores replay each step from their user_version (see initializeEncryptedDatabase). */
-const SCHEMA_VERSION = 2;
+const SCHEMA_VERSION = 3;
 const schema = `
 CREATE TABLE IF NOT EXISTS account (singleton INTEGER PRIMARY KEY CHECK(singleton = 1), id TEXT NOT NULL, name TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS expenses (id TEXT PRIMARY KEY, amount_eur REAL NOT NULL, currency TEXT NOT NULL, category TEXT NOT NULL, note TEXT NOT NULL, created_at TEXT NOT NULL, trip_id TEXT);
 CREATE TABLE IF NOT EXISTS income (id TEXT PRIMARY KEY, source TEXT NOT NULL, amount_eur REAL NOT NULL, created_at TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS savings (id TEXT PRIMARY KEY, goal_name TEXT NOT NULL, amount_eur REAL NOT NULL, created_at TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS savings (id TEXT PRIMARY KEY, goal_name TEXT NOT NULL, amount_eur REAL NOT NULL, created_at TEXT NOT NULL, term_transfer INTEGER);
 CREATE TABLE IF NOT EXISTS savings_accounts (id TEXT PRIMARY KEY, goal_name TEXT NOT NULL, amount_eur REAL NOT NULL, status TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS loans (id TEXT PRIMARY KEY, name TEXT NOT NULL, principal_eur REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS holdings (id TEXT PRIMARY KEY, symbol TEXT NOT NULL, cost_eur REAL NOT NULL);
@@ -31,12 +31,17 @@ export async function initializeEncryptedDatabase(db: SQLiteDatabase, keyHex: st
   if (!cipher?.cipher_version) throw new Error("SQLCipher is unavailable");
   const from = (await db.getFirstAsync<{ user_version?: number }>("PRAGMA user_version;"))?.user_version ?? 0;
   await db.execAsync(`PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; ${schema}`);
-  // v1 stores already have every table; migration v2 adds the trip link.
+  // v1 stores already have every table; migration v2 adds the trip link,
+  // v3 the mark of a move between a goal and its term deposit.
   // Column-migrate BEFORE stamping so an interrupted run replays safely.
   if (from >= 1 && from < SCHEMA_VERSION) {
     const cols = await db.getAllAsync<{ name: string }>("PRAGMA table_info(expenses);");
     if (!cols.some((c) => c.name === "trip_id")) {
       await db.execAsync("ALTER TABLE expenses ADD COLUMN trip_id TEXT;");
+    }
+    const savingsCols = await db.getAllAsync<{ name: string }>("PRAGMA table_info(savings);");
+    if (!savingsCols.some((c) => c.name === "term_transfer")) {
+      await db.execAsync("ALTER TABLE savings ADD COLUMN term_transfer INTEGER;");
     }
   }
   if (from < SCHEMA_VERSION) await db.execAsync(`PRAGMA user_version = ${SCHEMA_VERSION};`);
@@ -46,7 +51,7 @@ type Row = Record<string, unknown>;
 const map = <T>(table: string, r: Row): T => {
   if (table === "expenses") return { id: r.id, amountEur: r.amount_eur, currency: r.currency, category: r.category, note: r.note, createdAt: r.created_at, tripId: r.trip_id ?? null } as T;
   if (table === "income") return { id: r.id, source: r.source, amountEur: r.amount_eur, createdAt: r.created_at } as T;
-  if (table === "savings") return { id: r.id, goalName: r.goal_name, amountEur: r.amount_eur, createdAt: r.created_at } as T;
+  if (table === "savings") return { id: r.id, goalName: r.goal_name, amountEur: r.amount_eur, createdAt: r.created_at, termTransfer: r.term_transfer === 1 } as T;
   if (table === "savings_accounts") return { id: r.id, goalName: r.goal_name, amountEur: r.amount_eur, status: r.status } as T;
   if (table === "loans") return { id: r.id, name: r.name, principalEur: r.principal_eur } as T;
   if (table === "holdings") return { id: r.id, symbol: r.symbol, costEur: r.cost_eur } as T;
@@ -76,7 +81,7 @@ export class SQLiteStore implements LocalStore {
   updateIncome(i: Income) { return this.addIncome(i); }
   deleteIncome(id: string) { return this.remove("income", id); }
   listSavings() { return this.list<SavingsEntry>("savings"); }
-  addSavings(s: SavingsEntry) { return this.put("savings", ["id", "goal_name", "amount_eur", "created_at"], [s.id, s.goalName, s.amountEur, s.createdAt]); }
+  addSavings(s: SavingsEntry) { return this.put("savings", ["id", "goal_name", "amount_eur", "created_at", "term_transfer"], [s.id, s.goalName, s.amountEur, s.createdAt, s.termTransfer ? 1 : 0]); }
   updateSavings(s: SavingsEntry) { return this.addSavings(s); }
   deleteSavings(id: string) { return this.remove("savings", id); }
   listAccounts() { return this.list<TermAccount>("savings_accounts"); }

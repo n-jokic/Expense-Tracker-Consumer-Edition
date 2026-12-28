@@ -45,9 +45,10 @@ from db import (
     get_session, Expense, Income, Savings, SavingsAccount, Loan, Holding,
     Budget, Recurring, Trip, Dashboard, User,
     SyncConflict, SyncExtraFields, add_sync_conflict, log_audit, get_settings, _utcnow,
+    TAXONOMY_RESERVED_CATEGORY, known_taxonomy,
 )
 from utils import (
-    CATEGORIES, ALL_SUBCATS, remap_category_subcategory,
+    CATEGORIES, remap_category_subcategory,
     MAX_AMOUNT, MAX_SAVINGS_TARGET, SUPPORTED_CURRENCIES,
     INCOME_TYPES,
     get_rates, to_display, to_eur,
@@ -500,7 +501,8 @@ def _recompute_derived_eur(table: str, clean: dict, rates: dict, existing=None) 
         raise ValueError(str(e))
 
 
-def validate_fields(table: str, fields: dict, rates: dict | None = None):
+def validate_fields(table: str, fields: dict, rates: dict | None = None,
+                    taxonomy: dict | None = None):
     """Validate/coerce a change's fields against the table's schema.
 
     Returns (clean_fields, errors). Unknown fields (apply_changes splits off
@@ -508,7 +510,8 @@ def validate_fields(table: str, fields: dict, rates: dict | None = None):
     oversized strings, non-finite numbers, business-rule violations
     (>0, caps, enums), and currency mismatches are errors — nothing is
     silently dropped. When rates is provided, derived *_eur fields are
-    overwritten server-side via to_eur (PATTERN-01).
+    overwritten server-side via to_eur (PATTERN-01). ``taxonomy`` is
+    db.known_taxonomy of the user; without it only built-in categories pass.
     """
     schema = FIELD_SCHEMAS.get(table)
     if schema is None:
@@ -733,15 +736,25 @@ def validate_fields(table: str, fields: dict, rates: dict | None = None):
                 errors.append(msg if msg else f"{k} invalid type")
             else:
                 errors.append(f"{k} invalid type")
-    if table == "expenses" and "category" in clean:
-        # Accept legacy (old-taxonomy) names from syncing devices: remap the
-        # (category, subcategory) pair to the new taxonomy before validating.
-        clean["category"], clean["subcategory"] = remap_category_subcategory(
-            clean["category"], clean.get("subcategory", ""))
-        if clean["category"] not in CATEGORIES:
-            errors.append("unknown category")
-    if table == "expenses" and clean.get("subcategory"):
-        if clean["subcategory"] not in ALL_SUBCATS:
+    if table in ("expenses", "recurring"):
+        known = taxonomy or CATEGORIES
+        if "category" in clean:
+            # The phone has a free text field for the category: no name means
+            # "Uncategorized", and upper or lower case does not matter.
+            cat = clean["category"].strip() or TAXONOMY_RESERVED_CATEGORY
+            if cat not in known:
+                cat = next((name for name in known
+                            if name.casefold() == cat.casefold()), cat)
+            sub = clean.get("subcategory") or ""
+            # Accept legacy (old-taxonomy) names from syncing devices, unless
+            # the user has an own category with that name.
+            if (cat not in known or cat in CATEGORIES) and sub not in known.get(cat, ()):
+                cat, sub = remap_category_subcategory(cat, sub)
+            clean["category"], clean["subcategory"] = cat, sub
+            if cat not in known:
+                errors.append("unknown category")
+        if clean.get("subcategory") and not any(
+                clean["subcategory"] in subs for subs in known.values()):
             errors.append("unknown subcategory")
     if table == "savings_accounts":
         # goal_name is NOT NULL in the model: a create without it would raise
@@ -785,13 +798,6 @@ def validate_fields(table: str, fields: dict, rates: dict | None = None):
             import re as _re
             if sm != "" and not _re.fullmatch(r"\d{4}-(0[1-9]|1[0-2])", sm):
                 errors.append("start_month must be YYYY-MM or empty")
-        if "category" in clean:
-            clean["category"], clean["subcategory"] = remap_category_subcategory(
-                clean["category"], str(clean.get("subcategory") or ""))
-            if clean["category"] not in CATEGORIES:
-                errors.append("unknown category")
-        if clean.get("subcategory") and clean["subcategory"] not in ALL_SUBCATS:
-            errors.append("unknown subcategory")
     if table == "dashboards":
         if "name" in clean and not str(clean["name"]).strip():
             errors.append("name must not be blank")
@@ -1095,6 +1101,7 @@ def apply_changes(user_id: int, changes: list, since=None) -> dict:
         rates = _get_user_rates(user_id)
     except Exception:
         rates = get_rates({})
+    taxonomy = known_taxonomy(user_id)
     for ch in (changes or [])[:MAX_CHANGES]:
         table = ch.get("table")
         # A lone surrogate can be neither stored nor sent back.
@@ -1114,7 +1121,7 @@ def apply_changes(user_id: int, changes: list, since=None) -> dict:
                                "error": str(exc)})
                 continue
         known, extra = split_unknown_fields(table, ch.get("fields") or {})
-        clean, errors = validate_fields(table, known, rates=rates)
+        clean, errors = validate_fields(table, known, rates=rates, taxonomy=taxonomy)
         try:
             check_extra_fields(extra)
         except ValueError as exc:

@@ -8,6 +8,7 @@ from datetime import date
 import pandas as pd
 import streamlit as st
 
+from finance import without_term_transfers
 from utils import fmt, get_currency_symbol, to_display, help_expander
 from forecasting import detect_anomalies, detect_subscriptions
 from services.insight_cards import insight_cards
@@ -133,18 +134,19 @@ def savings_projection(savings_df: pd.DataFrame, goal_name: str) -> dict:
     if target <= 0 or balance >= target:
         return {"current_balance": balance, "target": target,
                 "months_to_goal": 0, "projected_date": date.today()}
-    if len(rows) >= 2:
+    deposits = without_term_transfers(rows)
+    if len(deposits) >= 2:
         # Exclude the first deposit row (goal-creation seed deposit) from the
         # run-rate resample — it's not representative of ongoing deposits.
         # If excluding it leaves zero rows, fall back to all-rows computation.
-        trailing = rows.iloc[1:] if len(rows) >= 2 else rows
+        trailing = deposits.iloc[1:]
         monthly = (trailing.set_index("date")["deposited_eur"].resample("MS").sum().dropna())
         if monthly.empty:
-            monthly_dep = float(rows["deposited_eur"].mean())
+            monthly_dep = float(deposits["deposited_eur"].mean())
         else:
             monthly_dep = float(monthly.tail(3).mean())
     else:
-        monthly_dep = float(rows["deposited_eur"].mean())
+        monthly_dep = float(deposits["deposited_eur"].mean())
     if pd.isna(monthly_dep) or monthly_dep <= 0:
         return {"current_balance": balance, "target": target,
                 "months_to_goal": None, "projected_date": None}

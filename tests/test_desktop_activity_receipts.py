@@ -2,8 +2,7 @@
 
 Bare-app FastAPI tests: the route module is registered on a stub app with a
 stub principal and a stub CSRF dependency that mirrors server/desktop/app.py
-(bearer/session distinction is app.py's wiring slice; here the header gate is
-what proves enforcement). Envelope codes are read from
+(here the header gate is what proves enforcement). Envelope codes are read from
 response.json()["detail"]["code"] as in test_desktop_activity_mutations.py.
 
 OCR is never invoked: analyze tests monkeypatch the module-level wrapper in

@@ -71,7 +71,7 @@ def test_get_expense_summary_shape(seeded_user):
     assert s["income_eur"] == 100.0
     assert s["net_eur"] == 87.5
     assert s["budget_total_eur"] == 0.0
-    assert s["budget_remaining_eur"] == -12.5
+    assert s["budget_remaining_eur"] == 0.0
     assert s["top_category"] == {"category": "Groceries", "amount_eur": 10.0}
     assert s["month_start"] == date(2025, 6, 1)
     assert s["month_end"] == date(2025, 7, 1)
@@ -231,7 +231,7 @@ def test_mcp_expense_summary_delegates_same_shape(seeded_user, monkeypatch):
     assert res["ok"] is True
     assert set(res) == {
         "ok", "month", "spent_eur", "income_eur", "net_eur",
-        "budget_total_eur", "budget_remaining_eur", "top_category",
+        "budget_total_eur", "budget_spent_eur", "budget_remaining_eur", "top_category",
         "fun_money_eur", "monthly_budget_eur",
     }
     assert res["spent_eur"] == 12.5

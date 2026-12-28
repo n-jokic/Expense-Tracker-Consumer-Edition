@@ -470,7 +470,7 @@ def register_plan_routes(
             period=selected,
             unallocated_eur=round(finance.unallocated_funds_eur(uid), 2),
             budget_total_eur=_number(summary.get("budget_total_eur")),
-            budget_spent_eur=_number(summary.get("spent_eur")),
+            budget_spent_eur=_number(summary.get("budget_spent_eur")),
             budget_remaining_eur=_number(summary.get("budget_remaining_eur")),
             budgets=budgets,
             savings_goals=savings,

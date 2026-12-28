@@ -9,6 +9,7 @@ import threading
 import time
 
 SESSION_COOKIE = "expense_tracker_session"
+ALLOWED_HOSTS = {"127.0.0.1", "localhost"}
 
 
 @dataclass(frozen=True)
