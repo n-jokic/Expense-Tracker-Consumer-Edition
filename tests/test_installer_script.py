@@ -62,7 +62,7 @@ def test_uninstall_and_install_delete_never_touch_user_data_dirs():
 def test_single_instance_and_clean_upgrade_guards_stay_declared():
     text = _installer_source()
     assert "AppMutex=Local\\ExpenseTrackerLauncher" in text
-    assert "CloseApplications=yes" in text
+    assert "CloseApplications=force" in text
     assert "CloseApplicationsFilter=ExpenseTracker.exe" in text
 
 

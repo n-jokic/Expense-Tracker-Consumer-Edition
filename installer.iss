@@ -25,7 +25,7 @@ ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 UninstallDisplayIcon={app}\ExpenseTracker.exe
 AppMutex=Local\ExpenseTrackerLauncher
-CloseApplications=yes
+CloseApplications=force
 CloseApplicationsFilter=ExpenseTracker.exe
 
 [Files]
