@@ -40,6 +40,7 @@ export function ExpenseHistory({ client, csrfToken, bootstrap, version, onChange
   const [page, setPage] = useState<HistoryPage | null>(null);
   const [trash, setTrash] = useState<HistoryPage | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [downloadError, setDownloadError] = useState<string | null>(null);
   const [searchText, setSearchText] = useState('');
   const [filters, setFilters] = useState(NO_FILTERS);
   const [limit, setLimit] = useState(50);
@@ -131,6 +132,15 @@ export function ExpenseHistory({ client, csrfToken, bootstrap, version, onChange
     const outcome = await change(`update:${editing.id}`, (key) =>
       client.updateExpense(editing.id, body, csrfToken, editing.revision, key));
     if (outcome !== 'failed') setEditing(null);
+  }
+
+  async function downloadAll() {
+    setDownloadError(null);
+    try {
+      await client.downloadExport('expenses');
+    } catch (reason) {
+      setDownloadError(reason instanceof Error ? reason.message : 'Could not download the expenses.');
+    }
   }
 
   function trashSelected() {
@@ -253,6 +263,10 @@ export function ExpenseHistory({ client, csrfToken, bootstrap, version, onChange
           )}
         </>
       )}
+      {page && (page.total > 0 || filtered) && (
+        <button type="button" onClick={() => void downloadAll()}>Download all expenses (Excel)</button>
+      )}
+      {downloadError && <ErrorState message={downloadError} />}
       {trash && trash.total > 0 && (
         <details>
           <summary>Recently deleted ({trash.total})</summary>

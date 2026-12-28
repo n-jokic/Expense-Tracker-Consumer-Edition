@@ -25,22 +25,32 @@ def is_configured(settings: dict | None) -> bool:
                 and str(s.get("imap_app_password_enc") or "").strip())
 
 
+class InboxError(Exception):
+    """The inbox is not set up, or it could not be reached."""
+
+    def __init__(self, code: str, message: str):
+        super().__init__(message)
+        self.code = code
+
+
 def fetch_unseen_emails(host: str, user: str, password: str,
-                        limit: int = 10, timeout_s: int = 15) -> list[dict]:
-    """Log in, fetch up to `limit` UNSEEN messages (marking them Seen),
-    and return [{subject, from_, text}]. Raises on connection errors --
-    callers catch and surface the message."""
+                        limit: int = 10, timeout_s: int = 15,
+                        mark_seen: bool = True) -> list[dict]:
+    """Log in, fetch up to `limit` UNSEEN messages (marking them Seen, unless
+    ``mark_seen`` is off), and return [{uid, subject, from_, text}]. Raises on
+    connection errors -- callers catch and surface the message."""
     conn = imaplib.IMAP4_SSL(str(host), timeout=timeout_s)
     try:
         conn.login(str(user), str(password))
         conn.select("INBOX", readonly=False)
-        status, data = conn.search(None, "UNSEEN")
+        status, data = conn.uid("SEARCH", "UNSEEN")
         if status != "OK":
             return []
         ids = (data[0] or b"").split()
         out: list[dict] = []
         for num in ids[-limit:]:
-            status, msg_data = conn.fetch(num, "(RFC822)")
+            # PEEK: a plain fetch would set the Seen flag by itself.
+            status, msg_data = conn.uid("FETCH", num, "(BODY.PEEK[])")
             if status != "OK" or not msg_data or msg_data[0] is None:
                 continue
             raw = msg_data[0][1]
@@ -51,8 +61,9 @@ def fetch_unseen_emails(host: str, user: str, password: str,
                 msg.get("From", "") or "")))
             body = _extract_text(msg)
             # mark as read so the next poll does not re-offer it
-            conn.store(num, "+FLAGS", "\\Seen")
-            out.append({"subject": subject, "from_": sender,
+            if mark_seen:
+                conn.uid("STORE", num, "+FLAGS", "\\Seen")
+            out.append({"uid": num.decode(), "subject": subject, "from_": sender,
                         "text": subject + "\n" + body})
         return out
     finally:
@@ -92,31 +103,82 @@ def _extract_text(msg) -> str:
         return str(msg.get_payload() or "")
 
 
+def _credentials(user_id: int) -> tuple[str, str, str]:
+    """The user's IMAP host, account and app password."""
+    import crypto
+    from db import get_settings
+
+    settings = get_settings(user_id) or {}
+    if not is_configured(settings):
+        raise InboxError("INBOX_NOT_CONFIGURED",
+                         "Not configured -- add your IMAP host, user and app "
+                         "password in Settings first.")
+    password = crypto.decrypt_str(str(settings["imap_app_password_enc"]))
+    if not password:
+        raise InboxError("INBOX_NOT_CONFIGURED",
+                         "Stored app password could not be decrypted -- "
+                         "re-save it in Settings.")
+    return settings["imap_host"], settings["imap_user"], password
+
+
+def fetch_candidates(user_id: int, limit: int = 10) -> dict:
+    """Desktop fetch: like ``poll_for_candidates``, but the emails stay
+    unread, so a lost reply loses nothing. The client marks an email with
+    ``mark_emails_seen`` once the user has handled its candidates.
+    ``uids_without_candidates`` can be marked at once."""
+    from services.mail_ingestion import parse_email_text
+
+    host, user, password = _credentials(user_id)
+    try:
+        mails = fetch_unseen_emails(host, user, password, limit=limit,
+                                    mark_seen=False)
+    except Exception as exc:
+        raise InboxError("INBOX_UNREACHABLE",
+                         f"Could not read {host}: {exc}") from exc
+    candidates, empty = [], []
+    for mail in mails:
+        found = parse_email_text(mail["text"])
+        candidates += [{**item, "uid": mail["uid"],
+                        "source_email": mail["subject"]} for item in found]
+        if not found:
+            empty.append(mail["uid"])
+    return {"checked": len(mails), "candidates": candidates,
+            "uids_without_candidates": empty}
+
+
+def mark_emails_seen(user_id: int, uids: list[str]) -> None:
+    """Mark emails of the inbox as read. A repeat has no further effect."""
+    host, user, password = _credentials(user_id)
+    try:
+        conn = imaplib.IMAP4_SSL(str(host), timeout=15)
+        try:
+            conn.login(str(user), str(password))
+            conn.select("INBOX", readonly=False)
+            status, _ = conn.uid("STORE", ",".join(uids), "+FLAGS", "\\Seen")
+        finally:
+            conn.logout()
+    except Exception as exc:
+        raise InboxError("INBOX_UNREACHABLE",
+                         f"Could not reach {host}: {exc}") from exc
+    if status != "OK":
+        raise InboxError("INBOX_UNREACHABLE",
+                         f"{host} did not mark the emails as read.")
+
+
 def poll_for_candidates(user_id: int, limit: int = 10) -> tuple[list[dict], str]:
     """Read this user's IMAP settings, pull unseen mail, and return
     (candidates, status_message). Never raises for configuration/network
     problems -- those come back as ([], reason)."""
-    import crypto
-    from db import get_settings
     from services.mail_ingestion import parse_email_text
 
-    settings = get_settings(user_id) or {}
-    if not is_configured(settings):
-        return [], ("Not configured -- add your IMAP host, user and app "
-                    "password in Settings first.")
     try:
-        password = crypto.decrypt_str(
-            str(settings["imap_app_password_enc"]))
-    except Exception:
-        return [], ("Stored app password could not be decrypted -- "
-                    "re-save it in Settings.")
+        host, user, password = _credentials(user_id)
+    except InboxError as exc:
+        return [], str(exc)
     try:
-        mails = fetch_unseen_emails(
-            settings["imap_host"], settings["imap_user"], password,
-            limit=limit)
+        mails = fetch_unseen_emails(host, user, password, limit=limit)
     except Exception as exc:
-        return [], "Could not reach {}: {}".format(
-            settings["imap_host"], exc)
+        return [], "Could not reach {}: {}".format(host, exc)
     candidates: list[dict] = []
     for m in mails:
         for cand in parse_email_text(m["text"]):
