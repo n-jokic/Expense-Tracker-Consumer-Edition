@@ -85,7 +85,7 @@ def test_generate_success_parses_candidates(monkeypatch):
     res = prov.generate(_req())
     assert res.text == "hello world"
     url = calls[0]["url"]
-    assert ":generateContent" in url and "gemini-2.0-flash" in url
+    assert ":generateContent" in url and "gemini-3.5-flash-lite" in url
     assert calls[0]["headers"]["x-goog-api-key"] == "k123"
 
 

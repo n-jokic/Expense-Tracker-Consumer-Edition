@@ -100,8 +100,6 @@ Sanitized snapshot shared by the page and the LLM. Built from the same helpers a
 ### 3.1 Provider resolution
 
 ```python
-DEFAULT_API_BASE = "https://openrouter.ai/api/v1"
-DEFAULT_API_MODEL = "google/gemma-3-12b-it"
 DEFAULT_LOCAL_MODEL_FILENAME = "google_gemma-3-1b-it-Q4_K_M.gguf"
 LOCAL_RUNTIME_INSTALL_HINT = ".venv-clean\\Scripts\\python.exe -m pip install --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/vulkan llama-cpp-python==0.3.34"
 ```
@@ -144,8 +142,8 @@ Settings keys:
 - `ai_local_model: str` — absolute GGUF path.
 - `ai_local_gpu_layers: int` — `-1` = all on GPU, `0` = CPU, `N>0` = N layers on GPU. Non-numeric garbage -> `-1`. Stored as `int`.
 - `ai_api_key_enc: str` — **Fernet-encrypted** (see §3.5), `decrypt_str`’d only inside `llm.py`.
-- `ai_api_base: str` — defaults to `DEFAULT_API_BASE`, `rstrip("/")`’d for `/chat/completions`.
-- `ai_api_model: str` — defaults to `DEFAULT_API_MODEL`.
+- `ai_api_base: str` — a blank value, or a default of another API family, becomes the default of the selected family (`API_DEFAULTS`, `resolve_endpoint` in `ai/providers/base.py`).
+- `ai_api_model: str` — same rule as `ai_api_base`.
 
 ### 3.3 `_get_local_model(settings)` — load-once, lock, fallbacks
 
@@ -282,7 +280,7 @@ Formatting: `fmt(amount, DC, rates)`, `get_currency_symbol(DC)`, `to_display`. A
 - Header + caption note “falls back to built-in templates — see README for downloads”.
 - `selectbox [none, local, api]` (formatted as Off / Local Gemma (…) / External API (…)).
 - `local`: `text_input GGUF path` (placeholder `C:\models\…`, auto-fills from `find_bundled_model()`), live `local_runtime_status(merged)` indicator (green/red badge), `number_input gpu layers min -1 max 999`.
-- `api`: `text_input base URL` (default `DEFAULT_API_BASE`), `text_input model name` (default `DEFAULT_API_MODEL`), `text_input API key type=password` (placeholder “Leave blank to keep…” — only overwritten when non-empty, encrypted via `crypto.encrypt_str`).
+- `api`: `text_input base URL` and `text_input model name` (outside the form; prefilled with the `API_DEFAULTS` of the selected family, typed values stay when the family changes), `text_input API key type=password` (placeholder “Leave blank to keep…” — only overwritten when non-empty, encrypted via `crypto.encrypt_str`; required when the family changes and a key is stored).
 - `Save AI settings` + `Test summary` as two `st.columns` submit buttons in the same `st.form("ai_form")` (form name + field keys stable so session state survives the move out of `notifications.py`). Save: `q.save_settings(user_id, updates)`; `api` path only overwrites `ai_api_key_enc` when `ai_key` is truthy. Test: `generate_summary({total_eur:123.45, prev_week:98.20, top:[Groceries 52.10, Transport 18.00]}, merged)` under `st.spinner`, `try/except Exception` so a bad runtime surfaces as `st.error(type(e).__name__: e)` not a page crash; on success `st.success(out)` else `st.warning(local_diagnostic() or "No summary generated…")`.
 - Switching providers and saving in one submit: provider-specific fields are `None` when the other provider was selected at render — keep stored values instead of overwriting with defaults.
 
