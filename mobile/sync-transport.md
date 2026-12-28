@@ -41,6 +41,9 @@ Status: **normative** for the phone client and the desktop API.
    request. After a lost response the phone still sends the older cursor, so
    the PC sends the same rows again. A phone without a stored cursor (new
    pairing) sends `1970-01-01T00:00:00` and receives everything.
+   Rows changed up to 10 s before the cursor are sent again, because a PC edit
+   gets its timestamp shortly before it is saved. The conflict check in 6
+   still uses the exact cursor.
 6. Each queued edit keeps `base`: the cursor the phone had stored when the
    user made the edit. The PC records a conflict if the row changed after
    `base` and the values differ, also when the edit is sent in a later batch
@@ -99,6 +102,6 @@ the API by `tools/sync_matrix_fixtures.py` and replayed by the phone code in
 | Tombstone | The deletion reaches the other phone and keeps the unknown fields. | U, C, recording |
 | Retry | A lost response is sent again. The repeated change is applied once. | C, recording |
 | Duplicate | A repeated create makes no second row; a repeated conflict makes no second conflict. | U, C, recording |
-| Convergence | Both phones hold the same rows, and the next sync is empty. | recording |
+| Convergence | Both phones hold the same rows, and the next sync is empty, apart from the 10 s overlap in 5. | recording |
 
 Not covered here: a physical phone (NJO-18).

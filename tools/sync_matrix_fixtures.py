@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+from datetime import timedelta
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -38,7 +39,10 @@ CREATE = {"date": "2026-01-10", "category": "Groceries", "subcategory": "",
 def build_document() -> dict:
     from fastapi.testclient import TestClient
     import db
+    import sync_core
     from api import app
+    # Off here: otherwise the speed of the machine decides which rows are sent.
+    sync_core.SNAPSHOT_OVERLAP = timedelta(0)
     db.init_db()
     if db.username_exists("sync_matrix"):
         db.delete_user_account(db.get_user_by_username("sync_matrix")["id"])
