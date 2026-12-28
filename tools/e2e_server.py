@@ -85,6 +85,10 @@ E2E_PLAN_PASSWORD = "e2e-plan-password-1234"
 E2E_ACCOUNT_USERNAME = "e2e_account_user"
 E2E_ACCOUNT_PASSWORD = "e2e-account-password-1234"
 
+# Kept in sync with desktop_ui/e2e/travel.e2e.ts.
+E2E_TRAVEL_USERNAME = "e2e_travel_user"
+E2E_TRAVEL_PASSWORD = "e2e-travel-password-1234"
+
 
 def _configure_environment(db_dir: Path) -> None:
     """Point db/crypto at a throwaway plain-SQLite DB before they are imported.
@@ -160,6 +164,18 @@ def _seed_account_user() -> int:
                                 "E2E Account User", 1000.0, "e2e account seed")
     for row in SEED_EXPENSES:
         db.add_expense(user_id, dict(row))
+    return user_id
+
+
+def _seed_travel_user() -> int:
+    """Sixth harness identity: one hotel bill from today."""
+    import db
+    user_id = _seed_income_user(E2E_TRAVEL_USERNAME, E2E_TRAVEL_PASSWORD,
+                                "E2E Travel User", 1000.0, "e2e travel seed")
+    db.add_expense(user_id, {
+        "date": date.today(), "description": "Hotel", "amount": 300.0,
+        "currency": "EUR", "amount_eur": 300.0, "category": "Travel",
+        "subcategory": "Hotels & Lodging"})
     return user_id
 
 
@@ -256,6 +272,7 @@ def main() -> int:
                       "E2E Income User", 1000.0, "e2e income seed")
     _seed_plan_actions_user()
     _seed_account_user()
+    _seed_travel_user()
     application = create_app(
         session_store=DesktopSessionStore(startup_secret=E2E_SECRET),
         assets_root=assets_root,

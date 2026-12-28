@@ -41,7 +41,8 @@ claims below reflect pre-incident review state.
 | Budgets | Plan route `/plan` (5C mutations) | partial |
 | Savings | Plan route savings section (5D complete incl. verified rework) + terms & interest (5E complete: open/settle/archive/restore + monthly interest post; PlanPage term section; terms e2e) | partial — remaining: legacy term-edit deliberately deferred (#37); Wealth-page term display = 5G |
 | Recurring/loans/big purchases | Plan route | all actions @NJO-13 (coverage tables below) |
-| Travel / Portfolio+terms / Insights+forecast / Household / Settings+AI | respective routes | Portfolio+terms = wealth @G1 (Option A); Insights @G6; Household = full mutations @G2 (share prefs owner-only household-level, join-switch pinned; CAS waived decision 9); Settings = minimal @G3 (currency/rates/display-name; secrets-safe allowlist; CAS waived decision 10); travel/dashboard datasets → waves 6/7 |
+| Travel | `/travel` | all actions @NJO-45 (coverage table below) |
+| Portfolio+terms / Insights+forecast / Household / Settings+AI | respective routes | Portfolio+terms = wealth @G1 (Option A); Insights @G6; Household = full mutations @G2 (share prefs owner-only household-level, join-switch pinned; CAS waived decision 9); Settings = minimal @G3 (currency/rates/display-name; secrets-safe allowlist; CAS waived decision 10); dashboard datasets → waves 6/7 |
 | ask, audit_log, rewards, log_income | ask @NJO-11 (`/ask`: read-only answers, budget proposals with idempotent, revision-checked apply; no chat history, charts or agent add/edit/undo cards); audit_log @G4 (GET /audit-log + AuditLogPage); rewards @G5 (read-only GET /rewards + RewardsPage; custom-milestone mutations deferred); log_income @NJO-12 (`/income`: log, edit, delete, undo, fixed salary, raises, income cards, auto-allocation rules; idempotent and revision-checked; totals compared with the legacy page in `tests/test_desktop_income.py`; no xlsx export or type filter; phone sync of income rows checked through the sync API, not on a physical phone) | audit_log ✅ (Optionals #52); rewards ✅ read-only (Optionals #55); ask partial; log_income near-full |
 | Dashboards (new 2.0 capability) | `/dashboards` full CRUD | never a deletion basis |
 
@@ -96,6 +97,28 @@ Evidence: `tests/test_desktop_account.py`, `AccountSection.test.tsx`,
 | Add, rename and reorder categories, edit subcategories | yes, one revision covers the whole list |
 | Delete a category and move its entries | yes. A move is refused if both categories have a budget in the same month |
 | Register and first-run setup | no, legacy only |
+
+### NJO-45: action coverage of the travel page
+
+Evidence: `tests/test_desktop_travel.py`, `tests/test_desktop_travel_budget.py`
+(it compares the numbers with the running legacy page), `TravelPage.test.tsx`,
+browser run `desktop_ui/e2e/travel.e2e.ts`. Place search and weather were
+tested with recorded answers, not against the real services.
+
+| Legacy action (`app_pages/travel.py`) | Desktop |
+|---|---|
+| Spending for a month, quarter, year or custom period, per month | yes |
+| Budget share of the period, balance, percent used | yes, in EUR |
+| Vacation savings goal | yes |
+| Yearly budget and the categories that count as travel | yes, revision-checked |
+| New trip with local currency and participants, delete, packing checklist | yes |
+| Pacing: day x of n, amount per day, spending against the even plan | yes |
+| Savings gap and amount per month for an upcoming trip | yes |
+| Destination search (Nominatim) | yes. The chosen place is stored with the trip |
+| Weather for the trip dates (Open-Meteo) | yes, after a click |
+
+Trip spending follows the legacy rule: travel categories inside the trip dates.
+Expenses that are linked to a trip count for that trip only.
 
 ## Accepted slices (pre-incident; work survives in the restored tree)
 

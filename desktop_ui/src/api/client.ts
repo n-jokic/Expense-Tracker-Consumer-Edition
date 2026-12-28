@@ -127,6 +127,28 @@ export type TravelTrip = {
   // Renderable checklist rows (Wave 7, legacy checkbox parity): non-dict
   // junk in the stored list is filtered server-side.
   checklist: TravelChecklistItem[];
+  participants: string[];
+  // Pacing; days is 0 when the trip has no dates.
+  days: number; elapsed_days: number; per_day_eur: number; planned_to_date_eur: number;
+  pace: 'fast' | 'on' | 'none';
+  pace_series: { date: string; spent_eur: number; planned_eur: number }[];
+  // Upcoming trips: what the vacation goal does not cover yet.
+  savings_gap_eur: number; savings_per_month_eur: number;
+};
+// Travel budget and spending of one period (NJO-45). A save of the settings
+// sends `revision` as If-Match.
+export type TravelOverviewResponse = {
+  start: string; through: string; years: number[];
+  spent_eur: number; budget_eur: number;
+  months: { month: string; spent_eur: number }[];
+  vacation_saved_eur: number | null;
+};
+export type TravelBudgetSettings = {
+  budget_eur: number; categories: string[]; options: string[]; revision: string;
+};
+export type TravelPlace = { name: string; latitude: number; longitude: number };
+export type TravelWeatherDay = {
+  date: string; t_max: number | null; t_min: number | null; precip_mm: number | null;
 };
 export type TravelResponse = {
   as_of: string; trips: TravelTrip[]; total_envelope_eur: number; total_spent_eur: number;
@@ -148,6 +170,8 @@ export type TravelUpdateInput = {
   checklist?: TravelChecklistItem[];
   destination?: string;
   participants?: string[];
+  latitude?: number;
+  longitude?: number;
 };
 export type PlanResponse = {
   period: { start: string; end_exclusive: string };
@@ -791,6 +815,15 @@ export function createApiClient(baseUrl = '') {
       if (asOf) params.set('as_of', asOf);
       return get<TravelResponse>(`/api/web/v1/travel?${params.toString()}`);
     },
+    travelOverview: (start: string, through: string) =>
+      get<TravelOverviewResponse>(`/api/web/v1/travel/overview?${new URLSearchParams({ start, through }).toString()}`),
+    travelSettings: () => get<TravelBudgetSettings>('/api/web/v1/travel/settings'),
+    saveTravelSettings: (body: { budget_eur: number; categories: string[] }, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      post<MutationResponse>('/api/web/v1/travel/settings', body, csrfToken, idempotencyKey, revision),
+    travelPlaces: (query: string) =>
+      get<TravelPlace[]>(`/api/web/v1/travel/places?${new URLSearchParams({ q: query }).toString()}`),
+    tripWeather: (tripId: string) =>
+      get<TravelWeatherDay[]>(`/api/web/v1/travel/trips/${encodeURIComponent(tripId)}/weather`),
     createTrip: (body: TravelCreateInput, csrfToken: string, idempotencyKey?: string) =>
       post<TravelMutationResponse>('/api/web/v1/travel/trips', body, csrfToken, idempotencyKey),
     updateTrip: (tripId: string, body: TravelUpdateInput, csrfToken: string, idempotencyKey?: string) =>
