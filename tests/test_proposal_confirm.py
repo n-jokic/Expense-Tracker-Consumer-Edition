@@ -83,3 +83,68 @@ def test_proposal_pins_current_period_and_fields():
 
 def test_non_mutation_questions_get_no_proposal():
     assert check_mutation_proposal("How much did I spend this month?") is None
+
+
+@pytest.mark.parametrize("text, amount", [
+    ("1,200", 1200), ("1.200", 1200), ("1 200", 1200), ("€1,200.50", 1200.5),
+    ("1.200,50", 1200.5), ("1,234,567", 1234567), ("350,50", 350.5),
+    ("350.5", 350.5), ("350€", 350), ("350 eur", 350), ("350EUR.", 350),
+    ("2027", 2027),
+])
+def test_proposal_reads_the_whole_amount(text, amount):
+    p = check_mutation_proposal(f"Set my Dining Out budget to {text}")
+    assert (p["type"], p["amount_eur"]) == ("budget_change", amount)
+
+
+@pytest.mark.parametrize("period, expected", [
+    ("", (2026, 12)), ("for this month ", (2026, 12)),
+    ("for December ", (2026, 12)), ("for March ", (2027, 3)),
+    ("for March 2028 ", (2028, 3)), ("in March for 2028 ", (2028, 3)),
+    ("for next month ", (2027, 1)), ("for last month ", (2026, 11)),
+])
+def test_proposal_reads_the_period(monkeypatch, period, expected):
+    import datetime
+
+    class Today(datetime.date):
+        @classmethod
+        def today(cls):
+            return cls(2026, 12, 28)
+
+    monkeypatch.setattr(datetime, "date", Today)
+    for question in (f"Set my Dining Out budget {period}to 200",
+                     f"Set my Dining Out budget to 200 {period}"):
+        p = check_mutation_proposal(question)
+        assert (p["year"], p["month"], p["amount_eur"]) == (*expected, 200)
+
+
+@pytest.mark.parametrize("question", [
+    "Set my Dining Out budget for 2027 to 200",
+    "Set my Dining Out budget for next year to 200",
+    "Set my Dining Out budget for March and April to 200",
+    "Set my 2028 Dining Out budget for March to 200",
+    "Set my Dining Out budget from 100 to 200",
+    "Set my Dining Out budget to 2k",
+    "Set my Dining Out budget to -50",
+    "Set my Dining Out budget to 1,20,300",
+    "Set my Dining Out budget to 20000 RSD",
+])
+def test_unclear_request_is_a_question_and_not_a_proposal(question):
+    from ai.orchestrator import try_deterministic
+
+    assert check_mutation_proposal(question)["type"] == "clarification"
+    out = try_deterministic(None, question)
+    assert out["proposal"] is None and "Please" in out["answer"]
+
+
+def test_proposal_uses_the_users_own_categories(test_user):
+    from ai.orchestrator import try_deterministic
+    from db import upsert_user_category
+
+    for name in ("Pets", "Pets & March 2 Trips"):
+        upsert_user_category(test_user, name, [])
+    for name in ("Pets", "Pets & March 2 Trips"):
+        p = try_deterministic(test_user, f"Set my {name} budget to 50")["proposal"]
+        assert (p["category"], p["amount_eur"]) == (name, 50)
+        assert p["month"] == date.today().month
+        set_budget(test_user, category=p["category"], amount_eur=p["amount_eur"],
+                   year=p["year"], month=p["month"])

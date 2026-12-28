@@ -285,13 +285,13 @@ def try_deterministic(user_id: int, question: str,
     if not q or not q.strip():
         return {"answer": None, "error": "Empty question.", "tool_calls": []}
 
-    proposal = check_mutation_proposal(q)
+    proposal = check_mutation_proposal(q, user_id)
     if proposal is not None:
         return {
             "answer": proposal.get(
                 "message", "Proposed change requires confirmation."),
             "tool_calls": [],
-            "proposal": proposal,
+            "proposal": None if proposal["type"] == "clarification" else proposal,
             "error": None,
         }
 
@@ -322,12 +322,12 @@ def orchestrate(
         return {"answer": None, "error": "Empty question.", "tool_calls": []}
 
     # A7 — mutation proposal: never executed by the model
-    proposal = check_mutation_proposal(q)
+    proposal = check_mutation_proposal(q, user_id)
     if proposal is not None:
         return {
             "answer": proposal.get("message", "Proposed change requires confirmation."),
             "tool_calls": [],
-            "proposal": proposal,
+            "proposal": None if proposal["type"] == "clarification" else proposal,
             "error": None,
         }
 
