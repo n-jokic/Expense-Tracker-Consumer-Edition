@@ -14,7 +14,7 @@ import re
 import logging
 import threading
 from functools import wraps
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from datetime import datetime, date, timezone, timedelta
 from decimal import Decimal
 
@@ -3802,8 +3802,8 @@ _SETTINGS_DEFAULTS = {
     "imap_app_password_enc": None,
 }
 
-def get_settings(user_id):
-    with get_session() as s:
+def get_settings(user_id, session=None):
+    with (nullcontext(session) if session is not None else get_session()) as s:
         obj = s.query(UserSettings).filter(UserSettings.user_id == user_id).first()
         if not obj:
             return dict(_SETTINGS_DEFAULTS)
@@ -3846,8 +3846,8 @@ def atomic_update_setting_json(user_id: int, column: str, updater) -> dict:
         return new_val
 
 
-def save_settings(user_id, settings_dict):
-    with get_session() as s:
+def save_settings(user_id, settings_dict, session=None):
+    with (nullcontext(session) if session is not None else get_session()) as s:
         obj = s.query(UserSettings).filter(UserSettings.user_id == user_id).first()
         if not obj:
             obj = UserSettings(user_id=user_id)
@@ -4344,8 +4344,8 @@ def update_user_password(user_id, new_hash):
     return False
 
 
-def update_user_display_name(user_id, display_name):
-    with get_session() as s:
+def update_user_display_name(user_id, display_name, session=None):
+    with (nullcontext(session) if session is not None else get_session()) as s:
         u = s.query(User).filter(User.id == user_id).first()
         if u:
             u.display_name = display_name

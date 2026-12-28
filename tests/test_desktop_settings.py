@@ -26,13 +26,14 @@ The surface is a STRICT ALLOWLIST by construction:
 
 Mutations are CSRF-guarded, carry an OPTIONAL Idempotency-Key and delegate
 to services/settings_commands.py (run_idempotent, DEFAULT
-release_on_error=True, client-payload-only hashing). Revision is bumped
-server-side inside the wrapper's write flow (no client CAS on settings).
+release_on_error=True, client-payload-only hashing). PATCH requires the
+``revision`` of the last GET as If-Match (NJO-10).
 """
 
 import json
 import uuid
 
+import pytest
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.testclient import TestClient
@@ -48,7 +49,7 @@ ALLOWED_KEYS = {
     "display_name", "default_currency", "monthly_budget", "fun_money",
     "fun_categories", "travel_budget", "travel_categories", "salary_day",
     "bill_reminder_days", "agent_confirm_threshold_eur", "rates",
-    "rates_updated_at",
+    "rates_updated_at", "revision",
 }
 
 # Secret-shaped storage keys (legacy settings sheet export denylist + the
@@ -92,8 +93,11 @@ def _client(user_id: int) -> TestClient:
     return TestClient(app)
 
 
-def _patch(client: TestClient, body: dict, key: str | None = None):
-    headers = {"X-CSRF-Token": "t"}
+def _patch(client: TestClient, body: dict, key: str | None = None,
+           revision: str | None = None):
+    if revision is None:
+        revision = client.get("/api/web/v1/settings").json()["revision"]
+    headers = {"X-CSRF-Token": "t", "If-Match": revision}
     if key is not None:
         headers["Idempotency-Key"] = key
     return client.patch("/api/web/v1/settings", headers=headers, json=body)
@@ -408,6 +412,90 @@ def test_patch_idempotency_replay_byte_identical_no_double_write():
     finally:
         db.delete_user_account(user)
         db.delete_user_account(other)
+
+
+# ── Revision check (NJO-10) ───────────────────────────────────────────────────
+
+def test_patch_with_a_stale_revision_conflicts_and_writes_nothing():
+    db.init_db()
+    user = _user("stale")
+    try:
+        with _client(user) as client:
+            stale = client.get("/api/web/v1/settings").json()["revision"]
+            assert _patch(client, {"currency": "USD"}, revision=stale) \
+                .status_code == 200
+            before = db.get_data_revision(user)
+            conflict = _patch(client, {"currency": "GBP",
+                                       "display_name": "Too late"},
+                              key="stale-1", revision=stale)
+            assert conflict.status_code == 409
+            assert conflict.json()["detail"]["code"] \
+                == "SETTINGS_REVISION_CONFLICT"
+            view = client.get("/api/web/v1/settings").json()
+            assert view["default_currency"] == "USD"
+            assert view["display_name"] == "User stale"
+            assert db.get_data_revision(user) == before
+
+            # the rejected attempt gave its key back
+            retry = _patch(client, {"currency": "GBP",
+                                    "display_name": "Too late"},
+                           key="stale-1", revision=view["revision"])
+            assert retry.status_code == 200
+
+            missing = client.patch("/api/web/v1/settings",
+                                   headers={"X-CSRF-Token": "t"},
+                                   json={"currency": "EUR"})
+            assert missing.status_code == 428
+            assert missing.json()["detail"]["code"] \
+                == "SETTINGS_REVISION_REQUIRED"
+    finally:
+        db.delete_user_account(user)
+
+
+def test_only_edits_of_the_same_fields_move_the_revision():
+    db.init_db()
+    user = _user("scope")
+    try:
+        with _client(user) as client:
+            def revision():
+                return client.get("/api/web/v1/settings").json()["revision"]
+            first = revision()
+            db.save_settings(user, {"monthly_budget": 900.0,
+                                    "ai_provider": "api"})
+            db.bump_data_revision(user)
+            assert revision() == first
+            # writes of the legacy pages and the rate refresh do move it
+            db.save_settings(user, {"currency_rates": {"USD": 1.2}})
+            second = revision()
+            assert second != first
+            db.update_user_display_name(user, "Legacy Name")
+            assert revision() not in (first, second)
+    finally:
+        db.delete_user_account(user)
+
+
+def test_failed_patch_leaves_no_partial_write(monkeypatch):
+    """Currency, name and revision bump share one transaction."""
+    db.init_db()
+    user = _user("atomic")
+    try:
+        before = db.get_data_revision(user)
+
+        def broken(*args, **kwargs):
+            raise RuntimeError("disk full")
+
+        body = {"currency": "USD", "display_name": "Half"}
+        with _client(user) as client:
+            with monkeypatch.context() as patch:
+                patch.setattr(db, "update_user_display_name", broken)
+                with pytest.raises(RuntimeError):
+                    _patch(client, body, key="atomic-1")
+            assert db.get_settings(user)["default_currency"] == "EUR"
+            assert db.get_data_revision(user) == before
+            assert _patch(client, body, key="atomic-1").status_code == 200
+        assert db.get_settings(user)["default_currency"] == "USD"
+    finally:
+        db.delete_user_account(user)
 
 
 # ── Auth + CSRF over the REAL app ─────────────────────────────────────────────

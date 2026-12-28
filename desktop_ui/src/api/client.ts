@@ -292,6 +292,7 @@ export type SettingsView = {
   agent_confirm_threshold_eur: number | null;
   rates: Record<string, number>;
   rates_updated_at: string | null;
+  revision: string;
 };
 export type SettingsUpdateInput = {
   currency?: string; rates?: Record<string, number>; display_name?: string;
@@ -300,7 +301,7 @@ export type SettingsUpdateInput = {
 // legacy Settings AI tab, app_pages/settings_ai.py, as data). GET
 // /settings/ai is a STRICT allowlist (extra="forbid" server model) carrying
 // the NON-SECRET projection ONLY: provider, api family, base/model, local
-// model + GPU layers, the OCR cloud-fallback opt-in, the local runtime
+// model + GPU layers, the local runtime
 // status and the boolean api_key_set — the stored ciphertext has no field
 // and its value can never reach the wire. PATCH /settings/ai mirrors the
 // legacy save; ai_api_key is WRITE-ONLY (blank/omitted = keep the stored
@@ -315,17 +316,16 @@ export type AiSettingsView = {
   ai_api_model: string | null;
   ai_local_model: string | null;
   ai_local_gpu_layers: number | null;
-  ocr_cloud_fallback: boolean;
   api_key_set: boolean;
   ai_local_runtime_ready: boolean | null;
   ai_local_runtime_diagnostic: string | null;
+  revision: string;
 };
 export type AiSettingsUpdateInput = {
   ai_provider?: 'none' | 'local' | 'api';
   ai_api_kind?: 'openai_compatible' | 'anthropic' | 'gemini';
   ai_api_base?: string; ai_api_model?: string;
   ai_local_model?: string; ai_local_gpu_layers?: number;
-  ocr_cloud_fallback?: boolean;
   ai_api_key?: string;
 };
 export type AiTestSummaryResponse = {
@@ -565,7 +565,7 @@ export function createApiClient(baseUrl = '') {
   }
 
   async function patch<T>(path: string, body: unknown, csrfToken: string,
-                          revision?: number, idempotencyKey?: string): Promise<T> {
+                          revision?: number | string, idempotencyKey?: string): Promise<T> {
     const response = await fetch(`${baseUrl}${path}`, {
       method: 'PATCH', credentials: 'include',
       headers: {
@@ -714,13 +714,13 @@ export function createApiClient(baseUrl = '') {
     regenerateHouseholdInvite: (csrfToken: string, idempotencyKey?: string) =>
       post<HouseholdMutationResponse>('/api/web/v1/household/invite/regenerate', {}, csrfToken, idempotencyKey),
     settings: () => get<SettingsView>('/api/web/v1/settings'),
-    updateSettings: (body: SettingsUpdateInput, csrfToken: string, idempotencyKey?: string) =>
-      patch<MutationResponse>('/api/web/v1/settings', body, csrfToken, undefined, idempotencyKey),
+    updateSettings: (body: SettingsUpdateInput, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      patch<MutationResponse>('/api/web/v1/settings', body, csrfToken, revision, idempotencyKey),
     refreshRates: (csrfToken: string, idempotencyKey?: string) =>
       post<MutationResponse>('/api/web/v1/settings/rates/refresh', {}, csrfToken, idempotencyKey),
     aiSettings: () => get<AiSettingsView>('/api/web/v1/settings/ai'),
-    updateAiSettings: (body: AiSettingsUpdateInput, csrfToken: string, idempotencyKey?: string) =>
-      patch<MutationResponse>('/api/web/v1/settings/ai', body, csrfToken, undefined, idempotencyKey),
+    updateAiSettings: (body: AiSettingsUpdateInput, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      patch<MutationResponse>('/api/web/v1/settings/ai', body, csrfToken, revision, idempotencyKey),
     testAiSummary: (csrfToken: string, idempotencyKey?: string) =>
       post<AiTestSummaryResponse>('/api/web/v1/settings/ai/test-summary', {}, csrfToken, idempotencyKey),
     mlModels: () => get<MlModelsResponse>('/api/web/v1/ml/models'),

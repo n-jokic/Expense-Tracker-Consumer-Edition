@@ -688,7 +688,7 @@ describe('desktop API client', () => {
     await client.settings();
     await client.updateSettings(
       { currency: 'USD', rates: { USD: 1.09 }, display_name: 'Prim' },
-      'csrf', 'set-1');
+      'csrf', 'rev-1', 'set-1');
     await client.refreshRates('csrf', 'rate-1');
     const [read, update, refresh] = fetchMock.mock.calls;
     expect(read[0]).toBe('http://127.0.0.1:9000/api/web/v1/settings');
@@ -774,8 +774,9 @@ describe('desktop API client', () => {
       Promise.resolve(new Response(JSON.stringify({
         ai_provider: 'none', ai_api_kind: null, ai_api_base: null,
         ai_api_model: null, ai_local_model: null, ai_local_gpu_layers: -1,
-        ocr_cloud_fallback: false, api_key_set: false,
+        api_key_set: false,
         ai_local_runtime_ready: null, ai_local_runtime_diagnostic: null,
+        revision: 'rev-1',
       }), { status: 200 })));
     vi.stubGlobal('fetch', fetchMock);
     const client = createApiClient('http://127.0.0.1:9000');
@@ -783,10 +784,10 @@ describe('desktop API client', () => {
     await client.updateAiSettings({
       ai_provider: 'api', ai_api_kind: 'gemini',
       ai_api_base: 'https://example.com/v1', ai_api_model: 'gemini-2.0-flash',
-      ocr_cloud_fallback: true, ai_api_key: 'sk-secret-value',
-    }, 'csrf', 'ai-1');
+      ai_api_key: 'sk-secret-value',
+    }, 'csrf', view.revision, 'ai-1');
     // blank/omitted key = keep the stored key (the legacy form contract)
-    await client.updateAiSettings({ ai_provider: 'local', ai_local_gpu_layers: 0 }, 'csrf');
+    await client.updateAiSettings({ ai_provider: 'local', ai_local_gpu_layers: 0 }, 'csrf', 'rev-2');
     await client.testAiSummary('csrf', 'ai-2');
     await client.testAiSummary('csrf');
     const [get, keyed, keyless, testKeyed, testKeyless] = fetchMock.mock.calls;
@@ -798,12 +799,12 @@ describe('desktop API client', () => {
       method: 'PATCH', credentials: 'include',
       headers: {
         'Content-Type': 'application/json', 'X-CSRF-Token': 'csrf',
-        'Idempotency-Key': 'ai-1',
+        'If-Match': 'rev-1', 'Idempotency-Key': 'ai-1',
       },
       body: JSON.stringify({
         ai_provider: 'api', ai_api_kind: 'gemini',
         ai_api_base: 'https://example.com/v1', ai_api_model: 'gemini-2.0-flash',
-        ocr_cloud_fallback: true, ai_api_key: 'sk-secret-value',
+        ai_api_key: 'sk-secret-value',
       }),
     });
     expect(keyless[0]).toBe('http://127.0.0.1:9000/api/web/v1/settings/ai');

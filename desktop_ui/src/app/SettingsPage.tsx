@@ -55,6 +55,12 @@ function formatMetrics(metrics: Record<string, number>): string {
   return parts.length > 0 ? parts.join(' · ') : 'no metrics';
 }
 
+// Another window or the legacy page saved first: the server kept that value,
+// so the form must show it before the user edits again.
+function isRevisionConflict(reason: unknown): boolean {
+  return (reason as { code?: string }).code === 'SETTINGS_REVISION_CONFLICT';
+}
+
 type MlAction = (modelId: number, revision: number, csrfToken: string, idempotencyKey?: string) =>
   Promise<MutationResponse>;
 
@@ -89,7 +95,6 @@ export function SettingsPage({ client, live }: { client: ApiClient; live: boolea
   const [aiApiModel, setAiApiModel] = useState(AI_DEFAULT_API_MODEL);
   const [aiLocalModel, setAiLocalModel] = useState('');
   const [aiLocalGpu, setAiLocalGpu] = useState('-1');
-  const [aiCloudFallback, setAiCloudFallback] = useState(false);
   const [aiKey, setAiKey] = useState('');
   const original = useRef<SettingsView | null>(null);
   const operationKeys = useRef(createOperationKeys('settings')).current;
@@ -154,7 +159,6 @@ export function SettingsPage({ client, live }: { client: ApiClient; live: boolea
     setAiApiModel(view.ai_api_model ?? AI_DEFAULT_API_MODEL);
     setAiLocalModel(view.ai_local_model ?? '');
     setAiLocalGpu(String(view.ai_local_gpu_layers ?? -1));
-    setAiCloudFallback(view.ocr_cloud_fallback);
     setAiKey('');
   }
 
@@ -189,13 +193,14 @@ export function SettingsPage({ client, live }: { client: ApiClient; live: boolea
       operationKeys.release(scope);
     } catch (reason) {
       setAiActionError(reason instanceof Error ? reason.message : 'The operation failed.');
+      if (isRevisionConflict(reason)) await reloadAi();
     } finally {
       setBusyScope(null);
     }
   }
 
   async function saveAi() {
-    if (!csrfToken) return;
+    if (!csrfToken || !ai) return;
     const body: AiSettingsUpdateInput = { ai_provider: aiProvider };
     if (aiProvider === 'local') {
       body.ai_local_model = aiLocalModel.trim();
@@ -205,13 +210,12 @@ export function SettingsPage({ client, live }: { client: ApiClient; live: boolea
         ? aiApiKind : 'openai_compatible';
       body.ai_api_base = aiApiBase.trim();
       body.ai_api_model = aiApiModel.trim();
-      body.ocr_cloud_fallback = aiCloudFallback;
       const key = aiKey.trim();
       if (key) body.ai_api_key = key;
     }
     await runAiAction('ai-update', async () => {
       const result: MutationResponse = await client.updateAiSettings(
-        body, csrfToken, operationKeys.key('ai-update'));
+        body, csrfToken, ai.revision, operationKeys.key('ai-update'));
       setAiMessage(result.message || 'AI settings saved.');
       await reloadAi();
     });
@@ -268,6 +272,7 @@ export function SettingsPage({ client, live }: { client: ApiClient; live: boolea
     } catch (reason) {
       // Server guard messages surface verbatim (exact legacy wording).
       setFormError(reason instanceof Error ? reason.message : 'The operation failed.');
+      if (isRevisionConflict(reason)) await reload();
     } finally {
       setBusyScope(null);
     }
@@ -292,7 +297,7 @@ export function SettingsPage({ client, live }: { client: ApiClient; live: boolea
     }
     await runMutation('update', async () => {
       const result = await client.updateSettings(
-        body, csrfToken, operationKeys.key('update'));
+        body, csrfToken, settings.revision, operationKeys.key('update'));
       setSavedMessage(result.message || 'Settings unchanged.');
       await reload();
     });
@@ -454,11 +459,6 @@ export function SettingsPage({ client, live }: { client: ApiClient; live: boolea
                          placeholder="Leave blank to keep the existing key"
                          onChange={(event) => setAiKey(event.target.value)} />
                   <span className="muted">{`API key: ${ai.api_key_set ? 'set' : 'not set'}`}</span>
-                </p>
-                <p className="activity-row">
-                  <label htmlFor="ai-cloud-fallback">Allow cloud OCR fallback for unreadable receipts (sends the photo off-device)</label>
-                  <input id="ai-cloud-fallback" type="checkbox" checked={aiCloudFallback}
-                         onChange={(event) => setAiCloudFallback(event.target.checked)} />
                 </p>
               </>
             )}

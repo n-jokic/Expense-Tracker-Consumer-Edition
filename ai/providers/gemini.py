@@ -122,8 +122,8 @@ class GeminiProvider:
                 diag = "Gemini could not be reached — check your connection."
                 break
             except Exception as e:
-                log.warning("Gemini request failed (%s): %s",
-                            type(e).__name__, e)
+                # The message can contain the key header, see llm._api_chat.
+                log.warning("Gemini request failed (%s)", type(e).__name__)
                 diag = ("The Gemini request failed — check the API key in "
                         "Settings → Notifications → AI assistant.")
                 break

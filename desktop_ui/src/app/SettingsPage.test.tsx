@@ -35,7 +35,7 @@ const settingsData: SettingsView = {
   travel_budget: 300, travel_categories: null, salary_day: 27,
   bill_reminder_days: 3, agent_confirm_threshold_eur: 50,
   rates: { EUR: 1, USD: 1.08, RSD: 117 },
-  rates_updated_at: null,
+  rates_updated_at: null, revision: 'rev-1',
 };
 
 // Pinned GET /ml/models shape (Wave 8-A, legacy tab_ml as data): one group
@@ -81,8 +81,9 @@ function mutationResult(message: string) {
 // — the stored key only ever appears as the api_key_set boolean.
 const aiData: AiSettingsView = {
   ai_provider: 'none', ai_api_kind: null, ai_api_base: null, ai_api_model: null,
-  ai_local_model: null, ai_local_gpu_layers: -1, ocr_cloud_fallback: false,
+  ai_local_model: null, ai_local_gpu_layers: -1,
   api_key_set: false, ai_local_runtime_ready: null, ai_local_runtime_diagnostic: null,
+  revision: 'ai-rev-1',
 };
 
 function baseClient(overrides: Partial<Record<keyof ApiClient, unknown>> = {}) {
@@ -148,7 +149,7 @@ describe('SettingsPage', () => {
         display_name: 'Prim Person', currency: 'USD',
         rates: { USD: 1.1, RSD: 117 },
       },
-      'csrf-token', expect.any(String)));
+      'csrf-token', 'rev-1', expect.any(String)));
     // EUR never travels: the server rejects any EUR key in the PATCH rates
     // map ("'EUR' is not an editable rate currency") — 1 EUR = 1 is pinned
     // domain-side, so the draft's EUR row is display-only.
@@ -390,15 +391,15 @@ describe('SettingsPage', () => {
                      { target: { value: 'https://generativelanguage.googleapis.com/v1beta ' } });
     fireEvent.change(screen.getByLabelText('Model name'),
                      { target: { value: 'gemini-2.0-flash' } });
-    fireEvent.click(screen.getByLabelText(
-      'Allow cloud OCR fallback for unreadable receipts (sends the photo off-device)'));
+    // receipts are never uploaded, so no control may suggest it
+    expect(screen.queryByLabelText(/cloud OCR/i)).not.toBeInTheDocument();
     // save WITHOUT typing a key: ai_api_key is absent (blank = keep, legacy)
     fireEvent.click(screen.getByRole('button', { name: 'Save AI settings' }));
     await waitFor(() => expect(updateAiSettings).toHaveBeenCalledExactlyOnceWith({
       ai_provider: 'api', ai_api_kind: 'gemini',
       ai_api_base: 'https://generativelanguage.googleapis.com/v1beta',
-      ai_api_model: 'gemini-2.0-flash', ocr_cloud_fallback: true,
-    }, 'csrf-token', expect.any(String)));
+      ai_api_model: 'gemini-2.0-flash',
+    }, 'csrf-token', 'ai-rev-1', expect.any(String)));
     // now type a key: it travels in the body once (write-only, never back)
     fireEvent.change(screen.getByLabelText('Platform API key'),
                      { target: { value: '  sk-live-123  ' } });
@@ -424,11 +425,10 @@ describe('SettingsPage', () => {
     await waitFor(() => expect(updateAiSettings).toHaveBeenCalledExactlyOnceWith({
       ai_provider: 'local', ai_local_model: 'C:\\models\\gemma.gguf',
       ai_local_gpu_layers: 0,
-    }, 'csrf-token', expect.any(String)));
+    }, 'csrf-token', 'ai-rev-1', expect.any(String)));
     // the api branch fields never travel for the local provider
     const sent = updateAiSettings.mock.calls[0][0] as Record<string, unknown>;
     expect(sent).not.toHaveProperty('ai_api_key');
-    expect(sent).not.toHaveProperty('ocr_cloud_fallback');
   });
 
   it('renders the Test summary success summary', async () => {
@@ -454,6 +454,62 @@ describe('SettingsPage', () => {
     fireEvent.click(await screen.findByRole('button', { name: 'Test summary' }));
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'No summary generated — check the provider, the model path, or the API key, then try again.');
+  });
+
+  it('shows the current AI settings after a conflicting save', async () => {
+    const conflict = Object.assign(new Error('Settings were changed elsewhere.'),
+      { status: 409, code: 'SETTINGS_REVISION_CONFLICT' });
+    const updateAiSettings = vi.fn().mockRejectedValueOnce(conflict)
+      .mockResolvedValue(mutationResult('AI settings saved.'));
+    const saved = { ...aiData, ai_provider: 'api', ai_api_model: 'old-model' };
+    const client = baseClient({
+      aiSettings: vi.fn().mockResolvedValueOnce(saved).mockResolvedValue(
+        { ...saved, ai_api_model: 'their-model', revision: 'ai-rev-2' }),
+      updateAiSettings,
+    });
+    render(<SettingsPage client={client} live />);
+    fireEvent.change(await screen.findByLabelText('Model name'),
+                     { target: { value: 'my-model' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save AI settings' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Settings were changed elsewhere.');
+    await waitFor(() => expect(screen.getByLabelText('Model name'))
+      .toHaveValue('their-model'));
+    fireEvent.click(screen.getByRole('button', { name: 'Save AI settings' }));
+    await waitFor(() => expect(updateAiSettings).toHaveBeenCalledTimes(2));
+    expect(updateAiSettings.mock.calls[1][2]).toBe('ai-rev-2');
+  });
+
+  it('shows the current profile after a conflicting save', async () => {
+    const client = baseClient({
+      settings: vi.fn().mockResolvedValueOnce(settingsData).mockResolvedValue(
+        { ...settingsData, display_name: 'Their name', revision: 'rev-2' }),
+      updateSettings: vi.fn().mockRejectedValue(Object.assign(
+        new Error('Settings were changed elsewhere.'),
+        { status: 409, code: 'SETTINGS_REVISION_CONFLICT' })),
+    });
+    render(<SettingsPage client={client} live />);
+    fireEvent.change(await screen.findByLabelText('Display name'),
+                     { target: { value: 'My name' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Settings were changed elsewhere.');
+    await waitFor(() => expect(screen.getByLabelText('Display name'))
+      .toHaveValue('Their name'));
+  });
+
+  it('repeats a save whose response was lost with the same key and revision', async () => {
+    const updateAiSettings = vi.fn().mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValue(mutationResult('AI settings saved.'));
+    const client = baseClient({ updateAiSettings });
+    render(<SettingsPage client={client} live />);
+    fireEvent.change(await screen.findByLabelText('AI provider'),
+                     { target: { value: 'api' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save AI settings' }));
+    await screen.findByRole('alert');
+    fireEvent.click(screen.getByRole('button', { name: 'Save AI settings' }));
+    await waitFor(() => expect(updateAiSettings).toHaveBeenCalledTimes(2));
+    expect(updateAiSettings.mock.calls[1]).toEqual(updateAiSettings.mock.calls[0]);
   });
 
   it('surfaces the exact server guard message on a rejected AI save', async () => {
