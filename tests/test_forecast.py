@@ -4,6 +4,8 @@ Tests for salary-cycle math (utils.compute_salary_cycle).
 
 from datetime import date
 
+import pytest
+
 from utils import compute_salary_cycle
 
 
@@ -54,7 +56,7 @@ def test_month_end_salary_day_clamps_previous_month_start():
     previous month's start is clamped to April 30."""
     start, end = compute_salary_cycle(date(2025, 5, 1), salary_day=31)
     assert start == date(2025, 4, 30)
-    assert end == date(2025, 5, 29)  # day before next start (May 30)
+    assert end == date(2025, 5, 30)  # day before next start (May 31)
 
     start, end = compute_salary_cycle(date(2025, 3, 1), salary_day=30)
     assert start == date(2025, 2, 28)  # non-leap February clamp
@@ -69,3 +71,11 @@ def test_ended_cycle_moves_on_until_it_contains_today():
     # On its last day, the cycle has not ended.
     assert compute_salary_cycle(date(2026, 12, 31), latest_salary=date(2026, 12, 1)) == (
         date(2026, 12, 1), date(2026, 12, 31))
+
+
+@pytest.mark.parametrize("latest", [None, date(2026, 1, 31)])
+def test_a_salary_at_the_end_of_the_month_leaves_no_gap(latest):
+    """The cycle from 28 February lasts until the salary of 31 March."""
+    for today in (date(2026, 2, 28), date(2026, 3, 28), date(2026, 3, 30)):
+        assert compute_salary_cycle(today, 31, latest) == (
+            date(2026, 2, 28), date(2026, 3, 30))

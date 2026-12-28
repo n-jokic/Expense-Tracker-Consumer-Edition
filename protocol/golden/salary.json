@@ -33,11 +33,11 @@
       "today": "2026-01-05"
     },
     {
-      "end": "2026-02-27",
+      "end": "2026-03-30",
       "label": "day31_feb",
       "latest": null,
       "salary_day": 31,
-      "start": "2026-01-31",
+      "start": "2026-02-28",
       "today": "2026-02-28"
     },
     {
@@ -57,7 +57,7 @@
       "today": "2027-01-02"
     },
     {
-      "end": "2026-03-27",
+      "end": "2026-03-30",
       "label": "latest_ended_clamped",
       "latest": "2026-01-31",
       "salary_day": 10,
@@ -70,6 +70,38 @@
       "latest": "2026-02-25",
       "salary_day": 10,
       "start": "2026-05-25",
+      "today": "2026-06-20"
+    },
+    {
+      "end": "2026-03-30",
+      "label": "latest_day31_march",
+      "latest": "2026-01-31",
+      "salary_day": 10,
+      "start": "2026-02-28",
+      "today": "2026-03-28"
+    },
+    {
+      "end": "2028-03-30",
+      "label": "latest_day31_leap",
+      "latest": "2028-01-31",
+      "salary_day": 10,
+      "start": "2028-02-29",
+      "today": "2028-03-01"
+    },
+    {
+      "end": "2026-03-30",
+      "label": "day31_march",
+      "latest": null,
+      "salary_day": 31,
+      "start": "2026-02-28",
+      "today": "2026-03-29"
+    },
+    {
+      "end": "2026-07-24",
+      "label": "latest_future",
+      "latest": "2026-06-25",
+      "salary_day": 10,
+      "start": "2026-06-25",
       "today": "2026-06-20"
     },
     {
