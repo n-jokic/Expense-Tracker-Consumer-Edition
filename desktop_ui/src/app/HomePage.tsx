@@ -141,7 +141,7 @@ export function HomePage({ client, live, csrfToken }: { client: ApiClient; live:
               <Link to="/activity">Log expense</Link>
               <Link to="/income">Log income</Link>
               <Link to="/plan">Budgets</Link>
-              <Link to="/settings">Settings</Link>
+              <Link to="/settings">Open settings</Link>
             </div>
             <OneTapSection client={client} csrfToken={csrfToken} onLogged={() => setVersion((current) => current + 1)} />
             <section>
@@ -181,7 +181,7 @@ export function HomePage({ client, live, csrfToken }: { client: ApiClient; live:
             <section aria-label="Saved charts">
               <h2>Saved charts</h2>
               {panelError && <ErrorState message={panelError} />}
-              {overview.panels.length === 0 && <p className="muted">No saved charts yet. Ask for a chart in <Link to="/ask">Ask</Link> and save it here.</p>}
+              {overview.panels.length === 0 && <p className="muted">No saved charts yet. <Link to="/ask">Ask for a chart</Link> and save it here.</p>}
               {overview.panels.map((panel, index) => {
                 const act = (request: (token: string, key: string) => Promise<{ message: string | null }>) => {
                   if (csrfToken) void run(`panel:${panel.id}`, (key) => request(csrfToken, key));
