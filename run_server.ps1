@@ -1,7 +1,8 @@
 # ── Expense Tracker — run the server and make it reachable from your phone ──
 # Usage:  .\run_server.ps1   (or right-click → "Run with PowerShell")
-# Plain HTTP by default (local/LAN use). To enable HTTPS with a self-signed
-# certificate instead, set:  $env:EXPENSE_TRACKER_TLS = "1"
+# The app uses plain HTTP by default, the phone sync API uses HTTPS.
+# HTTPS for both (self-signed certificate):  $env:EXPENSE_TRACKER_TLS = "1"
+# Plain HTTP for both:                       $env:EXPENSE_TRACKER_TLS = "0"
 
 $ErrorActionPreference = "Stop"
 Set-Location $PSScriptRoot
@@ -93,8 +94,8 @@ if ($LASTEXITCODE -ne 0) {
     Write-Host ""
 }
 
-# TLS is OPT-IN: set EXPENSE_TRACKER_TLS=1 to serve HTTPS with a self-signed
-# certificate (the sync API below reads the same variable).
+# EXPENSE_TRACKER_TLS=1 serves the app over HTTPS too. The sync API below uses
+# HTTPS unless the variable is 0. Both share one certificate.
 $useTls = ($env:EXPENSE_TRACKER_TLS -eq "1")
 $stateDir = if ([string]::IsNullOrWhiteSpace($env:EXPENSE_TRACKER_DATA_DIR)) {
     Join-Path $PSScriptRoot "data"
@@ -102,7 +103,7 @@ $stateDir = if ([string]::IsNullOrWhiteSpace($env:EXPENSE_TRACKER_DATA_DIR)) {
 $env:EXPENSE_TRACKER_DATA_DIR = $stateDir
 New-Item -ItemType Directory -Force -Path $stateDir | Out-Null
 
-if ($useTls) {
+if ($env:EXPENSE_TRACKER_TLS -ne "0") {
     # make_cert.py and Streamlit use the same configured state directory.
     & $python make_cert.py
     if ($LASTEXITCODE -ne 0) {
@@ -127,11 +128,8 @@ $apiAlreadyUp = Get-NetTCPConnection -LocalPort $syncPort -State Listen -ErrorAc
 if (-not $apiAlreadyUp) {
     $apiProcess = Start-Process -FilePath $python -ArgumentList "api.py" -WorkingDirectory $PSScriptRoot -WindowStyle Minimized -PassThru
 } else {
-    try {
-        if ($useTls) { [System.Net.ServicePointManager]::ServerCertificateValidationCallback = {$true}; $healthUrl = "https://127.0.0.1:$syncPort/health" } else { $healthUrl = "http://127.0.0.1:$syncPort/health" }
-        $health = Invoke-RestMethod -Uri $healthUrl -TimeoutSec 3
-        if ($health.status -ne "ok" -or $health.protocol_version -ne 4) { throw "unexpected health response" }
-    } catch {
+    & $python launcher.py --api-health 3
+    if ($LASTEXITCODE -ne 0) {
         Write-Host "A listener exists on port $syncPort, but it is not a healthy Sync API v4 service. Close the conflicting service and retry." -ForegroundColor Red
         exit 1
     }
@@ -139,18 +137,8 @@ if (-not $apiAlreadyUp) {
     Write-Host "   Verified Sync API already running on port $syncPort - skipping."
 }
 
-$healthy = $false
-1..60 | ForEach-Object {
-    if (-not $healthy) {
-        Start-Sleep -Milliseconds 500
-        try {
-            if ($useTls) { [System.Net.ServicePointManager]::ServerCertificateValidationCallback = {$true}; $healthUrl = "https://127.0.0.1:$syncPort/health" } else { $healthUrl = "http://127.0.0.1:$syncPort/health" }
-            $health = Invoke-RestMethod -Uri $healthUrl -TimeoutSec 2
-            $healthy = ($health.status -eq "ok" -and $health.protocol_version -eq 4)
-        } catch { }
-    }
-}
-if (-not $healthy) {
+& $python launcher.py --api-health 60
+if ($LASTEXITCODE -ne 0) {
     if ($apiProcess -and -not $apiProcess.HasExited) {
         Stop-Process -Id $apiProcess.Id -Force -ErrorAction SilentlyContinue
     }

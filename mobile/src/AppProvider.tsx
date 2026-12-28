@@ -8,7 +8,10 @@ import { makeBootstrapStore, makeSyncStateStore, type KV } from "./persist";
 import { Outbox } from "../core/src/outbox";
 import { type BootstrapJson, type ChangeInput, type SyncSnapshot } from "../core/src/sync";
 import { applySnapshotRows } from "../core/src/merge";
-import { completeSnapshotPages, getBootstrap, listConflicts, pair, pullAll, pushChanges, resolveConflict, type ConflictJson } from "./syncClient";
+import { completeSnapshotPages, getBootstrap, listConflicts, pair, pullAll, pushChanges, resolveConflict, setPinnedRequest, type ConflictJson } from "./syncClient";
+import { pinnedRequest } from "./pinnedHttp";
+
+setPinnedRequest(pinnedRequest);
 
 export const BIOMETRIC_LOCK_KEY = "security.biometric_lock.v1";
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);

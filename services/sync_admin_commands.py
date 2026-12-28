@@ -15,15 +15,15 @@ _PROTECTED = {"id", "user_id", "created_at", "updated_at", "revision"}
 
 
 def create_pairing(user_id: int) -> dict:
-    """A new one-time code, with the {url, code} payload that the phone scans.
+    """A new one-time code, with the payload that the phone scans.
 
     There is no idempotent replay: that would store the code a second time. A
     repeated request makes another code, and an unused code expires."""
     import qrcode
-    from api import sync_api_url
+    from api import pairing_payload
     from db import create_pairing_device
     _device_id, code = create_pairing_device(int(user_id))
-    payload = json.dumps({"url": sync_api_url(), "code": code})
+    payload = json.dumps(pairing_payload(code))
     qr = qrcode.QRCode(border=1)
     qr.add_data(payload)
     qr.make(fit=True)

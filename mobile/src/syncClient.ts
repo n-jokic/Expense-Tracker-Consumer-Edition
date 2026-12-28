@@ -9,12 +9,42 @@ export const PROTOCOL_VERSION = 4;
 /** Sent as `since` until the phone has stored a cursor: send everything. */
 const NOTHING_STORED = "1970-01-01T00:00:00";
 
-function normalizeUrl(url: string): string {
-  const normalized = url.trim().replace(/\/+$/, "");
-  if (new URL(normalized).protocol === "https:") {
-    throw new Error("HTTPS sync is not supported by the mobile client until native certificate trust/pinning is available; use trusted LAN HTTP or Tailscale");
+/** The native HTTPS request that accepts only the certificate with this SHA-256. */
+export type PinnedRequest = (
+  url: string, method: string, headers: Record<string, string>, body: string | null, fingerprint: string,
+) => Promise<{ status: number; body: string }>;
+
+let pinnedRequest: PinnedRequest | null = null;
+
+/** Set once at app start. Without it, HTTPS addresses are refused. */
+export function setPinnedRequest(request: PinnedRequest | null): void {
+  pinnedRequest = request;
+}
+
+/**
+ * All requests to the PC. An HTTPS address ends with "#" and the certificate
+ * fingerprint from the pairing QR code; there is no other way to trust the
+ * certificate, and never a fallback to HTTP.
+ */
+async function send(
+  baseUrl: string,
+  path: string,
+  init: { method?: string; headers: Record<string, string>; body?: string },
+): Promise<Response> {
+  const [address = "", fingerprint = ""] = baseUrl.trim().split("#");
+  const url = address.replace(/\/+$/, "") + path;
+  if (new URL(url).protocol !== "https:") return fetch(url, init);
+  if (!/^[0-9a-f]{64}$/.test(fingerprint)) {
+    throw new Error("This HTTPS address has no certificate. Scan the pairing QR code of the PC");
   }
-  return normalized;
+  if (!pinnedRequest) throw new Error("This build of the phone app cannot sync over HTTPS. Install a new Android build");
+  try {
+    const { status, body } = await pinnedRequest(url, init.method ?? "GET", init.headers, init.body ?? null, fingerprint);
+    return new Response(body, { status });
+  } catch (error) {
+    if ((error as { code?: unknown }).code !== "ERR_CERTIFICATE_CHANGED") throw error;
+    throw new Error("The PC has another certificate than at pairing, so nothing was sent. If you reinstalled the PC app or moved its data, pair again");
+  }
 }
 
 /**
@@ -45,7 +75,7 @@ export async function pair(
   baseUrl: string,
   code: string,
 ): Promise<{ token: string; user_id: number }> {
-  const res = await fetch(normalizeUrl(baseUrl) + "/api/pair", {
+  const res = await send(baseUrl, "/api/pair", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ code: code.trim(), device_name: "Phone" }),
@@ -61,7 +91,7 @@ export async function getBootstrap(
   baseUrl: string,
   token: string,
 ): Promise<BootstrapJson> {
-  const res = await fetch(normalizeUrl(baseUrl) + "/api/v2/bootstrap", {
+  const res = await send(baseUrl, "/api/v2/bootstrap", {
     headers: { Authorization: `Bearer ${token}` },
   });
   if (!res.ok) {
@@ -84,7 +114,7 @@ export async function listConflicts(
   baseUrl: string,
   token: string,
 ): Promise<ConflictJson[]> {
-  const res = await fetch(normalizeUrl(baseUrl) + "/api/v2/conflicts?resolved=false", {
+  const res = await send(baseUrl, "/api/v2/conflicts?resolved=false", {
     headers: { Authorization: `Bearer ${token}` },
   });
   if (!res.ok) {
@@ -101,8 +131,9 @@ export async function resolveConflict(
   conflictId: number,
   choice: "device" | "server",
 ): Promise<{ resolved: boolean; applied: boolean }> {
-  const res = await fetch(
-    normalizeUrl(baseUrl) + `/api/v2/conflicts/${conflictId}/resolve`,
+  const res = await send(
+    baseUrl,
+    `/api/v2/conflicts/${conflictId}/resolve`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
@@ -147,7 +178,7 @@ export async function pushChanges(
     changes: changes.map((c) => ({ table: c.table, id: c.id, fields: c.fields, ...(c.base ? { base: c.base } : {}) })),
     snapshot_page: snapshotPage,
   };
-  const res = await fetch(normalizeUrl(baseUrl) + "/api/v2/sync", {
+  const res = await send(baseUrl, "/api/v2/sync", {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
     body: JSON.stringify(body),
@@ -258,7 +289,7 @@ export async function askQuestion(
   token: string,
   question: string,
 ): Promise<AskOutcome> {
-  const res = await fetch(normalizeUrl(baseUrl) + "/api/v2/ask", {
+  const res = await send(baseUrl, "/api/v2/ask", {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
     body: JSON.stringify({ question }),
@@ -301,7 +332,7 @@ export async function applyProposal(
   confirmed: boolean,
   idempotencyKey: string,
 ): Promise<ApplyOutcome> {
-  const res = await fetch(normalizeUrl(baseUrl) + "/api/v2/ask/apply", {
+  const res = await send(baseUrl, "/api/v2/ask/apply", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",

@@ -52,12 +52,13 @@ export default function SyncSecurityScreen() {
       <View style={card}>
         <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]}>PC sync</Text>
         <Text style={{ color: colors.muted }}>
-          Sync over your private LAN or Tailscale connection. Local logging works without a PC.
+          Sync over your private LAN or Tailscale connection. Scan the QR code: it also
+          holds the certificate of your PC. Local logging works without a PC.
         </Text>
         <TextInput
           accessibilityLabel="Sync API URL"
           style={input}
-          placeholder="http://192.168.1.10:8502"
+          placeholder="Address (scan the QR code)"
           placeholderTextColor={colors.muted}
           value={syncUrl}
           onChangeText={setSyncUrl}

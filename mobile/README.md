@@ -41,8 +41,9 @@ npm ci
 npm run android
 ```
 
-This makes a debug build. A release build for Android would block the plain HTTP
-of the sync (NJO-64). Use `npm run ios` for an iPhone. When the build is installed, `npm start`
+This makes a debug build. Build it again after an update that changes
+`modules/`: Expo Go and an older build do not have the HTTPS sync. `npm run ios`
+builds for an iPhone, which can sync only over plain HTTP (see below). When the build is installed, `npm start`
 starts only the development server.
 
 ## Pair with the PC
@@ -52,6 +53,9 @@ starts only the development server.
 2. In the PC app, open Settings, then Sync, and create a pairing code.
 3. In the phone app, open the Data tab, scan the QR code and tap Pair.
 
-The phone accepts only `http://` addresses for now. Do not set
-`EXPENSE_TRACKER_TLS=1` on the PC if you want to sync. The rules and the reason
+The sync uses HTTPS. The QR code holds the certificate fingerprint of the PC,
+and the phone accepts no other certificate, so an address typed by hand is not
+enough. A phone paired with an older version must be paired again. For an
+iPhone, or a phone build that is not updated yet, set `EXPENSE_TRACKER_TLS=0` on
+the PC: then the sync uses plain HTTP. The rules and the reason
 are in [sync-transport.md](./sync-transport.md).

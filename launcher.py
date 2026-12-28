@@ -64,6 +64,11 @@ def _tls_enabled() -> bool:
     return os.environ.get("EXPENSE_TRACKER_TLS") == "1"
 
 
+def _sync_tls_enabled() -> bool:
+    """HTTPS is the default of the phone sync API (as in api.py)."""
+    return os.environ.get("EXPENSE_TRACKER_TLS") != "0"
+
+
 def _local_url(port: int, path: str = "") -> str:
     scheme = "https" if _tls_enabled() else "http"
     return f"{scheme}://localhost:{port}{path}"
@@ -431,7 +436,7 @@ def _run_api() -> None:
     import uvicorn
     from api import app
     kwargs = {"host": "0.0.0.0", "port": port}
-    if _tls_enabled():
+    if _sync_tls_enabled():
         from make_cert import ensure_cert
         cert, key = ensure_cert()
         kwargs.update(ssl_certfile=cert, ssl_keyfile=key)
@@ -549,6 +554,7 @@ def _run_desktop(*, supervise: bool = True) -> None:
     window_closed = None
     failures = []
     guard_acquired = False
+    previous_cert_dir = os.environ.get("EXPENSE_TRACKER_CERT_DIR")
     try:
         listener = _bind_native_listener(sync_port)
         desktop_port = listener.getsockname()[1]
@@ -567,6 +573,9 @@ def _run_desktop(*, supervise: bool = True) -> None:
             return
         state = _prepare_state(project)
         secret = secrets.token_urlsafe(32)
+        # This process makes the pairing QR code, the child serves the API:
+        # both must use one certificate.
+        os.environ["EXPENSE_TRACKER_CERT_DIR"] = os.path.join(state, "certs")
         sync_child = _start_sync_api(project, state, sync_port)
         import uvicorn
         previous_state = os.environ.get("EXPENSE_TRACKER_DATA_DIR")
@@ -644,6 +653,10 @@ def _run_desktop(*, supervise: bool = True) -> None:
             listener.close()
         if sync_child is not None:
             _cleanup_children([sync_child])
+        if previous_cert_dir is None:
+            os.environ.pop("EXPENSE_TRACKER_CERT_DIR", None)
+        else:
+            os.environ["EXPENSE_TRACKER_CERT_DIR"] = previous_cert_dir
         if guard_acquired:
             _remove_stale_metadata()
             _release_instance_guard()
@@ -749,7 +762,7 @@ def _server_healthy(port: int) -> bool:
 
 def _api_healthy(port: int) -> bool:
     try:
-        url = (f"https://127.0.0.1:{port}/health" if _tls_enabled()
+        url = (f"https://127.0.0.1:{port}/health" if _sync_tls_enabled()
                else f"http://127.0.0.1:{port}/health")
         kwargs = {"timeout": 2}
         if url.startswith("https:"):
@@ -773,6 +786,14 @@ def _fail(message: str) -> None:
 def main(*, supervise: bool = True) -> None:
     if len(sys.argv) == 2 and sys.argv[1] == "--streamlit": _run_streamlit(); return
     if len(sys.argv) == 2 and sys.argv[1] == "--api": _run_api(); return
+    if len(sys.argv) == 3 and sys.argv[1] == "--api-health":
+        # For the server scripts: wait until the sync API answers.
+        deadline = time.monotonic() + float(sys.argv[2])
+        while not _api_healthy(_configured_sync_port()):
+            if time.monotonic() > deadline:
+                raise SystemExit(1)
+            time.sleep(0.5)
+        return
     if len(sys.argv) == 2 and sys.argv[1] == "--smoke": _smoke_check(); return
     if len(sys.argv) == 3 and sys.argv[1] == "--db-smoke": _database_smoke_check(sys.argv[2]); return
     if len(sys.argv) == 2 and sys.argv[1] == "--ocr-smoke": _ocr_smoke_check(); return

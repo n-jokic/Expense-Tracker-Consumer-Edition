@@ -28,7 +28,8 @@ def stored(desktop, record):
 def test_pair_list_and_revoke_a_phone(desktop):
     pairing = desktop.post("/sync/pairing-codes").json()
     payload = json.loads(pairing["payload"])
-    assert payload["code"] == pairing["code"] and payload["url"].startswith("http")
+    assert payload["code"] == pairing["code"] and payload["url"].startswith("https://")
+    assert len(payload["cert"]) == 64
     assert {len(row) for row in pairing["qr"]} == {len(pairing["qr"])}
     assert desktop.get("/sync")["devices"] == []  # not paired yet
 
