@@ -418,7 +418,8 @@ def book_unrealized_tax_accrual(user_id: int, year: int, *,
     booked = []
     try:
         holdings = s.query(Holding).filter(
-            Holding.user_id == user_id).all()
+            Holding.user_id == user_id,
+            Holding.deleted_at.is_(None)).all()
         for h in holdings:
             ref = "accrual:" + str(h.id) + ":" + str(year)
             dup = s.query(Income).filter(
