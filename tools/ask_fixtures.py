@@ -53,8 +53,12 @@ CASES = [
     ("compare this month vs last year", {}),
     ("compare Lidl this month vs last month", {}),
     ("Did I spend more on Healthcare this year than last year?", {}),
+    ("How much more did I spend this month than last month?", {}),
     ("compare last summer vs last spring", {}),
     ("was this winter more expensive than last winter for Utilities?", {}),
+    ("how much did I spend in the last 3 months", {}),
+    ("how much did I spend since October", {}),
+    ("can i afford a 50 euro purchase in March", {"purchase_eur": "50,00"}),
 ]
 
 

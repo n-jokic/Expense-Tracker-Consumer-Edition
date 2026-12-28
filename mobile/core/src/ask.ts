@@ -14,7 +14,7 @@ const PATTERNS: Array<[RegExp, string]> = [
     [/improve.*financ|financial.*improve|doing financially|help.*financ/, "__coach__"],
     [/search my|find my|show my .*(?:purchases?|transactions?|expenses?)/, "search_transactions"],
     [/can i afford|afford.*(?:€|eur|euro)|purchase/, "purchase_scenario"],
-    [/compare|higher.*than|more expensive|spen[dt] (?:more|less)\b.*than|spending.*vs|vs.*spending/, "compare_periods"],
+    [/compare|higher.*than|more expensive|(?:spen[dt]|how much) (?:more|less)\b.*than|spending.*vs|vs.*spending/, "compare_periods"],
     [/top.*merchant|merchant.*breakdown|where.*shop/, "merchant_breakdown"],
     [/category.*breakdown|biggest expense category|top spending categor/, "category_breakdown"],
     [/search.*(?:purchase|transaction)|spend at|spent at|how much at/, "search_transactions"],
@@ -42,7 +42,7 @@ const HISTORY_TOOLS = new Set([
 ]);
 
 // Periods that the month-based tools cannot answer.
-const OTHER_PERIOD = /\b(?:yesterday|today|tonight|weeks?|weekend|quarters?|years?|days)\b/;
+const OTHER_PERIOD = /\b(?:yesterday|today|tonight|weeks?|weekend|quarters?|years?|days|months|since)\b/;
 
 // Mirrors _COMPARED, _COMPARE_WORDS and _CATEGORY_HINTS in ai/router.py.
 const YEAR = (group: string) => `(?:(?: of|,)? (?<${group}>20\\d\\d|this year|last year))?`;
@@ -116,8 +116,14 @@ export function extractMonth(question: string, today: Date, tool = ""): YearMont
   for (const [name, month] of MONTHS) {
     if (new RegExp(`\\b${name}\\b`).test(q)) {
       // For a history tool, a month without a year is its latest occurrence.
-      const past = HISTORY_TOOLS.has(tool) && month > today.getMonth() + 1;
-      return { year: today.getFullYear() - (past ? 1 : 0), month };
+      if (HISTORY_TOOLS.has(tool) && month > today.getMonth() + 1) {
+        return { year: today.getFullYear() - 1, month };
+      }
+      // A purchase looks forward, to the next occurrence.
+      if (tool === "purchase_scenario" && month < today.getMonth() + 1) {
+        return { year: today.getFullYear() + 1, month };
+      }
+      return { year: today.getFullYear(), month };
     }
   }
   if (q.includes("last month") || q.includes("previous month")) {

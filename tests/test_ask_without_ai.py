@@ -40,7 +40,8 @@ def test_a_shop_question_finds_the_shop(user):
 
 @pytest.mark.parametrize("question", [
     "How much did I spend yesterday?", "How much did I spend this week?",
-    "How much did I spend this year?", "How much did I spend in 2024?"])
+    "How much did I spend this year?", "How much did I spend in 2024?",
+    "How much did I spend in the last 3 months?", "How much did I spend since October?"])
 def test_a_period_that_is_not_a_month_is_not_answered_with_the_month(question):
     assert fast_route(question) is None
 
@@ -129,6 +130,8 @@ def test_found_expenses_can_be_sent_to_the_page(desktop):
      "2026-03-01 2026-06-01", "2025-03-01 2025-06-01", "Transport"),
     ("Did I spend more on Healthcare this year than last year?",
      "2026-01-01 2027-01-01", "2025-01-01 2026-01-01", "Health"),
+    ("How much more did I spend this month than last month?",
+     "2026-12-01 2027-01-01", "2026-11-01 2026-12-01", None),
     ("Compare housing in June last year vs June this year",
      "2025-06-01 2025-07-01", "2026-06-01 2026-07-01", "Housing & Utilities"),
 ])
@@ -156,3 +159,21 @@ def test_the_answer_names_the_compared_periods(user):
     _spend(user, "Rent", 800.0, "Housing & Utilities", day=date(2025, 6, 1))
     answer = _answer(user, "Compare my grocery spending June 2024 vs June 2025")
     assert "€30.00 (2024-06-01 to before 2024-07-01) vs €45.00 (2025-06-01 to before 2025-07-01)" in answer
+
+
+def test_a_purchase_names_its_month_and_refuses_a_future_one(user):
+    today = date.today()
+    answer = _answer(user, "Can I afford €500?")
+    assert f"income minus spending of {today:%Y-%m}" in answer
+    ahead = today.replace(day=1) + timedelta(days=32)
+    result = try_deterministic(user, f"Can I afford €500 in {ahead:%B %Y}?")
+    assert f"{ahead:%Y-%m} has no complete income" in str(result)
+    # Without a year, a month that is over means the next one.
+    args = infer_deterministic_args(
+        "purchase_scenario", "Can I afford €500 in March?", date(2026, 12, 28))
+    assert (args["year"], args["month"]) == (2027, 3)
+
+
+def test_find_my_shop_purchases_searches_for_the_shop(user):
+    _spend(user, "Amazon order", 20.0)
+    assert "1 matching expense in all months" in _answer(user, "Find my Amazon purchases")

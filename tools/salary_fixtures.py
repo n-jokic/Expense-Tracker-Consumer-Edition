@@ -33,6 +33,10 @@ CASES = [
     ("latest_ended", date(2027, 1, 2), 10, date(2026, 12, 1)),
     ("latest_ended_clamped", date(2026, 3, 5), 10, date(2026, 1, 31)),
     ("latest_months_ago", date(2026, 6, 20), 10, date(2026, 2, 25)),
+    ("latest_day31_march", date(2026, 3, 28), 10, date(2026, 1, 31)),
+    ("latest_day31_leap", date(2028, 3, 1), 10, date(2028, 1, 31)),
+    ("day31_march", date(2026, 3, 29), 31, None),
+    ("latest_future", date(2026, 6, 20), 10, date(2026, 6, 25)),
     ("day30_apr", date(2026, 4, 15), 30, None),
 ]
 

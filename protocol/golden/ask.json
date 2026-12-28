@@ -169,6 +169,12 @@
       "tool": "compare_periods"
     },
     {
+      "ambiguous": false,
+      "args": {},
+      "q": "How much more did I spend this month than last month?",
+      "tool": "compare_periods"
+    },
+    {
       "q": "compare last summer vs last spring",
       "tool": null
     },
@@ -177,6 +183,24 @@
       "args": {},
       "q": "was this winter more expensive than last winter for Utilities?",
       "tool": "compare_periods"
+    },
+    {
+      "q": "how much did I spend in the last 3 months",
+      "tool": null
+    },
+    {
+      "q": "how much did I spend since October",
+      "tool": null
+    },
+    {
+      "ambiguous": false,
+      "args": {
+        "month": 3,
+        "purchase_eur": 5000.0,
+        "year": 2026
+      },
+      "q": "can i afford a 50 euro purchase in March",
+      "tool": "purchase_scenario"
     }
   ],
   "meta": {
