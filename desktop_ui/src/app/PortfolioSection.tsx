@@ -3,7 +3,7 @@ import type {
   ApiClient, Bootstrap, PortfolioHolding, PortfolioImportInput, PortfolioImportPreview, PortfolioResponse,
 } from '../api/client';
 import { DateLineChart, DonutChart } from '../components/charts';
-import { EmptyState, ErrorState, LoadingState } from '../components/States';
+import { ConfirmState, EmptyState, ErrorState, LoadingState } from '../components/States';
 import { todayIso, usePlanActions, withCurrent } from './planActions';
 
 const TEMPLATE = 'external_id,trade_date,side,symbol,name,quantity,price,currency,fees,tax,fx_rate,account_ref,broker\n';
@@ -39,7 +39,7 @@ export function PortfolioSection({ client, csrfToken, onChanged }: {
     }
   }
 
-  const { busy, error, message, run } = usePlanActions('portfolio', async () => {
+  const { busy, error, message, question, run } = usePlanActions('portfolio', async () => {
     await Promise.all([reload(), onChanged()]);
   });
 
@@ -62,10 +62,10 @@ export function PortfolioSection({ client, csrfToken, onChanged }: {
   async function submitSale(event: FormEvent, holding: PortfolioHolding) {
     event.preventDefault();
     if (!csrfToken) return;
-    const result = await run(`sell:${holding.id}`, (key) => client.sellHolding(holding.id, {
+    const result = await run(`sell:${holding.id}`, (key, confirmed) => client.sellHolding(holding.id, {
       quantity: Number(sale.quantity), price: Number(sale.price), sell_date: sale.date,
       withheld_tax_eur: Number(sale.tax),
-    }, csrfToken, holding.revision, key));
+    }, csrfToken, holding.revision, key, confirmed));
     if (result !== 'failed') setOpen(null);
   }
 
@@ -111,6 +111,7 @@ export function PortfolioSection({ client, csrfToken, onChanged }: {
   return (
     <section>
       <h2>Portfolio</h2>
+      {question && <ConfirmState question={question} />}
       {(error || message) && (error ? <ErrorState message={error} /> : <p className="state-card" role="status">{message}</p>)}
       {holdings.length === 0 ? <EmptyState message="No portfolio holdings yet." /> : (
         <>
@@ -303,7 +304,7 @@ export function PortfolioSection({ client, csrfToken, onChanged }: {
               </>
             )}
             {(['rejected', 'unsupported'] as const).map((kind) => preview.result[kind].length > 0 && (
-              <details key={kind} open={kind === 'rejected'}>
+              <details key={kind} open={kind === 'rejected' || preview.result[kind].some((row) => row.issue.startsWith('currency'))}>
                 <summary>{kind === 'rejected' ? 'Rejected rows' : 'Rows that are not supported and are skipped'}</summary>
                 <ul>{preview.result[kind].map((row) => <li key={row.row}>Row {row.row}: {row.issue}</li>)}</ul>
               </details>

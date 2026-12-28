@@ -1,6 +1,24 @@
 export type ApiClient = ReturnType<typeof createApiClient>;
 
-export type Session = { authenticated: boolean; user: Record<string, unknown> | null; csrf_token?: string | null };
+export type Session = {
+  authenticated: boolean; user: Record<string, unknown> | null; csrf_token?: string | null;
+  setup_complete?: boolean | null; registration_enabled?: boolean;
+};
+export type RegisterInput = { username: string; email: string; password: string; display_name: string };
+// First setup (NJO-49). Preferences send `revision` as If-Match.
+export type SetupPreferences = {
+  default_currency: string; monthly_budget: number; rates: Record<string, number>; revision: string;
+};
+type OpeningRow = Record<string, string | number>;
+export type OpeningInput = {
+  as_of: string; unallocated_cash_eur: number; savings_goals: OpeningRow[];
+  term_deposits: OpeningRow[]; loans: OpeningRow[]; holdings: OpeningRow[];
+};
+export type OpeningPreview = {
+  existing_unallocated_eur: number; unallocated_cash_eur: number; resulting_unallocated_eur: number;
+  opening_adjustment_eur: number; liquid_savings_eur: number; term_deposits_eur: number;
+  loan_principal_eur: number; holding_cost_eur: number;
+};
 export type Me = Record<string, unknown>;
 export type Bootstrap = {
   user_id: number; revision: number;
@@ -13,7 +31,7 @@ export type Bootstrap = {
   taxonomy: { categories: string[]; subcategories: Record<string, string[]> };
   server_time: string;
 };
-export type LoginResult = { user: Me; csrf_token: string };
+export type LoginResult = { user: Me; csrf_token: string; setup_complete?: boolean };
 export type DashboardScalar = string | number | boolean;
 export type DashboardFilter = {
   field: string;
@@ -113,11 +131,24 @@ export type MutationResponse = {
   changed: boolean; revision: number | null; affected_ids: string[];
   undo_token: string | null; message: string | null;
 };
+// The server converts `amount` in `currency` to EUR with the user's rates.
 export type ExpenseCreateInput = {
-  description: string; amount_eur: number; category?: string; subcategory?: string;
-  date?: string; notes?: string; currency?: string; amount?: number;
+  description: string; amount: number; currency: string; category?: string; subcategory?: string;
+  date?: string; notes?: string; recurring?: boolean; reject_duplicate?: boolean;
+  suggestion?: { source: string; category: string; confidence: number | null };
 };
-export type ExpensePatchInput = Partial<ExpenseCreateInput>;
+export type ExpensePatchInput = Partial<Pick<ExpenseCreateInput,
+  'description' | 'amount' | 'currency' | 'category' | 'subcategory' | 'date' | 'notes'>>;
+// Activity history over all months (NJO-44). Changes send `revision` as If-Match.
+export type HistoryExpense = {
+  id: string; date: string | null; category: string; subcategory: string; description: string;
+  amount: number; currency: string; amount_eur: number; notes: string; revision: string;
+};
+export type ExpenseHistory = { total: number; offset: number; items: HistoryExpense[] };
+export type ExpenseHistoryQuery = {
+  search?: string; categories?: string[]; currencies?: string[];
+  deleted?: boolean; limit?: number; offset?: number;
+};
 export type TravelTrip = {
   id: string; name: string; destination: string; start_date: string | null; end_date: string | null;
   envelope_eur: number; envelope_amount: number | null; envelope_currency: string; dest_currency: string;
@@ -210,6 +241,11 @@ export type DataSettings = {
     last_at: string | null; last_status: string | null; last_error: string | null; revision: string;
   };
   inbox: { host: string; user: string; password_set: boolean; revision: string };
+  email: Omit<EmailSettingsInput, 'password'> & { password_set: boolean; revision: string };
+};
+export type EmailSettingsInput = {
+  enabled: boolean; alert_email: string; host: string; port: number; user: string;
+  password: string | null; reminder_days: number; weekly_summary: boolean;
 };
 export type SettingsCategories = { categories: SettingsCategory[]; revision: string };
 // Plan recurring templates (NJO-13). Changes send `revision` as If-Match.
@@ -764,6 +800,8 @@ export async function withOperationKey<T>(keys: OperationKeys, scope: string,
   }
 }
 
+const confirmation = (confirmed: boolean) => (confirmed ? '?confirmed=true' : '');
+
 export function createApiClient(baseUrl = '') {
   // Dashboard mutations carry an Idempotency-Key that is stable across
   // retries of the SAME logical action (same scope). The key is released
@@ -893,8 +931,16 @@ export function createApiClient(baseUrl = '') {
       return get<ActivityExpenses>(`/api/web/v1/activity/expenses?${params.toString()}`);
     },
     createExpense: (body: ExpenseCreateInput, csrfToken: string, idempotencyKey?: string) => post<MutationResponse>('/api/web/v1/activity/expenses', body, csrfToken, idempotencyKey),
-    updateExpense: (id: string, body: ExpensePatchInput, csrfToken: string, idempotencyKey?: string) => patch<MutationResponse>(`/api/web/v1/activity/expenses/${encodeURIComponent(id)}`, body, csrfToken, undefined, idempotencyKey),
-    deleteExpense: (id: string, csrfToken: string, idempotencyKey?: string) => remove<MutationResponse>(`/api/web/v1/activity/expenses/${encodeURIComponent(id)}`, csrfToken, undefined, idempotencyKey),
+    expenseHistory: ({ search = '', categories = [], currencies = [], deleted = false, limit = 50, offset = 0 }: ExpenseHistoryQuery = {}) => {
+      const params = new URLSearchParams({ search, deleted: String(deleted), limit: String(limit), offset: String(offset) });
+      categories.forEach((category) => params.append('category', category));
+      currencies.forEach((currency) => params.append('currency', currency));
+      return get<ExpenseHistory>(`/api/web/v1/activity/history?${params.toString()}`);
+    },
+    updateExpense: (id: string, body: ExpensePatchInput, csrfToken: string, revision: string, idempotencyKey?: string) => patch<MutationResponse>(`/api/web/v1/activity/expenses/${encodeURIComponent(id)}`, body, csrfToken, revision, idempotencyKey),
+    deleteExpense: (id: string, csrfToken: string, revision: string, idempotencyKey?: string) => remove<MutationResponse>(`/api/web/v1/activity/expenses/${encodeURIComponent(id)}`, csrfToken, revision, idempotencyKey),
+    trashExpenses: (items: Array<{ id: string; revision: string }>, csrfToken: string, idempotencyKey?: string) => post<MutationResponse>('/api/web/v1/activity/expenses/trash', { items }, csrfToken, idempotencyKey),
+    restoreExpense: (id: string, csrfToken: string, revision: string, idempotencyKey?: string) => post<MutationResponse>(`/api/web/v1/activity/expenses/${encodeURIComponent(id)}/restore`, {}, csrfToken, idempotencyKey, revision),
     undoExpense: (tokenId: string, csrfToken: string, idempotencyKey?: string) => post<MutationResponse>('/api/web/v1/activity/undo', { token_id: tokenId }, csrfToken, idempotencyKey),
     analyzeReceipt: (file: File, csrfToken?: string) => {
       const form = new FormData();
@@ -992,15 +1038,15 @@ export function createApiClient(baseUrl = '') {
       post<MutationResponse>('/api/web/v1/plan/savings/deposit', body, csrfToken, idempotencyKey),
     withdrawFromSavings: (body: SavingsWithdrawInput, csrfToken: string, idempotencyKey?: string) =>
       post<MutationResponse>('/api/web/v1/plan/savings/withdraw', body, csrfToken, idempotencyKey),
-    restoreSavingsRow: (savingsId: string, csrfToken: string, idempotencyKey?: string) =>
-      post<MutationResponse>(`/api/web/v1/plan/savings/rows/${encodeURIComponent(savingsId)}/restore`, {}, csrfToken, idempotencyKey),
+    restoreSavingsRow: (savingsId: string, csrfToken: string, idempotencyKey?: string, confirmed = false) =>
+      post<MutationResponse>(`/api/web/v1/plan/savings/rows/${encodeURIComponent(savingsId)}/restore${confirmation(confirmed)}`, {}, csrfToken, idempotencyKey),
     savingsRecords: () => get<SavingsRecords>('/api/web/v1/plan/savings/entries'),
     editSavingsGoal: (body: SavingsGoalEditInput, csrfToken: string, revision: string, idempotencyKey?: string) =>
       patch<MutationResponse>('/api/web/v1/plan/savings/goals', body, csrfToken, revision, idempotencyKey),
-    editSavingsEntry: (id: string, body: SavingsEntryEditInput, csrfToken: string, revision: string, idempotencyKey?: string) =>
-      patch<MutationResponse>(`/api/web/v1/plan/savings/entries/${encodeURIComponent(id)}`, body, csrfToken, revision, idempotencyKey),
-    trashSavingsEntry: (id: string, csrfToken: string, revision: string, idempotencyKey?: string) =>
-      remove<MutationResponse>(`/api/web/v1/plan/savings/entries/${encodeURIComponent(id)}`, csrfToken, revision, idempotencyKey),
+    editSavingsEntry: (id: string, body: SavingsEntryEditInput, csrfToken: string, revision: string, idempotencyKey?: string, confirmed = false) =>
+      patch<MutationResponse>(`/api/web/v1/plan/savings/entries/${encodeURIComponent(id)}${confirmation(confirmed)}`, body, csrfToken, revision, idempotencyKey),
+    trashSavingsEntry: (id: string, csrfToken: string, revision: string, idempotencyKey?: string, confirmed = false) =>
+      remove<MutationResponse>(`/api/web/v1/plan/savings/entries/${encodeURIComponent(id)}${confirmation(confirmed)}`, csrfToken, revision, idempotencyKey),
     editSavingsTerm: (id: string, body: SavingsTermEditInput, csrfToken: string, revision: string, idempotencyKey?: string) =>
       patch<MutationResponse>(`/api/web/v1/plan/savings/terms/${encodeURIComponent(id)}`, body, csrfToken, revision, idempotencyKey),
     savingsTerms: () => get<PlanSavingsTermsResponse>('/api/web/v1/plan/savings/terms'),
@@ -1044,8 +1090,8 @@ export function createApiClient(baseUrl = '') {
     portfolio: () => get<PortfolioResponse>('/api/web/v1/portfolio'),
     buyHolding: (body: PortfolioBuyInput, csrfToken: string, idempotencyKey?: string) =>
       post<MutationResponse>('/api/web/v1/portfolio/buys', body, csrfToken, idempotencyKey),
-    sellHolding: (id: string, body: PortfolioSellInput, csrfToken: string, revision: string, idempotencyKey?: string) =>
-      post<MutationResponse>(`/api/web/v1/portfolio/holdings/${encodeURIComponent(id)}/sell`, body, csrfToken, idempotencyKey, revision),
+    sellHolding: (id: string, body: PortfolioSellInput, csrfToken: string, revision: string, idempotencyKey?: string, confirmed = false) =>
+      post<MutationResponse>(`/api/web/v1/portfolio/holdings/${encodeURIComponent(id)}/sell${confirmation(confirmed)}`, body, csrfToken, idempotencyKey, revision),
     removeHolding: (id: string, csrfToken: string, revision: string, idempotencyKey?: string) =>
       remove<MutationResponse>(`/api/web/v1/portfolio/holdings/${encodeURIComponent(id)}`, csrfToken, revision, idempotencyKey),
     refreshPrices: (csrfToken: string, idempotencyKey?: string) =>
@@ -1102,6 +1148,10 @@ export function createApiClient(baseUrl = '') {
       post<MutationResponse>('/api/web/v1/data/github/run', {}, csrfToken, idempotencyKey),
     saveInbox: (body: { host: string; user: string; password: string | null }, csrfToken: string, revision: string, idempotencyKey?: string) =>
       post<MutationResponse>('/api/web/v1/data/inbox', body, csrfToken, idempotencyKey, revision),
+    saveEmailAlerts: (body: EmailSettingsInput, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      post<MutationResponse>('/api/web/v1/data/email', body, csrfToken, idempotencyKey, revision),
+    sendTestEmail: (csrfToken: string, idempotencyKey?: string) =>
+      post<MutationResponse>('/api/web/v1/data/email/test', {}, csrfToken, idempotencyKey),
     categories: () => get<SettingsCategories>('/api/web/v1/settings/categories'),
     addCategory: (body: { name: string; subcategories: string[] }, csrfToken: string, revision: string, idempotencyKey?: string) =>
       post<MutationResponse>('/api/web/v1/settings/categories', body, csrfToken, idempotencyKey, revision),
@@ -1157,6 +1207,15 @@ export function createApiClient(baseUrl = '') {
     },
     exchangeStartupSecret: (secret: string) => post<{ ready: boolean }>('/api/web/v1/session/exchange', { secret }),
     login: (username: string, password: string) => post<LoginResult>('/api/web/v1/session/login', { username, password }),
+    register: (body: RegisterInput, idempotencyKey: string) =>
+      post<{ created: boolean }>('/api/web/v1/session/register', body, undefined, idempotencyKey),
+    setupPreferences: () => get<SetupPreferences>('/api/web/v1/setup/preferences'),
+    saveSetupPreferences: (body: { default_currency: string; rate: number | null; monthly_budget: number }, csrfToken: string, revision: string, idempotencyKey: string) =>
+      post<MutationResponse>('/api/web/v1/setup/preferences', body, csrfToken, idempotencyKey, revision),
+    previewOpening: (body: OpeningInput, csrfToken: string) =>
+      post<OpeningPreview>('/api/web/v1/setup/opening/preview', body, csrfToken),
+    finishSetup: (body: OpeningInput, csrfToken: string, idempotencyKey: string) =>
+      post<MutationResponse>('/api/web/v1/setup/opening', body, csrfToken, idempotencyKey),
     logout: (csrfToken: string) => fetch(`${baseUrl}/api/web/v1/session`, {
       method: 'DELETE', credentials: 'include', headers: { 'X-CSRF-Token': csrfToken },
     }).then(async (response) => {

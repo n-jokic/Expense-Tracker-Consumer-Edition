@@ -1,4 +1,4 @@
-"""services/daily_jobs.py — work that must happen once a day without a click.
+"""services/daily_jobs.py — backups and alert emails that need no click.
 
 The legacy app does this whenever a page opens (app.py). The desktop app has
 no such page run, so the launcher starts one background loop instead."""
@@ -18,6 +18,7 @@ def run_due_jobs() -> None:
     failed job must not stop the others."""
     import db as db_module
     from github_backup import maybe_auto_backup
+    from services.alert_emails import send_due_emails
     try:
         db_module.init_db()
         db_module.backup_db()
@@ -30,7 +31,11 @@ def run_due_jobs() -> None:
         try:
             maybe_auto_backup(user_id, db_module.get_settings(user_id))
         except Exception:
-            log.exception("daily jobs failed for user %s", user_id)
+            log.exception("GitHub backup failed for user %s", user_id)
+        try:
+            send_due_emails(user_id)
+        except Exception:
+            log.exception("alert emails failed for user %s", user_id)
 
 
 def start(stop: threading.Event) -> None:

@@ -263,6 +263,31 @@ def test_dashboard_with_start_month_template_no_crash(ui_user):
         "fixed-costs metric missing from dashboard"
 
 
+def test_savings_page_asks_before_a_negative_balance(ui_user):
+    from db import get_savings
+    from services.commands import deposit_to_goal, withdraw_from_goal
+    add_income(ui_user, {"date": date.today(), "source": "S",
+                         "income_type": "Salary", "budgeted": 100.0,
+                         "budgeted_eur": 100.0, "actual": 100.0,
+                         "actual_eur": 100.0, "currency": "EUR", "notes": ""})
+    deposit_to_goal(ui_user, "Trip", 100.0,
+                    entry_date=date.today() - timedelta(days=5))
+    withdraw_from_goal(ui_user, "Trip", 80.0)
+    at = _authenticated(ui_user)
+    at.switch_page(os.path.join(APP_DIR, "app_pages", "savings.py"))
+    at.run()
+    at.button(key="sav_del_btn").click().run()
+    assert not at.exception, at.exception
+    assert "the balance of Trip would be -80.00 €" in _text(at.warning)
+    assert len(get_savings(ui_user)) == 2
+    at.button(key="sav_confirm_no").click().run()
+    assert "would be -80.00" not in _text(at.warning)
+    at.button(key="sav_del_btn").click().run()
+    at.button(key="sav_confirm_yes").click().run()
+    assert not at.exception, at.exception
+    assert get_savings(ui_user)["deposited_eur"].tolist() == [-80.0]
+
+
 def test_savings_page_goal_cards_and_term_deposits(ui_user):
     """The new savings page must render goal cards (with quick-action buttons)
     and term-deposit account cards when the user has data."""

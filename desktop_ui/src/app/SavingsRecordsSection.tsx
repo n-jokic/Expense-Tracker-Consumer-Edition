@@ -3,7 +3,7 @@ import type {
   ApiClient, Bootstrap, SavingsEntry, SavingsGoalRow, SavingsRecords, SavingsTermRow,
 } from '../api/client';
 import { DateLineChart } from '../components/charts';
-import { EmptyState, ErrorState } from '../components/States';
+import { ConfirmState, EmptyState, ErrorState } from '../components/States';
 import { todayIso, usePlanActions, withCurrent } from './planActions';
 
 export function TermEditForm({ term, goals, currencies, client, csrfToken, onChanged, onClose }: {
@@ -104,7 +104,7 @@ export function SavingsRecordsSection({ client, csrfToken, bootstrap, goals, ter
     }
   }
 
-  const { busy, error, message, run } = usePlanActions('savings-edit', onChanged);
+  const { busy, error, message, question, run } = usePlanActions('savings-edit', onChanged);
 
   // Every savings change on the page reloads the goals or the terms.
   useEffect(() => { void reload(); }, [client, goals, terms]);
@@ -130,15 +130,15 @@ export function SavingsRecordsSection({ client, csrfToken, bootstrap, goals, ter
   async function saveEntry(event: FormEvent) {
     event.preventDefault();
     if (!csrfToken || !entry) return;
-    const result = await run(`edit:${entry.id}`, (key) => client.editSavingsEntry(entry.id, {
+    const result = await run(`edit:${entry.id}`, (key, confirmed) => client.editSavingsEntry(entry.id, {
       date: draft.date, amount: Number(draft.amount), currency: draft.currency,
       target_eur: Number(draft.target), interest_rate: Number(draft.rate), notes: draft.notes,
-    }, csrfToken, entry.revision, key));
+    }, csrfToken, entry.revision, key, confirmed));
     if (result !== 'failed') setEntry(null);
   }
 
-  function act(scope: string, request: (csrf: string, key: string) => Promise<{ message: string | null }>) {
-    if (csrfToken) void run(scope, (key) => request(csrfToken, key));
+  function act(scope: string, request: (csrf: string, key: string, confirmed: boolean) => Promise<{ message: string | null }>) {
+    if (csrfToken) void run(scope, (key, confirmed) => request(csrfToken, key, confirmed));
   }
 
   if (loadError) return <ErrorState message={loadError} />;
@@ -166,6 +166,7 @@ export function SavingsRecordsSection({ client, csrfToken, bootstrap, goals, ter
   return (
     <section>
       <h2>Savings progress</h2>
+      {question && <ConfirmState question={question} />}
       {(error || message) && (error ? <ErrorState message={error} /> : <p className="state-card" role="status">{message}</p>)}
       <div className="kpi-grid">
         <section className="state-card"><p className="muted">Saved this year</p><strong className="kpi-value">{eur(records.saved_this_year_eur)}</strong></section>
@@ -259,7 +260,7 @@ export function SavingsRecordsSection({ client, csrfToken, bootstrap, goals, ter
                           <button type="button" disabled={busy} aria-label={`Edit ${label}`} onClick={() => openEntry(row)}>Edit</button>
                           {row.owner === null && (
                             <button type="button" disabled={busy} aria-label={`Move ${label} to trash`}
-                                    onClick={() => act(`trash:${row.id}`, (csrf, key) => client.trashSavingsEntry(row.id, csrf, row.revision, key))}>
+                                    onClick={() => act(`trash:${row.id}`, (csrf, key, confirmed) => client.trashSavingsEntry(row.id, csrf, row.revision, key, confirmed))}>
                               Move to trash
                             </button>
                           )}
@@ -319,7 +320,7 @@ export function SavingsRecordsSection({ client, csrfToken, bootstrap, goals, ter
               <span>{row.goal_name}<small className="muted">{` · ${row.date ?? 'no date'} · ${eur(row.amount_eur)}`}</small></span>
               {row.owner === null && (
                 <button type="button" disabled={busy} aria-label={`Restore ${row.goal_name} entry of ${row.date ?? 'no date'}`}
-                        onClick={() => act(`restore:${row.id}`, (csrf, key) => client.restoreSavingsRow(row.id, csrf, key))}>Restore</button>
+                        onClick={() => act(`restore:${row.id}`, (csrf, key, confirmed) => client.restoreSavingsRow(row.id, csrf, key, confirmed))}>Restore</button>
               )}
             </article>
           ))}
