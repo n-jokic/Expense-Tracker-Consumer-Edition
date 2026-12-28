@@ -1281,6 +1281,8 @@ def _system_leg_owner(s, user_id: int, row) -> str | None:
     System legs are written — and reversed — ONLY by their owning commands:
       * accrual_key 'savings-interest:...'  — monthly interest posting;
       * settlement_ref 'term-settle:...'    — term settlement credits;
+      * settlement_ref 'term-edit:...'      — goal debits and credits of an
+        edited term amount;
       * settlement_ref 'wishlist-buy:...'   — wishlist buy/refund debits
         (refund tombstones keep the prefix: restoring one would double-count
         the reversal);
@@ -1298,6 +1300,8 @@ def _system_leg_owner(s, user_id: int, row) -> str | None:
     ref = str(getattr(row, "settlement_ref", "") or "")
     if ref.startswith("term-settle:"):
         return "term settlement"
+    if ref.startswith("term-edit:"):
+        return "term deposit"
     if ref.startswith("wishlist-buy:"):
         return "wishlist buy/refund"
     if ref:
@@ -1314,20 +1318,23 @@ def _system_leg_owner(s, user_id: int, row) -> str | None:
     return None
 
 
-def soft_delete_savings_row_checked(user_id: int, savings_id: str) -> CommandResult:
+def soft_delete_savings_row_checked(user_id: int, savings_id: str,
+                                    session=None) -> CommandResult:
     """Soft-delete ONE savings row from the page's row editor — reject system
     legs (E4/R3): trashing a leg of another money flow would release or
     double-count money the owning flow still tracks. Ordinary deposits and
-    withdrawals move to the trash exactly as the page intends."""
+    withdrawals move to the trash exactly as the page intends.
+
+    With ``session``, the caller owns the transaction: it commits and bumps
+    the revision (also in update_savings_row_checked)."""
     from datetime import datetime, timezone
     from db import Savings, log_audit
-    s = _session()
+    s = session or _session()
     try:
         row = s.query(Savings).filter(
             Savings.id == str(savings_id),
             Savings.user_id == user_id).first()
         if row is None:
-            s.rollback()
             return CommandResult(changed=False, revision=None, affected_ids=())
         owner = _system_leg_owner(s, user_id, row)
         if owner == "term deposit":
@@ -1345,13 +1352,15 @@ def soft_delete_savings_row_checked(user_id: int, savings_id: str) -> CommandRes
         row.deleted_at = datetime.now(timezone.utc)
         log_audit(s, user_id, "DELETE", "savings", str(row.id),
                   {"soft": True, "row_delete": True})
-        s.commit()
+        if session is None:
+            s.commit()
     except Exception:
         s.rollback()
         raise
     finally:
-        s.close()
-    return CommandResult(changed=True, revision=_bump(user_id),
+        if session is None:
+            s.close()
+    return CommandResult(changed=True, revision=None if session else _bump(user_id),
                          affected_ids=(str(row.id),))
 
 
@@ -1365,7 +1374,7 @@ _ROW_MARKER_FIELDS = {"accrual_key": "accrual marker",
 
 
 def update_savings_row_checked(user_id: int, savings_id: str,
-                               updates: dict) -> CommandResult:
+                               updates: dict, session=None) -> CommandResult:
     """Edit ONE savings row from the page's row editor — system legs keep the
     fields their owning flow depends on (E4/R3 + rework R1/R2).
 
@@ -1380,7 +1389,7 @@ def update_savings_row_checked(user_id: int, savings_id: str,
     previous editor semantics: every supplied field is applied."""
     from datetime import datetime as _datetime
     from db import Savings, log_audit
-    s = _session()
+    s = session or _session()
     try:
         row = s.query(Savings).filter(
             Savings.id == str(savings_id),
@@ -1428,20 +1437,21 @@ def update_savings_row_checked(user_id: int, savings_id: str,
                         "account and cannot be edited here.")
                 clean.pop("notes")
         if not clean:
-            s.rollback()
             return CommandResult(changed=False, revision=None,
                                  affected_ids=(str(savings_id),))
         for k, v in clean.items():
             if hasattr(row, k):
                 setattr(row, k, v)
         log_audit(s, user_id, "UPDATE", "savings", str(savings_id), clean)
-        s.commit()
+        if session is None:
+            s.commit()
     except Exception:
         s.rollback()
         raise
     finally:
-        s.close()
-    return CommandResult(changed=True, revision=_bump(user_id),
+        if session is None:
+            s.close()
+    return CommandResult(changed=True, revision=None if session else _bump(user_id),
                          affected_ids=(str(savings_id),))
 
 
