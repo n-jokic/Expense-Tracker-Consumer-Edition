@@ -198,12 +198,23 @@ class BudgetRow(BaseModel):
     category: str
     subcategory: str
     budgeted_eur: float
+    spent_eur: float
 
 
 class BudgetRowsResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     rows: list[BudgetRow] = Field(max_length=_MAX_BUDGET_ROWS)
+    # The overall monthly budget (0 = none) and all spending of this month.
+    overall_budget_eur: float
+    month_spent_eur: float
+
+
+class BudgetSuggestion(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    category: str
+    amount_eur: float
 
 
 # ── Wave 5D-1: savings request bodies ────────────────────────────────────────
@@ -476,12 +487,31 @@ def register_plan_routes(
     def budget_rows(
         year: int | None = Query(default=None),
         month: int | None = Query(default=None),
+        all_months: bool = Query(default=False),
         user: dict[str, Any] = Depends(current_user),
     ) -> BudgetRowsResponse:
+        uid = int(user["user_id"])
         rows = budget_commands.list_budget_rows(
-            int(user["user_id"]), year=year, month=month,
+            uid, year=year, month=month, all_months=all_months,
             limit=_MAX_BUDGET_ROWS)
-        return BudgetRowsResponse(rows=[BudgetRow(**row) for row in rows])
+        return BudgetRowsResponse(
+            rows=[BudgetRow(**row) for row in rows],
+            overall_budget_eur=_number(
+                db.get_settings(uid).get("monthly_budget")),
+            month_spent_eur=_number(
+                finance.get_expense_summary(uid)["spent_eur"]))
+
+    @router.get("/plan/budgets/suggestions",
+                response_model=list[BudgetSuggestion],
+                responses=_ERROR_RESPONSES)
+    def budget_suggestions(user: dict[str, Any] = Depends(current_user)):
+        """Monthly amounts from the last six months with expenses, as on the
+        legacy page. Nothing is saved."""
+        import forecasting
+        suggested = forecasting.suggest_budgets(
+            db.get_expenses(int(user["user_id"])))
+        return [BudgetSuggestion(category=str(category), amount_eur=amount)
+                for category, amount in sorted(suggested.items())]
 
     @router.post("/plan/budgets", response_model=MutationResponse,
                  responses=_MUTATION_ERROR_RESPONSES)
