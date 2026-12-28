@@ -145,6 +145,60 @@ export function LineChart({ series, xLabels, ariaLabel }: {
   );
 }
 
+/** Lines on a real time axis: series can have different dates and lengths. */
+export function DateLineChart({ series, ariaLabel, format = eur }: {
+  series: Array<{ label: string; points: Array<{ date: string; value: number }> }>;
+  ariaLabel: string;
+  format?: (value: number) => string;
+}) {
+  const usable = series
+    .map((line, index) => ({ ...line, color: CHART_PALETTE[index % CHART_PALETTE.length] }))
+    .filter((line) => line.points.length > 0);
+  if (usable.length === 0) return null;
+  const width = 320;
+  const height = 150;
+  const pad = 8;
+  const padB = 22;
+  const all = usable.flatMap((line) => line.points);
+  const values = all.map((point) => point.value);
+  const top = Math.max(...values, 0);
+  const yFor = makeScaler(Math.min(...values, 0), top, 18, height - padB);
+  const times = all.map((point) => Date.parse(point.date));
+  const start = Math.min(...times);
+  const end = Math.max(...times);
+  const xFor = (date: string) => (end === start ? width / 2
+    : pad + ((Date.parse(date) - start) / (end - start)) * (width - pad * 2));
+  const dates = all.map((point) => point.date).sort();
+  const summary = usable.map((line) => {
+    const last = line.points[line.points.length - 1];
+    return `${line.label} ${format(last.value)} on ${last.date}`;
+  }).join('; ');
+  return (
+    <figure className="chart-figure">
+      <svg role="img" aria-label={`${ariaLabel}: ${summary}`} viewBox={`0 0 ${width} ${height}`} focusable="false">
+        <line className="chart-axis" x1={pad} y1={yFor(0).toFixed(2)} x2={width - pad} y2={yFor(0).toFixed(2)} />
+        <text className="chart-label" x={pad} y={10}>{format(top)}</text>
+        {usable.map((line) => (
+          <g key={line.label}>
+            <polyline
+              points={line.points.map((point) => `${xFor(point.date).toFixed(2)},${yFor(point.value).toFixed(2)}`).join(' ')}
+              fill="none" stroke={line.color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"
+            />
+            {line.points.map((point, pointIndex) => (
+              <circle key={`${point.date}-${pointIndex}`} cx={xFor(point.date).toFixed(2)} cy={yFor(point.value).toFixed(2)} r={2} fill={line.color}>
+                <title>{`${line.label}, ${point.date}: ${format(point.value)}`}</title>
+              </circle>
+            ))}
+          </g>
+        ))}
+        <text className="chart-label" x={pad} y={height - 8}>{dates[0]}</text>
+        {end > start && <text className="chart-label" x={width - pad} y={height - 8} textAnchor="end">{dates[dates.length - 1]}</text>}
+      </svg>
+      <Legend items={usable} />
+    </figure>
+  );
+}
+
 export function BarChart({ bars, targetLines, ariaLabel }: {
   bars: Array<{ label: string; value: number; tone?: ChartTone }>;
   targetLines?: Array<{ value: number; label: string }>;

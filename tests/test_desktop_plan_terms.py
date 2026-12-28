@@ -109,7 +109,8 @@ def _term_post(client: TestClient, account_id: str, action: str, key=None,
 
 # ── GET /plan/savings/terms ───────────────────────────────────────────────────
 
-_TERM_FIELDS = {"id", "goal_name", "name", "amount_eur", "currency",
+_TERM_FIELDS = {"amount", "early_annual_rate", "revision",
+                "id", "goal_name", "name", "amount_eur", "currency",
                 "annual_rate", "current_value_eur", "maturity_value_eur",
                 "days_left", "matured", "status", "start_date",
                 "maturity_date"}

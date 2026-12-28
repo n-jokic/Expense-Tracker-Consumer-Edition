@@ -740,13 +740,15 @@ def create_opening_snapshot(user_id: int, payload: dict) -> CommandResult:
 def deposit_to_goal(user_id: int, goal_name: str, amount_eur: float, *,
                     entry_date=None, target_eur: float = 0.0,
                     deposited: float | None = None, currency: str = "EUR",
-                    interest_rate: float = 0.0, notes: str = "") -> CommandResult:
+                    interest_rate: float = 0.0, notes: str = "",
+                    income_id: str | None = None) -> CommandResult:
     """Move money from unallocated funds into a goal (one transaction).
 
     Rejects InsufficientFunds when amount exceeds the canonical unallocated
-    pool. amount_eur is quantized to cents before validation."""
+    pool. amount_eur is quantized to cents before validation. ``income_id`` is
+    the income that an automatic deposit is made from."""
     from datetime import date as _date
-    from db import Savings, bump_data_revision, log_audit
+    from db import IncomeAllocation, Savings, bump_data_revision, log_audit
     amount = _q2(_finite_amount(amount_eur, "Amount"))
     if amount <= 0:
         raise CommandError("Deposit must be greater than 0.")
@@ -769,6 +771,9 @@ def deposit_to_goal(user_id: int, goal_name: str, amount_eur: float, *,
         s.add(row)
         s.flush()
         rid = row.id
+        if income_id is not None:
+            s.add(IncomeAllocation(record_id=rid, income_id=income_id,
+                                   user_id=user_id))
         log_audit(s, user_id, "CREATE", "savings", rid,
                   {"goal": goal_name, "deposited_eur": amount})
         # The revision bump rides the WRITE transaction (5A-2 receipt shape):
@@ -1276,6 +1281,8 @@ def _system_leg_owner(s, user_id: int, row) -> str | None:
     System legs are written — and reversed — ONLY by their owning commands:
       * accrual_key 'savings-interest:...'  — monthly interest posting;
       * settlement_ref 'term-settle:...'    — term settlement credits;
+      * settlement_ref 'term-edit:...'      — goal debits and credits of an
+        edited term amount;
       * settlement_ref 'wishlist-buy:...'   — wishlist buy/refund debits
         (refund tombstones keep the prefix: restoring one would double-count
         the reversal);
@@ -1293,6 +1300,8 @@ def _system_leg_owner(s, user_id: int, row) -> str | None:
     ref = str(getattr(row, "settlement_ref", "") or "")
     if ref.startswith("term-settle:"):
         return "term settlement"
+    if ref.startswith("term-edit:"):
+        return "term deposit"
     if ref.startswith("wishlist-buy:"):
         return "wishlist buy/refund"
     if ref:
@@ -1309,20 +1318,23 @@ def _system_leg_owner(s, user_id: int, row) -> str | None:
     return None
 
 
-def soft_delete_savings_row_checked(user_id: int, savings_id: str) -> CommandResult:
+def soft_delete_savings_row_checked(user_id: int, savings_id: str,
+                                    session=None) -> CommandResult:
     """Soft-delete ONE savings row from the page's row editor — reject system
     legs (E4/R3): trashing a leg of another money flow would release or
     double-count money the owning flow still tracks. Ordinary deposits and
-    withdrawals move to the trash exactly as the page intends."""
+    withdrawals move to the trash exactly as the page intends.
+
+    With ``session``, the caller owns the transaction: it commits and bumps
+    the revision (also in update_savings_row_checked)."""
     from datetime import datetime, timezone
     from db import Savings, log_audit
-    s = _session()
+    s = session or _session()
     try:
         row = s.query(Savings).filter(
             Savings.id == str(savings_id),
             Savings.user_id == user_id).first()
         if row is None:
-            s.rollback()
             return CommandResult(changed=False, revision=None, affected_ids=())
         owner = _system_leg_owner(s, user_id, row)
         if owner == "term deposit":
@@ -1340,13 +1352,15 @@ def soft_delete_savings_row_checked(user_id: int, savings_id: str) -> CommandRes
         row.deleted_at = datetime.now(timezone.utc)
         log_audit(s, user_id, "DELETE", "savings", str(row.id),
                   {"soft": True, "row_delete": True})
-        s.commit()
+        if session is None:
+            s.commit()
     except Exception:
         s.rollback()
         raise
     finally:
-        s.close()
-    return CommandResult(changed=True, revision=_bump(user_id),
+        if session is None:
+            s.close()
+    return CommandResult(changed=True, revision=None if session else _bump(user_id),
                          affected_ids=(str(row.id),))
 
 
@@ -1360,7 +1374,7 @@ _ROW_MARKER_FIELDS = {"accrual_key": "accrual marker",
 
 
 def update_savings_row_checked(user_id: int, savings_id: str,
-                               updates: dict) -> CommandResult:
+                               updates: dict, session=None) -> CommandResult:
     """Edit ONE savings row from the page's row editor — system legs keep the
     fields their owning flow depends on (E4/R3 + rework R1/R2).
 
@@ -1375,7 +1389,7 @@ def update_savings_row_checked(user_id: int, savings_id: str,
     previous editor semantics: every supplied field is applied."""
     from datetime import datetime as _datetime
     from db import Savings, log_audit
-    s = _session()
+    s = session or _session()
     try:
         row = s.query(Savings).filter(
             Savings.id == str(savings_id),
@@ -1423,20 +1437,21 @@ def update_savings_row_checked(user_id: int, savings_id: str,
                         "account and cannot be edited here.")
                 clean.pop("notes")
         if not clean:
-            s.rollback()
             return CommandResult(changed=False, revision=None,
                                  affected_ids=(str(savings_id),))
         for k, v in clean.items():
             if hasattr(row, k):
                 setattr(row, k, v)
         log_audit(s, user_id, "UPDATE", "savings", str(savings_id), clean)
-        s.commit()
+        if session is None:
+            s.commit()
     except Exception:
         s.rollback()
         raise
     finally:
-        s.close()
-    return CommandResult(changed=True, revision=_bump(user_id),
+        if session is None:
+            s.close()
+    return CommandResult(changed=True, revision=None if session else _bump(user_id),
                          affected_ids=(str(savings_id),))
 
 
@@ -1620,8 +1635,12 @@ def record_loan_payment(user_id: int, loan_id: str, amount_eur: float, date, *,
                         payment_type: str = "regular",
                         currency: str = "EUR",
                         amount: float | None = None,
-                        notes: str = "", session=None) -> CommandResult:
+                        notes: str = "",
+                        income_id: str | None = None,
+                        session=None) -> CommandResult:
     """Log one loan payment atomically (expense + split + payoff flip).
+
+    ``income_id`` is the income that an automatic payment is made from.
 
     Writes in ONE transaction: the linked expense row (loan_id set; the single
     cash-outflow representation — amount_eur INCLUDES any early-repayment
@@ -1643,7 +1662,7 @@ def record_loan_payment(user_id: int, loan_id: str, amount_eur: float, date, *,
     """
     import finance as fin
     from datetime import date as _date
-    from db import Expense, log_audit
+    from db import Expense, IncomeAllocation, log_audit
     total = _q2(_finite_amount(amount_eur, "Payment amount"))
     if total <= 0:
         raise CommandError("Payment must be greater than 0.")
@@ -1705,6 +1724,9 @@ def record_loan_payment(user_id: int, loan_id: str, amount_eur: float, date, *,
         s.add(exp)
         s.flush()
         eid = exp.id
+        if income_id is not None:
+            s.add(IncomeAllocation(record_id=eid, income_id=income_id,
+                                   user_id=user_id))
         log_audit(s, user_id, "CREATE", "expenses", eid, {
             "loan_id": str(loan_id), "payment_type": payment_type,
             "amount_eur": total, "surcharge_eur": surcharge,
@@ -1947,7 +1969,7 @@ def plan_auto_allocation(income_amount_eur: float, targets: list,
 
 
 def apply_auto_allocations(user_id: int, *, income_amount_eur: float,
-                           income_date) -> dict:
+                           income_date, income_id: str | None = None) -> dict:
     """Split fresh income into goals/loans by user-defined %-rules.
 
     Rules live in user_settings.auto_alloc_rules:
@@ -1959,7 +1981,9 @@ def apply_auto_allocations(user_id: int, *, income_amount_eur: float,
       remaining balance;
     * when requests exceed the unallocated pool every target scales down
       pro-rata (the pool is never overdrawn);
-    * a per-target failure is recorded and NEVER aborts the income save.
+    * a per-target failure is recorded and NEVER aborts the income save;
+    * ``income_id`` links each deposit and payment to its income, which is
+      what undo_auto_allocations needs.
 
     Returns a display summary dict; only raises on programming errors.
     """
@@ -1995,7 +2019,8 @@ def apply_auto_allocations(user_id: int, *, income_amount_eur: float,
                 res = deposit_to_goal(user_id, goal_name=tref,
                                       amount_eur=amount,
                                       entry_date=income_date,
-                                      target_eur=target, interest_rate=rate)
+                                      target_eur=target, interest_rate=rate,
+                                      income_id=income_id)
                 if not getattr(res, "changed", True):
                     raise CommandError("deposit was not applied")
                 entry["detail"] = "deposited to goal"
@@ -2039,7 +2064,8 @@ def apply_auto_allocations(user_id: int, *, income_amount_eur: float,
                 record_loan_payment(user_id, tref, capped, income_date,
                                     surcharge_eur=0.0,
                                     payment_type="early",
-                                    notes="auto-allocation from income")
+                                    notes="auto-allocation from income",
+                                    income_id=income_id)
                 entry["detail"] = "early repayment"
                 summary["applied"].append(entry)
             else:
@@ -2048,6 +2074,53 @@ def apply_auto_allocations(user_id: int, *, income_amount_eur: float,
             entry["error"] = str(exc)
             summary["errors"].append(entry)
     return summary
+
+
+def income_allocations(s, user_id: int, income_ids: list[str]) -> dict[str, list]:
+    """The active deposits (Savings) and loan payments (Expense) that were made
+    automatically from each income."""
+    from db import Expense, IncomeAllocation, Savings
+    found: dict[str, list] = {}
+    for model in (Savings, Expense):
+        for income_id, row in s.query(IncomeAllocation.income_id, model).join(
+                model, model.id == IncomeAllocation.record_id).filter(
+                IncomeAllocation.user_id == user_id,
+                IncomeAllocation.income_id.in_(income_ids),
+                model.user_id == user_id, model.is_deleted.isnot(True)):
+            found.setdefault(income_id, []).append(row)
+    return found
+
+
+def undo_auto_allocations(s, user_id: int, income_id: str) -> int:
+    """Move the automatic deposits and loan payments of one income to the
+    trash, inside the caller's transaction. Returns how many.
+
+    All or nothing: when a goal no longer holds the deposited money, this
+    raises CommandError and the caller must roll back. A loan that such a
+    payment had paid off becomes active again."""
+    from db import Savings, _soft_delete_expense_in_session, _utcnow, log_audit
+    rows = income_allocations(s, user_id, [income_id]).get(income_id, [])
+    for row in rows:
+        if isinstance(row, Savings):
+            row.is_deleted = True
+            row.deleted_at = _utcnow()
+            s.flush()
+            if _goal_principal_eur(s, user_id, row.goal_name) < -EUR_TOLERANCE:
+                raise CommandError(
+                    f"The deposit to '{row.goal_name}' cannot be undone, because "
+                    "the goal no longer holds that money. Nothing was deleted.")
+            table = "savings"
+        else:
+            _soft_delete_expense_in_session(s, user_id, row.id)
+            loan = _loan_in_session(s, user_id, row.loan_id)
+            if loan is not None and loan.status == "paid_off":
+                loan.status = "active"
+                log_audit(s, user_id, "UPDATE", "loans", str(loan.id),
+                          {"status": "active", "reopened": True})
+            table = "expenses"
+        log_audit(s, user_id, "DELETE", table, str(row.id),
+                  {"soft": True, "undo_income": income_id})
+    return len(rows)
 
 
 def validate_budget_change(user_id: int, category: str, amount_eur: float,
