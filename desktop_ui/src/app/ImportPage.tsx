@@ -53,7 +53,7 @@ export function ImportPage({ client, live, csrfToken }: {
     return () => { active = false; };
   }, [client, live]);
 
-  if (!live) return <main className="page" id="main-content"><p className="eyebrow">Expense Tracker 2.0</p><h1>Import</h1><EmptyState message="Import is ready for the native session." /></main>;
+  if (!live) return <main className="page" id="main-content"><h1>Import</h1><EmptyState message="Import is ready for the native session." /></main>;
   if (error && !bootstrap && !preview) return <main className="page" id="main-content"><ErrorState message={error} /></main>;
   if (!bootstrap) return <main className="page" id="main-content"><LoadingState message="Loading import settings…" /></main>;
 
@@ -143,7 +143,6 @@ export function ImportPage({ client, live, csrfToken }: {
 
   return (
     <main className="page" id="main-content">
-      <p className="eyebrow">Expense Tracker 2.0</p>
       <h1>Import</h1>
       <p className="muted">Review a bank statement before anything is written to your tracker.</p>
       <form className="state-card activity-form" aria-label="Import statement" onSubmit={parseStatement}>

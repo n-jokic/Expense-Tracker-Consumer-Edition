@@ -21,7 +21,7 @@ export function AuditLogPage({ client, live }: { client: ApiClient; live: boolea
       .catch((reason) => setError(reason instanceof Error ? reason.message : 'Could not load the audit log'));
   }, [client, live, actionFilter, agentOnly]);
 
-  if (!live) return <main className="page" id="main-content"><p className="eyebrow">Expense Tracker 2.0</p><h1>Audit log</h1><EmptyState message="Audit log is ready for the next feature slice." /></main>;
+  if (!live) return <main className="page" id="main-content"><h1>Audit log</h1><EmptyState message="Audit log is ready for the next feature slice." /></main>;
   if (error) return <main className="page" id="main-content"><ErrorState message={error} /></main>;
   if (!audit) return <main className="page" id="main-content"><LoadingState message="Loading your audit log…" /></main>;
 
@@ -34,7 +34,6 @@ export function AuditLogPage({ client, live }: { client: ApiClient; live: boolea
 
   return (
     <main className="page" id="main-content">
-      <p className="eyebrow">Expense Tracker 2.0</p>
       <h1>Audit log</h1>
       <p className="muted">Review every change made to your financial data, with filters for agent activity.</p>
       <form className="inline-form" aria-label="Filter audit log" onSubmit={applyFilter}>

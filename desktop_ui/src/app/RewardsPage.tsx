@@ -42,7 +42,7 @@ export function RewardsPage({ client, live, csrfToken }: { client: ApiClient; li
     })();
   }, [client, live, csrfToken]);
 
-  if (!live) return <main className="page" id="main-content"><p className="eyebrow">Expense Tracker 2.0</p><h1>Rewards</h1><EmptyState message="Rewards are ready for the next feature slice." /></main>;
+  if (!live) return <main className="page" id="main-content"><h1>Rewards</h1><EmptyState message="Rewards are ready for the next feature slice." /></main>;
   if (error) return <main className="page" id="main-content"><ErrorState message={error} /></main>;
   if (!rewards) return <main className="page" id="main-content"><LoadingState message="Loading your rewards…" /></main>;
 
@@ -51,7 +51,6 @@ export function RewardsPage({ client, live, csrfToken }: { client: ApiClient; li
 
   return (
     <main className="page" id="main-content">
-      <p className="eyebrow">Expense Tracker 2.0</p>
       <h1>Rewards</h1>
       <p className="muted">Turn consistent money habits into milestones, badges, and fun-money bonuses.</p>
       {awarded.length > 0 && (

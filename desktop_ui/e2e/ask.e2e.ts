@@ -34,6 +34,7 @@ test('Ask: apply survives a lost response, and a stale proposal conflicts', asyn
   await page.locator('input[type="password"]').fill(PASSWORD);
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
+  await page.getByRole('link', { name: 'Insights', exact: true }).click();
   await page.getByRole('link', { name: 'Ask', exact: true }).click();
 
   await ask(page, 'Set my Dining Out budget to 350');
@@ -66,6 +67,7 @@ test('Ask: apply survives a lost response, and a stale proposal conflicts', asyn
   // Two windows hold a proposal for the same budget; the first one applies.
   const second = await context.newPage();
   await second.goto(`/#startup_secret=${STARTUP_SECRET}`);
+  await second.getByRole('link', { name: 'Insights', exact: true }).click();
   await second.getByRole('link', { name: 'Ask', exact: true }).click();
   await ask(second, 'Set my Dining Out budget to 500');
   await expect(second.getByText('Replaces the current budget of €350.00.')).toBeVisible();
@@ -87,6 +89,7 @@ test('Ask: apply survives a lost response, and a stale proposal conflicts', asyn
   await expect(page.getByText('Chart saved to Home.')).toBeVisible();
   await page.getByRole('link', { name: 'Home', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Saved charts' }).getByRole('heading', { name: 'Spending by month' })).toBeVisible();
+  await page.getByRole('link', { name: 'Insights', exact: true }).click();
   await page.getByRole('link', { name: 'Ask', exact: true }).click();
   await expect(page.getByRole('region', { name: 'Earlier in this chat' })).toContainText('Show my spending trend chart');
 });
@@ -97,6 +100,7 @@ test('Ask: a change that the model offers is saved only by Confirm, and can be u
   await page.locator('input[type="password"]').fill(PASSWORD);
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
+  await page.getByRole('link', { name: 'Insights', exact: true }).click();
   await page.getByRole('link', { name: 'Ask', exact: true }).click();
 
   const saved = async () => {

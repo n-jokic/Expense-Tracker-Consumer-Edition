@@ -252,30 +252,45 @@ export function LiveActivityPage({ client, live, csrfToken }: {
 
   return (
     <main className="page" id="main-content">
-      <p className="eyebrow">Expense Tracker 2.0</p>
-      <h1>Activity</h1>
-      <p className="muted">{activity.period.start} – {activity.period.end_exclusive} · {fromEur(activity.total_eur)} spent</p>
+      <header className="page-head">
+        <h1>Activity</h1>
+        <p className="muted">{activity.period.start} – {activity.period.end_exclusive} · {fromEur(activity.total_eur)} spent</p>
+      </header>
+      <div className="split">
+      <div className="split-side">
       <form className="state-card activity-form" aria-label="Add expense" onChange={() => setDuplicate(null)} onSubmit={(event) => { event.preventDefault(); void addExpense(true); }}>
-        <h2>Quick add</h2>
+        <h2>Add expense</h2>
         <label htmlFor="expense-description">Description</label>
         <input id="expense-description" value={description} onChange={(event) => { setDescription(event.target.value); setSuggestion(null); }} maxLength={240} required />
-        <label htmlFor="expense-date">Date</label>
-        <input id="expense-date" type="date" value={date} onChange={(event) => setDate(event.target.value)} required />
-        <label htmlFor="expense-currency">Currency</label>
-        <select id="expense-currency" value={currency} onChange={(event) => setCurrency(event.target.value)}>
-          {withCurrent(currencies, currency).map((option) => <option key={option}>{option}</option>)}
-        </select>
-        <label htmlFor="expense-amount">Amount ({currency})</label>
-        <input id="expense-amount" type="number" min="0.01" max="1000000" step="0.01" value={amount} onChange={(event) => setAmount(event.target.value)} required />
+        <div className="inline-form">
+          <div>
+            <label htmlFor="expense-amount">Amount ({currency})</label>
+            <input id="expense-amount" type="number" min="0.01" max="1000000" step="0.01" value={amount} onChange={(event) => setAmount(event.target.value)} required />
+          </div>
+          <div>
+            <label htmlFor="expense-currency">Currency</label>
+            <select id="expense-currency" value={currency} onChange={(event) => setCurrency(event.target.value)}>
+              {withCurrent(currencies, currency).map((option) => <option key={option}>{option}</option>)}
+            </select>
+          </div>
+        </div>
         <label htmlFor="expense-category">Category</label>
         <select id="expense-category" value={category} onChange={(event) => { setCategory(event.target.value); setSubcategory(''); }}>
           {withCurrent(categories, category).map((option) => <option key={option}>{option}</option>)}
         </select>
-        <label htmlFor="expense-subcategory">Subcategory</label>
-        <select id="expense-subcategory" value={subcategory} onChange={(event) => setSubcategory(event.target.value)}>
-          <option value="">None</option>
-          {withCurrent(subcategories, subcategory).map((option) => <option key={option}>{option}</option>)}
-        </select>
+        <div className="inline-form">
+          <div>
+            <label htmlFor="expense-subcategory">Subcategory</label>
+            <select id="expense-subcategory" value={subcategory} onChange={(event) => setSubcategory(event.target.value)}>
+              <option value="">None</option>
+              {withCurrent(subcategories, subcategory).map((option) => <option key={option}>{option}</option>)}
+            </select>
+          </div>
+          <div>
+            <label htmlFor="expense-date">Date</label>
+            <input id="expense-date" type="date" value={date} onChange={(event) => setDate(event.target.value)} required />
+          </div>
+        </div>
         <label htmlFor="expense-notes">Notes (optional)</label>
         <input id="expense-notes" value={notes} onChange={(event) => setNotes(event.target.value)} maxLength={1000} />
         <label>
@@ -386,6 +401,8 @@ export function LiveActivityPage({ client, live, csrfToken }: {
         setUndoToken(token);
         await refresh();
       }} />
+      </div>
+      <div className="split-main">
       {error && <ErrorState message={error} />}
       {undoToken && <p className="undo-bar"><span>{saved ?? 'Action saved.'}</span><button type="button" onClick={() => void undoLast()} disabled={busy}>Undo</button></p>}
       <ExpenseHistory
@@ -398,6 +415,8 @@ export function LiveActivityPage({ client, live, csrfToken }: {
           await refresh();
         }}
       />
+      </div>
+      </div>
     </main>
   );
 }

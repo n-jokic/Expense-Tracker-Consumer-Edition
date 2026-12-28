@@ -48,9 +48,10 @@ test('signup: create an account, finish the setup, sign in again', async ({ page
   await page.getByRole('link', { name: 'Plan', exact: true }).click();
   await expect(page.getByRole('main')).toContainText('Emergency');
   await expect(page.getByRole('main')).toContainText('Car');
+  await page.getByRole('link', { name: 'Settings', exact: true }).click();
   await page.getByRole('button', { name: 'Sign out' }).click();
   await page.getByLabel('Username').fill(USERNAME);
   await page.getByLabel('Password').fill(PASSWORD);
   await page.getByRole('button', { name: 'Sign in' }).click();
-  await expect(page.getByRole('heading', { name: 'Plan', exact: true })).toBeVisible();
+  await expect(page.getByRole('heading', { name: 'Settings', exact: true })).toBeVisible();
 });

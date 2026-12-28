@@ -148,7 +148,6 @@ export function SetupPage({ client, csrfToken, displayName, onFinished, onLater 
 
   return (
     <main className="page" id="main-content">
-      <p className="eyebrow">Expense Tracker 2.0</p>
       {step === 0 && <>
         <h1>Welcome, {displayName}!</h1>
         <p className="muted">Let&apos;s get you set up. It only takes 2 minutes.</p>

@@ -90,6 +90,7 @@ test('import vertical slice: parse CSV, duplicate flag, apply with idempotency, 
   await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
 
   // ── Open Import via the app's own navigation ────────────────────────────────
+  await page.getByRole('link', { name: 'Activity', exact: true }).click();
   await page.getByRole('link', { name: 'Import' }).click();
   const importForm = page.locator('form[aria-label="Import statement"]');
   await expect(importForm).toBeVisible();

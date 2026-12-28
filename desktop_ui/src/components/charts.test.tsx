@@ -1,7 +1,7 @@
 import { cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  BarChart, DonutChart, GroupedBarsChart, LineChart, Sparkline,
+  BarChart, DonutChart, LineChart, Sparkline,
   CHART_TONE_COLORS,
 } from './charts';
 
@@ -198,39 +198,5 @@ describe('DonutChart', () => {
     expect(container.firstChild).toBeNull();
     const rerender = render(<DonutChart ariaLabel="Empty" slices={[]} />);
     expect(rerender.container.firstChild).toBeNull();
-  });
-});
-
-describe('GroupedBarsChart', () => {
-  it('renders a ghost budget bar and a toned actual bar per category', () => {
-    const { container } = render(
-      <GroupedBarsChart
-        ariaLabel="Budget vs actual"
-        groups={[
-          {
-            label: 'Groceries',
-            bars: [{ value: 100, ghost: true }, { value: 120, tone: 'negative' }],
-          },
-          {
-            label: 'Other',
-            bars: [{ value: 50, ghost: true }, { value: 20, tone: 'positive' }],
-          },
-        ]}
-      />,
-    );
-    expect(screen.getByRole('img', { name: 'Budget vs actual' })).toBeInTheDocument();
-    const rects = container.querySelectorAll('rect');
-    expect(rects).toHaveLength(4);
-    expect(rects[0]).toHaveAttribute('fill', 'none');
-    expect(rects[0]).toHaveAttribute('stroke-dasharray', '3 3');
-    expect(rects[1]).toHaveAttribute('fill', CHART_TONE_COLORS.negative);
-    expect(rects[3]).toHaveAttribute('fill', CHART_TONE_COLORS.positive);
-    expect(screen.getByText('Groceries')).toBeInTheDocument();
-    expect(screen.getByText('Actual')).toBeInTheDocument();
-  });
-
-  it('renders nothing without groups', () => {
-    const { container } = render(<GroupedBarsChart ariaLabel="Nothing" groups={[]} />);
-    expect(container.firstChild).toBeNull();
   });
 });

@@ -1,8 +1,8 @@
 import { useEffect, useState } from 'react';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import {
-  BarChart, CHART_PALETTE, CHART_TONE_COLORS, DonutChart, GroupedBarsChart,
-  LineChart, Sparkline, type ChartTone,
+  BarChart, CHART_PALETTE, CHART_TONE_COLORS, DonutChart,
+  LineChart, Sparkline,
 } from '../components/charts';
 import type { ApiClient, HomeChartsResponse } from '../api/client';
 import { displayCurrency, fromEur } from './money';
@@ -11,14 +11,6 @@ const INCOME_COLOR = CHART_TONE_COLORS.positive;
 const EXPENSES_COLOR = CHART_TONE_COLORS.negative;
 const SAVINGS_COLOR = CHART_PALETTE[3];
 const BALANCE_COLOR = CHART_PALETTE[2];
-
-// Budget status -> bar tone (mirrors the negative/warn/positive semantics).
-const STATUS_TONES: Record<HomeChartsResponse['budget_vs_actual'][number]['status'], ChartTone> = {
-  over: 'negative',
-  near: 'warn',
-  on_track: 'positive',
-};
-
 
 function sparklineLabel(kind: 'Income' | 'Expenses', points: number[]): string {
   if (points.length === 0) return `${kind} daily trend: no data`;
@@ -65,6 +57,35 @@ export function HomeCharts({ client, period = 'current' }: { client: ApiClient; 
 
   return (
     <section aria-label="Home charts">
+      <div className="panel-grid">
+        <section className="panel">
+          <h2>Budgets</h2>
+          {charts.budget_vs_actual.length === 0 ? <EmptyState message="No budgets for this period." /> : (
+            <ul className="budget-bars">
+              {charts.budget_vs_actual.map((row) => (
+                <li key={row.category} data-status={row.status}>
+                  <span>{row.category}</span>
+                  <span className="bar" aria-hidden="true">
+                    <i style={{ width: `${row.budget_eur > 0 ? Math.min(100, row.actual_eur / row.budget_eur * 100) : 0}%` }} />
+                  </span>
+                  <span className="muted">{row.budget_eur > 0 ? `${fromEur(row.actual_eur)} of ${fromEur(row.budget_eur)}` : `${fromEur(row.actual_eur)}, no budget`}</span>
+                </li>
+              ))}
+            </ul>
+          )}
+        </section>
+        <section className="panel">
+          <h2>Spending by category</h2>
+          {charts.category_totals.length === 0 ? <EmptyState message="No expenses for this period." /> : (
+            <DonutChart
+              ariaLabel={`Spending by category: ${charts.category_totals.map((row) => `${row.category} ${fromEur(row.amount_eur)}`).join('; ')}`}
+              slices={charts.category_totals.map((row) => ({ label: row.category, value: row.amount_eur }))}
+            />
+          )}
+        </section>
+      </div>
+      <details className="panel more-charts">
+        <summary>More charts</summary>
       {hasSparklines ? (
         <div className="kpi-grid charts-sparklines">
           <section className="state-card">
@@ -78,27 +99,6 @@ export function HomeCharts({ client, period = 'current' }: { client: ApiClient; 
         </div>
       ) : <EmptyState message="No activity for this period." />}
       <div className="charts-grid">
-        <section>
-          <h2>Spending by category</h2>
-          {charts.category_totals.length === 0 ? <EmptyState message="No expenses for this period." /> : (
-            <DonutChart
-              ariaLabel={`Spending by category: ${charts.category_totals.map((row) => `${row.category} ${fromEur(row.amount_eur)}`).join('; ')}`}
-              slices={charts.category_totals.map((row) => ({ label: row.category, value: row.amount_eur }))}
-            />
-          )}
-        </section>
-        <section>
-          <h2>Budget vs actual</h2>
-          {charts.budget_vs_actual.length === 0 ? <EmptyState message="No budgets for this period." /> : (
-            <GroupedBarsChart
-              ariaLabel={`Budget vs actual: ${charts.budget_vs_actual.map((row) => `${row.category} budget ${fromEur(row.budget_eur)}, actual ${fromEur(row.actual_eur)} (${row.status.replace('_', ' ')})`).join('; ')}`}
-              groups={charts.budget_vs_actual.map((row) => ({
-                label: row.category,
-                bars: [{ value: row.budget_eur, ghost: true }, { value: row.actual_eur, tone: STATUS_TONES[row.status] }],
-              }))}
-            />
-          )}
-        </section>
         <section>
           <h2>Trend</h2>
           {trend.length === 0 ? <EmptyState message="No trend data for this period." /> : (
@@ -185,6 +185,7 @@ export function HomeCharts({ client, period = 'current' }: { client: ApiClient; 
           )}
         </section>
       </div>
+      </details>
     </section>
   );
 }

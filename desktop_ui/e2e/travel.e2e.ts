@@ -15,6 +15,7 @@ test('travel: set the budget, plan a trip, see pacing, savings gap and weather',
   await page.locator('input[type="password"]').fill('e2e-travel-password-1234');
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
+  await page.getByRole('link', { name: 'Plan', exact: true }).click();
   await page.getByRole('link', { name: 'Travel', exact: true }).click();
   await expect(page.getByText('Set a yearly travel budget')).toBeVisible();
 

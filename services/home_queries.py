@@ -191,7 +191,7 @@ def overview(user_id: int, period: Period, today: date | None = None) -> dict:
     fixed, bill_count = fixed_costs_this_year(recurring, today)
     debt = finance.get_debt_summary(user_id)
     money = finance.unallocated_breakdown(user_id)
-    this_month = Period(*finance.month_bounds("current"))
+    month = finance.get_expense_summary(user_id)
     unpaid = unlogged_templates(recurring, all_expenses, today) if not recurring.empty else []
     return {
         "period": {"start": period.start, "end_exclusive": period.end_exclusive},
@@ -212,9 +212,8 @@ def overview(user_id: int, period: Period, today: date | None = None) -> dict:
                                    + money["term_allocations_eur"]
                                    + money["holdings_allocations_eur"], 2)},
         "month_plan": {
-            "budgets_eur": round(sum(finance.effective_category_budgets_for_period(
-                db.get_budgets(user_id), this_month).values()), 2),
-            "spent_eur": _total(finance._period_frame(all_expenses, this_month), "amount_eur"),
+            "budgets_eur": month["budget_total_eur"],
+            "spent_eur": month["budget_spent_eur"],
             "reserve_eur": round(sum(float(r["amount_eur"] or 0) for r in unpaid), 2),
             "unpaid_bills": len(unpaid)},
         "fun_money": fun_money_month(db.get_settings(user_id), all_expenses, today),

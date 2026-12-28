@@ -20,13 +20,12 @@ export function InsightsPage({ client, live, csrfToken }: { client: ApiClient; l
     });
   }, [client, live]);
 
-  if (!live) return <main className="page" id="main-content"><p className="eyebrow">Expense Tracker 2.0</p><h1>Insights</h1><EmptyState message="Insights are ready for the next feature slice." /></main>;
+  if (!live) return <main className="page" id="main-content"><h1>Insights</h1><EmptyState message="Insights are ready for the next feature slice." /></main>;
   if (error) return <main className="page" id="main-content"><ErrorState message={error} /></main>;
   if (!insights) return <main className="page" id="main-content"><LoadingState message="Loading insights…" /></main>;
 
   return (
     <main className="page" id="main-content">
-      <p className="eyebrow">Expense Tracker 2.0</p>
       <h1>Insights</h1>
       <p className="muted">{insights.period.start} – {insights.period.end_exclusive} · {insights.trend.direction} versus the previous period</p>
       <div className="kpi-grid">

@@ -335,7 +335,7 @@ export function SettingsPage({ client, live, onAccountDeleted = () => {} }: { cl
     });
   }
 
-  if (!live) return <main className="page" id="main-content"><p className="eyebrow">Expense Tracker 2.0</p><h1>Settings</h1><EmptyState message="Settings are ready for the next feature slice." /></main>;
+  if (!live) return <main className="page" id="main-content"><h1>Settings</h1><EmptyState message="Settings are ready for the next feature slice." /></main>;
   if (error) return <main className="page" id="main-content"><ErrorState message={error} /></main>;
   if (!bootstrap || !settings) return <main className="page" id="main-content"><LoadingState message="Loading settings…" /></main>;
 
@@ -357,7 +357,6 @@ export function SettingsPage({ client, live, onAccountDeleted = () => {} }: { cl
 
   return (
     <main className="page" id="main-content">
-      <p className="eyebrow">Expense Tracker 2.0</p>
       <h1>Settings</h1>
       <p className="muted">Server time {bootstrap.server_time} · revision {bootstrap.revision}</p>
       <section>

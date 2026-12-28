@@ -55,8 +55,10 @@ test('home charts render for the seeded user with per-dataset states', async ({ 
   const chartsSection = page.locator('section[aria-label="Home charts"]');
   await expect(chartsSection).toBeVisible();
 
-  // Every chart section heading is present.
-  for (const heading of ['Spending by category', 'Budget vs actual', 'Trend',
+  // Every chart section heading is present; the secondary charts are folded.
+  await expect(chartsSection.getByRole('heading', { name: 'Trend', exact: true })).toBeHidden();
+  await chartsSection.getByText('More charts').click();
+  for (const heading of ['Spending by category', 'Budgets', 'Trend',
     'Savings balance', 'Where it is allocated', 'Top 10 largest expenses']) {
     await expect(chartsSection.getByRole('heading', { name: heading, exact: true })).toBeVisible();
   }
@@ -72,10 +74,7 @@ test('home charts render for the seeded user with per-dataset states', async ({ 
   }
 
   // No budgets, savings goals or allocations are seeded for this user.
-  await expectChartOrEmpty(
-    chartsSection, /Budget vs actual/, 'No budgets for this period.',
-    charts.budget_vs_actual.length > 0,
-  );
+  await expect(chartsSection.locator('.budget-bars li')).toHaveCount(charts.budget_vs_actual.length);
   await expectChartOrEmpty(
     chartsSection, /Savings balance for/, 'No savings goals yet.',
     charts.savings_balance.length > 0,
@@ -86,7 +85,7 @@ test('home charts render for the seeded user with per-dataset states', async ({ 
   );
 
   // One tap logs an expense, and the numbers follow the chosen period.
-  const spent = page.locator('.kpi-grid .state-card').filter({ hasText: 'expenditure' }).getByRole('strong');
+  const spent = page.locator('.kpi-grid .state-card').filter({ hasText: 'Spending' }).getByRole('strong');
   const before = Number((await spent.textContent())?.slice(1));
   await page.getByRole('button', { name: 'Coffee · 2.50 EUR' }).click();
   await expect(page.getByText('Coffee logged.')).toBeVisible();
@@ -96,12 +95,12 @@ test('home charts render for the seeded user with per-dataset states', async ({ 
   await expect(spent).toHaveText('€0.00');
 
   // A folded part stays folded after a restart.
-  await page.getByRole('button', { name: 'Fold Quick actions' }).click();
-  await expect(page.getByRole('link', { name: 'Log expense' })).toHaveCount(0);
+  await page.getByRole('button', { name: 'Fold Recent activity' }).click();
+  await expect(page.getByRole('link', { name: 'See all expenses' })).toHaveCount(0);
   await expect(page.getByRole('region', { name: 'Local intelligence' })).toContainText('categorizer keyword rules');
   await page.reload();
-  await page.getByRole('button', { name: 'Show Quick actions' }).click();
-  await expect(page.getByRole('link', { name: 'Log expense' })).toBeVisible();
+  await page.getByRole('button', { name: 'Show Recent activity' }).click();
+  await expect(page.getByRole('link', { name: 'See all expenses' })).toBeVisible();
   await page.getByLabel('Period type').selectOption('year');
   await page.getByLabel('Year').fill('2001');
   await expect(chartsSection.getByText('No expenses for this period.')).toBeVisible();

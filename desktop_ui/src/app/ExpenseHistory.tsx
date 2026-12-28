@@ -151,7 +151,7 @@ export function ExpenseHistory({ client, csrfToken, bootstrap, version, onChange
   }
 
   return (
-    <section aria-label="Expense history">
+    <section className="panel" aria-label="Expense history">
       <h2>Expense history</h2>
       <form className="inline-form" role="search"
             onSubmit={(event) => { event.preventDefault(); applyFilters({ search: searchText.trim() }); }}>
@@ -182,7 +182,7 @@ export function ExpenseHistory({ client, csrfToken, bootstrap, version, onChange
       {(error ?? loadError) && <ErrorState message={(error ?? loadError) as string} />}
       {message && <p className="state-card" role="status">{message}</p>}
       {page && page.total === 0 && (
-        <EmptyState message={filtered ? 'No expenses match these filters.' : 'No expenses yet. Add your first one above.'} />
+        <EmptyState message={filtered ? 'No expenses match these filters.' : 'No expenses yet. Add your first one with the form.'} />
       )}
       {page && page.total > 0 && (
         <>
@@ -232,18 +232,16 @@ export function ExpenseHistory({ client, csrfToken, bootstrap, version, onChange
                 <button type="button" onClick={() => setEditing(null)} disabled={busy}>Cancel</button>
               </form>
             ) : (
-              <article className="activity-row" key={item.id}>
+              <article className="activity-row expense-row" key={item.id}>
                 <input type="checkbox" aria-label={`Select ${item.description || item.category}`}
                        checked={selected.includes(item.id)}
                        onChange={() => setSelected(toggle(selected, item.id))} />
+                <span className="activity-date muted">{item.date ?? 'no date'}</span>
                 <span className="activity-text">
                   {item.description || item.category}
-                  <small className="muted">
-                    {` · ${item.date ?? 'no date'} · ${item.category}`}
-                    {item.subcategory && ` / ${item.subcategory}`}
-                    {item.notes && ` · ${item.notes}`}
-                  </small>
+                  {item.notes && <small className="muted">{` · ${item.notes}`}</small>}
                 </span>
+                <span className="chip">{item.category}{item.subcategory && ` / ${item.subcategory}`}</span>
                 <strong>{amountText(item)}</strong>
                 <div className="activity-actions">
                   <button type="button" onClick={() => openEdit(item)} disabled={busy}

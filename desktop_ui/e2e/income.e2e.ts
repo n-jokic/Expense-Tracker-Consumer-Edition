@@ -49,6 +49,7 @@ test('income: log with and without auto-allocation, reload, edit, delete, restor
   await expect(page.getByRole('table', { name: 'Savings goals' })).toContainText(GOAL);
 
   // ── Without allocation: the whole amount stays unallocated ─────────────────
+  await page.getByRole('link', { name: 'Activity', exact: true }).click();
   await page.getByRole('link', { name: 'Income', exact: true }).click();
   await expect(page.getByRole('status', { name: 'No income in this month.' })).toBeVisible();
   const logged = await logFreelance(page, '400');

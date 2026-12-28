@@ -1,9 +1,6 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { BrowserRouter, NavLink, Route, Routes } from 'react-router-dom';
-import {
-  Banknote, CalendarDays, ChartNoAxesCombined, CircleDollarSign, FileUp, History, Home,
-  LayoutDashboard, MessageCircle, Settings, Sparkles, Trophy, Users, WalletCards,
-} from 'lucide-react';
+import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
+import { BrowserRouter, Link, NavLink, Route, Routes, useLocation } from 'react-router-dom';
+import { CalendarDays, ChartNoAxesCombined, Home, Plus, Settings, Sparkles, WalletCards } from 'lucide-react';
 import { EmptyState } from '../components/States';
 import { LoadingState, ErrorState } from '../components/States';
 import { createApiClient, type ActivityExpenses, type AskMessage, type Dashboard, type DashboardDataResponse, type DashboardDraftResponse, type DashboardPanel, type Session } from '../api/client';
@@ -25,27 +22,49 @@ import { SetupPage } from './SetupPage';
 import '../styles.css';
 import { fromEur, setDisplayCurrency } from './money';
 
-const navItems = [
-  { path: '/', label: 'Home', icon: Home },
-  { path: '/activity', label: 'Activity', icon: WalletCards },
-  { path: '/income', label: 'Income', icon: Banknote },
-  { path: '/import', label: 'Import', icon: FileUp },
-  { path: '/plan', label: 'Plan', icon: CalendarDays },
-  { path: '/travel', label: 'Travel', icon: CircleDollarSign },
-  { path: '/wealth', label: 'Wealth', icon: ChartNoAxesCombined },
-  { path: '/insights', label: 'Insights', icon: Sparkles },
-  { path: '/ask', label: 'Ask', icon: MessageCircle },
-  { path: '/rewards', label: 'Rewards', icon: Trophy },
-  { path: '/dashboards', label: 'Dashboards', icon: LayoutDashboard },
-  { path: '/household', label: 'Household', icon: Users },
-  { path: '/settings', label: 'Settings', icon: Settings },
-  { path: '/audit-log', label: 'Audit log', icon: History },
-] as const;
+// The menu: a section with several pages shows them in a second row.
+const sections = [
+  { label: 'Home', icon: Home, pages: [{ path: '/', label: 'Home' }] },
+  { label: 'Activity', icon: WalletCards, pages: [
+    { path: '/activity', label: 'Expenses' }, { path: '/income', label: 'Income' }, { path: '/import', label: 'Import' }] },
+  { label: 'Plan', icon: CalendarDays, pages: [{ path: '/plan', label: 'Overview' }, { path: '/travel', label: 'Travel' }] },
+  { label: 'Wealth', icon: ChartNoAxesCombined, pages: [{ path: '/wealth', label: 'Wealth' }] },
+  { label: 'Insights', icon: Sparkles, pages: [
+    { path: '/insights', label: 'Overview' }, { path: '/ask', label: 'Ask' }, { path: '/dashboards', label: 'Dashboards' }] },
+  { label: 'Settings', icon: Settings, pages: [
+    { path: '/settings', label: 'General' }, { path: '/household', label: 'Household' },
+    { path: '/rewards', label: 'Rewards' }, { path: '/audit-log', label: 'Audit log' }] },
+];
+
+function Navigation({ children }: { children: ReactNode }) {
+  const { pathname } = useLocation();
+  const current = sections.find((section) => section.pages.some((page) => page.path === pathname));
+  return (
+    <nav className="navigation" aria-label="Primary navigation">
+      <div className="topbar">
+        <div className="brand">Expense Tracker</div>
+        {sections.map(({ label, icon: Icon, pages }) => (
+          <Link className={label === 'Settings' ? 'nav-link nav-end' : 'nav-link'} to={pages[0].path} key={label}
+            aria-current={current?.label !== label ? undefined : pathname === pages[0].path ? 'page' : 'true'}>
+            <Icon size={17} aria-hidden="true" />
+            <span>{label}</span>
+          </Link>
+        ))}
+        {pathname !== '/activity' && <Link className="nav-add" to="/activity"><Plus size={17} aria-hidden="true" />Add expense</Link>}
+      </div>
+      {current && current.pages.length > 1 && (
+        <div className="subnav">
+          {current.pages.map(({ path, label }) => <NavLink to={path} key={path}>{label}</NavLink>)}
+          {current.label === 'Settings' && children}
+        </div>
+      )}
+    </nav>
+  );
+}
 
 function PlaceholderPage({ label }: { label: string }) {
   return (
     <main className="page" id="main-content">
-      <p className="eyebrow">Expense Tracker 2.0</p>
       <h1>{label}</h1>
       <EmptyState message={`${label} is ready for the next feature slice.`} />
     </main>
@@ -66,7 +85,6 @@ function ActivityPage({ client, live }: { client: ReturnType<typeof createApiCli
   if (!activity) return <main className="page" id="main-content"><LoadingState message="Loading activity…" /></main>;
   return (
     <main className="page" id="main-content">
-      <p className="eyebrow">Expense Tracker 2.0</p>
       <h1>Activity</h1>
       <p className="muted">{activity.period.start} – {activity.period.end_exclusive} · {fromEur(activity.total_eur)} spent</p>
       {activity.expenses.length === 0 ? <EmptyState message="No expenses in this period." /> : (
@@ -97,7 +115,6 @@ function LoginPage({ onLogin, onCreateAccount }: { onLogin: (username: string, p
 
   return (
     <main className="page" id="main-content">
-      <p className="eyebrow">Expense Tracker 2.0</p>
       <h1>Sign in</h1>
       <p className="muted">Your local desktop session protects the financial workspace.</p>
       <form className="state-card login-form" onSubmit={submit}>
@@ -190,7 +207,6 @@ function DashboardsPage({ client, csrfToken, live }: { client: ReturnType<typeof
 
   return (
     <main className="page" id="main-content">
-      <p className="eyebrow">Expense Tracker 2.0</p>
       <h1>Dashboards</h1>
       <p className="muted">Build boards manually; every panel definition stays semantic and non-SQL.</p>
       <section className="dashboard-create" aria-label="Create dashboard">
@@ -276,20 +292,13 @@ function DesktopShell({ client, csrfToken, live, onSignedOut = () => {} }: { cli
     <BrowserRouter>
       <div className="app-shell">
         <a className="skip-link" href="#main-content">Skip to main content</a>
-        <nav className="sidebar" aria-label="Primary navigation">
-          <div className="brand">Expense Tracker</div>
-          {navItems.map(({ path, label, icon: Icon }) => (
-            <NavLink className="nav-link" to={path} end={path === '/'} key={path}>
-              <Icon size={17} aria-hidden="true" />
-              <span>{label}</span>
-            </NavLink>
-          ))}
+        <Navigation>
           {live && <button type="button" onClick={() => void signOut()} disabled={!csrfToken}>Sign out</button>}
           {signOutError && <p className="form-error" role="alert">{signOutError}</p>}
-        </nav>
+        </Navigation>
         {!currencyReady ? <main className="page" id="main-content"><LoadingState message="Loading your display currency…" /></main> : <Routes>
           <Route path="/" element={<HomePage client={client} live={live} csrfToken={csrfToken} />} />
-          {navItems.slice(1).map(({ path, label }) => (
+          {sections.slice(1).flatMap((section) => section.pages).map(({ path, label }) => (
             <Route key={path} path={path} element={path === '/dashboards' ? <DashboardsPage client={client} csrfToken={csrfToken} live={live} /> : path === '/activity' ? (live ? <LiveActivityPage client={client} live csrfToken={csrfToken} /> : <ActivityPage client={client} live={live} />) : path === '/income' ? <IncomePage client={client} live={live} csrfToken={csrfToken} /> : path === '/import' ? (live ? <ImportPage client={client} csrfToken={csrfToken} live /> : <PlaceholderPage label="Import" />) : path === '/travel' ? <TravelPage client={client} live={live} csrfToken={csrfToken} /> : path === '/plan' ? <PlanPage client={client} live={live} csrfToken={csrfToken} /> : path === '/insights' ? <InsightsPage client={client} live={live} csrfToken={csrfToken} /> : path === '/ask' ? <AskPage client={client} csrfToken={csrfToken} live={live} chat={chat} onChat={setChat} /> : path === '/wealth' ? <WealthPage client={client} live={live} csrfToken={csrfToken} /> : path === '/household' ? <HouseholdPage client={client} live={live} csrfToken={csrfToken} /> : path === '/settings' ? <SettingsPage client={client} live={live} onAccountDeleted={onSignedOut} /> : path === '/audit-log' ? <AuditLogPage client={client} live={live} /> : path === '/rewards' ? <RewardsPage client={client} live={live} csrfToken={csrfToken} /> : <PlaceholderPage label={label} />} />
           ))}
           <Route path="*" element={<PlaceholderPage label="Page not found" />} />

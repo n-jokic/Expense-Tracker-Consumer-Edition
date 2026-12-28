@@ -160,7 +160,7 @@ export function HouseholdPage({ client, live, csrfToken }: {
     });
   }
 
-  if (!live) return <main className="page" id="main-content"><p className="eyebrow">Expense Tracker 2.0</p><h1>Household</h1><EmptyState message="Household is ready for the next feature slice." /></main>;
+  if (!live) return <main className="page" id="main-content"><h1>Household</h1><EmptyState message="Household is ready for the next feature slice." /></main>;
   if (error) return <main className="page" id="main-content"><ErrorState message={error} /></main>;
   if (!data) return <main className="page" id="main-content"><LoadingState message="Loading household…" /></main>;
 
@@ -169,7 +169,6 @@ export function HouseholdPage({ client, live, csrfToken }: {
   if (!household) {
     return (
       <main className="page" id="main-content">
-        <p className="eyebrow">Expense Tracker 2.0</p>
         <h1>Household</h1>
         <EmptyState message="You are not part of a household yet." />
         {formError && <p role="alert" aria-label={formError}>{formError}</p>}
@@ -204,7 +203,6 @@ export function HouseholdPage({ client, live, csrfToken }: {
 
   return (
     <main className="page" id="main-content">
-      <p className="eyebrow">Expense Tracker 2.0</p>
       <h1>{household.name}</h1>
       <p className="muted">Household membership · revision {household.membership_revision}</p>
       {formError && <p role="alert" aria-label={formError}>{formError}</p>}

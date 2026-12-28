@@ -155,13 +155,12 @@ export function TravelPage({ client, live, csrfToken }: {
     });
   }
 
-  if (!live) return <main className="page" id="main-content"><p className="eyebrow">Expense Tracker 2.0</p><h1>Travel</h1><EmptyState message="Travel is ready for the next feature slice." /></main>;
+  if (!live) return <main className="page" id="main-content"><h1>Travel</h1><EmptyState message="Travel is ready for the next feature slice." /></main>;
   if (error) return <main className="page" id="main-content"><ErrorState message={error} /></main>;
   if (!travel) return <main className="page" id="main-content"><LoadingState message="Loading travel envelopes…" /></main>;
 
   return (
     <main className="page" id="main-content">
-      <p className="eyebrow">Expense Tracker 2.0</p>
       <h1>Travel</h1>
       <p className="muted">{travel.as_of} · {fromEur(travel.total_envelope_eur)} envelope · {fromEur(travel.total_spent_eur)} spent</p>
       {formError && <p role="alert" aria-label={formError}>{formError}</p>}

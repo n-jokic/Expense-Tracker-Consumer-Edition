@@ -147,7 +147,7 @@ export function AskPage({ client, csrfToken, live, chat, onChat }: {
       .catch((reason) => setAiError(reason instanceof Error ? reason.message : 'AI status unavailable'));
   }, [client, live]);
 
-  if (!live) return <main className="page" id="main-content"><p className="eyebrow">Expense Tracker 2.0</p><h1>Ask</h1><EmptyState message="Ask is ready for the next feature slice." /></main>;
+  if (!live) return <main className="page" id="main-content"><h1>Ask</h1><EmptyState message="Ask is ready for the next feature slice." /></main>;
 
   async function submit(event?: FormEvent) {
     event?.preventDefault();
@@ -237,7 +237,6 @@ export function AskPage({ client, csrfToken, live, chat, onChat }: {
 
   return (
     <main className="page" id="main-content">
-      <p className="eyebrow">Expense Tracker 2.0</p>
       <h1>Ask</h1>
       <p className="muted">{PAGE_CAPTION}</p>
       {aiError && <p className="muted">{`AI assistant unavailable: ${aiError}`}</p>}
