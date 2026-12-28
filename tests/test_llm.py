@@ -78,6 +78,49 @@ class _FakeResp:
         return self._payload
 
 
+@pytest.mark.parametrize("generate", [llm.generate_summary, llm.generate_narrative])
+@pytest.mark.parametrize("kind, base, url, auth", [
+    ("openai_compatible", "https://example.com/v1",
+     "https://example.com/v1/chat/completions", ("Authorization", "Bearer sk-test")),
+    ("anthropic", "https://api.anthropic.com",
+     "https://api.anthropic.com/v1/messages", ("x-api-key", "sk-test")),
+    ("gemini", "https://generativelanguage.googleapis.com/v1beta",
+     "https://generativelanguage.googleapis.com/v1beta/models/m1:generateContent",
+     ("x-goog-api-key", "sk-test")),
+])
+def test_summary_and_narrative_use_the_selected_api_family(
+        monkeypatch, generate, kind, base, url, auth):
+    calls = []
+
+    def fake_post(url, headers, json, timeout):
+        calls.append((url, headers))
+        return _FakeResp({
+            "choices": [{"message": {"content": "Fine."}}],
+            "content": [{"text": "Fine."}],
+            "candidates": [{"content": {"parts": [{"text": "Fine."}]}}]})
+
+    # The adapters share this requests module.
+    monkeypatch.setattr(llm.requests, "post", fake_post)
+    settings = {"ai_provider": "api", "ai_api_kind": kind, "ai_api_base": base,
+                "ai_api_model": "m1", "ai_api_key_enc": encrypt_str("sk-test")}
+    assert generate({}, settings) == "Fine."
+    assert calls[0][0] == url
+    assert calls[0][1][auth[0]] == auth[1]
+
+
+def test_failed_summary_keeps_the_provider_diagnostic(monkeypatch):
+    def rejected(*args, **kwargs):
+        response = llm.requests.Response()
+        response.status_code = 401
+        return response
+
+    monkeypatch.setattr(llm.requests, "post", rejected)
+    settings = {"ai_provider": "api", "ai_api_kind": "anthropic",
+                "ai_api_key_enc": encrypt_str("sk-test")}
+    assert llm.generate_summary({}, settings) is None
+    assert "Anthropic API key was rejected" in llm.local_diagnostic()
+
+
 def test_api_provider_happy_path(monkeypatch):
     captured = {}
 
