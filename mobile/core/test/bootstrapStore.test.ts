@@ -35,3 +35,11 @@ test("last successful sync time survives restart and clears with pairing", async
   await store.clear();
   assert.equal((await store.load()).lastSuccessAt, null);
 });
+
+test("the sync cursor survives a restart and a new pairing clears it", async () => {
+  const kv = new MemoryKV();
+  await makeSyncStateStore(kv).saveCursor("2026-01-01T00:00:00");
+  assert.equal((await makeSyncStateStore(kv).load()).cursor, "2026-01-01T00:00:00");
+  await makeSyncStateStore(kv).saveToken("http://pc:8502", "token");
+  assert.equal((await makeSyncStateStore(kv).load()).cursor, null);
+});

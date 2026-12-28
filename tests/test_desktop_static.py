@@ -1,5 +1,6 @@
 """Focused tests for the loopback desktop SPA mount."""
 
+import os
 from pathlib import Path
 
 from fastapi.testclient import TestClient
@@ -43,7 +44,14 @@ def test_static_mount_rejects_traversal_and_preserves_api_routes(tmp_path: Path)
     (tmp_path / "secret.txt").write_text("do not expose", encoding="utf-8")
     with client_with_assets(tmp_path) as client:
         assert client.get("/%2e%2e/secret.txt").status_code == 404
-        assert client.get("/foo%3Fbar").status_code == 404
+        # "?" is not valid in a Windows file name, so the lookup fails there.
+        # Elsewhere this is an ordinary unknown page, which gets the app shell.
+        encoded_query = client.get("/foo%3Fbar")
+        if os.name == "nt":
+            assert encoded_query.status_code == 404
+        else:
+            assert encoded_query.status_code == 200
+            assert encoded_query.text == "<html>desktop-shell</html>"
         traversal = client.get("/%2e%2e/secret.txt")
         assert traversal.json() == {"error": {"code": "ASSET_NOT_FOUND",
                                               "message": "Not found", "details": None}}

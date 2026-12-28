@@ -6,8 +6,10 @@ local changes and pull a server snapshot. Conflicts are recorded and resolved
 in the web app (Settings → Sync).
 
 v2 (/api/v2/sync) is the secure protocol:
-- the sync cursor is the device's server-recorded last_sync_at — the client
-  cannot pass null/future timestamps to bypass conflict detection;
+- every completed response carries a cursor. The client returns the last one
+  it stored, so rows of a lost response are sent again;
+- the device's server-recorded last_sync_at caps every client timestamp — the
+  client cannot pass null/future timestamps to bypass conflict detection;
 - every change is validated against per-table field schemas (sync_core);
 - compare-and-update is atomic; payload sizes are capped.
 Schema-version negotiation (Sync v4) rides on top of it; the deprecated v1
@@ -144,9 +146,13 @@ class Change(BaseModel):
     table: str
     id: Optional[str] = None
     fields: dict
+    # Cursor the device had stored when the user made this edit. Absent for
+    # older clients: the server's own cursor is used.
+    base: Optional[str] = None
 
 
 class SyncRequest(BaseModel):
+    # Last cursor the device stored. Absent for older clients.
     since: Optional[str] = None
     changes: list[Change] = Field(default_factory=list,
                                   max_length=sync_core.MAX_CHANGES)
@@ -251,7 +257,9 @@ def sync_v2(req: SyncRequest, authorization: Optional[str] = Header(default=None
         if req.snapshot_page == 0:
             state = {
                 "page": 0,
-                "since": sync_core.parse_since(dev.get("last_sync_at")),
+                # A device that never finished a sync gets everything.
+                "since": (sync_core.earlier_cursor(req.since, dev["last_sync_at"])
+                          if dev.get("last_sync_at") else None),
                 "started_at": None,
                 "after": {},
             }
@@ -267,7 +275,8 @@ def sync_v2(req: SyncRequest, authorization: Optional[str] = Header(default=None
         state = deepcopy(state)
     since = state["since"]
     result = sync_core.apply_changes(dev["user_id"],
-                                     [c.model_dump() for c in req.changes], since)
+                                     [c.model_dump() for c in req.changes],
+                                     dev.get("last_sync_at"))
     _bump_after_sync(dev["user_id"], result)
     if req.snapshot_page == 0:
         with _snapshot_lock:
@@ -296,7 +305,8 @@ def sync_v2(req: SyncRequest, authorization: Optional[str] = Header(default=None
         touch_device_sync(dev["id"], state["started_at"])
     return {"applied": result["applied"], "conflicts": result["conflicts"],
             "failed": result["failed"], "snapshot": snap,
-            "truncated": truncated, "snapshot_page": req.snapshot_page}
+            "truncated": truncated, "snapshot_page": req.snapshot_page,
+            "cursor": None if truncated else state["started_at"].isoformat()}
 
 
 @app.get("/api/v2/bootstrap", responses=_error_responses(401, 422, 500))

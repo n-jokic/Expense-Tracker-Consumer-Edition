@@ -16,11 +16,15 @@ export class Outbox {
   private entries: DrainedChange[] = [];
   private nextGeneration = 0;
 
-  push(table: string, id: string, fields: Record<string, unknown>): void {
+  /** `base` is the stored sync cursor. The server compares an edit with the
+   *  version at that cursor, so an entry keeps the base of its first edit. */
+  push(table: string, id: string, fields: Record<string, unknown>, base?: string | null): void {
     if (!table || !id) throw new Error("outbox push needs table and id");
     const i = this.entries.findIndex((e) => e.table === table && e.id === id);
+    const entryBase = i >= 0 ? this.entries[i].base : base;
     const next = {
       table, id, fields: { ...this.entries[i]?.fields, ...fields }, generation: ++this.nextGeneration,
+      ...(entryBase ? { base: entryBase } : {}),
     };
     if (i >= 0) this.entries[i] = next;
     else this.entries.push(next);
@@ -38,22 +42,27 @@ export class Outbox {
 
   /** Remove entries that the server applied or recorded as a conflict; failed
    *  entries stay queued. Re-sending a conflicted edit after the conflict is
-   *  resolved would overwrite the newer server version. */
-  ack(applied: AppliedEntry[], drained: DrainedChange[] = [], remaps: IdRemap[] = []): void {
-    const done = new Set(
-      applied
+   *  resolved would overwrite the newer server version. An entry edited during
+   *  the sync stays queued. If the server applied its first part, its base
+   *  becomes the new `cursor`. After a conflict it keeps its base, so that the
+   *  rest conflicts too. */
+  ack(applied: AppliedEntry[], drained: DrainedChange[] = [], remaps: IdRemap[] = [], cursor?: string | null, conflicts: AppliedEntry[] = []): void {
+    const keys = (entries: AppliedEntry[]) => new Set(
+      entries
         .filter((a) => a && typeof a.table === "string" && typeof a.id === "string")
         .map((a) => `${(a.table as string)}:${(a.id as string)}`),
     );
+    const accepted = keys(applied);
+    const conflicted = keys(conflicts);
     const drainedGeneration = new Map(drained.map((e) => [`${e.table}:${e.id}`, e.generation]));
     const remap = new Map(remaps.map((m) => [`${m.table}:${m.from}`, m.to]));
     this.entries = this.entries.flatMap((e) => {
       const key = `${e.table}:${e.id}`;
-      if (!done.has(key)) return [e];
+      if (!accepted.has(key) && !conflicted.has(key)) return [e];
       const generation = drainedGeneration.get(key);
       if (generation === undefined || generation === e.generation) return [];
       const nextId = remap.get(key);
-      return [nextId ? { ...e, id: nextId } : e];
+      return [{ ...e, ...(nextId ? { id: nextId } : {}), ...(cursor && !conflicted.has(key) ? { base: cursor } : {}) }];
     });
   }
 
@@ -71,7 +80,9 @@ export class Outbox {
 
   /** Durability seam: serialize for storage, restore on app start. */
   toJSON(): ChangeInput[] {
-    return this.entries.map((e) => ({ table: e.table, id: e.id, fields: { ...e.fields } }));
+    return this.entries.map((e) => ({
+      table: e.table, id: e.id, fields: { ...e.fields }, ...(e.base ? { base: e.base } : {}),
+    }));
   }
 
   static fromJSON(raw: unknown): Outbox {
@@ -81,7 +92,8 @@ export class Outbox {
         const rec = (e ?? {}) as Record<string, unknown>;
         if (typeof rec.table === "string" && typeof rec.id === "string"
             && rec.fields && typeof rec.fields === "object") {
-          ob.push(rec.table, rec.id, rec.fields as Record<string, unknown>);
+          ob.push(rec.table, rec.id, rec.fields as Record<string, unknown>,
+            typeof rec.base === "string" ? rec.base : null);
         }
       }
     }
