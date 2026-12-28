@@ -1,6 +1,7 @@
 import { expect, test } from '@playwright/test';
 
-// Forecast methods, savings scenario and model quality on /insights (NJO-47).
+// Forecast methods, savings scenario and model quality on /insights (NJO-47), cards and
+// subscriptions (NJO-52).
 // The user is seeded in tools/e2e_server.py.
 test('insights: change the method, try a savings scenario, read the model quality', async ({ page }) => {
   await page.goto('/#startup_secret=e2e-secret');
@@ -28,5 +29,14 @@ test('insights: change the method, try a savings scenario, read the model qualit
   await expect(page.getByText('This scenario spends more than you earn.')).toBeVisible();
   await page.getByLabel(/Change fixed bills/).press('ArrowRight');
   await expect(page.getByText('Change fixed bills: 5%')).toBeVisible();
+
+  await expect(page.getByText(/Your biggest spend this month is/)).toBeVisible();
+  await expect(page.getByRole('table', { name: 'Categories by month' }).getByText('Travel')).toBeVisible();
+  await page.getByRole('button', { name: 'Add Travel to recurring bills' }).click();
+  await expect(page.getByText('Template saved.')).toBeVisible();
+  await page.getByRole('link', { name: 'Plan', exact: true }).click();
+  await expect(page.getByRole('table', { name: 'Recurring templates' }).getByText('Travel').first()).toBeVisible();
+  await page.getByRole('link', { name: 'Insights', exact: true }).click();
+  await expect(page.getByText(/Your fixed costs are/)).toBeVisible();
   if (process.env.E2E_SHOT) await page.screenshot({ path: process.env.E2E_SHOT, fullPage: true });
 });
