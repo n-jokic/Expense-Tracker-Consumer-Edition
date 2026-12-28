@@ -73,6 +73,7 @@ class Category(BaseModel):
     expense_count: int
     recurring_count: int
     budget_count: int
+    purchase_count: int
 
 
 class CategoriesResponse(BaseModel):
