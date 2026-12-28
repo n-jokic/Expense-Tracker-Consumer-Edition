@@ -43,7 +43,9 @@ class FakeImap:
             uid, part = args[0].decode(), args[1]
             if "PEEK" not in part:
                 self.seen.add(uid)
-            return "OK", [(b"1", self.mails[uid].encode())]
+            if self.mails[uid] is None:
+                return "OK", [b"1 (UID 1)"]
+            return "OK", [(b"1", self.mails[uid].encode("latin-1"))]
         uids = args[0] if isinstance(args[0], str) else args[0].decode()
         self.seen.update(uids.split(","))
         return "OK", []
@@ -84,6 +86,28 @@ def test_a_fetched_email_stays_unread_until_it_is_confirmed(activity):
         assert activity.send("POST", "/email/seen", {"uids": ["41", "42"]}
                              ).status_code == 204
     assert activity.send("POST", "/email/fetch").json()["checked"] == 0
+
+
+@pytest.mark.parametrize("poll", ["desktop", "legacy"])
+def test_an_unreadable_email_does_not_stop_the_others(activity, poll):
+    body = "Order on 2026-08-21\r\n\r\n1 x Caf\xe9 lamp 24.90\r\nTotal 24.90\r\n"
+    unknown = "Content-Type: text/plain; charset=foo-bar\r\n"
+    FakeImap.mails = {
+        "1": "Subject: =?foo-bar?B?aGVsbG8=?=\r\nFrom: =?foo-bar?B?aA==?=\r\n\r\nHi\r\n",
+        "2": None,  # removed between the search and the fetch
+        "3": f"Subject: Caf\xe9\r\n{unknown}Content-Transfer-Encoding: 8bit\r\n\r\n{body}",
+        "4": "Subject: Two parts\r\nContent-Type: multipart/mixed; boundary=b\r\n\r\n"
+             f"--b\r\n{unknown}\r\n{body}\r\n--b--\r\n",
+        "5": "Content-Type: multipart/mixed; boundary=b\r\n\r\nno parts\r\n",
+        "6": ORDER}
+    if poll == "legacy":
+        candidates, _ = mail_poller.poll_for_candidates(activity.user_id)
+        assert [item["amount_eur"] for item in candidates] == [24.9] * 3
+        return
+    response = activity.send("POST", "/email/fetch")
+    assert response.status_code == 200, response.text
+    assert [item["uid"] for item in response.json()["candidates"]] == ["3", "4", "6"]
+    assert response.json()["uids_without_candidates"] == ["1", "5"]
 
 
 def test_only_numbers_reach_the_mail_server(activity):

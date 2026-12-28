@@ -15,6 +15,7 @@ from __future__ import annotations
 
 import email
 import imaplib
+import re
 from email.header import decode_header, make_header
 
 
@@ -51,14 +52,14 @@ def fetch_unseen_emails(host: str, user: str, password: str,
         for num in ids[-limit:]:
             # PEEK: a plain fetch would set the Seen flag by itself.
             status, msg_data = conn.uid("FETCH", num, "(BODY.PEEK[])")
-            if status != "OK" or not msg_data or msg_data[0] is None:
+            # No tuple: the email was removed after the search.
+            if (status != "OK" or not msg_data
+                    or not isinstance(msg_data[0], tuple)):
                 continue
             raw = msg_data[0][1]
             msg = email.message_from_bytes(raw)
-            subject = str(make_header(decode_header(
-                msg.get("Subject", "") or "")))
-            sender = str(make_header(decode_header(
-                msg.get("From", "") or "")))
+            subject = _header_text(msg.get("Subject"))
+            sender = _header_text(msg.get("From"))
             body = _extract_text(msg)
             # mark as read so the next poll does not re-offer it
             if mark_seen:
@@ -73,34 +74,35 @@ def fetch_unseen_emails(host: str, user: str, password: str,
             pass
 
 
+def _header_text(value) -> str:
+    """A readable header, or its raw text if it names an unknown charset."""
+    try:
+        return str(make_header(decode_header(value or "")))
+    except Exception:
+        return str(value or "")
+
+
+def _part_text(part) -> str:
+    data = part.get_payload(decode=True) or b""
+    try:
+        return data.decode(part.get_content_charset() or "utf-8",
+                           errors="replace")
+    except (LookupError, UnicodeError):  # unknown or odd charset
+        return data.decode("utf-8", errors="replace")
+
+
 def _extract_text(msg) -> str:
     """Best-effort plain-text body (first text/plain part; falls back to
     a stripped text/html)."""
-    if msg.is_multipart():
-        for part in msg.walk():
-            if part.get_content_type() == "text/plain":
-                try:
-                    return part.get_payload(decode=True).decode(
-                        part.get_content_charset() or "utf-8",
-                        errors="replace")
-                except Exception:
-                    continue
-        for part in msg.walk():
-            if part.get_content_type() == "text/html":
-                try:
-                    import re as _re
-                    html = part.get_payload(decode=True).decode(
-                        part.get_content_charset() or "utf-8",
-                        errors="replace")
-                    return _re.sub(r"<[^>]+>", " ", html)
-                except Exception:
-                    continue
-        return ""
-    try:
-        return msg.get_payload(decode=True).decode(
-            msg.get_content_charset() or "utf-8", errors="replace")
-    except Exception:
-        return str(msg.get_payload() or "")
+    if not msg.is_multipart():
+        return _part_text(msg)
+    for part in msg.walk():
+        if part.get_content_type() == "text/plain":
+            return _part_text(part)
+    for part in msg.walk():
+        if part.get_content_type() == "text/html":
+            return re.sub(r"<[^>]+>", " ", _part_text(part))
+    return ""
 
 
 def _credentials(user_id: int) -> tuple[str, str, str]:
