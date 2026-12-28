@@ -12,7 +12,7 @@ async function signIn(page: Page, password: string) {
   await page.getByRole('button', { name: 'Sign in' }).click();
 }
 
-test('account: categories, password, sign out and account deletion', async ({ page }) => {
+test('account: categories, phones, password, sign out and account deletion', async ({ page }) => {
   await page.goto('/#startup_secret=e2e-secret');
   await signIn(page, PASSWORD);
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
@@ -30,6 +30,17 @@ test('account: categories, password, sign out and account deletion', async ({ pa
   await removal.getByLabel('Move them to').selectOption('Dining Out');
   await removal.getByRole('button', { name: 'Move and delete' }).click();
   await expect(table).not.toContainText('Food at home');
+
+  const sync = page.getByRole('region', { name: 'Phones and sync' });
+  await sync.getByRole('button', { name: 'Pair a new phone' }).click();
+  await expect(sync.getByRole('img', { name: 'Pairing QR code' })).toBeVisible();
+  await sync.getByRole('button', { name: 'Done' }).click();
+  await expect(sync.getByRole('row', { name: 'description Chair from the phone E2E seed office chair' })).toBeVisible();
+  await sync.getByRole('button', { name: 'Keep the phone version' }).click();
+  await expect(sync).toContainText('No open conflicts.');
+  await sync.getByRole('button', { name: 'Revoke E2E phone' }).click();
+  await sync.getByRole('button', { name: 'Yes, revoke E2E phone' }).click();
+  await expect(sync).toContainText('No phones are paired yet.');
 
   const password = page.getByRole('form', { name: 'Change password' });
   await password.getByLabel('Current password').fill(PASSWORD);

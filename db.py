@@ -4723,8 +4723,8 @@ def touch_device_sync(device_id, synced_at=None):
             dev.token_expires_at = _utcnow() + timedelta(days=TOKEN_LIFETIME_DAYS)
 
 
-def revoke_device(user_id, device_id):
-    with get_session() as s:
+def revoke_device(user_id, device_id, session=None):
+    with (nullcontext(session) if session is not None else get_session()) as s:
         dev = s.query(Device).filter(Device.id == device_id,
                                      Device.user_id == user_id).first()
         if not dev:
@@ -5014,15 +5014,16 @@ def _apply_record_fields_in_session(session, user_id, table_name, record_id,
     return True
 
 
-def resolve_sync_conflict_atomic(user_id, conflict_id, choice):
+def resolve_sync_conflict_atomic(user_id, conflict_id, choice, session=None):
     """Claim and resolve one conflict, including an optional device write.
 
     The unresolved conditional update is the claim. No record write occurs
     unless that update wins, and validation errors roll the claim back.
     Returns None for an unknown/cross-user conflict and a ``resolved=False``
-    result when another caller already claimed it.
+    result when another caller already claimed it. A caller that passes
+    ``session`` owns the transaction and the data-revision bump.
     """
-    with get_session() as s:
+    with (nullcontext(session) if session is not None else get_session()) as s:
         claimed = (s.query(SyncConflict)
                    .filter(SyncConflict.id == conflict_id,
                            SyncConflict.user_id == user_id,
@@ -5074,7 +5075,7 @@ def resolve_sync_conflict_atomic(user_id, conflict_id, choice):
                     if existing.table_name == "dashboards":
                         raise
                     applied = False
-                if applied:
+                if applied and session is None:
                     bump_data_revision(user_id, session=s)
         log_audit(s, user_id, "UPDATE", "sync_conflicts", conflict_id,
                   {"resolved": True, "choice": choice})

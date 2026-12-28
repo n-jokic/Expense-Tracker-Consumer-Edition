@@ -75,6 +75,18 @@ Evidence: `tests/test_desktop_account.py`, `AccountSection.test.tsx`,
 | Delete a category and move its entries | yes. A move is refused if both categories have a budget in the same month |
 | Register and first-run setup | no, legacy only |
 
+### NJO-14: phones and sync conflicts
+
+Evidence: `tests/test_desktop_sync_admin.py`, `SyncSection.test.tsx`, browser
+run `desktop_ui/e2e/account.e2e.ts`.
+
+| Legacy action (`app_pages/settings.py`, Sync tab) | Desktop |
+|---|---|
+| List paired phones with the last sync | yes |
+| Pairing code with QR code and payload | yes. No idempotency key, because a stored reply would keep a second copy of the code |
+| Revoke a phone | yes. No revision, because a sync changes the row and must not block a revoke |
+| Resolve a conflict with the phone or PC version | yes. Shows the PC record as it is now, and stops if it changed after the list was read |
+
 ## Accepted slices (pre-incident; work survives in the restored tree)
 
 Wave 0 audit + ledger (0.3/0.4); S1 golden regen; S2 concurrent-seed race fix
