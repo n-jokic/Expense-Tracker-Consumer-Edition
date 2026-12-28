@@ -33,14 +33,13 @@ from pathlib import Path
 
 import requests
 
+from ai.providers.base import resolve_endpoint
 from ai.safety import sanitize_outbound_text, strip_credentials
 from crypto import decrypt_str
 from app_paths import model_dir
 
 log = logging.getLogger("llm")
 
-DEFAULT_API_BASE = "https://openrouter.ai/api/v1"
-DEFAULT_API_MODEL = "google/gemma-3-12b-it"
 DEFAULT_LOCAL_MODEL_FILENAME = "google_gemma-3-1b-it-Q4_K_M.gguf"
 
 # The exact command a source run needs to install the optional llama.cpp
@@ -225,8 +224,9 @@ def _api_chat(settings: dict, system: str, user: str, max_tokens: int,
                                    "Settings → Notifications → AI assistant.")
         _last_result = result
         return result
-    base = str(settings.get("ai_api_base") or DEFAULT_API_BASE).rstrip("/")
-    model_name = str(settings.get("ai_api_model") or DEFAULT_API_MODEL)
+    base, model_name = resolve_endpoint(
+        "openai_compatible", settings.get("ai_api_base"),
+        settings.get("ai_api_model"))
     # AI-01 single egress choke point: everything serialized into an external
     # request body passes the sanitizer boundary. Deterministic + idempotent;
     # redaction is logged at debug level as counts only. Retries re-send the

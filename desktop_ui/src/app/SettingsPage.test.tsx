@@ -374,6 +374,36 @@ describe('SettingsPage', () => {
     expect(screen.queryByText('API key: not set')).not.toBeInTheDocument();
   });
 
+  it('shows the address and model of the selected API family and keeps typed values', async () => {
+    const client = baseClient({
+      aiSettings: vi.fn().mockResolvedValue({ ...aiData, ai_provider: 'api' }),
+    });
+    render(<SettingsPage client={client} live />);
+    const family = await screen.findByLabelText('API family');
+    const base = screen.getByLabelText('API base URL');
+    const model = screen.getByLabelText('Model name');
+    expect(base).toHaveValue('https://openrouter.ai/api/v1');
+    fireEvent.change(family, { target: { value: 'anthropic' } });
+    expect(base).toHaveValue('https://api.anthropic.com');
+    expect(model).toHaveValue('claude-haiku-5-5');
+    fireEvent.change(model, { target: { value: 'my-model' } });
+    fireEvent.change(family, { target: { value: 'gemini' } });
+    expect(base).toHaveValue('https://generativelanguage.googleapis.com/v1beta');
+    expect(model).toHaveValue('my-model');
+  });
+
+  it('replaces OpenRouter values that were saved for another API family', async () => {
+    const client = baseClient({
+      aiSettings: vi.fn().mockResolvedValue({
+        ...aiData, ai_provider: 'api', ai_api_kind: 'anthropic',
+        ai_api_base: 'https://openrouter.ai/api/v1', ai_api_model: 'google/gemma-3-12b-it',
+      }),
+    });
+    render(<SettingsPage client={client} live />);
+    expect(await screen.findByLabelText('API base URL')).toHaveValue('https://api.anthropic.com');
+    expect(screen.getByLabelText('Model name')).toHaveValue('claude-haiku-5-5');
+  });
+
   it('pins the api-provider save call shape: key travels ONLY when typed', async () => {
     const updateAiSettings = vi.fn().mockResolvedValue(mutationResult('AI settings saved.'));
     const client = baseClient({

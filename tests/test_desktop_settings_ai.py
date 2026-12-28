@@ -343,6 +343,32 @@ def test_blank_or_absent_key_keeps_the_stored_key():
         db.delete_user_account(user)
 
 
+def test_family_change_needs_the_key_of_the_new_provider():
+    """NJO-29: the stored key must not go to the provider of another family."""
+    db.init_db()
+    user = _user("family")
+    try:
+        with _client(user) as client:
+            assert _ai_patch(client, {
+                "ai_provider": "api", "ai_api_key": "sk-openrouter",
+            }, key="f-1").status_code == 200
+            # Naming the family that was used until now is not a change.
+            assert _ai_patch(client, {
+                "ai_api_kind": "openai_compatible"}, key="f-2").status_code == 200
+
+            refused = _ai_patch(client, {"ai_api_kind": "anthropic"}, key="f-3")
+            assert refused.status_code == 422, refused.json()
+            assert "API key" in refused.json()["detail"]["message"]
+            assert db.get_settings(user)["ai_api_kind"] == "openai_compatible"
+
+            assert _ai_patch(client, {
+                "ai_api_kind": "anthropic", "ai_api_key": "sk-claude",
+            }, key="f-4").status_code == 200
+            assert decrypt_str(db.get_settings(user)["ai_api_key_enc"]) == "sk-claude"
+    finally:
+        db.delete_user_account(user)
+
+
 def test_non_secret_fields_round_trip():
     db.init_db()
     user = _user("roundtrip")

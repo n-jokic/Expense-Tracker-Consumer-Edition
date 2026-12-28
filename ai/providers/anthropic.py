@@ -18,17 +18,18 @@ import logging
 import requests
 
 from ai.providers.base import (
+    THINKING_TOKENS,
     AIProvider,
     GenerationRequest,
     GenerationResult,
     ProviderCapabilities,
+    resolve_endpoint,
 )
 from ai.safety import sanitize_outbound_text
 
 log = logging.getLogger("ai.providers.anthropic")
 
 ANTHROPIC_VERSION = "2023-06-01"
-_DEFAULT_BASE = "https://api.anthropic.com"
 
 # Same outage policy as llm._api_chat (AI-03).
 _TRANSIENT_STATUS = frozenset({429, 500, 502, 503, 504})
@@ -55,16 +56,16 @@ class AnthropicProvider:
             return GenerationResult(
                 None, "No Anthropic API key configured — add it in "
                       "Settings → Notifications → AI assistant.")
-        base = str(self.settings.get("ai_api_base") or _DEFAULT_BASE).rstrip("/")
+        base, model_name = resolve_endpoint(
+            "anthropic", self.settings.get("ai_api_base"),
+            self.settings.get("ai_api_model"))
         if not base.endswith("/v1"):
             base = f"{base}/v1"
-        model_name = str(self.settings.get("ai_api_model") or
-                         "claude-3-5-haiku-latest")
         # AI-01 boundary: redact before anything is serialized.
         system = sanitize_outbound_text(request.system)
         user = sanitize_outbound_text(request.user)
         body = {"model": model_name,
-                "max_tokens": int(request.max_tokens),
+                "max_tokens": int(request.max_tokens) + THINKING_TOKENS,
                 "system": system,
                 "messages": [{"role": "user", "content": user}]}
         headers = {"x-api-key": key,

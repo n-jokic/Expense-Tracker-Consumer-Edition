@@ -11,11 +11,13 @@ import logging
 import streamlit as st
 
 import queries as q
+from ai.providers.base import resolve_endpoint
 from crypto import encrypt_str as _encrypt
 from llm import (
-    DEFAULT_API_BASE, DEFAULT_API_MODEL, find_bundled_model,
-    generate_summary, local_diagnostic, local_runtime_status,
+    find_bundled_model, generate_summary, local_diagnostic,
+    local_runtime_status,
 )
+from services.settings_commands import AI_NEW_KEY_MESSAGE
 
 log = logging.getLogger("llm.settings_ai")
 
@@ -47,7 +49,15 @@ def render_ai_settings(user_id: int, settings: dict) -> None:
         # auth and endpoint; the choice is persisted as the ai_api_kind
         # column (legacy installs were backfilled from the old URL sniff).
         cur_kind = str(settings.get("ai_api_kind") or "").strip().lower()
-        ai_api_kind = None
+        ai_api_kind = ai_base = ai_model = None
+
+        def _family_changed():
+            # Typed values stay; only another family's defaults are replaced.
+            state = st.session_state
+            state.ai_api_base_input, state.ai_api_model_input = resolve_endpoint(
+                state.ai_api_kind_select, state.ai_api_base_input,
+                state.ai_api_model_input)
+
         if ai_provider == "api":
             ai_api_kind = st.selectbox(
                 "API family",
@@ -57,13 +67,20 @@ def render_ai_settings(user_id: int, settings: dict) -> None:
                              "OpenAI-compatible (OpenRouter, OpenAI, …)",
                              "anthropic": "Anthropic Claude (native)",
                              "gemini": "Google Gemini (AI Studio key)"}.get,
-                key="ai_api_kind_select",
+                key="ai_api_kind_select", on_change=_family_changed,
                 help="Gemini uses a Google AI Studio key and its own "
-                     "generateContent endpoint; model defaults to "
-                     "gemini-2.0-flash when left blank.")
+                     "generateContent endpoint.")
+            # Outside the form, so that a family change sees what was typed.
+            base, model = resolve_endpoint(
+                ai_api_kind, settings.get("ai_api_base"),
+                settings.get("ai_api_model"))
+            st.session_state.setdefault("ai_api_base_input", base)
+            st.session_state.setdefault("ai_api_model_input", model)
+            ai_base = st.text_input("API base URL", key="ai_api_base_input")
+            ai_model = st.text_input("Model name", key="ai_api_model_input")
         # Form key includes provider so switching provider reconstructs the form.
         with st.form(f"ai_form_{ai_provider}"):
-            ai_model_path = ai_gpu = ai_base = ai_model = ai_key = None
+            ai_model_path = ai_gpu = ai_key = None
             if ai_provider == "local":
                 ai_model_path = st.text_input(
                     "GGUF model file path",
@@ -92,12 +109,6 @@ def render_ai_settings(user_id: int, settings: dict) -> None:
                               else settings["ai_local_gpu_layers"]),
                     min_value=-1, max_value=999, step=1)
             elif ai_provider == "api":
-                ai_base = st.text_input("API base URL",
-                                        value=str(settings.get("ai_api_base")
-                                                  or DEFAULT_API_BASE))
-                ai_model = st.text_input("Model name",
-                                         value=str(settings.get("ai_api_model")
-                                                   or DEFAULT_API_MODEL))
                 ai_key = st.text_input("Platform API key", type="password",
                                         placeholder="Leave blank to keep the existing key",
                                         help="A platform API key with API billing — app/browser subscriptions (ChatGPT Plus, Claude Pro, Gemini app) do not include API access.")
@@ -141,6 +152,11 @@ def render_ai_settings(user_id: int, settings: dict) -> None:
             # actions here at the fragment level so provider is already the
             # re-rendered value (no same-form dependency).
             # Streamlit sets ai_saved/ai_test on submit; we act after the with.
+            if ((ai_saved or ai_test) and ai_provider == "api" and not ai_key
+                    and settings.get("ai_api_key_enc")
+                    and ai_api_kind != (cur_kind or "openai_compatible")):
+                st.error(AI_NEW_KEY_MESSAGE)
+                return
             if ai_saved:
                 # NB: provider-specific fields only exist when their provider is
                 # SELECTED at render time. Provider is now outside the form so
@@ -150,15 +166,9 @@ def render_ai_settings(user_id: int, settings: dict) -> None:
                     updates.update({"ai_local_model": (ai_model_path or "").strip(),
                                     "ai_local_gpu_layers": int(ai_gpu)})
                 elif ai_provider == "api":
-                    updates.update({
-                        "ai_api_kind": (ai_api_kind or
-                                        str(settings.get("ai_api_kind") or
-                                            "openai_compatible")).strip(),
-                        "ai_api_base": ((ai_base or settings.get("ai_api_base")
-                                         or DEFAULT_API_BASE) or "").strip(),
-                        "ai_api_model": ((ai_model or settings.get("ai_api_model")
-                                          or "") or "").strip(),
-                    })
+                    base, model = resolve_endpoint(ai_api_kind, ai_base, ai_model)
+                    updates.update({"ai_api_kind": ai_api_kind,
+                                    "ai_api_base": base, "ai_api_model": model})
                     if ai_key:
                         updates["ai_api_key_enc"] = _encrypt(ai_key)
                 try:
