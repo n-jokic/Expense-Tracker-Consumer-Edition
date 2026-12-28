@@ -244,7 +244,7 @@ def test_progress_and_interest_are_counted_once_per_goal(savings):
 
 def test_users_cannot_read_or_change_each_other(savings):
     savings.goal()
-    term, entry = savings.term(), savings.records()["entries"][0]
+    term, entry = savings.term(), savings.records()["entries"][-1]
     other = new_user("savings_edits_other")
     try:
         assert list_records(other)["entries"] == []

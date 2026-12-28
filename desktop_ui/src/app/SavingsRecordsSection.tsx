@@ -227,7 +227,7 @@ export function SavingsRecordsSection({ client, csrfToken, bootstrap, goals, ter
           <section className="charts-wide">
             <h3>Goal projections</h3>
             {projections.every((goal) => goal.points.length === 0)
-              ? <EmptyState message="Set a target to see when you reach it at your current pace." />
+              ? <EmptyState message="No projection yet. A goal needs a target, and recent deposits larger than recent withdrawals." />
               : <DateLineChart ariaLabel="Goal projections" series={projections} />}
           </section>
         </div>
