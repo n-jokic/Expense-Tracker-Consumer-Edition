@@ -167,6 +167,25 @@ def test_payload_cap_rejects_oversized_changes(client, auth_token):
     assert isinstance(err["details"], list) and err["details"]
 
 
+@pytest.mark.parametrize("chunked", [False, True])
+def test_large_body_is_rejected_before_the_token_check(client, monkeypatch, chunked):
+    monkeypatch.setattr(api, "MAX_BODY_BYTES", 1000)
+    body = b'{"changes": [], "client_name": "' + b"x" * 1000 + b'"}'
+    r = client.post("/api/v2/sync", content=iter([body[:600], body[600:]])
+                    if chunked else body)
+    assert r.status_code == 413
+    assert r.json()["error"]["code"] == "BODY_TOO_LARGE"
+    assert client.post("/api/v2/sync", json={"changes": []}).status_code == 401
+
+
+def test_name_and_question_have_a_length_limit(client, auth_token):
+    r = client.post("/api/pair", json={"code": "X", "device_name": "x" * 81})
+    assert r.status_code == 422
+    r = client.post("/api/v2/ask", json={"question": "x" * 2001},
+                    headers={"Authorization": f"Bearer {auth_token}"})
+    assert r.status_code == 422
+
+
 def test_snapshot_pages_hold_cursor_until_final_page(client, auth_token,
                                                      monkeypatch):
     cursors = []

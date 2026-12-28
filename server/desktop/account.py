@@ -2,7 +2,8 @@
 
 Thin handlers over services/account_commands.py and
 services/taxonomy_commands.py. Category changes need the ``revision`` of
-the list as If-Match. A password change needs the current password instead.
+the list as If-Match. A password change and the account deletion need the
+current password instead.
 """
 
 from __future__ import annotations
@@ -34,6 +35,7 @@ class DeleteAccountInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     confirm: Literal["DELETE"]
+    current_password: str = Field(max_length=500)
 
 
 class CategoryAdd(BaseModel):
@@ -111,7 +113,7 @@ def register_account_routes(
                        response: Response,
                        user: dict[str, Any] = Depends(require_csrf)
                        ) -> dict[str, bool]:
-        account_commands.delete_account(int(user["user_id"]))
+        account_commands.delete_account(int(user["user_id"]), body.current_password)
         sessions.revoke_user(int(user["user_id"]))
         end_session(request, response)
         return {"authenticated": False}

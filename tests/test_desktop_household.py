@@ -20,6 +20,9 @@ has NO optimistic-concurrency (revision) check — membership_revision is
 delegately-managed and exposed read-only on GET /household (reported gap).
 """
 
+import threading
+from concurrent.futures import ThreadPoolExecutor
+
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.testclient import TestClient
@@ -591,3 +594,51 @@ def test_kick_replay_and_owner_transfer_noop_safety():
     finally:
         db.delete_user_account(owner)
         db.delete_user_account(member)
+
+
+# ── Requests at the same moment (NJO-58) ──────────────────────────────────────
+
+def _at_once(*calls):
+    """Run the calls in threads that start together; return the status codes."""
+    barrier = threading.Barrier(len(calls))
+
+    def run(call):
+        barrier.wait()
+        return call().status_code
+
+    with ThreadPoolExecutor(len(calls)) as pool:
+        return sorted(pool.map(run, calls))
+
+
+def test_creating_at_the_same_moment_makes_one_household():
+    uid = _user("race_create")
+    client = _client(uid)
+    with db.get_session() as s:
+        before = s.query(db.Household).count()
+    statuses = _at_once(*[lambda: _create(client)] * 8)
+    assert statuses == [200] + [409] * 7
+    with db.get_session() as s:
+        assert s.query(db.Household).count() == before + 1
+
+
+def test_last_members_leaving_at_the_same_moment_removes_the_household():
+    for _ in range(5):
+        owner, member = _user("race_owner"), _user("race_member")
+        code = _create(_client(owner)).json()["invite_code"]
+        assert _join(_client(member), code).status_code == 200
+        household_id = db.get_household_by_member(owner)["id"]
+        assert _at_once(*[
+            lambda client=_client(uid): _post(client, "/api/web/v1/household/leave")
+            for uid in (owner, member)]) == [200, 200]
+        with db.get_session() as s:
+            assert s.get(db.Household, household_id) is None
+
+
+def test_new_invite_code_while_leaving_is_not_a_server_error():
+    for _ in range(10):
+        client = _client(_user("race_invite"))
+        assert _create(client).status_code == 200
+        statuses = _at_once(
+            lambda: _post(client, "/api/web/v1/household/leave"),
+            lambda: _post(client, "/api/web/v1/household/invite/regenerate"))
+        assert statuses in ([200, 200], [200, 404])

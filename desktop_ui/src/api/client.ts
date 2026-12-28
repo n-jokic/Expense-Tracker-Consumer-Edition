@@ -1196,8 +1196,9 @@ export function createApiClient(baseUrl = '') {
       post<MutationResponse>('/api/web/v1/settings/rates/refresh', {}, csrfToken, idempotencyKey),
     changePassword: (body: { current_password: string; new_password: string }, csrfToken: string, idempotencyKey?: string) =>
       post<MutationResponse>('/api/web/v1/account/password', body, csrfToken, idempotencyKey),
-    deleteAccount: (csrfToken: string) =>
-      post<{ authenticated: boolean }>('/api/web/v1/account/delete', { confirm: 'DELETE' }, csrfToken),
+    deleteAccount: (password: string, csrfToken: string) =>
+      post<{ authenticated: boolean }>('/api/web/v1/account/delete',
+        { confirm: 'DELETE', current_password: password }, csrfToken),
     syncOverview: () => get<SyncOverview>('/api/web/v1/sync'),
     createPairingCode: (csrfToken: string) =>
       post<PairingCode>('/api/web/v1/sync/pairing-codes', {}, csrfToken),

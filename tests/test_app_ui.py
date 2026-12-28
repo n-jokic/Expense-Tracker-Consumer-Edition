@@ -468,6 +468,19 @@ def test_category_edits_keep_the_order_of_the_list(ui_user):
     assert effective_taxonomy(ui_user)[0] == [*before[0], "Newest"]
 
 
+def test_settings_page_deletes_the_account_only_with_the_password(ui_user):
+    at = _authenticated(ui_user)
+    at.switch_page(os.path.join(APP_DIR, "app_pages", "settings.py"))
+    at.run()
+    _widget(at.text_input, "Type DELETE to confirm").set_value("DELETE")
+    _widget(at.text_input, "Your password").set_value("wrong")
+    _widget(at.button, "Delete account permanently").click().run()
+    assert username_exists(TEST_USERNAME)
+    _widget(at.text_input, "Your password").set_value("test1234")
+    _widget(at.button, "Delete account permanently").click().run()
+    assert not username_exists(TEST_USERNAME)
+
+
 def test_settings_page_renders_ai_section(ui_user):
     """The AI assistant settings moved to app_pages/settings_ai.py must still
     render inside the Settings → Notifications tab (C2)."""

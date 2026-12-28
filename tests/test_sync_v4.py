@@ -9,7 +9,7 @@ from sqlalchemy import create_engine, inspect, text
 
 import api
 from auth import hash_password
-from db import (add_expense, add_trip, complete_pairing, create_pairing_device, create_user,
+from db import (add_expense, add_loan, add_recurring, add_trip, complete_pairing, create_pairing_device, create_user,
                 delete_user_account, get_user_by_username, init_db,
                 username_exists, get_trips, update_trip, delete_trip, get_session,
                 Expense, Trip, Dashboard, SyncConflict, add_sync_conflict,
@@ -78,6 +78,30 @@ def test_v4_rejects_cross_user_trip_assignment(users):
     }])
     assert result["applied"] == []
     assert "trip_id does not belong" in result["failed"][0]["error"]
+
+
+@pytest.mark.parametrize("field, add", [
+    ("loan_id", lambda uid: add_loan(uid, {
+        "name": "Car", "principal": 100, "currency": "EUR", "principal_eur": 100,
+        "start_date": date(2026, 1, 1), "term_months": 12})),
+    ("rec_template_id", lambda uid: add_recurring(uid, {
+        "category": "Housing", "description": "Rent", "amount": 5,
+        "currency": "EUR", "amount_eur": 5})),
+])
+def test_v4_expense_links_only_to_own_loans_and_templates(users, field, add):
+    owner, other = users
+
+    def push(rid, target):
+        return apply_changes(owner, [{"table": "expenses", "id": rid, "fields": {
+            "date": "2026-08-30", "category": "Housing", "amount": 20,
+            "currency": "EUR", field: target}}])
+
+    foreign = push("v4-foreign-link", add(other))
+    assert foreign["applied"] == []
+    assert f"{field} does not belong" in foreign["failed"][0]["error"]
+    # The phone may send the expense before the loan, or after its deletion.
+    for rid, target in (("v4-own", add(owner)), ("v4-unknown", "not-here-yet")):
+        assert push(rid, target)["failed"] == []
 
 
 def test_v4_trip_create_update_tombstone_and_snapshot(users):

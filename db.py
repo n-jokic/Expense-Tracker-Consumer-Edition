@@ -4009,8 +4009,16 @@ def _random_invite_code(length=8):
     return "".join(secrets.choice(alphabet) for _ in range(length))
 
 
+def _lock_membership(session, user_id):
+    """Take the write lock before the membership is read, so that requests at
+    the same moment run one after the other (NJO-58)."""
+    session.query(User).filter(User.id == user_id).update(
+        {User.household_id: User.household_id}, synchronize_session=False)
+
+
 def create_household(user_id, name):
     with get_session() as s:
+        _lock_membership(s, user_id)
         user = s.query(User).filter(User.id == user_id).first()
         if user is None:
             raise ValueError("User not found.")
@@ -4192,6 +4200,7 @@ def regenerate_invite_code(user_id):
     """Rotate the household's invite code (revokes the old one). Returns the
     new code or None when the user has no household."""
     with get_session() as s:
+        _lock_membership(s, user_id)
         u = s.query(User).filter(User.id == user_id).first()
         if not u or not u.household_id:
             return None
@@ -4221,6 +4230,7 @@ def regenerate_invite_code(user_id):
 
 def join_household(user_id, invite_code):
     with get_session() as s:
+        _lock_membership(s, user_id)
         hh = s.query(Household).filter(Household.invite_code == invite_code.strip().upper()).first()
         if not hh:
             return False
@@ -4281,6 +4291,7 @@ def get_household_members(household_id):
 
 def leave_household(user_id):
     with get_session() as s:
+        _lock_membership(s, user_id)
         u = s.query(User).filter(User.id == user_id).first()
         if not u:
             return False

@@ -69,6 +69,7 @@ test('account: categories, export, phones, password, sign out and account deleti
 
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
   await page.getByText('Delete my account').click();
+  await page.getByLabel('Your password').fill(NEW_PASSWORD);
   await page.getByLabel('Type DELETE to confirm').fill('DELETE');
   await page.getByRole('button', { name: 'Delete account permanently' }).click();
   await signIn(page, NEW_PASSWORD);

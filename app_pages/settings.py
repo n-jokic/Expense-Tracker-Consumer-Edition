@@ -26,7 +26,7 @@ from db import (
     soft_delete_user_category, remap_user_category,
     can_delete_user_category, reorder_user_categories,
 )
-from auth import change_password, logout
+from auth import change_password, check_password, logout
 from notifications import render_notification_settings
 from app_pages.settings_ai import render_ai_settings
 from rates import refresh_rates_if_due
@@ -340,9 +340,17 @@ with tab_acct:
     st.subheader(":material/warning: Danger zone")
     with st.expander("Delete my account", icon=":material/delete_forever:"):
         st.error("This will permanently delete **all** your data. This cannot be undone.")
+        password = st.text_input("Your password", type="password")
         confirm = st.text_input("Type DELETE to confirm")
         if st.button("Delete account permanently", type="secondary"):
-            if confirm == "DELETE":
+            stored = None
+            if confirm != "DELETE":
+                safe_error("Please type DELETE exactly to confirm.")
+            else:
+                stored, msg = check_password(user_id, password)
+                if stored is None:
+                    safe_error(msg)
+            if stored:
                 try:
                     from forecasting import clear_categorizers
                     clear_categorizers()  # drop the cached ML model for this user
@@ -352,8 +360,6 @@ with tab_acct:
                 else:
                     logout()
                     st.rerun()
-            else:
-                safe_error("Please type DELETE exactly to confirm.")
 
 
 # ── Categories tab (#16) ─────────────────────────────────────────────────────
