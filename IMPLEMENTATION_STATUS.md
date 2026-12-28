@@ -36,12 +36,12 @@ claims below reflect pre-incident review state.
 | Legacy capability | New equivalent | Status (pre-incident reviews) |
 |---|---|---|
 | Dashboard (KPIs, attention, recent, charts) | Home route `/` | KPIs/attention/recent + charts (5B); periods, household view, one-tap logging and saved charts @NJO-14 |
-| Log expense | Activity route `/activity` | near-full (5A) |
+| Log expense | Activity route `/activity` | partial (5A); the log form, history filters, restore, export and bank emails are NJO-44 |
 | Bank import view | Import route `/import` (5A e2e-proven); date, amount and currency can be edited in the review, and the format help is shown @NJO-14 | ✅ |
-| Budgets | Plan route `/plan` (5C mutations) | partial |
+| Budgets | Plan route `/plan` (5C mutations) | partial; suggestions from history are NJO-46 |
 | Savings | Plan route savings section (5D complete incl. verified rework) + terms & interest (5E complete: open/settle/archive/restore + monthly interest post; PlanPage term section; terms e2e) | goal, entry and term edits, trash, projections and charts @NJO-14 (coverage table below) |
 | Recurring/loans/big purchases | Plan route | all actions @NJO-13 (coverage tables below) |
-| Travel / Portfolio+terms / Insights+forecast / Household / Settings+AI | respective routes | Portfolio+terms = wealth @G1 (Option A); Insights @G6; Household = full mutations @G2 (share prefs owner-only household-level, join-switch pinned; CAS waived decision 9); Settings = minimal @G3 (currency/rates/display-name; secrets-safe allowlist; CAS waived decision 10); travel/dashboard datasets → waves 6/7 |
+| Travel / Portfolio+terms / Insights+forecast / Household / Settings+AI | respective routes | Portfolio+terms = wealth @G1 (Option A); Insights @G6; Household = full mutations @G2 (share prefs owner-only household-level, join-switch pinned; CAS waived decision 9); Settings = minimal @G3 (currency/rates/display-name; secrets-safe allowlist; CAS waived decision 10); travel/dashboard datasets → waves 6/7; ML versions: activate or discard any version from the history @NJO-14. Open: Travel is NJO-45, forecast what-if and model quality are NJO-47 |
 | ask, audit_log, rewards, log_income | ask @NJO-11 (`/ask`: read-only answers, budget proposals with idempotent, revision-checked apply; charts, saving a chart to Home and chat history @NJO-14; no agent add/edit/undo cards, see below); audit_log @G4 (GET /audit-log + AuditLogPage); rewards @G5 (GET /rewards + RewardsPage; writes @NJO-14); log_income @NJO-12 (`/income`: log, edit, delete, undo, fixed salary, raises, income cards, auto-allocation rules; idempotent and revision-checked; totals compared with the legacy page in `tests/test_desktop_income.py`; xlsx export and type filter @NJO-14; phone sync of income rows checked through the sync API, not on a physical phone) | audit_log ✅ (Optionals #52); rewards ✅ (Optionals #55); ask ✅ except agent bookings; log_income near-full |
 | Dashboards (new 2.0 capability) | `/dashboards` full CRUD | never a deletion basis |
 
@@ -95,7 +95,7 @@ Evidence: `tests/test_desktop_account.py`, `AccountSection.test.tsx`,
 | Sign out | yes, and signing in again needs no restart |
 | Add, rename and reorder categories, edit subcategories | yes, one revision covers the whole list |
 | Delete a category and move its entries | yes. A move is refused if both categories have a budget in the same month |
-| Register and first-run setup | no, legacy only |
+| Register and first-run setup | no, legacy only; tracked in NJO-49 |
 
 ### NJO-14: phones and sync conflicts
 
@@ -171,7 +171,7 @@ run `desktop_ui/e2e/home.e2e.ts`.
 | Saved charts: show, move, remove | yes. They follow the period |
 | Handoff to Ask | yes, the question is filled in but not sent |
 | Income split rules | on the Income page (NJO-12) |
-| Collapse a panel, card with the AI and model status | not ported. The status is on the Settings page |
+| Collapse a panel, card with the AI and model status | not ported, not yet approved as a deferral. The status is on the Settings page |
 
 ### NJO-14: action coverage of the savings page
 
