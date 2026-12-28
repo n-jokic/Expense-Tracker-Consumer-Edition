@@ -3651,8 +3651,8 @@ def add_holding(user_id, row):
     return h_id
 
 
-def update_holding(user_id, h_id, updates):
-    with get_session() as s:
+def update_holding(user_id, h_id, updates, session=None):
+    with (nullcontext(session) if session else get_session()) as s:
         obj = s.query(Holding).filter(Holding.id == h_id, Holding.user_id == user_id).first()
         if not obj:
             return False
@@ -3714,10 +3714,10 @@ def get_holding_lots(user_id, holding_id):
     return _parse_dates(df, ["lot_date", "created_at"])
 
 
-def ensure_holding_lots_backfilled(user_id):
+def ensure_holding_lots_backfilled(user_id, session=None):
     """#15 lazy migration: every legacy holding without lots gets exactly one
     initial lot carrying its full remaining basis. Safe to call often."""
-    with get_session() as s:
+    with (nullcontext(session) if session else get_session()) as s:
         holdings = (s.query(Holding)
                     .filter(Holding.user_id == user_id,
                             Holding.quantity > 1e-9).all())
@@ -3778,7 +3778,8 @@ def get_holding_prices(user_id):
     return _parse_dates(df, ["date"])
 
 
-def add_holding_price(holding_id, price, when=None, quantity=None, rate=None):
+def add_holding_price(holding_id, price, when=None, quantity=None, rate=None,
+                      session=None):
     """Append or update a daily price snapshot (one per holding per day).
 
     quantity/rate are recorded so the snapshot's EUR value is exact even if
@@ -3798,7 +3799,7 @@ def add_holding_price(holding_id, price, when=None, quantity=None, rate=None):
     if rt == 0:
         raise ValueError("rate must be non-zero")
     value = round(qty * float(price) / rt, 4) if (qty is not None and rt) else None
-    with get_session() as s:
+    with (nullcontext(session) if session else get_session()) as s:
         existing = (s.query(HoldingPrice)
                     .filter(HoldingPrice.holding_id == holding_id,
                             HoldingPrice.date == when).first())

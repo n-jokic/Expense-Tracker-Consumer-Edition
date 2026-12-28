@@ -41,7 +41,7 @@ claims below reflect pre-incident review state.
 | Budgets | Plan route `/plan` (5C mutations) | partial |
 | Savings | Plan route savings section (5D complete incl. verified rework) + terms & interest (5E complete: open/settle/archive/restore + monthly interest post; PlanPage term section; terms e2e) | goal, entry and term edits, trash, projections and charts @NJO-14 (coverage table below) |
 | Recurring/loans/big purchases | Plan route | all actions @NJO-13 (coverage tables below) |
-| Travel / Portfolio+terms / Insights+forecast / Household / Settings+AI | respective routes | Portfolio+terms = wealth @G1 (Option A); Insights @G6; Household = full mutations @G2 (share prefs owner-only household-level, join-switch pinned; CAS waived decision 9); Settings = minimal @G3 (currency/rates/display-name; secrets-safe allowlist; CAS waived decision 10); travel/dashboard datasets → waves 6/7 |
+| Travel / Portfolio+terms / Insights+forecast / Household / Settings+AI | respective routes | Portfolio+terms = wealth @G1 (Option A), portfolio actions @NJO-14 (coverage table below); Insights @G6; Household = full mutations @G2 (share prefs owner-only household-level, join-switch pinned; CAS waived decision 9); Settings = minimal @G3 (currency/rates/display-name; secrets-safe allowlist; CAS waived decision 10); travel/dashboard datasets → waves 6/7 |
 | ask, audit_log, rewards, log_income | ask @NJO-11 (`/ask`: read-only answers, budget proposals with idempotent, revision-checked apply; no chat history, charts or agent add/edit/undo cards); audit_log @G4 (GET /audit-log + AuditLogPage); rewards @G5 (read-only GET /rewards + RewardsPage; custom-milestone mutations deferred); log_income @NJO-12 (`/income`: log, edit, delete, undo, fixed salary, raises, income cards, auto-allocation rules; idempotent and revision-checked; totals compared with the legacy page in `tests/test_desktop_income.py`; no xlsx export or type filter; phone sync of income rows checked through the sync API, not on a physical phone) | audit_log ✅ (Optionals #52); rewards ✅ read-only (Optionals #55); ask partial; log_income near-full |
 | Dashboards (new 2.0 capability) | `/dashboards` full CRUD | never a deletion basis |
 
@@ -126,6 +126,23 @@ restore routes, which need the key only.
 | Charts: balance, interest rate, projections | yes |
 | Values in the display currency | no, EUR like the rest of the Plan page |
 | Excel export | not here; planned as part of the Settings export |
+
+### NJO-14: action coverage of the portfolio page
+
+The Wealth page shows the portfolio. Every write runs in one transaction with
+an Idempotency-Key, and a sale or removal needs the holding's `revision` as
+If-Match.
+
+| Legacy action (`app_pages/portfolio.py`) | Desktop |
+|---|---|
+| Record a buy with the total paid | yes |
+| Sell units, oldest first, with withheld tax | yes. Two equal sales on one day both count; legacy ignores the second. As in legacy, a price more than 10 % away from the last quote is refused, and the average exchange rate of the buys converts the proceeds |
+| Remove a holding | yes, after a confirmation |
+| Import a generic or IBKR file: preview, template, all or nothing | yes. The template download in the packaged app is not checked yet |
+| Refresh prices | yes, on request and once a day at sign-in. A refresh on request saves the quotes together and names the symbols without a quote. Tests use fake quotes; the live price services were not reached |
+| Totals, gain in EUR and %, open lots, trade list | yes |
+| Charts: allocation, value over time | yes. A symbol that is removed and bought again starts a new history |
+| Values in the display currency | no, EUR like the rest of the page |
 
 ## Accepted slices (pre-incident; work survives in the restored tree)
 
