@@ -111,6 +111,17 @@ def _valid_password(password: str) -> tuple[bool, str]:
     return True, ""
 
 
+def _valid_registration(username: str, email: str, password: str) -> tuple[bool, str]:
+    """The rules for a new account. The caller normalises the values first."""
+    if len(username) < 3:
+        return False, "Username must be at least 3 characters."
+    if not all(c.isalnum() or c == "_" for c in username):
+        return False, "Username can only contain letters, numbers, and underscores."
+    if not _valid_email(email):
+        return False, "Please enter a valid email address."
+    return _valid_password(password)
+
+
 # ── Core auth functions ───────────────────────────────────────────────────────
 
 def register_user(username: str, email: str, password: str, display_name: str) -> tuple[bool, str]:
@@ -118,14 +129,7 @@ def register_user(username: str, email: str, password: str, display_name: str) -
     email    = email.strip().lower()
     password = password.strip()                  # remove accidental leading/trailing whitespace
 
-    if len(username) < 3:
-        return False, "Username must be at least 3 characters."
-    if not all(c.isalnum() or c == "_" for c in username):
-        return False, "Username can only contain letters, numbers, and underscores."
-    if not _valid_email(email):
-        return False, "Please enter a valid email address."
-
-    ok, msg = _valid_password(password)
+    ok, msg = _valid_registration(username, email, password)
     if not ok:
         return False, msg
 
