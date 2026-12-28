@@ -300,3 +300,25 @@ def test_household_dashboard_keeps_unknown_fields_after_its_owner_leaves(user, p
         db.delete_user_account(owner)
     row = _row(pair()(), "dashboards")
     assert (row["user_id"], row["x_mood"]) == (user, "shared")
+
+
+def test_keep_device_over_the_size_cap_changes_nothing(user, pair):
+    a, b = pair(), pair()
+    a(("expenses", {**ROWS["expenses"], "x_a": "a"}))
+    b()
+    a(("expenses", {"description": "PC", "x_a": "a" * 5000}))
+    assert b(("expenses", {"description": "dev", "x_b": "b" * 5000}))["conflicts"]
+    conflict = db.get_sync_conflicts(user)[0]
+    url = f"/api/v2/conflicts/{conflict['id']}/resolve"
+
+    response = b.client.post(url, headers=b.headers, json={"choice": "device"})
+    assert response.status_code == 422
+    assert "exceed" in response.json()["error"]["message"]
+    with db.get_session() as s:
+        assert s.get(db.Expense, RID).description == "PC"
+    assert _stored("expenses") == {"x_a": "a" * 5000}
+    assert [c["id"] for c in db.get_sync_conflicts(user)] == [conflict["id"]]
+
+    # The user can still choose the PC version.
+    response = b.client.post(url, headers=b.headers, json={"choice": "server"})
+    assert response.json()["resolved"] is True

@@ -220,16 +220,20 @@ def _json_depth(value) -> int:
     return 1 + max(map(_json_depth, children), default=0)
 
 
+class ExtraFieldsError(ValueError):
+    """Unknown fields that cannot be stored."""
+
+
 def check_extra_fields(extra: dict) -> None:
-    """Raise ValueError for values that could not be sent back as JSON."""
+    """Raise for values that are too large or could not be sent back as JSON."""
     try:
         size = len(json.dumps(extra, allow_nan=False, ensure_ascii=False).encode("utf-8"))
         depth = _json_depth(extra)
     except (ValueError, RecursionError):
-        raise ValueError("unknown fields are not valid JSON") from None
+        raise ExtraFieldsError("unknown fields are not valid JSON") from None
     if size > MAX_EXTRA_BYTES or depth > MAX_EXTRA_DEPTH:
-        raise ValueError(f"unknown fields exceed {MAX_EXTRA_BYTES} bytes "
-                         f"or {MAX_EXTRA_DEPTH} levels")
+        raise ExtraFieldsError(f"unknown fields exceed {MAX_EXTRA_BYTES} bytes "
+                               f"or {MAX_EXTRA_DEPTH} levels")
 
 
 def _extra_fields(session, table: str, record_ids: list) -> dict:

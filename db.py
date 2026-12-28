@@ -5046,6 +5046,8 @@ def resolve_sync_conflict_atomic(user_id, conflict_id, choice):
                 try:
                     applied = _apply_record_fields_in_session(
                         s, user_id, existing.table_name, record_id, clean)
+                except sync_core.ExtraFieldsError:
+                    raise  # columns are already set: roll back, keep the conflict
                 except ValueError:
                     if existing.table_name == "dashboards":
                         raise
