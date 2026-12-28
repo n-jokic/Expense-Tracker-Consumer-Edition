@@ -24,6 +24,9 @@ Status: **normative** for the phone client and the desktop API.
   certificate when its address changes. React Native's `fetch` cannot do this.
 - A new certificate (new data folder, deleted `certs/`) stops the sync before
   a token is sent. The user must pair again.
+- A phone that was paired over plain HTTP sent its token in plain text. Over
+  HTTPS the PC refuses that token with 401, and the user must pair again. A
+  phone paired before this rule existed counts as such a phone.
 - The module exists only for Android. Another build refuses HTTPS addresses.
 - `EXPENSE_TRACKER_TLS=1` also serves the Streamlit app over HTTPS;
   `EXPENSE_TRACKER_TLS=0` turns HTTPS off for both.
@@ -66,6 +69,10 @@ Status: **normative** for the phone client and the desktop API.
 8. If a response is lost and the user edits the same existing row again before
    the next sync, the PC records a conflict. It cannot tell the phone's first
    edit from a PC edit. Both versions are kept for the user to choose.
+9. The category of an expense comes from the PC's list
+   (`bootstrap.taxonomy.categories`). It is free text only before the first pairing.
+10. An entry that the PC rejects stays queued. The app shows it with the reason
+   until the user corrects it.
 
 ## Unknown fields
 

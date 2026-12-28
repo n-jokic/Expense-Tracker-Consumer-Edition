@@ -6,7 +6,7 @@ import type { Account, Expense, Holding, Income, LocalStore, Loan, SavingsEntry,
 import { openDevicePersistence } from "./devicePersistence";
 import { makeBootstrapStore, makeSyncStateStore, type KV } from "./persist";
 import { Outbox } from "../core/src/outbox";
-import { type BootstrapJson, type ChangeInput, type SyncSnapshot } from "../core/src/sync";
+import { type BootstrapJson, type ChangeInput, type RejectedEntry, type SyncSnapshot } from "../core/src/sync";
 import { applySnapshotRows } from "../core/src/merge";
 import { completeSnapshotPages, getBootstrap, listConflicts, pair, pullAll, pushChanges, resolveConflict, setPinnedRequest, type ConflictJson } from "./syncClient";
 import { pinnedRequest } from "./pinnedHttp";
@@ -48,6 +48,8 @@ export type AppProviderValue = {
   lastSyncAt: string | null;
   pendingCount: number;
   conflicts: ConflictJson[];
+  /** Entries that the PC refused at the last push. They stay queued until the user corrects them. */
+  rejected: RejectedEntry[];
   syncError: string | null;
   syncInfo: string | null;
   pullInfo: string | null;
@@ -101,6 +103,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [lastSyncAt, setLastSyncAt] = useState<string | null>(null);
   const [pendingCount, setPendingCount] = useState(0);
   const [conflicts, setConflicts] = useState<ConflictJson[]>([]);
+  const [rejected, setRejected] = useState<RejectedEntry[]>([]);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [syncInfo, setSyncInfo] = useState<string | null>(null);
   const [pullInfo, setPullInfo] = useState<string | null>(null);
@@ -108,7 +111,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const clearSensitiveState = useCallback(() => {
     setAccount(null); setExpenses([]); setIncomes([]); setSavings([]);
     setAccounts([]); setLoans([]); setHoldings([]); setBootstrap(null);
-    setConflicts([]); setSyncInfo(null); setPullInfo(null);
+    setConflicts([]); setRejected([]); setSyncInfo(null); setPullInfo(null);
   }, []);
 
   const refreshLedger = useCallback(async () => {
@@ -186,6 +189,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const queue = useCallback(async (table: string, id: string, fields: Record<string, unknown>) => {
     if (unlockStateRef.current !== "unlocked") return;
+    setRejected((current) => current.filter((entry) => entry.table !== table || entry.id !== id));
     try { outboxRef.current.push(table, id, fields, cursorRef.current); setPendingCount(outboxRef.current.size); await syncStoreRef.current?.saveOutbox(outboxRef.current); }
     catch (e) { setSyncError(message(e)); }
   }, []);
@@ -240,7 +244,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const push = useCallback(async () => {
     if (unlockStateRef.current !== "unlocked" || !syncToken || !syncUrl.trim()) return;
-    await runSync(async () => { const drained = outboxRef.current.drain(500); const result = await pushChanges(syncUrl, syncToken, drained, cursorRef.current); const complete = await completeSnapshotPages(syncUrl, syncToken, result); await applySnapshot(complete.snapshot, complete.newIdMap, outboxRef.current.pendingAfter(drained, result.newIdMap)); await rememberBootstrap(await getBootstrap(syncUrl, syncToken)); if (unlockStateRef.current !== "unlocked") return; outboxRef.current.ack(result.appliedEntries, drained, result.newIdMap, complete.cursor, result.conflictEntries); setPendingCount(outboxRef.current.size); await syncStoreRef.current?.saveOutbox(outboxRef.current); await rememberCursor(complete.cursor); setPullInfo(`Pushed ${result.applied}, ${result.conflicts} conflict(s), ${result.failed} failed`); if (result.conflicts) { const nextConflicts = await listConflicts(syncUrl, syncToken); if (unlockStateRef.current === "unlocked") setConflicts(nextConflicts); } });
+    await runSync(async () => { const drained = outboxRef.current.drain(500); const result = await pushChanges(syncUrl, syncToken, drained, cursorRef.current); const complete = await completeSnapshotPages(syncUrl, syncToken, result); await applySnapshot(complete.snapshot, complete.newIdMap, outboxRef.current.pendingAfter(drained, result.newIdMap)); await rememberBootstrap(await getBootstrap(syncUrl, syncToken)); if (unlockStateRef.current !== "unlocked") return; outboxRef.current.ack(result.appliedEntries, drained, result.newIdMap, complete.cursor, result.conflictEntries); setPendingCount(outboxRef.current.size); setRejected(result.failedEntries); await syncStoreRef.current?.saveOutbox(outboxRef.current); await rememberCursor(complete.cursor); setPullInfo(`Pushed ${result.applied}, ${result.conflicts} conflict(s), ${result.failed} failed`); if (result.conflicts) { const nextConflicts = await listConflicts(syncUrl, syncToken); if (unlockStateRef.current === "unlocked") setConflicts(nextConflicts); } });
   }, [applySnapshot, rememberBootstrap, rememberCursor, runSync, syncToken, syncUrl]);
 
   const pull = useCallback(async () => {
@@ -283,10 +287,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
       loading, startupError, error, locked: unlockState === "locked", unlockState, biometricAvailable, biometricEnabled,
       syncUrl, syncCode, setSyncUrl, setSyncCode, syncToken: exposed ? syncToken : null,
       bootstrap: exposed ? bootstrap : null, syncBusy, lastSyncAt,
-      pendingCount, conflicts: exposed ? conflicts : [], syncError, syncInfo: exposed ? syncInfo : null,
+      pendingCount, conflicts: exposed ? conflicts : [], rejected: exposed ? rejected : [], syncError, syncInfo: exposed ? syncInfo : null,
       pullInfo: exposed ? pullInfo : null, refreshLedger, retryUnlock, toggleBiometric, createAccount, queue,
       pair: pairAction, pull, push, resolveConflict: resolve,
     };
-  }, [account, accounts, biometricAvailable, biometricEnabled, bootstrap, conflicts, createAccount, error, expenses, holdings, incomes, lastSyncAt, loading, loans, pairAction, pendingCount, pull, pullInfo, push, queue, refreshLedger, resolve, retryUnlock, savings, startupError, store, syncBusy, syncCode, syncError, syncInfo, syncToken, syncUrl, toggleBiometric, unlockState]);
+  }, [account, accounts, biometricAvailable, biometricEnabled, bootstrap, conflicts, createAccount, error, expenses, holdings, incomes, lastSyncAt, loading, loans, pairAction, pendingCount, pull, pullInfo, push, queue, refreshLedger, rejected, resolve, retryUnlock, savings, startupError, store, syncBusy, syncCode, syncError, syncInfo, syncToken, syncUrl, toggleBiometric, unlockState]);
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 }

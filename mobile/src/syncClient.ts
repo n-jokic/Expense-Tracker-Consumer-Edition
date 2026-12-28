@@ -3,7 +3,7 @@
  * primitives in core/sync.ts; token persistence is the store's job.
  * Transport policy lives in mobile/sync-transport.md.
  */
-import { parseBootstrap, summarizeSyncResult, type BootstrapJson, type ChangeInput } from "../core/src/sync.ts";
+import { parseBootstrap, summarizeSyncResult, type BootstrapJson, type ChangeInput, type RejectedEntry } from "../core/src/sync.ts";
 
 export const PROTOCOL_VERSION = 4;
 /** Sent as `since` until the phone has stored a cursor: send everything. */
@@ -21,17 +21,17 @@ export function setPinnedRequest(request: PinnedRequest | null): void {
   pinnedRequest = request;
 }
 
-/**
- * All requests to the PC. An HTTPS address ends with "#" and the certificate
- * fingerprint from the pairing QR code; there is no other way to trust the
- * certificate, and never a fallback to HTTP.
- */
 function cannotReach(address: string, error: unknown): Error {
   const detail = error instanceof Error ? error.message : String(error);
   return new Error(`Cannot reach the PC at ${address}. The phone and the PC must be in the same network: ` +
     `turn on Wi-Fi, turn off mobile data and any VPN, and check that the PC app is running. (${detail})`);
 }
 
+/**
+ * All requests to the PC. An HTTPS address ends with "#" and the certificate
+ * fingerprint from the pairing QR code; there is no other way to trust the
+ * certificate, and never a fallback to HTTP.
+ */
 async function send(
   baseUrl: string,
   path: string,
@@ -164,6 +164,7 @@ export type PushOutcome = {
   conflicts: number;
   failed: number;
   failedIds: string[];
+  failedEntries: RejectedEntry[];
   /** Raw applied entries for precise outbox acks. */
   appliedEntries: Array<{ table: string; id: string }>;
   /** Entries the server stored as conflicts; they are acked too. */

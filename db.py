@@ -752,6 +752,7 @@ class Device(Base):
     pairing_code = Column(String, nullable=True)   # shown to the user; cleared after pairing
     token_hash   = Column(String, nullable=True)   # sha256 of the device token
     token_expires_at = Column(DateTime, nullable=True)  # token validity window
+    paired_over_https = Column(Boolean, default=False)  # else the token was sent in plain text
     created_at   = Column(DateTime, default=_utcnow)
     last_sync_at = Column(DateTime, nullable=True)
 
@@ -1204,6 +1205,7 @@ def _migrate(engine):
     })
     _add_missing_columns(engine, "devices", {
         "token_expires_at": "TIMESTAMP",
+        "paired_over_https": "BOOLEAN DEFAULT FALSE",
     })
     _backfill_soft_delete_nulls(engine)
     _migrate_taxonomy(engine)
@@ -4724,7 +4726,7 @@ def create_pairing_device(user_id):
     return dev_id, code
 
 
-def complete_pairing(code, device_name="Phone", token=None):
+def complete_pairing(code, device_name="Phone", token=None, *, over_https=False):
     """Validate a pairing code and bind a token. Returns token or None.
 
     The consume step is a single conditional UPDATE (WHERE pairing_code =
@@ -4745,6 +4747,7 @@ def complete_pairing(code, device_name="Phone", token=None):
             "pairing_code": None,
             "token_hash": token_hash,
             "token_expires_at": now_naive + timedelta(days=TOKEN_LIFETIME_DAYS),
+            "paired_over_https": over_https,
         }
         if device_name:
             updates["name"] = device_name
@@ -4795,7 +4798,8 @@ def device_by_token(token):
         if exp is not None and _naive_utc(datetime.now(timezone.utc)) > exp:
             return None  # token expired — re-pair the device
         return {"id": dev.id, "user_id": dev.user_id, "name": dev.name,
-                "last_sync_at": _naive_utc(dev.last_sync_at)}
+                "last_sync_at": _naive_utc(dev.last_sync_at),
+                "paired_over_https": bool(dev.paired_over_https)}
 
 
 def new_sync_cursor(device_id):

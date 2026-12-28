@@ -122,14 +122,15 @@ export function LiveActivityPage({ client, live, csrfToken }: {
         client.createExpense(input, csrfToken, operationKey('create')));
       setUndoToken(result.undo_token);
       setSaved(result.message);
-      await refresh();
       releaseOperationKey('create');
-      setDescription('');
-      setAmount('');
+      // The fields stay open during the save: text of the next entry must stay.
+      setDescription((current) => (current === description ? '' : current));
+      setAmount((current) => (current === amount ? '' : current));
+      setNotes((current) => (current === notes ? '' : current));
       setSubcategory('');
-      setNotes('');
       setRecurring(false);
       setSuggestion(null);
+      await refresh();
     } catch (reason) {
       if ((reason as { code?: string }).code === 'DUPLICATE_EXPENSE') {
         setDuplicate((reason as Error).message);

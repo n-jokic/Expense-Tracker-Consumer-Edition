@@ -61,6 +61,11 @@ check("summary: matches fixture counts", summary.applied === 6 && summary.failed
 const bad = summarizeSyncResult({ applied: [], conflicts: [], failed: [{ id: "x" }] });
 check("summary: failed ids surfaced", bad.failedIds.length === 1 && bad.failedIds[0] === "x");
 
+const rejected = summarizeSyncResult({ applied: [], conflicts: [],
+  failed: [{ id: "x", table: "expenses", error: "unknown category" }, { id: null, table: null, error: "missing id" }] });
+check("summary: rejected entry keeps table, id and reason", rejected.failed === 2 && JSON.stringify(rejected.failedEntries) ===
+  JSON.stringify([{ table: "expenses", id: "x", error: "unknown category" }]), JSON.stringify(rejected.failedEntries));
+
 // -- parseBootstrap strictness -------------------------------------------------
 try {
   parseBootstrap({}); check("bootstrap: empty rejected", false);

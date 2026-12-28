@@ -67,6 +67,21 @@ def test_health(client):
     assert body["protocol_version"] == PROTOCOL_VERSION
 
 
+def test_https_refuses_a_phone_that_was_paired_without_it(test_user, auth_token):
+    """NJO-76: such a phone sent its token in plain text."""
+    old = {"Authorization": f"Bearer {auth_token}"}
+    code = create_pairing_device(test_user)[1]
+    with TestClient(api.app, base_url="https://testserver") as https:
+        refused = https.get("/api/v2/bootstrap", headers=old)
+        assert refused.status_code == 401
+        assert "Pair it again" in refused.json()["error"]["message"]
+        token = https.post("/api/pair", json={"code": code, "device_name": "New"}).json()["token"]
+        assert https.get("/api/v2/bootstrap",
+                         headers={"Authorization": f"Bearer {token}"}).status_code == 200
+    with TestClient(api.app) as http:  # EXPENSE_TRACKER_TLS=0
+        assert http.get("/api/v2/bootstrap", headers=old).status_code == 200
+
+
 def test_pair_success_and_invalid_code(client, test_user):
     dev_id, code = create_pairing_device(test_user)
     r = client.post("/api/pair", json={"code": code, "device_name": "Phone"})
