@@ -4,7 +4,7 @@ A lost response must be sent again, and an edit must be compared with the
 version the phone had when the user made it, not with the newest cursor.
 """
 
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -92,7 +92,9 @@ def test_lost_response_sends_a_deletion_again(user, phone):
     assert phone.rows[rid]["is_deleted"] is True
 
 
-def test_confirmed_response_is_not_sent_again(user, phone):
+def test_confirmed_response_is_not_sent_again(user, phone, monkeypatch):
+    # Without the overlap: only rows of the last seconds are sent twice.
+    monkeypatch.setattr(api.sync_core, "SNAPSHOT_OVERLAP", timedelta(0))
     _pc_expense(user)
     phone.sync()
     assert phone.sync()["snapshot"]["expenses"] == []
@@ -182,3 +184,24 @@ def test_cursor_is_sent_only_with_the_last_page(user, phone, monkeypatch):
     assert first["truncated"] and first["cursor"] is None
     assert not last["truncated"] and last["cursor"]
     assert {r["id"] for p in (first, last) for r in p["snapshot"]["expenses"]} == ids
+
+
+def test_pc_edit_saved_during_a_sync_is_sent_next_time(user, phone, monkeypatch):
+    """NJO-30: the edit is stamped before the cursor but committed after it."""
+    rid = _pc_expense(user)
+    phone.sync()
+    with db.get_session() as session:
+        session.get(db.Expense, rid).description = "PC"
+        session.flush()
+
+        def commit_then_touch(*args, touch=api.touch_device_sync):
+            session.commit()
+            touch(*args)
+
+        # The PC saves after the rows were read and before the sync ends.
+        monkeypatch.setattr(api, "touch_device_sync", commit_then_touch)
+        phone.sync()
+    assert phone.rows[rid]["description"] == "original"
+    monkeypatch.undo()
+    phone.sync()
+    assert phone.rows[rid]["description"] == "PC"

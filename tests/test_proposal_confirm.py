@@ -148,3 +148,24 @@ def test_proposal_uses_the_users_own_categories(test_user):
         assert p["month"] == date.today().month
         set_budget(test_user, category=p["category"], amount_eur=p["amount_eur"],
                    year=p["year"], month=p["month"])
+
+
+@pytest.mark.parametrize("question, may", [
+    ("May I set my groceries budget to 300?", False),
+    ("Please may we set the groceries budget to 300", False),
+    ("set my groceries budget to 300 for May", True),
+    ("set the May groceries budget to 300", True),
+    ("set my groceries budget to 300 may 2030", True),
+])
+def test_may_is_a_month_only_where_it_names_one(question, may):
+    """NJO-34"""
+    proposal = check_mutation_proposal(question)
+    assert proposal["amount_eur"] == 300
+    assert proposal["month"] == (5 if may else date.today().month)
+
+
+def test_may_i_question_uses_the_current_month():
+    from ai.router import _extract_month
+    today = date(2026, 12, 28)
+    assert _extract_month("may i see my spending?", today) == (2026, 12)
+    assert _extract_month("may i see my spending in may?", today) == (2026, 5)

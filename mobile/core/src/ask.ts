@@ -51,8 +51,11 @@ const MONTHS: Array<[string, number]> = [
 
 export type YearMonth = { year: number; month: number };
 
+// "May I see…" asks for permission and does not name a month (NJO-34).
+const MAY_VERB = /\bmay (?=(?:i|we)\b)/g;
+
 export function extractMonth(question: string, today: Date): YearMonth {
-  const q = question.toLowerCase();
+  const q = question.toLowerCase().replace(MAY_VERB, "");
   const explicit = q.match(/\b(january|february|march|april|may|june|july|august|september|october|november|december)\s+(20\d{2})\b/);
   if (explicit) return { year: Number(explicit[2]), month: MONTHS.find(([n]) => n === explicit[1])![1] };
   for (const [name, month] of MONTHS) {
@@ -100,7 +103,7 @@ export function repairMissingDates(
       if (!Number.isNaN(f)) args[k] = f;
     }
   }
-  const ql = question.toLowerCase();
+  const ql = question.toLowerCase().replace(MAY_VERB, "");
   const namedMonths = new Set(MONTHS.filter(([name]) => new RegExp(`\\b${name}\\b`).test(ql)).map(([, m]) => m));
   const ambiguous = namedMonths.size > 1;
   if (YEAR_MONTH_TOOLS.has(tool)) {
