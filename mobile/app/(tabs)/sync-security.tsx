@@ -1,12 +1,13 @@
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { useRef, useState } from "react";
-import { Button, Modal, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Modal, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useApp } from "../../src/AppProvider";
 import { formatConflictFields } from "../../src/conflictPresentation";
 import { parsePairingPayload } from "../../src/pairing";
 import { useThemeColors } from "../../src/theme";
+import { Button } from "../../src/ui";
 
 export default function SyncSecurityScreen() {
   const colors = useThemeColors();
@@ -21,8 +22,8 @@ export default function SyncSecurityScreen() {
   const [scanned, setScanned] = useState<{ ok: boolean; text: string } | null>(null);
   const scanningRef = useRef(false);
   const cameraRef = useRef<CameraView>(null);
-  const card = [styles.card, { backgroundColor: colors.surface, borderColor: colors.border }];
-  const input = [styles.input, { backgroundColor: colors.background, borderColor: colors.border, color: colors.text }];
+  const card = [styles.card, { backgroundColor: colors.surface }];
+  const input = [styles.input, { backgroundColor: colors.field, borderColor: colors.border, color: colors.text }];
 
   return (
     <ScrollView contentContainerStyle={[styles.page, { backgroundColor: colors.background }]}>
@@ -68,7 +69,7 @@ export default function SyncSecurityScreen() {
           autoCapitalize="none"
           autoCorrect={false}
         />
-        <Button title="Scan PC pairing QR" onPress={() => {
+        <Button kind="primary" title="Scan PC pairing QR" onPress={() => {
           setLocalMessage(null);
           const open = (granted: boolean) => {
             if (!granted) {
@@ -131,7 +132,7 @@ export default function SyncSecurityScreen() {
           <View style={[styles.conflict, { borderColor: colors.danger }]}>
             <Text style={[styles.subtitle, { color: colors.text }]}>Not accepted by the PC</Text>
             <Text style={{ color: colors.muted }}>
-              These entries are still only on the phone. Correct them in the Track tab, then sync again.
+              These entries are still only on the phone. Correct them in the Activity tab, then sync again.
             </Text>
             {rejected.map((entry) => {
               const expense = entry.table === "expenses" ? expenses.find((e) => e.id === entry.id) : undefined;
@@ -216,7 +217,7 @@ export default function SyncSecurityScreen() {
             </Text>
           )}
           {scanned?.ok && (
-            <Button title="Pair with this PC" onPress={() => { setScannerOpen(false); void pair(); }} />
+            <Button kind="primary" title="Pair with this PC" onPress={() => { setScannerOpen(false); void pair(); }} />
           )}
           {scanned && (
             <Button title="Scan again" onPress={() => {
@@ -233,9 +234,9 @@ export default function SyncSecurityScreen() {
 }
 
 const styles = StyleSheet.create({
-  page: { flexGrow: 1, padding: 16, gap: 14 },
-  card: { borderWidth: 1, borderRadius: 16, padding: 16, gap: 12 },
-  title: { fontSize: 20, fontWeight: "700" },
+  page: { flexGrow: 1, padding: 16, gap: 12, paddingTop: 4 },
+  card: { borderRadius: 14, padding: 16, gap: 12 },
+  title: { fontSize: 16, fontWeight: "600" },
   subtitle: { fontSize: 16, fontWeight: "700" },
   input: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10 },
   actions: { flexDirection: "row", flexWrap: "wrap", gap: 10 },

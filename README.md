@@ -300,7 +300,7 @@ own encrypted copy of your entries, works offline, and syncs with the PC:
 1. Make sure the phone is on the **same Wi-Fi** as the PC, and start the app on
    the PC.
 2. On the PC, open **Settings**, then **Sync**, and create a pairing code.
-3. On the phone, open the **Data** tab, scan the QR code and tap **Pair with this
+3. On the phone, tap the gear (**Settings**), scan the QR code and tap **Pair with this
    PC**. Then tap **Pull from PC** to copy your entries.
 
 The sync uses HTTPS with a certificate that the PC makes once (see
