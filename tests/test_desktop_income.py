@@ -19,6 +19,7 @@ import db
 import notifications
 import queries as q
 import services.commands as commands
+from api import app as sync_app
 from auth import hash_password
 from domain.errors import http_error, validation_error
 from server.desktop.income import register_income_routes
@@ -516,3 +517,134 @@ def test_allocation_rules_save_and_reject(client, user):
 
 def test_mutations_need_csrf(client):
     assert client.post(f"{BASE}/entries", json={"amount": 5}).status_code == 403
+
+
+# ── Phone sync ────────────────────────────────────────────────────────────────
+
+class Phone:
+    """A paired phone that keeps the rows it received, over the real sync API."""
+
+    def __init__(self, uid: int):
+        _device, code = db.create_pairing_device(uid)
+        self.http = TestClient(sync_app)
+        self.headers = {"Authorization": f"Bearer {db.complete_pairing(code, 'P')}"}
+        self.cursor, self.rows = "1970-01-01T00:00:00", {}
+
+    def sync(self, *changes) -> dict:
+        body = self.http.post("/api/v2/sync", headers=self.headers, json={
+            "since": self.cursor, "schema_version": 4, "snapshot_page": 0,
+            "changes": [{"base": self.cursor, "table": "income", **c}
+                        for c in changes]}).json()
+        assert not body["snapshot"].get("has_more")
+        self.cursor = body["cursor"]
+        for table in ("income", "savings", "expenses"):
+            for row in body["snapshot"][table]:
+                self.rows[table, row["id"]] = row
+        return body
+
+    def total(self, table: str, column: str) -> float:
+        return round(sum(row[column] for (name, _), row in self.rows.items()
+                         if name == table and not row["is_deleted"]), 2)
+
+
+def _assert_same_totals(phone: Phone, uid: int) -> None:
+    for table, frame, column in (
+            ("income", db.get_income(uid), "actual_eur"),
+            ("savings", db.get_savings(uid), "deposited_eur"),
+            ("expenses", db.get_expenses(uid), "amount_eur")):
+        expected = round(frame[column].sum(), 2) if len(frame) else 0.0
+        assert phone.total(table, column) == expected, table
+
+
+def test_phone_follows_every_desktop_income_change(client, user):
+    loan_id = _seed(user)
+    _rules(user, loan_id)
+    phone = Phone(user)
+    phone.sync()
+    _assert_same_totals(phone, user)
+
+    income_id = _log(client, income_type="Freelance", amount=1000.0,
+                     currency="USD").json()["affected_ids"][0]
+    phone.sync()
+    _assert_same_totals(phone, user)
+    assert phone.rows["income", income_id]["actual_eur"] == 800.0
+    assert phone.total("savings", "deposited_eur") == 360.0  # 200 + 20 % of 800
+    assert phone.total("expenses", "amount_eur") == 80.0
+
+    url = f"{BASE}/entries/{income_id}"
+
+    def entry(group="entries"):
+        return next(e for e in client.get(BASE).json()[group] if e["id"] == income_id)
+
+    client.patch(url, json={"actual": 500}, headers=_headers(revision=entry()["revision"]))
+    phone.sync()
+    _assert_same_totals(phone, user)
+    client.delete(url, headers=_headers(revision=entry()["revision"]))
+    phone.sync()
+    _assert_same_totals(phone, user)
+    assert phone.rows["income", income_id]["is_deleted"] is True
+    client.post(f"{url}/restore", headers=_headers(revision=entry("deleted")["revision"]))
+    phone.sync()
+    _assert_same_totals(phone, user)
+    assert phone.rows["income", income_id]["is_deleted"] is False
+
+
+def test_phone_edit_keeps_card_and_reaches_the_desktop(client, user):
+    card_id = client.post(f"{BASE}/cards", headers=_headers("card"), json={
+        "description": "Flat rent", "income_type": "Rental",
+        "amount": 450.0}).json()["affected_ids"][0]
+    income_id = _log(client, card_id=card_id).json()["affected_ids"][0]
+    phone = Phone(user)
+    phone.sync()
+    before = client.get(BASE).json()["entries"][0]
+
+    # The phone sends only the changed fields, with EUR for a changed amount.
+    result = phone.sync({"id": income_id, "fields": {
+        "actual": 400.0, "actual_eur": 400.0, "currency": "EUR"}})
+    assert (result["applied"], result["failed"]) == (
+        [{"id": income_id, "table": "income", "status": "updated"}], [])
+    entry = client.get(BASE).json()["entries"][0]
+    assert (entry["actual"], entry["income_type"], entry["source"]) \
+        == (400.0, "Rental", "Flat rent")
+    assert unallocated_funds_eur(user) == 400.0
+    assert client.get(f"{BASE}/setup").json()["cards"][0]["logged_this_month"] is True
+    assert _code(_log(client, card_id=card_id)) == "INCOME_CARD_LOGGED"
+    stale = client.patch(f"{BASE}/entries/{income_id}", json={"actual": 1},
+                         headers=_headers(revision=before["revision"]))
+    assert _code(stale) == "INCOME_REVISION_CONFLICT"
+    audit = db.get_audit_log(user)
+    audit = audit[audit["table_name"] == "income"]
+    assert audit["action"].tolist() == ["UPDATE", "CREATE"]
+
+
+def test_stale_phone_edit_is_a_conflict_and_changes_nothing(client, user):
+    income_id = _log(client, income_type="Freelance",
+                     amount=100.0).json()["affected_ids"][0]
+    phone = Phone(user)
+    phone.sync()
+    entry = client.get(BASE).json()["entries"][0]
+    client.patch(f"{BASE}/entries/{income_id}", json={"actual": 150},
+                 headers=_headers(revision=entry["revision"]))
+    state = _state(user)
+    result = phone.sync({"id": income_id, "fields": {
+        "actual": 90.0, "actual_eur": 90.0, "currency": "EUR"}})
+    assert result["conflicts"] == [{"id": income_id, "table": "income"}]
+    assert _state(user) == state
+
+
+def test_income_created_or_deleted_on_the_phone_reaches_the_desktop(client, user):
+    phone = Phone(user)
+    phone.sync()
+    fields = {"date": str(TODAY), "source": "Gift", "income_type": "Other",
+              "actual": 50.0, "currency": "EUR", "actual_eur": 50.0,
+              "is_deleted": False}
+    for _ in range(2):  # the second push is a retry
+        assert phone.sync({"id": "phone-1", "fields": fields})["failed"] == []
+    entry = client.get(BASE).json()["entries"]
+    assert [(e["source"], e["actual_eur"], e["read_only"]) for e in entry] \
+        == [("Gift", 50.0, False)]
+    phone.sync({"id": "phone-1", "fields": {
+        "is_deleted": True, "deleted_at": f"{TODAY}T10:00:00.000Z"}})
+    listing = client.get(BASE).json()
+    assert (listing["entries"], len(listing["deleted"])) == ([], 1)
+    assert unallocated_funds_eur(user) == 0.0
