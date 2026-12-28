@@ -31,6 +31,7 @@ from .contracts import (
     LoginRequest, LoginResponse, SessionResponse, StartupExchangeRequest, User,
 )
 from .dependencies import get_current_user
+from .sessions import SESSION_COOKIE as _SESSION_COOKIE
 from .sessions import DesktopSessionStore
 
 _BOOTSTRAP_KEYS = (
@@ -79,7 +80,6 @@ def _asset_error(message: str = "Not found") -> JSONResponse:
     return JSONResponse(status_code=404, content=_error("ASSET_NOT_FOUND", message))
 
 
-_SESSION_COOKIE = "expense_tracker_session"
 _BOOTSTRAP_COOKIE = "expense_tracker_bootstrap"
 
 
