@@ -4691,6 +4691,17 @@ def device_by_token(token):
                 "last_sync_at": _naive_utc(dev.last_sync_at)}
 
 
+def new_sync_cursor(device_id):
+    """The current time, taken while no other write is open.
+
+    An edit gets its updated_at before its commit. The write below waits for
+    such an edit, so the sync that uses this cursor sees it (NJO-35)."""
+    with get_session() as s:
+        s.query(Device).filter(Device.id == device_id).update(
+            {Device.last_sync_at: Device.last_sync_at}, synchronize_session=False)
+        return _utcnow().replace(tzinfo=None)
+
+
 def touch_device_sync(device_id, synced_at=None):
     with get_session() as s:
         dev = s.query(Device).filter(Device.id == device_id).first()
