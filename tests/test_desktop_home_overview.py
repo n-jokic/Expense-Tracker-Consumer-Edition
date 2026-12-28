@@ -201,3 +201,17 @@ def test_writes_need_the_csrf_token(desktop):
                        ("/home/panels", CHART),
                        ("/home/panels/x/move", {"direction": "up"})):
         assert code(desktop.post(path, body, rev="x")) == (403, "CSRF_INVALID")
+
+
+def test_buttons_beyond_the_desktop_limits_can_be_read_and_repaired(desktop):
+    db.save_settings(desktop.user_id, {"quick_presets": [
+        {**COFFEE, "label": "L" * 90, "description": "D" * 300, "amount": 2_000_000},
+        {**COFFEE, "id": "text", "amount": "abc"},
+        {**COFFEE, "id": "endless", "amount": "inf"}, "no button"]})
+    view = desktop.get("/home/presets")
+    (button,) = view["presets"]
+    assert (len(button["label"]), len(button["description"])) == (60, 240)
+    assert desktop.post("/home/presets/p1/log", {}).status_code == 422
+    assert desktop.post("/home/presets", {"presets": [{**button, "amount": 20}]},
+                        rev=view["revision"]).status_code == 200
+    assert desktop.post("/home/presets/p1/log", {}).status_code == 200

@@ -11,7 +11,10 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 import db
+import llm
+from forecasting import detect_anomalies
 from services import finance_queries as finance
+from services.insight_cards import insight_cards
 from .contracts import ErrorResponse
 from .home_activity import PeriodResponse, _period
 
@@ -115,8 +118,8 @@ class ForecastDepthResponse(BaseModel):
 
 
 class SubscriptionWatchResponse(BaseModel):
-    """Read-only subscription-watch row (Wave-8D) — the legacy Insights
-    watch without the add-to-recurring action (a mutation, out of scope)."""
+    """Subscription-watch row (Wave-8D) of the legacy Insights page. The page
+    adds one to the recurring bills with POST /plan/recurring."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -129,6 +132,41 @@ class SubscriptionWatchResponse(BaseModel):
     amount_change_pct: float
     price_change_narrative: str | None = Field(default=None, max_length=240)
     last_date: Date
+
+
+class InsightCard(BaseModel):
+    """One observation; ``**`` in the text marks bold."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    severity: Literal["success", "info", "warning", "error"]
+    text: str
+
+
+class CategoryChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    category: str
+    current_eur: float
+    previous_eur: float
+    change_pct: float
+    direction: Literal["up", "down", "same"]
+
+
+class InsightsOverviewResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    cards: list[InsightCard]
+    categories: list[CategoryChange]
+
+
+class InsightsSummaryResponse(BaseModel):
+    """The AI text, or why there is none."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    summary: str | None = None
+    message: str | None = None
 
 
 class InsightsResponse(BaseModel):
@@ -272,7 +310,8 @@ def _subscriptions(user_id: int, limit: int) -> list[SubscriptionWatchResponse]:
     return result
 
 
-def register_insights_routes(api, current_user: Callable[..., dict[str, Any]]) -> None:
+def register_insights_routes(api, current_user: Callable[..., dict[str, Any]],
+                             require_csrf: Callable[..., dict[str, Any]]) -> None:
     router = APIRouter(prefix="/api/web/v1")
 
     @router.get("/insights", response_model=InsightsResponse, responses=_ERROR_RESPONSES)
@@ -323,5 +362,51 @@ def register_insights_routes(api, current_user: Callable[..., dict[str, Any]]) -
     ) -> ForecastDepthResponse | None:
         """The salary-cycle section of /insights with another method."""
         return _forecast_depth(int(user["user_id"]), method)
+
+    @router.get("/insights/overview", response_model=InsightsOverviewResponse,
+                responses=_ERROR_RESPONSES)
+    def overview(user: dict[str, Any] = Depends(current_user)
+                 ) -> InsightsOverviewResponse:
+        """The legacy page's insight cards and its category comparison. Both
+        are about the current month."""
+        uid, today = int(user["user_id"]), Date.today()
+        expenses = db.get_expenses(uid)
+        cards = insight_cards(
+            expenses, db.get_income(uid), db.get_savings(uid),
+            db.get_settings(uid) or {}, db.get_recurring(uid),
+            db.get_loans(uid), detect_anomalies(expenses),
+            lambda eur: f"€{eur:,.2f}")
+        categories = []
+        for category in ([] if expenses.empty else expenses["category"].unique()):
+            change = finance.month_over_month(
+                expenses[expenses["category"] == category], "amount_eur",
+                today.year, today.month)
+            categories.append(CategoryChange(
+                category=str(category), current_eur=change["current"],
+                previous_eur=change["previous"],
+                change_pct=change["change_pct"], direction=change["trend"]))
+        return InsightsOverviewResponse(
+            cards=[InsightCard(severity=kind, text=text) for kind, text in cards],
+            categories=categories)
+
+    @router.post("/insights/summary", response_model=InsightsSummaryResponse,
+                 responses=_ERROR_RESPONSES | {403: {"model": ErrorResponse}})
+    def summary(user: dict[str, Any] = Depends(require_csrf)
+                ) -> InsightsSummaryResponse:
+        """A short AI text about this month. It can send figures to the API
+        provider, so it runs only when the user asks for it."""
+        uid, today = int(user["user_id"]), Date.today()
+        settings = db.get_settings(uid) or {}
+        try:
+            text = llm.generate_narrative(finance.build_narrative_stats(
+                db.get_expenses(uid), settings, today.year, today.month), settings)
+        except Exception:
+            text = None
+        if text:
+            return InsightsSummaryResponse(summary=text)
+        return InsightsSummaryResponse(
+            message=llm.local_diagnostic()
+            or "No summary was written. Check the provider in Settings → "
+               "AI assistant.")
 
     api.include_router(router)

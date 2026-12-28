@@ -2,10 +2,15 @@ import { useEffect, useState } from 'react';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import type { ApiClient, InsightsResponse } from '../api/client';
 import { InsightsForecast } from './InsightsForecast';
+import { InsightsOverview } from './InsightsOverview';
+import { usePlanActions } from './planActions';
 
-export function InsightsPage({ client, live }: { client: ApiClient; live: boolean }) {
+export function InsightsPage({ client, live, csrfToken }: { client: ApiClient; live: boolean; csrfToken: string | null }) {
   const [insights, setInsights] = useState<InsightsResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
+
+  // Adding a bill changes nothing in the subscription list, so nothing reloads.
+  const adding = usePlanActions('insights-subscription', async () => {});
 
   useEffect(() => {
     if (!live) return;
@@ -30,6 +35,7 @@ export function InsightsPage({ client, live }: { client: ApiClient; live: boolea
         <section className="state-card"><p className="muted">Next period forecast</p><strong className="kpi-value">{insights.forecast.total_eur === null ? '—' : <>€{insights.forecast.total_eur.toFixed(2)}</>}</strong></section>
       </div>
       <div className="plan-grid">
+        <InsightsOverview client={client} csrfToken={csrfToken} />
         <section>
           <h2>Top categories</h2>
           {insights.top_categories.length === 0 ? <EmptyState message="No category data yet." /> : insights.top_categories.map((item) => <p className="activity-row" key={item.category}><span>{item.category}</span><strong>€{item.amount_eur.toFixed(2)}</strong></p>)}
@@ -40,11 +46,14 @@ export function InsightsPage({ client, live }: { client: ApiClient; live: boolea
         </section>
         <section>
           <h2>Anomalies</h2>
-          {insights.anomalies.length === 0 ? <EmptyState message="No anomaly flags found." /> : insights.anomalies.map((item) => <p className="activity-row" key={item.date + '-' + item.description}><span>{item.description || item.category}<small className="muted">{' · '}{item.severity}</small></span><strong>€{item.amount_eur.toFixed(2)}</strong></p>)}
+          {insights.anomalies.length === 0 ? <EmptyState message="No anomaly flags found." /> : insights.anomalies.map((item) => <p className="activity-row" key={item.date + '-' + item.description}><span>{item.description || item.category}<small className="muted">{` · ${item.date ?? ''} · ${item.severity} · ${item.reasons.join(' • ')}`}</small></span><strong>€{item.amount_eur.toFixed(2)}</strong></p>)}
         </section>
         <InsightsForecast client={client} insights={insights} />
         <section>
           <h2>Subscriptions</h2>
+          <p className="muted">Regular charges found in your expenses. Add one to your recurring bills to track its due date in Plan.</p>
+          {adding.error ? <ErrorState message={adding.error} /> : null}
+          {adding.message ? <p role="status">{adding.message}</p> : null}
           {insights.subscriptions.length === 0 ? <EmptyState message="No recurring subscriptions detected." /> : insights.subscriptions.map((item) => (
             <p className="activity-row" key={item.description + '-' + item.last_date}>
               <span>
@@ -53,6 +62,11 @@ export function InsightsPage({ client, live }: { client: ApiClient; live: boolea
                 {item.price_change_narrative ? <small className="muted">{item.price_change_narrative}</small> : null}
               </span>
               <strong>€{item.amount_eur.toFixed(2)}</strong>
+              <button type="button" aria-label={`Add ${item.description} to recurring bills`} disabled={!csrfToken || adding.busy}
+                onClick={() => void adding.run(item.description, (key) => client.createRecurring({
+                  description: item.description, category: item.category, subcategory: '', amount: item.amount_eur,
+                  currency: 'EUR', due_day: null, start_month: null, notes: 'Detected from your spending', active: true,
+                }, csrfToken!, key))}>Add</button>
             </p>
           ))}
         </section>

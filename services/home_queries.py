@@ -3,6 +3,7 @@
 
 from __future__ import annotations
 
+import math
 from datetime import date, timedelta
 
 import pandas as pd
@@ -96,23 +97,31 @@ def panel_rows(panel: dict, expenses: pd.DataFrame) -> list[dict]:
 
 def load_presets(user_id: int, session=None) -> list[dict]:
     """The one-tap buttons. As on the legacy page, a removed category falls
-    back to the first one, and an empty list to the defaults."""
+    back to the first one, an unreadable button is skipped, and an empty
+    list falls back to the defaults. The legacy page has no length limits, so
+    long texts are cut to what the desktop can save."""
     names, categories = db.effective_taxonomy(int(user_id))
     stored = (db.get_settings(int(user_id), session=session) or {}).get("quick_presets")
     presets = []
     for i, raw in enumerate(stored if isinstance(stored, list) else []):
         if not isinstance(raw, dict):
             continue
+        try:
+            amount = float(raw.get("amount") or 0)
+        except (TypeError, ValueError):
+            continue
+        if not math.isfinite(amount):
+            continue
         category = raw.get("category") if raw.get("category") in names else names[0]
         subcategory = str(raw.get("subcategory") or "")
         presets.append({
             "id": str(raw.get("id") or f"p{i}"),
-            "label": str(raw.get("label") or f"Preset {i + 1}"),
-            "amount": float(raw.get("amount") or 0),
+            "label": str(raw.get("label") or f"Preset {i + 1}")[:60],
+            "amount": amount,
             "currency": raw.get("currency") if raw.get("currency") in SUPPORTED_CURRENCIES else "EUR",
             "category": category,
             "subcategory": subcategory if subcategory in categories.get(category, []) else "",
-            "description": str(raw.get("description") or f"Quick {i + 1}"),
+            "description": str(raw.get("description") or f"Quick {i + 1}")[:240],
         })
     return presets or [dict(preset) for preset in DEFAULT_PRESETS]
 
