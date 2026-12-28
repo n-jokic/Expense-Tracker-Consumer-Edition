@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import type { ApiClient, Bootstrap, PurchaseInput, PurchaseItem, PurchasesResponse } from '../api/client';
+import { CategoryRows, type CategoryLayout } from './CategoryRows';
 import { EmptyState, ErrorState } from '../components/States';
 import { usePlanActions, withCurrent } from './planActions';
 import { fromEur, fromRecord } from './money';
@@ -154,13 +155,17 @@ export function PurchasesSection({ client, csrfToken, bootstrap, onChanged }: {
       client.refundPurchase(item.id, csrfToken, item.revision, key));
   }
 
-  function move(item: PurchaseItem, step: -1 | 1) {
+  // The scope holds the new state, so another change never reuses its key.
+  function saveOrder(category: string, ids: string[]) {
     if (!csrfToken || !data) return;
-    const ids = open.filter((row) => row.category === item.category).map((row) => row.id);
-    const from = ids.indexOf(item.id);
-    [ids[from], ids[from + step]] = [ids[from + step], ids[from]];
-    void run(`reorder:${item.category}`, (key) => client.reorderPurchases(
-      { category: item.category, ids }, csrfToken, data.order_revision, key));
+    void run(`reorder:${category}:${ids.join()}`, (key) => client.reorderPurchases(
+      { category, ids }, csrfToken, data.order_revision, key));
+  }
+
+  function saveLayout(layout: CategoryLayout) {
+    if (!csrfToken || !data) return;
+    void run(`layout:${JSON.stringify(layout)}`, (key) => client.savePlanLayout(
+      'big_purchases', layout, csrfToken, data.layout_revision, key));
   }
 
   const price = (item: PurchaseItem) =>
@@ -281,14 +286,15 @@ export function PurchasesSection({ client, csrfToken, bootstrap, onChanged }: {
           <table aria-label="Planned purchases" className="import-table">
             <thead>
               <tr>
-                <th scope="col">Category</th><th scope="col">Item</th><th scope="col">Price</th>
+                <th scope="col">Item</th><th scope="col">Price</th>
                 <th scope="col">Priority</th><th scope="col">Status</th><th scope="col">Actions</th>
               </tr>
             </thead>
-            <tbody>
-              {open.map((item, index) => (
-                <tr key={item.id}>
-                  <td>{item.category}</td>
+            <CategoryRows items={open} nameOf={(item) => item.name} columns={5}
+                          collapsed={data?.collapsed_groups ?? []} disabled={!csrfToken || busy}
+                          onOrder={saveOrder} onLayout={saveLayout}>
+              {(item, moveButtons) => (
+                <>
                   <td>
                     {item.name}
                     <br /><small className="muted">
@@ -317,17 +323,12 @@ export function PurchasesSection({ client, csrfToken, bootstrap, onChanged }: {
                               onClick={() => openForm(item)}>Edit</button>
                       <button type="button" disabled={busy} aria-label={`Delete ${item.name}`}
                               onClick={() => setPanel({ kind: 'delete', item })}>Delete</button>
-                      <button type="button" aria-label={`Move ${item.name} up`}
-                              disabled={busy || open[index - 1]?.category !== item.category}
-                              onClick={() => move(item, -1)}>▲</button>
-                      <button type="button" aria-label={`Move ${item.name} down`}
-                              disabled={busy || open[index + 1]?.category !== item.category}
-                              onClick={() => move(item, 1)}>▼</button>
+                      {moveButtons}
                     </div>
                   </td>
-                </tr>
-              ))}
-            </tbody>
+                </>
+              )}
+            </CategoryRows>
           </table>
         </div>
       )}

@@ -21,11 +21,12 @@ const bootstrap = {
 async function open(items: RecurringTemplate[], overrides: Partial<Record<keyof ApiClient, unknown>> = {}) {
   const ok = { changed: true, revision: 2, affected_ids: ['r1'], message: 'Done.' };
   const client = {
-    recurring: vi.fn().mockResolvedValue({ items, order_revision: 'order-1' }),
+    recurring: vi.fn().mockResolvedValue({ items, order_revision: 'order-1', collapsed_groups: [], layout_revision: 'layout-1' }),
     createRecurring: vi.fn().mockResolvedValue(ok),
     updateRecurring: vi.fn().mockResolvedValue(ok),
     removeRecurring: vi.fn().mockResolvedValue(ok),
     logRecurring: vi.fn().mockResolvedValue(ok),
+    savePlanLayout: vi.fn().mockResolvedValue(ok),
     reorderRecurring: vi.fn().mockResolvedValue(ok),
     ...overrides,
   };

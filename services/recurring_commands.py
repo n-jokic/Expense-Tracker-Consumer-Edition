@@ -14,6 +14,7 @@ from services.plan_commands import (PlanCommandError, PlanOutcome,
                                     check_category, check_revision,
                                     converted_eur, rejected, row_revision,
                                     run_plan_command, user_rates)
+from services.plan_layout import category_rank, read_layout
 
 
 def _templates(session, user_id: int) -> list:
@@ -63,11 +64,14 @@ def _order_revision(templates: list) -> str:
 
 
 def list_recurring(user_id: int, today: date | None = None) -> dict:
-    """The monthly checklist, in the order of the legacy page."""
+    """The monthly checklist, in the order of the legacy page, and the saved
+    arrangement of its category groups."""
     import db as db_module
     today = today or date.today()
     this_month = f"{today:%Y-%m}"
     categories = db_module.effective_taxonomy(int(user_id))[0]
+    layout = read_layout(db_module.get_settings(int(user_id)), "recurring")
+    rank = category_rank(layout, categories)
     with db_module.get_session() as session:
         templates = _templates(session, user_id)
         unlogged = _unlogged_ids(session, user_id, templates, today)
@@ -97,11 +101,11 @@ def list_recurring(user_id: int, today: date | None = None) -> dict:
                 "revision": row_revision(row)})
         order_revision = _order_revision(templates)
     items.sort(key=lambda item: (
-        categories.index(item["category"]) if item["category"] in categories
-        else len(categories),
-        item["category"], item["sort_order"], item["due_day"] or 32,
+        rank(item["category"]), item["sort_order"], item["due_day"] or 32,
         item["description"]))
-    return {"items": items, "order_revision": order_revision}
+    return {"items": items, "order_revision": order_revision,
+            "collapsed_groups": layout["collapsed_groups"],
+            "layout_revision": layout["layout_revision"]}
 
 
 def save_template(user_id: int, fields: dict, *, template_id: str | None = None,
@@ -210,24 +214,37 @@ def log_template(user_id: int, template_id: str, *, amount: float,
 def reorder_templates(user_id: int, *, category: str, ids: list[str],
                       if_match: str | None,
                       idempotency_key: str | None = None) -> PlanOutcome:
-    """Save the order of the active templates of one category."""
+    """Save the order of the active templates of one category. A template of
+    another category in ``ids`` moves to this one; it loses a subcategory that
+    does not exist there."""
     import db as db_module
 
-    def execute(session, _prepared):
+    def execute(session, taxonomy):
         templates = _templates(session, user_id)
         check_revision(if_match, _order_revision(templates))
-        rows = {row.id: row for row in templates
-                if row.active and row.category == category}
-        if sorted(ids) != sorted(rows):
+        rows = {row.id: row for row in templates if row.active}
+        own = {row.id for row in rows.values() if row.category == category}
+        if len(set(ids)) != len(ids) or not own <= set(ids) <= set(rows):
             raise rejected("The order must list every active template of the "
                            "category once.")
+        if not set(ids) <= own:
+            check_category(taxonomy, category)
         for position, template_id in enumerate(ids):
-            if rows[template_id].sort_order != position:
-                rows[template_id].sort_order = position
+            row = rows[template_id]
+            changes = {}
+            if row.sort_order != position:
+                changes["sort_order"] = position
+            if row.category != category:
+                changes["category"] = category
+                if (row.subcategory or "") not in ("", *taxonomy[category]):
+                    changes["subcategory"] = ""
+            for name, value in changes.items():
+                setattr(row, name, value)
+            if changes:
                 db_module.log_audit(session, int(user_id), "UPDATE", "recurring",
-                                    template_id, {"sort_order": position})
+                                    template_id, changes)
         return True, tuple(ids), "Order saved."
 
     return run_plan_command(
         user_id, "plan.recurring_reorder", {"category": category, "ids": ids},
-        idempotency_key, prepare=lambda: None, execute=execute)
+        idempotency_key, prepare=lambda: db_module.effective_taxonomy(int(user_id))[1], execute=execute)

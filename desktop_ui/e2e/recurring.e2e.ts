@@ -58,3 +58,33 @@ test('recurring: add, log once, reject a stale tab, edit, remove', async ({ page
   await expect(page.getByRole('status', { name: 'No recurring commitments.' })).toBeVisible();
   await expect(page.getByText('Removed templates (1)')).toBeVisible();
 });
+
+test('recurring: drag a template to another category with the mouse', async ({ page }) => {
+  await page.goto('/#startup_secret=e2e-secret');
+  await page.locator('input[autocomplete="username"]').fill(USERNAME);
+  await page.locator('input[type="password"]').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
+  await page.getByRole('link', { name: 'Plan', exact: true }).click();
+
+  const table = page.getByRole('table', { name: 'Recurring templates' });
+  for (const [name, category] of [['Streaming', 'Shopping'], ['Vegetable box', 'Groceries']]) {
+    await page.getByRole('button', { name: 'New template' }).click();
+    const form = page.getByRole('form', { name: 'New recurring template' });
+    await form.getByLabel('Description').fill(name);
+    await form.getByLabel('Category', { exact: true }).selectOption(category);
+    await form.getByLabel('Typical amount').fill('12');
+    await form.getByRole('button', { name: 'Save template' }).click();
+    await expect(table).toContainText(name);
+  }
+  const row = (name: string) => table.getByRole('row').filter({ hasText: name });
+  // The row can be dragged only when the save and every reload have ended.
+  await expect(row('Streaming')).toHaveAttribute('draggable', 'true');
+  // The lower half of the row: the template goes below it.
+  await row('Streaming').dragTo(row('Vegetable box'), {
+    sourcePosition: { x: 20, y: 10 }, targetPosition: { x: 20, y: 35 },
+  });
+  await expect(table).toContainText('Groceries (2)');
+  await page.reload();
+  await expect(table.getByRole('row')).toContainText(['Description', 'Groceries (2)', 'Vegetable box', 'Streaming']);
+});
