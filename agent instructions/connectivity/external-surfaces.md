@@ -264,7 +264,7 @@ python github_backup.py test --user alice  # branch resolution check
 | Manual MCP | `python mcp_server.py` then JSON-RPC via stdio client | live read/write + revision bump visible in app |
 | Manual GitHub | Configure Settings → GitHub → Save + "Back up to GitHub now" → check Settings caption + repo `backups/YYYY-MM-DD/` | ciphertext parts + manifest last + retention prune |
 | Manual Docker | `docker compose up -d && curl http://127.0.0.1:8501/_stcore/health` | 8501 loopback reachable, 8502 not |
-| Manual TLS | `python api.py` with `EXPENSE_TRACKER_TLS=1` + certs present → https on 8502 | cert/key loading from `state_dir()/certs` |
+| Manual TLS | `python api.py` → https on 8502 (the certificate is made once) | cert/key loading from `state_dir()/certs` |
 
 Run combined: `pytest tests/test_mcp.py tests/test_github_backup.py -q --tb=short`.
 

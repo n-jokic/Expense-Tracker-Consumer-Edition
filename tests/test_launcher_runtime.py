@@ -403,14 +403,14 @@ def test_api_health_accepts_current_contract(monkeypatch):
     assert launcher._api_healthy(8502)
 
 
-def test_api_health_uses_loopback_tls_url_and_context(monkeypatch):
+def test_api_health_uses_loopback_tls_url_and_context(monkeypatch):  # HTTPS is the default
     seen = []
     class Response:
         status = 200
         def __enter__(self): return self
         def __exit__(self, *args): pass
         def read(self): return b'{"status":"ok","protocol_version":4}'
-    monkeypatch.setenv("EXPENSE_TRACKER_TLS", "1")
+    monkeypatch.delenv("EXPENSE_TRACKER_TLS", raising=False)
     monkeypatch.setattr(launcher.urllib.request, "urlopen", lambda *args, **kwargs: seen.append((args, kwargs)) or Response())
     assert launcher._api_healthy(8502)
     assert seen[0][0][0] == "https://127.0.0.1:8502/health"
@@ -418,6 +418,25 @@ def test_api_health_uses_loopback_tls_url_and_context(monkeypatch):
     assert isinstance(context, ssl.SSLContext)
     assert context.check_hostname is False
     assert context.verify_mode == ssl.CERT_NONE
+    monkeypatch.setenv("EXPENSE_TRACKER_TLS", "0")
+    assert launcher._api_healthy(8502)
+    assert seen[1][0][0] == "http://127.0.0.1:8502/health"
+
+
+@pytest.mark.parametrize("healthy", [True, False])
+def test_api_health_command_for_the_server_scripts(monkeypatch, healthy):
+    ports = []
+    monkeypatch.setenv("EXPENSE_TRACKER_API_PORT", "9123")
+    monkeypatch.setattr(launcher, "_api_healthy", lambda port: ports.append(port) or healthy)
+    monkeypatch.setattr(launcher.sys, "argv", ["launcher.py", "--api-health", "0"])
+    monkeypatch.setattr(launcher.time, "sleep", lambda seconds: None)
+    if healthy:
+        launcher.main()
+    else:
+        with pytest.raises(SystemExit) as stopped:
+            launcher.main()
+        assert stopped.value.code == 1
+    assert ports[0] == 9123
 
 
 def test_streamlit_health_uses_loopback_tls_url_and_context(monkeypatch):
@@ -560,15 +579,22 @@ def test_database_smoke_command_supports_source_and_frozen_launchers(monkeypatch
     assert command[1] == "--db-smoke" if frozen else command[1].endswith("launcher.py")
 
 
-def test_api_tls_uses_generated_certificate(monkeypatch):
+@pytest.mark.parametrize("tls", [None, "1", "0"])
+def test_api_uses_generated_certificate_unless_tls_is_off(monkeypatch, tls):
     calls = []
     app = object()
-    monkeypatch.setenv("EXPENSE_TRACKER_TLS", "1")
+    if tls is None:
+        monkeypatch.delenv("EXPENSE_TRACKER_TLS", raising=False)
+    else:
+        monkeypatch.setenv("EXPENSE_TRACKER_TLS", tls)
     monkeypatch.setitem(__import__("sys").modules, "api", types.SimpleNamespace(app=app))
     monkeypatch.setitem(__import__("sys").modules, "make_cert", types.SimpleNamespace(
         ensure_cert=lambda: calls.append("cert") or ("cert.pem", "key.pem")))
     monkeypatch.setitem(__import__("sys").modules, "uvicorn", types.SimpleNamespace(
         run=lambda app, **kwargs: calls.append((app, kwargs))))
     launcher._run_api()
+    if tls == "0":
+        assert calls == [(app, {"host": "0.0.0.0", "port": launcher.API_PORT})]
+        return
     assert calls == ["cert", (app, {"host": "0.0.0.0", "port": launcher.API_PORT,
                                      "ssl_certfile": "cert.pem", "ssl_keyfile": "key.pem"})]

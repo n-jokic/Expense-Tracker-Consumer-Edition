@@ -317,10 +317,10 @@ live.
 > for browsers instead? Set `EXPENSE_TRACKER_TLS=1` before you start
 > `run_server.bat`, `run_server.ps1` or the launcher — it generates a
 > self-signed certificate in the `certs` folder of the data folder (once) and
-> serves the app and the sync API over HTTPS. Your browser will ask you to
-> accept the certificate the first time. **The phone app does not accept
-> HTTPS addresses yet, so it cannot sync in this mode** (see
-> [sync transport](./mobile/sync-transport.md)).
+> serves the app over HTTPS. Your browser will ask you to
+> accept the certificate the first time. The phone sync API uses HTTPS with
+> the same certificate in every case, unless you set `EXPENSE_TRACKER_TLS=0`
+> (see [sync transport](./mobile/sync-transport.md)).
 
 ## 📱 Using it from your phone
 
@@ -1164,11 +1164,12 @@ silently interpreted as a 1:1 conversion.
   with the same master key (and none of them are ever included in exports).
 - **Backups are ciphertext** — local `data/backups/` files and GitHub uploads
   contain no readable data, and the key is never included.
-- LAN traffic is plain HTTP by default (suitable for a trusted home network).
-  For encrypted traffic, set `EXPENSE_TRACKER_TLS=1` — the launchers generate
-  a self-signed certificate and serve the app and the sync API over HTTPS.
-  (The certificate is self-signed, so trust it once in each browser. The phone
-  app rejects HTTPS addresses for now. When you later host publicly, terminate TLS with a real certificate at the reverse
+- The phone sync uses HTTPS. The pairing QR code holds the fingerprint of the
+  PC's self-signed certificate, and the phone accepts no other certificate.
+- Browser traffic on the LAN is plain HTTP by default (suitable for a trusted
+  home network). For encrypted traffic, set `EXPENSE_TRACKER_TLS=1` — the
+  launchers then serve the app over HTTPS with the same certificate.
+  (The certificate is self-signed, so trust it once in each browser. When you later host publicly, terminate TLS with a real certificate at the reverse
   proxy instead.)
 - SMTP STARTTLS verifies the mail server's certificate and hostname by default.
 - Device tokens are stored hashed (SHA-256), expire after 90 days without use,
@@ -1193,7 +1194,7 @@ silently interpreted as a 1:1 conversion.
 | `EXPENSE_TRACKER_DB_KEY` | Master secret override (64 hex chars, a base64 key, or a passphrase — hashed) | `data/.secret_key` |
 | `EXPENSE_TRACKER_NO_ENCRYPT` | `1` disables SQLCipher (escape hatch; encryption is the default) | unset (encrypted) |
 | `EXPENSE_TRACKER_MCP_USERNAME` | Account the MCP server reads/writes | first-created account |
-| `EXPENSE_TRACKER_TLS` | `1` serves the app/API over HTTPS (self-signed cert) and advertises `https://` LAN URLs | unset (plain HTTP) |
+| `EXPENSE_TRACKER_TLS` | `1` serves the app over HTTPS too (self-signed cert) and advertises `https://` LAN URLs; `0` serves the phone sync API over plain HTTP | unset (app HTTP, sync API HTTPS) |
 | `EXPENSE_TRACKER_DATA_DIR` | Folder for the database, key, certificates, backups and models | `data/` from source; `%LOCALAPPDATA%\ExpenseTracker` for the launcher and the installed app |
 | `EXPENSE_TRACKER_API_PORT` | Port of the phone sync API (older name: `EXPENSE_TRACKER_SYNC_PORT`) | 8502 |
 | `STREAMLIT_SERVER_PORT` | Streamlit port | 8501 |

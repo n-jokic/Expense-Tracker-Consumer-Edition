@@ -273,3 +273,11 @@
 **Alternatives considered:** Keep the checkbox but disable it; store the opt-in now and build the upload later.
 
 **Reason:** The checkbox was never saved and no upload code exists, so it promised something the app cannot do. An upload feature first needs a stored opt-in, a disclosure, a provider and a revocation that takes effect immediately.
+
+## ADR-033 — Phone sync uses HTTPS with a pinned self-signed certificate
+
+**Decision:** The sync API serves HTTPS by default with the certificate that the PC makes once. The pairing QR code carries its SHA-256 fingerprint, and a small native Android module of the phone app accepts only that certificate. `EXPENSE_TRACKER_TLS=0` is the way back to plain HTTP. The owner chose HTTPS on 2026-12-28 (NJO-56).
+
+**Alternatives considered:** Stay on plain HTTP at home; trust the certificate on first use; install a private certificate authority on the phone; a public host name with a CA certificate.
+
+**Reason:** The bearer token and all entries crossed the home network in plain text. The QR code is already a trusted channel from the PC screen to the phone, so pinning needs no extra step from the user and has no first request that could be intercepted. React Native's `fetch` has no pinning, so native code is needed. The module exists only for Android, because the app is built only for Android today.

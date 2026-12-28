@@ -68,7 +68,7 @@ Lines 44 and 65 are hard gates (st.stop()); nothing below executes unauthenticat
 | maybe_auto_backup | github_backup.py | Lazy import in try; warning only on ImportError |
 | SUPPORTED_CURRENCIES | domain/money.py:14 | 12 codes {EUR, RSD:din,...} drives the sidebar select |
 | get_rates | domain/money.py:52 | DEFAULT_RATES merged with validated settings.currency_rates via _valid_rate |
-| TLS_ENABLED | domain/money.py:31 | EXPENSE_TRACKER_TLS=='1' selects https scheme |
+| TLS_ENABLED | domain/money.py:31 | EXPENSE_TRACKER_TLS=='1' selects https scheme for the app (the sync API uses HTTPS unless it is '0', `api.sync_tls_enabled`) |
 | get_lan_urls | utils.py:276 | cached 60 s; UDP 8.8.8.8 probe + hostname fallback; filters 127./169.254. (infra/networking.py) |
 | get_server_port | utils.py:265 | st.get_option('server.port') -> STREAMLIT_SERVER_PORT -> APP_PORT 8501 |
 | qr_png | utils.py:302 | qrcode.make(url) PNG bytes; SVG rejected (ns prefix invisible) |

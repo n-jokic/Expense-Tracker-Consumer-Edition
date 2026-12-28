@@ -237,7 +237,7 @@ Audit log (`audit_log` table) records every sync CREATE/UPDATE with `via:sync` f
 
 ## 11. Configuration & Deployment Surfaces
 
-- **Run modes:** Web app `streamlit run app.py --server.address 0.0.0.0` (via Dockerfile); Sync API `python api.py` on `0.0.0.0:8502` (separate process; `launcher.py` starts it too, optional TLS via `EXPENSE_TRACKER_TLS=1` + `state_dir()/certs/cert.pem + key.pem`).
+- **Run modes:** Web app `streamlit run app.py --server.address 0.0.0.0` (via Dockerfile); Sync API `python api.py` on `0.0.0.0:8502` (separate process; `launcher.py` starts it too, HTTPS with `<data>/certs/cert.pem + key.pem` unless `EXPENSE_TRACKER_TLS=0`; the pairing QR code carries the certificate fingerprint, see `mobile/sync-transport.md`).
 - **Docker:** `compose.yaml` exposes Streamlit only on `127.0.0.1:8501`; `api.py` not in compose — run manually or extend compose with port mapping. Caddy (`Caddyfile`) reverse-proxies `expenses.example.com → app:8501` with auto-TLS; 8502 must be separately reverse-proxied if exposed (not in default Caddyfile — keep internal or add route).
 - **DB path:** `DB_PATH = env(DB_PATH) or state_dir()/expense_tracker.db`; tests override before import. `DATABASE_URL` → Postgres via SQLAlchemy (SQLCipher off). SQLite WAL + FK + busy_timeout + encryption key pragma on every connection (`_keyed_pragmas`).
 - **EXPERIMENTAL flag:** documented in `api.py` header and Settings Sync caption — "under active development — see README for caveats." Treat sync envelope as unstable; version via `/api/v2/sync` path.
@@ -278,6 +278,6 @@ Run full gate: `pytest tests/test_sync.py tests/test_api.py -q --tb=short`.
 
 - Pair rate limiter is in-memory — restarts reset counters; no distributed limit behind multiple replicas.
 - Invite codes are random but short — consider entropy audit if households become public.
-- Sync is not end-to-end encrypted — bearer tokens over plaintext HTTP leak if not behind TLS (require `EXPENSE_TRACKER_TLS` or Caddy).
+- Sync is not end-to-end encrypted — with `EXPENSE_TRACKER_TLS=0` bearer tokens leak over plaintext HTTP.
 - `SyncConflict` has no expiry — long-lived unresolved conflicts accumulate; add prune or auto-resolve later.
 - Soft deletes (`is_deleted`) are synced as normal field updates — ensure the phone app respects tombstone semantics.

@@ -87,14 +87,14 @@ export function SyncSection({ client, csrfToken }: { client: ApiClient; csrfToke
 
       {pairing ? (
         <div className="state-card" role="group" aria-label="Pairing code">
-          <p>Scan this with the phone app, or enter the code <strong>{pairing.code}</strong>. It is valid for 10 minutes.</p>
+          <p>Scan this with the phone app. The code <strong>{pairing.code}</strong> is valid for 10 minutes.</p>
           <svg role="img" aria-label="Pairing QR code" width="220" height="220" shapeRendering="crispEdges"
                viewBox={`0 0 ${pairing.qr.length} ${pairing.qr.length}`}>
             <rect width="100%" height="100%" fill="#fff" />
             <path fill="#000" d={pairing.qr.map((row, y) => [...row].map((cell, x) =>
               (cell === '1' ? `M${x} ${y}h1v1h-1z` : '')).join('')).join('')} />
           </svg>
-          <p>To enter it by hand: <code>{pairing.payload}</code></p>
+          <p>Content of the QR code: <code>{pairing.payload}</code></p>
           <button type="button" onClick={() => { setPairing(null); void reload(); }}>Done</button>
         </div>
       ) : <button type="button" disabled={!csrfToken} onClick={() => void pair()}>Pair a new phone</button>}

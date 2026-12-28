@@ -142,6 +142,21 @@ def _sync_api_port() -> int:
     return 8502
 
 
+def sync_tls_enabled() -> bool:
+    """HTTPS is the default. EXPENSE_TRACKER_TLS=0 turns it off."""
+    return os.environ.get("EXPENSE_TRACKER_TLS") != "0"
+
+
+def pairing_payload(code: str) -> dict:
+    """What the pairing QR code carries. The phone accepts only the
+    certificate with this fingerprint, so it needs no public authority."""
+    payload = {"url": sync_api_url(), "code": code}
+    if sync_tls_enabled():
+        from make_cert import cert_fingerprint
+        payload["cert"] = cert_fingerprint()
+    return payload
+
+
 def sync_api_url() -> str:
     """Best-effort LAN URL of this sync API for QR pairing payloads.
 
@@ -162,7 +177,7 @@ def sync_api_url() -> str:
     except OSError:
         pass
     port = _sync_api_port()
-    scheme = "https" if os.environ.get("EXPENSE_TRACKER_TLS") == "1" else "http"
+    scheme = "https" if sync_tls_enabled() else "http"
     return f"{scheme}://{ip}:{port}"
 
 
@@ -511,7 +526,7 @@ def resolve_conflict(conflict_id: Annotated[int, Path(ge=0, le=2**63 - 1)],
 if __name__ == "__main__":
     import uvicorn
     kwargs = {"host": "0.0.0.0", "port": _sync_api_port()}
-    if os.environ.get("EXPENSE_TRACKER_TLS") == "1":
+    if sync_tls_enabled():
         from make_cert import ensure_cert
         cert, key = ensure_cert()
         kwargs.update(ssl_certfile=cert, ssl_keyfile=key)

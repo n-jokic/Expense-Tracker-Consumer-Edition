@@ -11,10 +11,11 @@ reused until you delete the files.
 
 The certificate is self-signed with CN = this machine's hostname and a
 SubjectAlternativeName covering "localhost", the hostname, and every
-non-loopback IPv4 of this machine — the browser/phone trust check finds a
+non-loopback IPv4 of this machine — the trust check of a browser finds a
 matching SAN regardless of which address is used to connect. Because it is
-self-signed, the phone shows a one-time certificate warning that must be
-accepted.
+self-signed, a browser shows a one-time certificate warning that must be
+accepted. The phone app does not use the SAN: it compares the fingerprint of
+the certificate with the one in the pairing QR code.
 
 Standalone on purpose: it imports neither streamlit nor utils, so it can run
 before the app's dependencies are fully checked out. The `cryptography`
@@ -74,8 +75,11 @@ def _generation_lock(cert_dir):
 
 
 def _cert_paths():
-    directory = os.path.join(os.path.abspath(os.path.expandvars(os.path.expanduser(
-        os.environ.get("EXPENSE_TRACKER_DATA_DIR") or state_dir()))), "certs")
+    # The desktop launcher names the folder, so that its own process and the
+    # sync API use the same certificate.
+    directory = (os.environ.get("EXPENSE_TRACKER_CERT_DIR")
+                 or os.path.join(os.path.abspath(os.path.expandvars(os.path.expanduser(
+                     os.environ.get("EXPENSE_TRACKER_DATA_DIR") or state_dir()))), "certs"))
     return directory, os.path.join(directory, "cert.pem"), os.path.join(directory, "key.pem")
 
 
@@ -143,6 +147,15 @@ def ensure_cert():
                 except FileNotFoundError:
                     pass
             return _generate_cert(cert_dir, cert_file, key_file)
+
+
+def cert_fingerprint():
+    """SHA-256 of the certificate (DER), as 64 hex digits."""
+    import hashlib
+    import ssl
+    cert_file, _key_file = ensure_cert()
+    with open(cert_file, encoding="ascii") as stream:
+        return hashlib.sha256(ssl.PEM_cert_to_DER_cert(stream.read())).hexdigest()
 
 
 def _generate_cert(cert_dir, cert_file, key_file):

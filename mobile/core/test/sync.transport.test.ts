@@ -2,13 +2,35 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { Outbox } from "../src/outbox.ts";
-import { completeSnapshotPages, getBootstrap, pullAll, pushChanges } from "../../src/syncClient.ts";
+import { completeSnapshotPages, getBootstrap, pair, pullAll, pushChanges, setPinnedRequest } from "../../src/syncClient.ts";
 
-test("self-signed HTTPS sync is rejected before network access", async () => {
-  await assert.rejects(
-    () => pullAll("https://127.0.0.1:8502", "token", null),
-    /HTTPS sync is not supported by the mobile client/,
-  );
+const CERT = "0a".repeat(32);
+
+test("HTTPS goes only through the pinned request, never through fetch", async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => { throw new Error("fetch must not be used"); };
+  const sent: unknown[][] = [];
+  try {
+    await assert.rejects(pullAll(`https://127.0.0.1:8502#${CERT}`, "token", null), /cannot sync over HTTPS/);
+
+    setPinnedRequest(async (...request) => {
+      sent.push(request);
+      return { status: 200, body: JSON.stringify({ token: "t", user_id: 7, protocol_version: 4 }) };
+    });
+    await assert.rejects(pullAll("https://127.0.0.1:8502", "token", null), /Scan the pairing QR code/);
+    assert.equal(sent.length, 0);
+
+    assert.equal((await pair(`https://127.0.0.1:8502/#${CERT}`, " code ")).token, "t");
+    assert.deepEqual(sent, [["https://127.0.0.1:8502/api/pair", "POST",
+      { "Content-Type": "application/json" },
+      JSON.stringify({ code: "code", device_name: "Phone" }), CERT]]);
+
+    setPinnedRequest(async () => { throw Object.assign(new Error("handshake"), { code: "ERR_CERTIFICATE_CHANGED" }); });
+    await assert.rejects(pullAll(`https://127.0.0.1:8502#${CERT}`, "token", null), /pair again/);
+  } finally {
+    globalThis.fetch = original;
+    setPinnedRequest(null);
+  }
 });
 
 test("bootstrap mismatch fails before pairing state can be accepted", async () => {

@@ -192,10 +192,12 @@ def test_desktop_mode_starts_secret_url_and_stops_servers(monkeypatch, tmp_path)
         return calls.setdefault("sync_child", Child())
     monkeypatch.setattr(launcher.subprocess, "Popen", fake_popen)
     monkeypatch.setattr(launcher, "_desktop_application", lambda secret: (
+        calls.setdefault("cert_dir", launcher.os.environ.get("EXPENSE_TRACKER_CERT_DIR")),
         calls.setdefault("secret", secret), calls.setdefault("env_secret", launcher.os.environ.get("EXPENSE_TRACKER_DESKTOP_SECRET")), object()
-    )[2])
+    )[3])
     monkeypatch.setattr(launcher, "_desktop_ready", lambda port: True)
     monkeypatch.setenv("EXPENSE_TRACKER_DESKTOP_SECRET", "previous")
+    monkeypatch.delenv("EXPENSE_TRACKER_CERT_DIR", raising=False)
 
     launcher._run_desktop(supervise=False)
 
@@ -203,6 +205,9 @@ def test_desktop_mode_starts_secret_url_and_stops_servers(monkeypatch, tmp_path)
     assert title == "Expense Tracker"
     assert url.startswith(f"http://127.0.0.1:{calls['port']}/#startup_secret=")
     assert calls["secret"] in url
+    # The QR code (this process) and the sync API (child) share one certificate.
+    assert calls["cert_dir"] == calls["sync_env"]["EXPENSE_TRACKER_CERT_DIR"] == str(tmp_path / "certs")
+    assert "EXPENSE_TRACKER_CERT_DIR" not in launcher.os.environ
     assert options == {"width": 960, "height": 640, "min_size": (960, 640)}
     assert calls["thread_started"] and calls["webview_started"]
     assert Webview.settings["ALLOW_DOWNLOADS"] is True

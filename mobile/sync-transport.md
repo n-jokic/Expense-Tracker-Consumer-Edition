@@ -6,18 +6,27 @@ Status: **normative** for the phone client and the desktop API.
 
 | Environment | Transport | Notes |
 |---|---|---|
-| Same LAN as the PC | Plain `http://<lan-ip>:8502` | Default. The QR payload advertises exactly this URL. |
-| Off-LAN | **Tailscale** (recommended) or TLS | Tailscale gives an encrypted private IP — keep plain HTTP inside it. |
+| Same LAN as the PC | `https://<lan-ip>:8502`, pinned certificate | Default. The QR payload holds this URL and the certificate fingerprint. |
+| Off-LAN | **Tailscale** | Same URL with the Tailscale address of the PC and the same fingerprint. |
+| `EXPENSE_TRACKER_TLS=0` on the PC | Plain `http://<lan-ip>:8502` | Only for a trusted network. Needed for a phone build without the native module (iPhone). |
 | Public exposure | Not supported | Never port-forward 8502 raw to the internet. |
 
-## TLS / certificate pinning trade-offs
+## TLS / certificate pinning
 
-- The API can serve TLS itself: set `EXPENSE_TRACKER_TLS=1`. The PC creates a
-  self-signed `cert.pem`/`key.pem` in `<data>/certs/` once. A self-signed cert
-  is invisible to public CAs. The current Expo client intentionally rejects
-  that URL because it has no native trust-on-first-use or certificate-pinning
-  module; use trusted LAN HTTP or Tailscale for the phone until that module is
-  added. The desktop launcher can still use the self-signed certificate.
+- The PC creates a self-signed `cert.pem`/`key.pem` in `<data>/certs/` once
+  and uses it for every start.
+- The pairing payload is `{"url", "code", "cert"}`. `cert` is the SHA-256 of
+  the certificate (DER) as 64 hex digits. The phone stores it with the
+  address as `https://<host>:8502#<cert>`.
+- The Android module `mobile/modules/pinned-http/` accepts only a server that
+  proves it owns this certificate. It does not check issuer, host name or
+  dates: the fingerprint is stricter than all three, and the PC keeps the
+  certificate when its address changes. React Native's `fetch` cannot do this.
+- A new certificate (new data folder, deleted `certs/`) stops the sync before
+  a token is sent. The user must pair again.
+- The module exists only for Android. Another build refuses HTTPS addresses.
+- `EXPENSE_TRACKER_TLS=1` also serves the Streamlit app over HTTPS;
+  `EXPENSE_TRACKER_TLS=0` turns HTTPS off for both.
 - CA-signed certificates (e.g. via a public hostname) remove pinning work but
   require DNS + renewal discipline on the PC side — deliberately out of scope
   for a consumer product whose sync is LAN-first.
@@ -29,9 +38,9 @@ Status: **normative** for the phone client and the desktop API.
 
 1. The phone stores the paired URL verbatim and never upgrades http→https
    on its own; scheme changes are an explicit user action.
-2. HTTPS sync URLs are rejected with a clear message until native certificate
-   trust/pinning is available — silent fallback
-   to plain HTTP off-LAN is forbidden.
+2. HTTPS sync URLs work only with the certificate fingerprint from the QR
+   code. Without it, or with another certificate, the phone sends nothing and
+   shows a clear message. A silent fallback to plain HTTP is forbidden.
 3. The bootstrap `protocol_version` must be exactly `4`; missing or mismatched
    versions abort pairing with a clear error.
 4. Every request carries `schema_version`; a `426` response means the PC app

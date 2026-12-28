@@ -41,8 +41,7 @@ No legacy page is deletion-safe. These points are open:
 |---|---|
 | Ask: AI bookings, edits and undo | NJO-14, approved, in progress |
 | Security and regression check of the final commit | NJO-15 |
-| Transport of the phone sync on the home network | NJO-56, waits for the owner's decision |
-| A release build of the Android app would block sync over HTTP | NJO-64 |
+| HTTPS phone sync: test on a physical phone (new build, new pairing) | NJO-18 |
 | Agent instruction files describe the app of August 2026 | NJO-63 |
 | Windows package, upgrade and recovery | NJO-17 |
 | Physical phone | NJO-18 |

@@ -684,12 +684,12 @@ with tab_sync:
     pair_code = st.session_state.get("pair_code")
     if pair_code:
         st.success(f"Pairing code: **`{pair_code}`** — valid for 10 minutes. "
-                   "Enter it in the phone app (or the /api/pair endpoint).")
+                   "Scan the QR code with the phone app.")
         # Sync v3 (mobile Phase 2): one-scan pairing. The QR encodes the JSON
-        # payload {url, code} so the phone app can pair without typing.
+        # payload (address, code, certificate) so the phone app can pair
+        # without typing.
         try:
-            payload = {"url": sync_api.sync_api_url(), "code": pair_code}
-            payload_json = json.dumps(payload)
+            payload_json = json.dumps(sync_api.pairing_payload(pair_code))
             import qrcode
             qr = qrcode.QRCode(border=1, box_size=6)
             qr.add_data(payload_json)

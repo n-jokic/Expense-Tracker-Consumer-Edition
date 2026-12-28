@@ -1,7 +1,8 @@
 @echo off
 rem ── Expense Tracker — run the server and make it reachable from your phone ──
-rem Plain HTTP by default (local/LAN use). To enable HTTPS with a self-signed
-rem certificate instead, set:  set EXPENSE_TRACKER_TLS=1
+rem The app uses plain HTTP by default, the phone sync API uses HTTPS.
+rem HTTPS for both (self-signed certificate):  set EXPENSE_TRACKER_TLS=1
+rem Plain HTTP for both:                       set EXPENSE_TRACKER_TLS=0
 cd /d "%~dp0"
 setlocal EnableExtensions
 
@@ -69,15 +70,15 @@ if errorlevel 1 (
     echo.
 )
 
-rem TLS is OPT-IN: set EXPENSE_TRACKER_TLS=1 to serve HTTPS with a self-signed
-rem certificate (the sync API below reads the same variable).
+rem EXPENSE_TRACKER_TLS=1 serves the app over HTTPS too. The sync API below
+rem uses HTTPS unless the variable is 0. Both share one certificate.
 set USE_TLS=0
 if "%EXPENSE_TRACKER_TLS%"=="1" set USE_TLS=1
 set "STATE_DIR=%EXPENSE_TRACKER_DATA_DIR%"
 if not defined STATE_DIR set "STATE_DIR=%CD%\data"
 set "EXPENSE_TRACKER_DATA_DIR=%STATE_DIR%"
 if not exist "%STATE_DIR%" mkdir "%STATE_DIR%"
-if "%USE_TLS%"=="1" (
+if not "%EXPENSE_TRACKER_TLS%"=="0" (
     rem make_cert.py and Streamlit use the same configured state directory.
     "%PYTHON%" make_cert.py
     if errorlevel 1 (
@@ -95,19 +96,19 @@ if not defined SYNC_PORT set "SYNC_PORT=8502"
 set "EXPENSE_TRACKER_API_PORT=%SYNC_PORT%"
 set "EXPENSE_TRACKER_SYNC_PORT=%SYNC_PORT%"
 set "API_PID="
-powershell -NoProfile -Command "$p=[int]('%SYNC_PORT%'); if ($p -lt 1 -or $p -gt 65535) { exit 5 }; $listener=Get-NetTCPConnection -LocalPort $p -State Listen -ErrorAction SilentlyContinue | Where-Object { $_.LocalAddress -in @('0.0.0.0','127.0.0.1','::','::1') }; if (-not $listener) { exit 2 }; if ('%USE_TLS%' -eq '1') { [System.Net.ServicePointManager]::ServerCertificateValidationCallback = {$true}; $u='https://127.0.0.1:'+$p+'/health' } else { $u='http://127.0.0.1:'+$p+'/health' }; try { $h=Invoke-RestMethod -Uri $u -TimeoutSec 3; if ($h.status -ne 'ok' -or $h.protocol_version -ne 4) { exit 3 } } catch { exit 4 }"
+powershell -NoProfile -Command "$p=[int]('%SYNC_PORT%'); if ($p -lt 1 -or $p -gt 65535) { exit 5 }; $listener=Get-NetTCPConnection -LocalPort $p -State Listen -ErrorAction SilentlyContinue | Where-Object { $_.LocalAddress -in @('0.0.0.0','127.0.0.1','::','::1') }; if (-not $listener) { exit 2 }"
 if errorlevel 5 goto :api_config_failed
-if errorlevel 4 goto :api_unknown
-if errorlevel 3 goto :api_unknown
 if errorlevel 2 (
     for /f "delims=" %%P in ('powershell -NoProfile -Command "$p=Start-Process -FilePath '%PYTHON%' -ArgumentList 'api.py' -WorkingDirectory '%CD%' -WindowStyle Minimized -PassThru; $p.Id"') do set "API_PID=%%P"
 ) else (
+    "%PYTHON%" launcher.py --api-health 3
+    if errorlevel 1 goto :api_unknown
     echo.
     echo    Verified Sync API already running on port %SYNC_PORT% - skipping.
 )
 
 rem A newly started API must prove it is Sync v4 before Streamlit starts.
-powershell -NoProfile -Command "$p=[int]('%SYNC_PORT%'); $ok=$false; 1..60 | %% { if (-not $ok) { Start-Sleep -Milliseconds 500; try { if ('%USE_TLS%' -eq '1') { [System.Net.ServicePointManager]::ServerCertificateValidationCallback = {$true}; $u='https://127.0.0.1:'+$p+'/health' } else { $u='http://127.0.0.1:'+$p+'/health' }; $h=Invoke-RestMethod -Uri $u -TimeoutSec 2; $ok=($h.status -eq 'ok' -and $h.protocol_version -eq 4) } catch {} } }; if (-not $ok) { exit 1 }"
+"%PYTHON%" launcher.py --api-health 60
 if errorlevel 1 goto :api_start_failed
 
 if "%USE_TLS%"=="1" (
