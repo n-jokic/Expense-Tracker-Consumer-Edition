@@ -401,7 +401,7 @@ def create_app(auth_dependency: Callable[..., dict[str, Any]] = get_current_user
     from .audit_log import register_audit_log_routes
     register_audit_log_routes(api, web_current_user)
     from .rewards import register_rewards_routes
-    register_rewards_routes(api, web_current_user)
+    register_rewards_routes(api, web_current_user, require_csrf)
 
     @api.api_route("/api/web/v1", methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
                    include_in_schema=False)

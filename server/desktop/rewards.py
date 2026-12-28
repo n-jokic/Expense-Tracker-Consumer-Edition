@@ -1,12 +1,12 @@
-"""Read-only Rewards page for the native desktop client (Wave 5G-G5).
+"""Rewards page for the native desktop client (Wave 5G-G5, writes NJO-14).
 
 Mirrors the legacy page (app_pages/rewards.py) READ surface: the fun-money
 band (this-month fun spend vs allowance incl. the active milestone bonus),
 the logging streak (current + the page's best-streak metric), the badge wall
 (catalog order, earned dates from the persisted UserMilestone rows, locked
 progress hints), the recent unlocks feed, the next-milestone hint, and the
-user's custom milestones. READ-ONLY by law: the legacy custom-milestone
-create/delete forms are mutations and are deliberately NOT wired here.
+user's custom milestones. The writes at the end go through
+services/rewards_commands.py.
 
 Data source (documented choice): the legacy page builds its frames through
 queries.py (q.expenses/q.income/q.savings/q.budgets/q.loans), whose
@@ -46,14 +46,26 @@ from db import utc_ts
 from gamification import (CUSTOM_METRIC_LABELS, MILESTONES, MILESTONE_INDEX,
                           _next_milestone_hint, custom_metric_value,
                           get_earned_milestones, get_logging_streak)
-from utils import DEFAULT_FUN_CATEGORIES, fun_spent, progress_ratio
+from services import rewards_commands
+from services.plan_commands import row_revision
+from utils import fun_spent, progress_ratio
+from .activity_mutations import MutationResponse
 from .contracts import ErrorResponse
+from .plan_actions import (_CREATE_ERRORS, _IF_MATCH, _KEY, _WRITE_ERRORS,
+                           _response)
 
 _ERROR_RESPONSES = {status: {"model": ErrorResponse}
                     for status in (401, 404, 405, 422, 500)}
 
 # The legacy page renders the most recent 6 unlocks ("Recent unlocks").
 _RECENT_UNLOCK_CAP = 6
+
+
+class QueuedBonus(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    month: str
+    amount_eur: float
 
 
 class FunMoneyBlock(BaseModel):
@@ -68,6 +80,13 @@ class FunMoneyBlock(BaseModel):
     # allowance is missing or not positive (the legacy "set your allowance"
     # caption case).
     progress_ratio: float
+    # The edit form: the stored allowance without a bonus, the pool, and the
+    # names to choose from (a removed category that is still in the pool too).
+    base_eur: float
+    categories: list[str]
+    category_options: list[str]
+    queued_bonuses: list[QueuedBonus]  # bonuses of later months
+    revision: str
 
 
 class EarnedMilestoneRef(BaseModel):
@@ -132,6 +151,44 @@ class CustomMilestoneItem(BaseModel):
     progress: float
     achieved: bool
     achieved_at: datetime | None = None
+    revision: str
+
+
+class MetricOption(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    label: str
+
+
+class FunMoneyInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    amount_eur: float = Field(ge=0, le=1_000_000)
+    categories: list[str] = Field(max_length=500)
+
+
+class MilestoneInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    title: str = Field(min_length=1, max_length=200)
+    metric: str = Field(max_length=64)
+    target: float = Field(gt=0, le=1_000_000_000)
+    reward_eur: float = Field(ge=0, le=1_000_000)
+
+
+class Award(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    title: str
+    icon: str
+    reward_eur: float
+
+
+class AwardsResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    awarded: list[Award]
 
 
 class RewardsResponse(BaseModel):
@@ -147,6 +204,7 @@ class RewardsResponse(BaseModel):
     badges: list[BadgeCard] = Field(max_length=100)
     recent_unlocks: list[UnlockItem] = Field(max_length=_RECENT_UNLOCK_CAP)
     custom_milestones: list[CustomMilestoneItem] = Field(max_length=100)
+    metrics: list[MetricOption]
 
 
 def _number(value: Any, default: float = 0.0) -> float:
@@ -164,7 +222,8 @@ def _as_datetime(value: Any) -> Any:
     return value
 
 
-def register_rewards_routes(api, current_user: Callable[..., dict[str, Any]]) -> None:
+def register_rewards_routes(api, current_user: Callable[..., dict[str, Any]],
+                            require_csrf: Callable[..., dict[str, Any]]) -> None:
     router = APIRouter(prefix="/api/web/v1")
 
     @router.get("/rewards", response_model=RewardsResponse,
@@ -187,11 +246,14 @@ def register_rewards_routes(api, current_user: Callable[..., dict[str, Any]]) ->
         with db.get_session() as session:
             rows = (session.query(db.UserMilestone)
                     .filter(db.UserMilestone.user_id == uid).all())
+            milestone_revisions = {
+                row.id: row_revision(row) for row in session.query(db.CustomMilestone)
+                .filter(db.CustomMilestone.user_id == uid)}
         earned_dates = {r.milestone_id: r.earned_at for r in rows}
 
         # ── Fun money (legacy math verbatim, app_pages/rewards.py:56-71) ────
         fun_allowance = _number(settings.get("fun_money"))
-        fun_cats = settings.get("fun_categories") or DEFAULT_FUN_CATEGORIES
+        fun_cats = rewards_commands.fun_categories(settings)
         fun_month = fun_spent(dfe, fun_cats, today.year, today.month)
         month_key = f"{today.year:04d}-{today.month:02d}"
         bonuses_map = settings.get("fun_bonuses") or {}
@@ -291,6 +353,7 @@ def register_rewards_routes(api, current_user: Callable[..., dict[str, Any]]) ->
                     if target > 0 else 0.0,
                     achieved=achieved,
                     achieved_at=_as_datetime(row.get("achieved_at")),
+                    revision=milestone_revisions.get(row["id"], ""),
                 ))
 
         return RewardsResponse(
@@ -302,6 +365,15 @@ def register_rewards_routes(api, current_user: Callable[..., dict[str, Any]]) ->
                 # progress_ratio returns 0.0 for a non-positive allowance —
                 # exactly the legacy "set your allowance" case.
                 progress_ratio=progress_ratio(fun_month, allowance),
+                base_eur=fun_allowance,
+                categories=fun_cats,
+                category_options=list(dict.fromkeys(
+                    [*db.effective_taxonomy(uid)[0], *fun_cats])),
+                queued_bonuses=[
+                    QueuedBonus(month=month, amount_eur=_number(amount))
+                    for month, amount in sorted(bonuses_map.items())
+                    if month > month_key and _number(amount) > 0],
+                revision=rewards_commands.fun_revision(settings),
             ),
             streak=streak,
             best_streak=best,
@@ -320,6 +392,40 @@ def register_rewards_routes(api, current_user: Callable[..., dict[str, Any]]) ->
             badges=badges,
             recent_unlocks=recent_unlocks,
             custom_milestones=custom_items,
+            metrics=[MetricOption(id=metric, label=label)
+                     for metric, label in CUSTOM_METRIC_LABELS.items()],
         )
+
+    @router.post("/rewards/check", response_model=AwardsResponse,
+                 responses=_CREATE_ERRORS, tags=["rewards"])
+    def check(user: dict[str, Any] = Depends(require_csrf)):
+        return {"awarded": rewards_commands.award_due(int(user["user_id"]))}
+
+    @router.post("/rewards/fun-money", response_model=MutationResponse,
+                 responses=_WRITE_ERRORS, tags=["rewards"])
+    def save_fun_money(body: FunMoneyInput, if_match: str | None = _IF_MATCH,
+                       idempotency_key: str | None = _KEY,
+                       user: dict[str, Any] = Depends(require_csrf)):
+        return _response(rewards_commands.save_fun_money(
+            int(user["user_id"]), body.amount_eur, body.categories,
+            if_match=if_match, idempotency_key=idempotency_key))
+
+    @router.post("/rewards/milestones", response_model=MutationResponse,
+                 responses=_CREATE_ERRORS, tags=["rewards"])
+    def add_milestone(body: MilestoneInput, idempotency_key: str | None = _KEY,
+                      user: dict[str, Any] = Depends(require_csrf)):
+        return _response(rewards_commands.add_milestone(
+            int(user["user_id"]), **body.model_dump(),
+            idempotency_key=idempotency_key))
+
+    @router.delete("/rewards/milestones/{milestone_id}",
+                   response_model=MutationResponse, responses=_WRITE_ERRORS,
+                   tags=["rewards"])
+    def delete_milestone(milestone_id: str, if_match: str | None = _IF_MATCH,
+                         idempotency_key: str | None = _KEY,
+                         user: dict[str, Any] = Depends(require_csrf)):
+        return _response(rewards_commands.delete_milestone(
+            int(user["user_id"]), milestone_id, if_match=if_match,
+            idempotency_key=idempotency_key))
 
     api.include_router(router)

@@ -1,4 +1,4 @@
-"""services/daily_jobs.py — backups and alert emails that need no click.
+"""services/daily_jobs.py — backups, alert emails and rewards without a click.
 
 The legacy app does this whenever a page opens (app.py). The desktop app has
 no such page run, so the launcher starts one background loop instead."""
@@ -19,6 +19,7 @@ def run_due_jobs() -> None:
     import db as db_module
     from github_backup import maybe_auto_backup
     from services.alert_emails import send_due_emails
+    from services.rewards_commands import award_due
     try:
         db_module.init_db()
         db_module.backup_db()
@@ -36,6 +37,10 @@ def run_due_jobs() -> None:
             send_due_emails(user_id)
         except Exception:
             log.exception("alert emails failed for user %s", user_id)
+        try:
+            award_due(user_id)
+        except Exception:
+            log.exception("milestone awards failed for user %s", user_id)
 
 
 def start(stop: threading.Event) -> None:

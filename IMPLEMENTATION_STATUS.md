@@ -43,7 +43,7 @@ claims below reflect pre-incident review state.
 | Recurring/loans/big purchases | Plan route | all actions @NJO-13 (coverage tables below) |
 | Travel | `/travel` | all actions @NJO-45 (coverage table below) |
 | Portfolio+terms / Insights+forecast / Household / Settings+AI | respective routes | Portfolio+terms = wealth @G1 (Option A), portfolio actions @NJO-14 (coverage table below); Insights @G6; Household = full mutations @G2 (share prefs owner-only household-level, join-switch pinned; CAS waived decision 9); Settings = minimal @G3 (currency/rates/display-name; secrets-safe allowlist; CAS waived decision 10); travel/dashboard datasets → waves 6/7 |
-| ask, audit_log, rewards, log_income | ask @NJO-11 (`/ask`: read-only answers, budget proposals with idempotent, revision-checked apply; no chat history, charts or agent add/edit/undo cards); audit_log @G4 (GET /audit-log + AuditLogPage); rewards @G5 (read-only GET /rewards + RewardsPage; custom-milestone mutations deferred); log_income @NJO-12 (`/income`: log, edit, delete, undo, fixed salary, raises, income cards, auto-allocation rules; idempotent and revision-checked; totals compared with the legacy page in `tests/test_desktop_income.py`; no xlsx export or type filter; phone sync of income rows checked through the sync API, not on a physical phone) | audit_log ✅ (Optionals #52); rewards ✅ read-only (Optionals #55); ask partial; log_income near-full |
+| ask, audit_log, rewards, log_income | ask @NJO-11 (`/ask`: read-only answers, budget proposals with idempotent, revision-checked apply; no chat history, charts or agent add/edit/undo cards); audit_log @G4 (GET /audit-log + AuditLogPage); rewards @G5 (GET /rewards + RewardsPage; writes @NJO-14); log_income @NJO-12 (`/income`: log, edit, delete, undo, fixed salary, raises, income cards, auto-allocation rules; idempotent and revision-checked; totals compared with the legacy page in `tests/test_desktop_income.py`; no xlsx export or type filter; phone sync of income rows checked through the sync API, not on a physical phone) | audit_log ✅ (Optionals #52); rewards ✅ (Optionals #55); ask partial; log_income near-full |
 | Dashboards (new 2.0 capability) | `/dashboards` full CRUD | never a deletion basis |
 
 ### NJO-13: action coverage of the recurring, loan and big purchase pages
@@ -191,6 +191,18 @@ Evidence: `tests/test_alert_emails.py`, `tests/test_desktop_data.py`,
 | Emails for budgets, bills, loan payments and the weekly summary | yes, an hourly check in the launcher (`services/alert_emails.py`). It shares the sent markers with the legacy page |
 | Reminder only on one exact day | changed: from that day on, once, until the payment is logged |
 | Pop-up messages and bill counts in the sidebar | the Home page shows attention items |
+
+### NJO-14: rewards
+
+Evidence: `tests/test_desktop_rewards_actions.py`, `RewardsPage.test.tsx`.
+
+| Legacy action (`app_pages/rewards.py`, `app.py`) | Desktop |
+|---|---|
+| Fun money allowance and pool | yes, in EUR like the rest of the page |
+| Bonus queued for a later month | yes, shown under the fun money |
+| Create and delete an own milestone | yes. A won reward stays after a delete |
+| Award badges and own milestones | yes, when the page opens and in the hourly check. Before, only the legacy app awarded them |
+| Fun money spent | changed for both: own and renamed categories count too, as on the phone |
 
 ### NJO-14: action coverage of the savings page
 
