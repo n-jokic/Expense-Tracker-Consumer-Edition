@@ -1,4 +1,4 @@
-"""Plan actions for the desktop client (NJO-13): recurring templates.
+"""Plan actions for the desktop client (NJO-13): recurring templates and loans.
 
 Thin handlers: the services own the transaction, the idempotency lifecycle
 and every check. Each item has a ``revision``; a change to it must send that
@@ -9,14 +9,14 @@ A create has no earlier version, so it takes only the Idempotency-Key.
 from __future__ import annotations
 
 from datetime import date as _iso_date
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 
 from fastapi import APIRouter, Depends, Header, Request
 from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from domain.errors import error_payload, error_responses
-from services import recurring_commands
+from services import loan_commands, recurring_commands
 from services.plan_commands import PlanCommandError, PlanOutcome
 from .activity_mutations import MutationResponse
 
@@ -86,6 +86,88 @@ class RecurringResponse(BaseModel):
 
     items: list[RecurringTemplate]
     order_revision: str
+
+
+class LoanInput(BaseModel):
+    """All editable terms of a loan. An edit replaces every field."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    name: str = Field(min_length=1, max_length=120)
+    principal: float = Field(gt=0)
+    currency: str = Field(default="EUR", min_length=1, max_length=12)
+    annual_rate: float = Field(ge=0, le=100)
+    start_date: _iso_date
+    term_months: int = Field(ge=1, le=600)
+    payment_day: int = Field(ge=1, le=31)
+    early_repayment_surcharge_type: Literal["fixed", "percent"] = "fixed"
+    early_repayment_surcharge_value: float = Field(default=0.0, ge=0)
+    notes: str = Field(default="", max_length=500)
+
+
+class LoanPaymentInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    amount: float = Field(gt=0)
+    date: _iso_date
+
+
+class LoanEarlyRepaymentInput(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    principal: float = Field(gt=0)
+    fee_type: Literal["fixed", "percent"]
+    fee_value: float = Field(ge=0)
+    date: _iso_date
+    save_fee_as_default: bool = False
+
+
+class LoanPaymentItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    date: _iso_date
+    amount_eur: float
+    surcharge_eur: float
+    type: str
+
+
+class LoanItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    name: str
+    principal: float
+    currency: str
+    principal_eur: float
+    annual_rate: float
+    start_date: _iso_date | None
+    term_months: int
+    payment_day: int
+    status: str
+    notes: str
+    early_repayment_surcharge_type: str
+    early_repayment_surcharge_value: float
+    monthly_payment_eur: float
+    remaining_eur: float
+    remaining: float
+    expected_payment: float
+    remaining_months: int
+    payoff_date: _iso_date | None
+    interest_paid_eur: float
+    next_interest_eur: float
+    next_principal_eur: float
+    total_cost_eur: float
+    repaid_ratio: float
+    overdue: bool
+    payments: list[LoanPaymentItem]
+    revision: str
+
+
+class LoansResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[LoanItem]
 
 
 def _response(outcome: PlanOutcome) -> MutationResponse:
@@ -160,5 +242,84 @@ def register_plan_action_routes(
             int(user["user_id"]), template_id, amount=body.amount,
             entry_date=body.date, if_match=if_match,
             idempotency_key=idempotency_key))
+
+    @router.get("/loans", response_model=LoansResponse, responses=_READ_ERRORS)
+    def loans(user: dict[str, Any] = Depends(current_user)):
+        return {"items": loan_commands.list_loans(int(user["user_id"]))}
+
+    @router.post("/loans", response_model=MutationResponse,
+                 responses=_CREATE_ERRORS)
+    def create_loan(body: LoanInput,
+                    idempotency_key: str | None = _KEY,
+                    user: dict[str, Any] = Depends(require_csrf)):
+        return _response(loan_commands.save_loan(
+            int(user["user_id"]), body.model_dump(),
+            idempotency_key=idempotency_key))
+
+    @router.patch("/loans/{loan_id}", response_model=MutationResponse,
+                 responses=_WRITE_ERRORS)
+    def edit_loan(loan_id: str,
+                  body: LoanInput,
+                  if_match: str | None = _IF_MATCH,
+                  idempotency_key: str | None = _KEY,
+                  user: dict[str, Any] = Depends(require_csrf)):
+        return _response(loan_commands.save_loan(
+            int(user["user_id"]), body.model_dump(), loan_id=loan_id,
+            if_match=if_match, idempotency_key=idempotency_key))
+
+    @router.delete("/loans/{loan_id}", response_model=MutationResponse,
+                 responses=_WRITE_ERRORS)
+    def delete_loan(loan_id: str,
+                    if_match: str | None = _IF_MATCH,
+                    idempotency_key: str | None = _KEY,
+                    user: dict[str, Any] = Depends(require_csrf)):
+        return _response(loan_commands.delete_loan(
+            int(user["user_id"]), loan_id,
+            if_match=if_match, idempotency_key=idempotency_key))
+
+    @router.post("/loans/{loan_id}/payments", response_model=MutationResponse,
+                 responses=_WRITE_ERRORS)
+    def pay_loan(loan_id: str,
+                 body: LoanPaymentInput,
+                 if_match: str | None = _IF_MATCH,
+                 idempotency_key: str | None = _KEY,
+                 user: dict[str, Any] = Depends(require_csrf)):
+        return _response(loan_commands.pay_loan(
+            int(user["user_id"]), loan_id, amount=body.amount,
+            entry_date=body.date,
+            if_match=if_match, idempotency_key=idempotency_key))
+
+    @router.post("/loans/{loan_id}/early-repayment", response_model=MutationResponse,
+                 responses=_WRITE_ERRORS)
+    def repay_loan_early(loan_id: str,
+                         body: LoanEarlyRepaymentInput,
+                         if_match: str | None = _IF_MATCH,
+                         idempotency_key: str | None = _KEY,
+                         user: dict[str, Any] = Depends(require_csrf)):
+        return _response(loan_commands.pay_loan(
+            int(user["user_id"]), loan_id, amount=body.principal,
+            entry_date=body.date, fee_type=body.fee_type,
+            fee_value=body.fee_value, save_fee=body.save_fee_as_default,
+            if_match=if_match, idempotency_key=idempotency_key))
+
+    @router.post("/loans/{loan_id}/archive", response_model=MutationResponse,
+                 responses=_WRITE_ERRORS)
+    def archive_loan(loan_id: str,
+                     if_match: str | None = _IF_MATCH,
+                     idempotency_key: str | None = _KEY,
+                     user: dict[str, Any] = Depends(require_csrf)):
+        return _response(loan_commands.set_archived(
+            int(user["user_id"]), loan_id, archived=True,
+            if_match=if_match, idempotency_key=idempotency_key))
+
+    @router.post("/loans/{loan_id}/reopen", response_model=MutationResponse,
+                 responses=_WRITE_ERRORS)
+    def reopen_loan(loan_id: str,
+                    if_match: str | None = _IF_MATCH,
+                    idempotency_key: str | None = _KEY,
+                    user: dict[str, Any] = Depends(require_csrf)):
+        return _response(loan_commands.set_archived(
+            int(user["user_id"]), loan_id, archived=False,
+            if_match=if_match, idempotency_key=idempotency_key))
 
     api.include_router(router)

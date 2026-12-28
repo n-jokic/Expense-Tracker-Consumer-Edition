@@ -72,7 +72,7 @@ E2E_TERMS_PASSWORD = "e2e-terms-password-1234"
 E2E_TERMS_DISPLAY_NAME = "E2E Terms User"
 E2E_TERMS_INCOME_EUR = 1000.0
 
-# Kept in sync with desktop_ui/e2e/recurring.e2e.ts.
+# Kept in sync with desktop_ui/e2e/recurring.e2e.ts and loans.e2e.ts.
 E2E_PLAN_USERNAME = "e2e_plan_user"
 E2E_PLAN_PASSWORD = "e2e-plan-password-1234"
 

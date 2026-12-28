@@ -79,6 +79,7 @@ function baseClient(overrides: Partial<Record<keyof ApiClient, unknown>> = {}) {
     savingsGoals: vi.fn().mockResolvedValue(savingsData),
     savingsTerms: vi.fn().mockResolvedValue(termsData),
     recurring: vi.fn().mockResolvedValue({ items: [], order_revision: 'o1' }),
+    loans: vi.fn().mockResolvedValue({ items: [] }),
     ...overrides,
   } as unknown as ApiClient;
 }
