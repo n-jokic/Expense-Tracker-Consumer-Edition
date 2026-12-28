@@ -1,6 +1,6 @@
 # Dependency Map — Import Graph & Knowledge-File Dependencies
 
-> Source: grep of `import / from` across `root *.py` + `app_pages/*.py`; validates the `agent instructions/` doc graph.
+> Source: imports of the root `*.py`, `app_pages/`, `domain/`, `services/`, `ui/`, `infra/`, `ingestion/`, `ml/`, `ai/` and `server/`; validates the `agent instructions/` doc graph.
 
 ---
 
@@ -11,19 +11,26 @@ graph TD
   subgraph L5_UI[ L5 UI ]
     Shell[app.py shell]
     Pages[app_pages 18 pages]
+    React[desktop_ui React pages]
+    DeskApi[server/desktop routes]
+    Kit[ui panels, board, formatting]
   end
   subgraph L1_Persist[ L1 Persistence ]
     Persist[(db.py / crypto / app_paths)]
     Cache[queries.py cache]
   end
   subgraph L2_Domain[ L2 Domain ]
-    Domain[utils / finance / rates / gamification]
+    Domain[domain/* / finance / rates / gamification]
+    Shim[utils: exports domain, ui, finance again]
+  end
+  subgraph L2_Services[ L2b Services ]
+    Services[services: commands and queries]
   end
   subgraph L3_Ingest[ L3 Ingestion ]
-    Ingest[bank_import / pdf_import / ocr]
+    Ingest[bank_import / pdf_import / ocr / ingestion/receipt]
   end
   subgraph L4_Intel[ L4 Intelligence ]
-    Intel[forecasting / insights / llm / market_data]
+    Intel[forecasting / insights / llm / ai / ml / market_data]
   end
   subgraph L6_Conn[ L6 Connectivity ]
     Sync[sync_core / api.py / household]
@@ -42,6 +49,18 @@ graph TD
   Intel --> Cache
   Domain --> Persist
   Pages --> Domain
+  Pages --> Services
+  Pages --> Kit
+  Shim --> Domain
+  Shim --> Kit
+  React -->|HTTP /api/web/v1| DeskApi
+  DeskApi --> Services
+  Services --> Persist
+  Services --> Domain
+  Services --> Intel
+  Intel --> Services
+  MCP --> Services
+  Sync --> Services
   Sync --> Persist
   Notify --> Cache
   Notify --> Intel
@@ -51,7 +70,7 @@ graph TD
   Shell --> Notify
 ```
 
-**Invariant:** graph is **acyclic** at the module level. The only import cycle risk is `bank_import ↔ forecasting` (categorizer) — resolved by owning the categorizer contract in `forecasting.py` and having `bank_import` call it as a leaf (see §4).
+**Invariant:** graph is **acyclic** at the module level. The import cycle risk is `bank_import ↔ forecasting` (categorizer) — resolved by owning the categorizer contract in `forecasting.py` and importing inside functions (see §4). Other modules that need each other (`db` with `utils`, `finance` and `ml`; `services` with `insights`) also import inside functions.
 
 ---
 
@@ -59,18 +78,19 @@ graph TD
 
 | File | Domain | Docs it belongs to |
 |------|--------|-------------------|
-| `app.py` | D1 Shell | `app-shell/shell-and-navigation.md` |
+| `app.py`, `ui/` | D1 Shell | `app-shell/shell-and-navigation.md` |
 | `auth.py`, `onboarding.py`, `app_paths.py` | D1 | `app-shell/auth-and-onboarding.md` |
 | `.streamlit/config.toml`, `Dockerfile, compose.yaml, Caddyfile` | Infra | `app-shell/shell-and-navigation.md` (runtime surface) |
 | `db.py`, `queries.py`, `crypto.py` | D2 Persist | `persistence/*` (3 docs) |
-| `utils.py`, `rates.py` | D3 Taxonomy/Currency | `domain/currency-and-taxonomy.md` |
-| `app_pages/log_expense.py, log_income.py, recurring.py, audit_log.py` | D4 Ledger | `domain/transactions-and-recurring.md` |
-| `finance.py`, `market_data.py`, `app_pages/budgets, savings, loans, portfolio, big_purchases, travel, forecast, rewards, dashboard(budget)` | D5 Planning | `domain/planning-and-wealth.md` |
-| `bank_import.py, pdf_import.py, ocr.py, app_pages/bank_import_view.py, forecasting(categorizer)` | D6 Ingestion | `ingestion/import-pipeline.md` + `ocr-and-categorization.md` |
-| `forecasting.py, insights.py, llm.py, app_pages/forecast, insights_view, ask, settings_ai` | D7 Intel | `intelligence/forecasting-and-anomalies.md` + `insights-and-llm.md` |
+| `domain/taxonomy.py`, `domain/money.py`, `domain/periods.py`, `utils.py`, `rates.py` | D3 Taxonomy/Currency | `domain/currency-and-taxonomy.md` |
+| `app_pages/log_expense.py, log_income.py, recurring.py, audit_log.py`, `services/commands.py, income_commands.py, recurring_commands.py, undo.py` | D4 Ledger | `domain/transactions-and-recurring.md` |
+| `finance.py`, `market_data.py`, `app_pages/budgets, savings, loans, portfolio, big_purchases, travel, forecast, rewards, dashboard(budget)`, `services/` for plan, loans, purchases, savings, portfolio, travel, budgets | D5 Planning | `domain/planning-and-wealth.md` |
+| `bank_import.py, pdf_import.py, ocr.py, ingestion/receipt/, app_pages/bank_import_view.py, forecasting(categorizer)` | D6 Ingestion | `ingestion/import-pipeline.md` + `ocr-and-categorization.md` |
+| `forecasting.py, insights.py, llm.py, ai/, ml/, app_pages/forecast, insights_view, ask, settings_ai` | D7 Intel | `intelligence/forecasting-and-anomalies.md` + `insights-and-llm.md` |
 | `api.py, sync_core.py, app_pages/household, app_pages/settings(sync)` | D8 Sync | `connectivity/sync-and-household.md` |
-| `notifications.py, market_data.py` | D8 Notifications | `connectivity/notifications-and-market-data.md` |
+| `notifications.py, market_data.py, services/alert_emails.py, services/daily_jobs.py` | D8 Notifications | `connectivity/notifications-and-market-data.md` |
 | `mcp_server.py, github_backup.py` | D8 Surfaces | `connectivity/external-surfaces.md` |
+| `desktop_ui/src/app/`, `server/desktop/` | Desktop app | no file of its own; each topic file has a "Desktop app" note |
 
 ---
 
@@ -80,29 +100,29 @@ graph TD
 
 | Module | Imported by | Role |
 |--------|-------------|------|
-| `utils` | 14+ files (every page, db, sync_core, mcp, bank_import, forecasting) | Categories, currencies, helpers — most cross-cutting |
-| `db` | 12+ files (queries, auth, every write page, sync_core, api, mcp, github_backup) | Source of truth |
-| `queries` (q) | 10+ files (app.py, every read page, settings) | Cached reads + bump |
-| `crypto` | db, notifications, github_backup, llm, app_paths indirectly | Single master secret |
+| `utils` | 38 files (most pages, sync_core, mcp, bank_import, 6 services) | Compatibility exports of `domain/`, `ui/`, `finance`, plus a few helpers |
+| `db` | 80 files (34 services, 15 desktop route files, 14 pages, queries, auth, sync_core, api, mcp, github_backup) | Source of truth |
+| `queries` (q) | 25 files (app.py, 18 pages, rates, insights, notifications); Streamlit only | Cached reads + bump |
+| `crypto` | 12 files (db, notifications, github_backup, llm, `ai/`, 4 services, 2 pages) | Single master secret |
 
-**Leaf utilities (no dependents besides pages):**
+**Leaf utilities (they import no other project module at the top):**
 
 | Module | Imports | Dependents |
 |--------|---------|------------|
-| `finance.py` | `calendar, math` only | loans, savings, big_purchases, dashboard, insights frugally |
-| `ocr.py` | stdlib + pytesseract + PIL | only `log_expense.py` (camera vs upload) |
-| `pdf_import.py` | `pdfplumber, re` | only `bank_import.py` helper |
+| `finance.py` | stdlib only (`calendar, math, datetime, decimal`) | 5 pages, `utils`, `db`, notifications, 8 services |
+| `ocr.py` | the service `ingestion/receipt/service.py`, inside functions | extractors in `ingestion/receipt/`, `services/mail_ingestion.py`. The Log expense page and `server/desktop/activity_receipts.py` call the service |
+| `pdf_import.py` | `pdfplumber`, stdlib | `bank_import.py`, `services/bank_import_commands.py`, `ocr.py`, two receipt extractors |
 
 ---
 
 ## 4. Circular-Dependency Watch: `bank_import ↔ forecasting`
 
 ```text
-bank_import.categorize_expense  ←  forecasting clears/trains categorizer
-forecasting._categorizer (TF-IDF) ← bank_import.KEYWORD_MAP fallback
+bank_import           → forecasting.suggest_category_and_subcategory (inside functions)
+forecasting           → bank_import.categorize_expense, the keyword map fallback (inside functions)
 ```
 
-**Resolution:** `forecasting.py` owns the model lifecycle (`train_categorizer, predict_category, clear_categorizers, CATEGORIZER_MODEL_VERSION`); `bank_import.py` is a consumer that calls `predict_category` then falls back to `KEYWORD_MAP`. Docs break the cycle by making `forecasting-and-anomalies.md` the contract owner; ingestion docs cross-ref it (see section 9 there). No `import cycle` at runtime because `bank_import` imports forecasting only inside functions that run after both modules load (verify in code if adding top-level imports).
+**Resolution:** `forecasting.py` owns the model lifecycle (`get_categorizer, _active_categorizer, suggest_category_and_subcategory, clear_categorizers, CATEGORIZER_MODEL_VERSION`); `bank_import.py` is a consumer that asks for a suggestion and has the keyword map (`categorize_expense`). Docs break the cycle by making `forecasting-and-anomalies.md` the contract owner; ingestion docs cross-ref it (see section 9 there). No `import cycle` at runtime because both modules import each other only inside functions that run after both modules load (verify in code if adding top-level imports).
 
 ---
 
@@ -112,12 +132,13 @@ forecasting._categorizer (TF-IDF) ← bank_import.KEYWORD_MAP fallback
 |--------|---------------|----------|
 | Persistence | sqlalchemy, sqlcipher3-wheels (optional), cryptography, bcrypt | SQLite file or Postgres via DATABASE_URL |
 | Domain | pandas, plotly, qrcode, pillow, openpyxl | — |
-| Ingestion | pdfplumber, pytesseract + Tesseract binary, sklearn (categorizer) | — |
+| Ingestion | pdfplumber, PyMuPDF, rapidocr + onnxruntime, opencv-python-headless, pytesseract + Tesseract binary (fallback), scikit-learn (categorizer) | — |
 | Intelligence | scikit-learn, statsmodels, llama-cpp-python (optional) | Frankfurter, open.er-api, Yahoo, Stooq, OpenRouter/Groq |
-| Connectivity | fastapi, uvicorn, requests, httpx | SMTP, GitHub Contents API |
+| Connectivity | fastapi, uvicorn, requests | SMTP, IMAP, GitHub Contents API |
+| Desktop app | pywebview, pywin32 (Windows); npm packages in `desktop_ui/package.json` | open-meteo (Travel) |
 | Surfaces | mcp | MCP host (OpenClaw) |
 
-Every ML/LLM dep is optional — callers check import availability and return `None` + diagnostic rather than crash.
+Callers of the ML/LLM packages check import availability and return `None` + diagnostic rather than crash.
 
 ---
 
@@ -156,7 +177,9 @@ To re-derive this map from source:
 
 ```powershell
 # dump every import/from line with file context
-Select-String -Path *.py, app_pages/*.py -Pattern "^\s*(import|from)\s" | Sort-Object Path
+Get-ChildItem *.py, app_pages, domain, services, ui, infra, ingestion, ml, ai, server -Recurse -Filter *.py | Select-String -Pattern "^\s*(import|from)\s" | Sort-Object Path
 # or per file
 Get-Content db.py | Select-String "import"
 ```
+
+*Last verified on 2026-12-28 against `restore/main` at 617f525.*
