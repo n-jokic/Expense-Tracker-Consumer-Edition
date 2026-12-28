@@ -524,8 +524,16 @@ def _mutation_client(user_id: int) -> TestClient:
     return TestClient(app)
 
 
-def _mpost(client: TestClient, path: str, body=None, key=None, csrf=True):
+def _mpost(client: TestClient, path: str, body=None, key=None, csrf=True,
+           revision=None):
+    """A trip change sends the stored revision, unless ``revision`` is given."""
     headers: dict[str, str] = {}
+    if path.endswith(("/update", "/delete")):
+        with db.get_session() as s:
+            trip = s.get(db.Trip, path.split("/")[-2])
+            headers["If-Match"] = str(trip.revision if trip else 1)
+    if revision is not None:
+        headers["If-Match"] = revision
     if csrf:
         headers["X-CSRF-Token"] = "t"
     if key is not None:
@@ -898,6 +906,33 @@ def test_update_unknown_trip_is_404(users):
     assert response.status_code == 404
     assert _typed(response) == {"code": "TRIP_NOT_FOUND", "details": None,
                                 "message": "Trip not found."}
+
+
+@pytest.mark.parametrize("action,body", [
+    ("update", {"checklist": []}), ("delete", {})])
+def test_a_stale_trip_change_saves_nothing(users, action, body):
+    uid = users[0]
+    with _mutation_client(uid) as client:
+        trip_id = _create(client, _TRIP_BODY).json()["trip_id"]
+        path = f"{_TRIPS}/{trip_id}"
+        missing = client.post(f"{path}/{action}", json=body,
+                              headers={"X-CSRF-Token": "t"})
+        assert (missing.status_code, _typed(missing)["code"]) == (
+            428, "TRIP_REVISION_REQUIRED")
+        # Another window adds an item after this page was loaded.
+        other = _mpost(client, f"{path}/update", {"checklist": [
+            {"text": "passport", "done": False}, {"text": "map", "done": False}]})
+        assert other.status_code == 200
+        stale = _mpost(client, f"{path}/{action}", body, key="k", revision="1")
+        assert (stale.status_code, _typed(stale)["code"]) == (
+            409, "TRIP_REVISION_CONFLICT")
+        [trip] = client.get(_TRAVEL).json()["trips"]
+        assert (trip["checklist_total"], trip["revision"]) == (2, 2)
+        # After a reload the same key works, and a repeat replays.
+        first = _mpost(client, f"{path}/{action}", body, key="k", revision="2")
+        again = _mpost(client, f"{path}/{action}", body, key="k", revision="2")
+        assert first.status_code == again.status_code == 200
+        assert first.json() == again.json()
 
 
 # ── Delete: soft delete + expense unlink ──────────────────────────────────────

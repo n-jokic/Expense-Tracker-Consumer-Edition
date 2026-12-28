@@ -96,19 +96,19 @@ describe('desktop API client', () => {
     vi.stubGlobal('fetch', fetchMock);
     const client = createApiClient('http://127.0.0.1:9000');
     await client.updateTrip('trip-1',
-      { checklist: [{ text: 'passport', done: true }] }, 'csrf');
-    await client.deleteTrip('trip 2', 'csrf', 'travel-delete-1');
+      { checklist: [{ text: 'passport', done: true }] }, 4, 'csrf');
+    await client.deleteTrip('trip 2', 7, 'csrf', 'travel-delete-1');
     expect(fetchMock.mock.calls[0][0]).toBe('http://127.0.0.1:9000/api/web/v1/travel/trips/trip-1/update');
     expect(fetchMock.mock.calls[0][1]).toMatchObject({
       method: 'POST', credentials: 'include',
-      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': 'csrf' },
+      headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': 'csrf', 'If-Match': '4' },
       body: JSON.stringify({ checklist: [{ text: 'passport', done: true }] }),
     });
     // ids travel URL-encoded in paths; delete posts the empty marker body
     expect(fetchMock.mock.calls[1][0]).toBe('http://127.0.0.1:9000/api/web/v1/travel/trips/trip%202/delete');
     expect(fetchMock.mock.calls[1][1]).toMatchObject({
       method: 'POST', credentials: 'include',
-      headers: { 'X-CSRF-Token': 'csrf', 'Idempotency-Key': 'travel-delete-1' },
+      headers: { 'X-CSRF-Token': 'csrf', 'Idempotency-Key': 'travel-delete-1', 'If-Match': '7' },
       body: JSON.stringify({}),
     });
   });

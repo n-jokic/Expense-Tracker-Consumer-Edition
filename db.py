@@ -2640,12 +2640,22 @@ def add_trip(user_id, row):
     return trip_id
 
 
-def update_trip(user_id, trip_id, updates):
+class StaleTripError(Exception):
+    """The trip changed after the caller read it."""
+
+
+def _check_trip_revision(trip, expected):
+    if expected is not None and str(int(trip.revision or 0)) != expected:
+        raise StaleTripError()
+
+
+def update_trip(user_id, trip_id, updates, expected_revision=None):
     with get_session() as s:
         obj = (s.query(Trip).filter(Trip.id == str(trip_id),
                                     Trip.user_id == user_id).first())
         if not obj:
             return False
+        _check_trip_revision(obj, expected_revision)
         for k, v in updates.items():
             if hasattr(obj, k) and k not in ("id", "user_id", "revision",
                                              "created_at", "updated_at",
@@ -2657,11 +2667,12 @@ def update_trip(user_id, trip_id, updates):
     return True
 
 
-def delete_trip(user_id, trip_id):
+def delete_trip(user_id, trip_id, expected_revision=None):
     with get_session() as s:
         obj = s.query(Trip).filter(Trip.id == str(trip_id),
                                    Trip.user_id == user_id).first()
         if obj and obj.deleted_at is None:
+            _check_trip_revision(obj, expected_revision)
             now = _utcnow()
             obj.deleted_at = now
             obj.updated_at = now

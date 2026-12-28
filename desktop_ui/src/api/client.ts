@@ -1039,10 +1039,10 @@ export function createApiClient(baseUrl = '') {
       get<TravelWeatherDay[]>(`/api/web/v1/travel/trips/${encodeURIComponent(tripId)}/weather`),
     createTrip: (body: TravelCreateInput, csrfToken: string, idempotencyKey?: string) =>
       post<TravelMutationResponse>('/api/web/v1/travel/trips', body, csrfToken, idempotencyKey),
-    updateTrip: (tripId: string, body: TravelUpdateInput, csrfToken: string, idempotencyKey?: string) =>
-      post<TravelMutationResponse>(`/api/web/v1/travel/trips/${encodeURIComponent(tripId)}/update`, body, csrfToken, idempotencyKey),
-    deleteTrip: (tripId: string, csrfToken: string, idempotencyKey?: string) =>
-      post<TravelMutationResponse>(`/api/web/v1/travel/trips/${encodeURIComponent(tripId)}/delete`, {}, csrfToken, idempotencyKey),
+    updateTrip: (tripId: string, body: TravelUpdateInput, revision: number, csrfToken: string, idempotencyKey?: string) =>
+      post<TravelMutationResponse>(`/api/web/v1/travel/trips/${encodeURIComponent(tripId)}/update`, body, csrfToken, idempotencyKey, revision),
+    deleteTrip: (tripId: string, revision: number, csrfToken: string, idempotencyKey?: string) =>
+      post<TravelMutationResponse>(`/api/web/v1/travel/trips/${encodeURIComponent(tripId)}/delete`, {}, csrfToken, idempotencyKey, revision),
     plan: (period = 'current', limit = 50) => {
       const params = new URLSearchParams({ period, limit: String(limit) });
       return get<PlanResponse>('/api/web/v1/plan?' + params.toString());
