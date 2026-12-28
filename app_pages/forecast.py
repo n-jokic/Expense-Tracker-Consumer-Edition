@@ -17,7 +17,7 @@ from forecasting import (budget_status, forecast_next_month,
 from ui.panel import page_kpi_band
 from utils import (
     compute_salary_cycle, fmt, safe_warning, get_currency_symbol, to_display,
-    progress_ratio, help_expander,
+    progress_ratio, help_expander, to_eur,
 )
 
 user_id = st.session_state.user_id
@@ -215,7 +215,8 @@ with sc1:
                        "contractual until you cancel them.")
 with sc2:
     with st.expander("Savings scenarios", icon=":material/tune:"):
-        _salary_raw = float(settings.get("salary_amount") or 0.0)
+        _salary_raw = to_eur(float(settings.get("salary_amount") or 0.0),
+                             settings.get("salary_currency") or "EUR", rates)
         if _salary_raw <= 0 and not salary_rows.empty:
             _latest_sal = salary_rows.sort_values("date").iloc[-1]
             try:
