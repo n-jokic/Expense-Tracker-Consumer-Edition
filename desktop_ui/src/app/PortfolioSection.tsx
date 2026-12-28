@@ -95,7 +95,7 @@ export function PortfolioSection({ client, csrfToken, onChanged }: {
     if (result === 'saved') setPreview(null);
   }
 
-  if (loadError && !portfolio) return <section><h2>Portfolio</h2><ErrorState message={loadError} /></section>;
+  if (loadError && !portfolio) return <section className="panel"><h2>Portfolio</h2><ErrorState message={loadError} /></section>;
   if (!portfolio) return <LoadingState message="Loading your portfolio…" />;
 
   const { holdings, trades } = portfolio;
@@ -109,7 +109,7 @@ export function PortfolioSection({ client, csrfToken, onChanged }: {
   const importInput = (change: () => void) => { change(); setPreview(null); setPreviewError(null); };
 
   return (
-    <section>
+    <section className="panel">
       <h2>Portfolio</h2>
       {question && <ConfirmState question={question} />}
       {(error || message) && (error ? <ErrorState message={error} /> : <p className="state-card" role="status">{message}</p>)}

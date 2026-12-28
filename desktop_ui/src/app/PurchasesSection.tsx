@@ -172,7 +172,7 @@ export function PurchasesSection({ client, csrfToken, bootstrap, onChanged }: {
     fromRecord(item.price_eur, item.price, item.currency);
 
   return (
-    <section>
+    <section className="panel">
       <h2>Planned purchases</h2>
       {data && (
         <p className="muted">

@@ -34,22 +34,22 @@ export function InsightsPage({ client, live, csrfToken }: { client: ApiClient; l
         <section className="state-card"><p className="muted">Change</p><strong className="kpi-value">{insights.trend.change_pct.toFixed(1)}%</strong></section>
         <section className="state-card"><p className="muted">Next period forecast</p><strong className="kpi-value">{insights.forecast.total_eur === null ? '—' : <>{fromEur(insights.forecast.total_eur)}</>}</strong></section>
       </div>
-      <div className="plan-grid">
+      <div className="masonry">
         <InsightsOverview client={client} csrfToken={csrfToken} />
-        <section>
+        <section className="panel">
           <h2>Top categories</h2>
           {insights.top_categories.length === 0 ? <EmptyState message="No category data yet." /> : insights.top_categories.map((item) => <p className="activity-row" key={item.category}><span>{item.category}</span><strong>{fromEur(item.amount_eur)}</strong></p>)}
         </section>
-        <section>
+        <section className="panel">
           <h2>Unusual expenses</h2>
           {insights.unusual_expenses.length === 0 ? <EmptyState message="No unusual expenses found." /> : insights.unusual_expenses.map((item) => <p className="activity-row" key={item.id}><span>{item.description || item.category}<small className="muted">{' · '}{item.date}</small></span><strong>{fromEur(item.amount_eur)}</strong></p>)}
         </section>
-        <section>
+        <section className="panel">
           <h2>Anomalies</h2>
           {insights.anomalies.length === 0 ? <EmptyState message="No anomaly flags found." /> : insights.anomalies.map((item) => <p className="activity-row" key={item.date + '-' + item.description}><span>{item.description || item.category}<small className="muted">{` · ${item.date ?? ''} · ${item.severity} · ${item.reasons.join(' • ')}`}</small></span><strong>{fromEur(item.amount_eur)}</strong></p>)}
         </section>
         <InsightsForecast client={client} insights={insights} />
-        <section>
+        <section className="panel">
           <h2>Subscriptions</h2>
           <p className="muted">Regular charges found in your expenses. Add one to your recurring bills to track its due date in Plan.</p>
           {adding.error ? <ErrorState message={adding.error} /> : null}

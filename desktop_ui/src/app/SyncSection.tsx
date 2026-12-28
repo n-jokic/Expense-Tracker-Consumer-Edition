@@ -62,7 +62,7 @@ export function SyncSection({ client, csrfToken }: { client: ApiClient; csrfToke
   const loadOrRunError = error ?? loadError ?? pairError;
 
   return (
-    <section aria-labelledby="sync-heading">
+    <section className="panel" aria-labelledby="sync-heading">
       <h2 id="sync-heading">Phones and sync</h2>
       <p className="muted">Experimental. Pair the phone app with a one-time code. The phone must be on the same network as this PC.</p>
       {loadOrRunError && <ErrorState message={loadOrRunError} />}

@@ -166,9 +166,11 @@ export function TravelPage({ client, live, csrfToken }: {
       {formError && <p role="alert" aria-label={formError}>{formError}</p>}
       {savedMessage && <p role="status" aria-label={savedMessage}>{savedMessage}</p>}
       <TravelOverview client={client} csrfToken={csrfToken} onSaved={refresh} />
-      <section aria-labelledby="new-trip-heading">
+      <div className="split">
+      <div className="split-side">
+      <section className="panel" aria-labelledby="new-trip-heading">
         <h2 id="new-trip-heading">Plan a trip</h2>
-        <form onSubmit={submitCreate}>
+        <form className="activity-form" onSubmit={submitCreate}>
           <label htmlFor="travel-name">Trip name</label>
           <input id="travel-name" value={name} placeholder="e.g. Lisbon week"
                  onChange={(event) => setName(event.target.value)} />
@@ -197,7 +199,9 @@ export function TravelPage({ client, live, csrfToken }: {
                   disabled={!csrfToken || !name.trim() || busy('travel-create')}>Create trip</button>
         </form>
       </section>
-      <section>
+      </div>
+      <div className="split-main">
+      <section className="panel">
         <h2>Trips</h2>
         {travel.trips.length === 0 ? <EmptyState message="No trips yet." /> : (
           <div className="table-scroll">
@@ -239,6 +243,8 @@ export function TravelPage({ client, live, csrfToken }: {
           </div>
         )}
       </section>
+      </div>
+      </div>
     </main>
   );
 }

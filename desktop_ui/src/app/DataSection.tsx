@@ -76,7 +76,7 @@ export function DataSection({ client, csrfToken }: { client: ApiClient; csrfToke
   const stored = (set: boolean | undefined) => (set ? 'Leave blank to keep the stored one' : 'Not set yet');
 
   return (
-    <section aria-labelledby="data-heading">
+    <section className="panel" aria-labelledby="data-heading">
       <h2 id="data-heading">Your data</h2>
       {shownError && <ErrorState message={shownError} />}
       {message && <p className="state-card" role="status">{message}</p>}
@@ -97,44 +97,48 @@ export function DataSection({ client, csrfToken }: { client: ApiClient; csrfToke
       <button type="button" disabled={!csrfToken || busy}
               onClick={() => { if (csrfToken) void run('backup', (key) => client.backupNow(csrfToken, key)); }}>Back up now</button>
 
-      <form className="state-card activity-form" aria-label="GitHub backup" onSubmit={saveGithub}>
-        <h3>GitHub backup</h3>
-        <p>Uploads the encrypted database to a private GitHub repository. Keep a copy of your key: the upload does not contain it.</p>
-        <label><input type="checkbox" checked={github.enabled}
-                      onChange={(event) => setGithub({ ...github, enabled: event.target.checked })} /> Back up once a day</label>
-        <label htmlFor="github-repo">Repository</label>
-        <input id="github-repo" value={github.repo} maxLength={200} placeholder="owner/my-private-backup"
-               onChange={(event) => setGithub({ ...github, repo: event.target.value })} />
-        <label htmlFor="github-token">GitHub token</label>
-        <input id="github-token" type="password" autoComplete="off" value={github.token} placeholder={stored(data?.github.token_set)}
-               onChange={(event) => setGithub({ ...github, token: event.target.value })} />
-        <label htmlFor="github-days">Keep backups for (days)</label>
-        <input id="github-days" type="number" min={1} max={90} required value={github.retention_days}
-               onChange={(event) => setGithub({ ...github, retention_days: event.target.value })} />
-        <button type="submit" disabled={!csrfToken || !data || busy}>Save GitHub backup</button>
-        <button type="button" disabled={!csrfToken || busy || !data?.github.token_set || data.github.running}
-                onClick={() => { if (csrfToken) void run('github-run', (key) => client.githubBackupNow(csrfToken, key)); }}>
-          {data?.github.running ? 'Uploading…' : 'Upload a backup now'}
-        </button>
-        {data?.github.last_at && !data.github.running && (data.github.last_status === 'ok'
-          ? <p>Last upload: {new Date(data.github.last_at).toLocaleString()}</p>
-          : <p className="form-error">Last upload failed ({new Date(data.github.last_at).toLocaleString()}): {data.github.last_error}</p>)}
-      </form>
+      <details className="fold">
+        <summary>GitHub backup</summary>
+        <form className="state-card activity-form" aria-label="GitHub backup" onSubmit={saveGithub}>
+          <p>Uploads the encrypted database to a private GitHub repository. Keep a copy of your key: the upload does not contain it.</p>
+          <label><input type="checkbox" checked={github.enabled}
+                        onChange={(event) => setGithub({ ...github, enabled: event.target.checked })} /> Back up once a day</label>
+          <label htmlFor="github-repo">Repository</label>
+          <input id="github-repo" value={github.repo} maxLength={200} placeholder="owner/my-private-backup"
+                 onChange={(event) => setGithub({ ...github, repo: event.target.value })} />
+          <label htmlFor="github-token">GitHub token</label>
+          <input id="github-token" type="password" autoComplete="off" value={github.token} placeholder={stored(data?.github.token_set)}
+                 onChange={(event) => setGithub({ ...github, token: event.target.value })} />
+          <label htmlFor="github-days">Keep backups for (days)</label>
+          <input id="github-days" type="number" min={1} max={90} required value={github.retention_days}
+                 onChange={(event) => setGithub({ ...github, retention_days: event.target.value })} />
+          <button type="submit" disabled={!csrfToken || !data || busy}>Save GitHub backup</button>
+          <button type="button" disabled={!csrfToken || busy || !data?.github.token_set || data.github.running}
+                  onClick={() => { if (csrfToken) void run('github-run', (key) => client.githubBackupNow(csrfToken, key)); }}>
+            {data?.github.running ? 'Uploading…' : 'Upload a backup now'}
+          </button>
+          {data?.github.last_at && !data.github.running && (data.github.last_status === 'ok'
+            ? <p>Last upload: {new Date(data.github.last_at).toLocaleString()}</p>
+            : <p className="form-error">Last upload failed ({new Date(data.github.last_at).toLocaleString()}): {data.github.last_error}</p>)}
+        </form>
+      </details>
 
-      <form className="state-card activity-form" aria-label="Email inbox" onSubmit={saveInbox}>
-        <h3>Email inbox</h3>
-        <p>The app can read unread order emails and suggest expenses. It reads them only when you ask, and it saves nothing by itself.</p>
-        <label htmlFor="inbox-host">IMAP server</label>
-        <input id="inbox-host" value={inbox.host} maxLength={255} placeholder="imap.gmail.com"
-               onChange={(event) => setInbox({ ...inbox, host: event.target.value })} />
-        <label htmlFor="inbox-user">Account</label>
-        <input id="inbox-user" value={inbox.user} maxLength={320} placeholder="you@example.com" autoComplete="off"
-               onChange={(event) => setInbox({ ...inbox, user: event.target.value })} />
-        <label htmlFor="inbox-password">App password</label>
-        <input id="inbox-password" type="password" autoComplete="off" value={inbox.password} placeholder={stored(data?.inbox.password_set)}
-               onChange={(event) => setInbox({ ...inbox, password: event.target.value })} />
-        <button type="submit" disabled={!csrfToken || !data || busy}>Save inbox</button>
-      </form>
+      <details className="fold">
+        <summary>Email inbox</summary>
+        <form className="state-card activity-form" aria-label="Email inbox" onSubmit={saveInbox}>
+          <p>The app can read unread order emails and suggest expenses. It reads them only when you ask, and it saves nothing by itself.</p>
+          <label htmlFor="inbox-host">IMAP server</label>
+          <input id="inbox-host" value={inbox.host} maxLength={255} placeholder="imap.gmail.com"
+                 onChange={(event) => setInbox({ ...inbox, host: event.target.value })} />
+          <label htmlFor="inbox-user">Account</label>
+          <input id="inbox-user" value={inbox.user} maxLength={320} placeholder="you@example.com" autoComplete="off"
+                 onChange={(event) => setInbox({ ...inbox, user: event.target.value })} />
+          <label htmlFor="inbox-password">App password</label>
+          <input id="inbox-password" type="password" autoComplete="off" value={inbox.password} placeholder={stored(data?.inbox.password_set)}
+                 onChange={(event) => setInbox({ ...inbox, password: event.target.value })} />
+          <button type="submit" disabled={!csrfToken || !data || busy}>Save inbox</button>
+        </form>
+      </details>
 
       {data && (
         <EmailAlertsForm key={`${data.email.revision}:${emailVersion}`} email={data.email} disabled={!csrfToken || busy}

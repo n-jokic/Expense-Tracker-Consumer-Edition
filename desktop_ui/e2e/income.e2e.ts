@@ -43,6 +43,7 @@ test('income: log with and without auto-allocation, reload, edit, delete, restor
 
   // A goal for the rules, funded with 100 of the seeded income.
   await page.getByRole('link', { name: 'Plan', exact: true }).click();
+  await page.locator('summary', { hasText: 'New savings goal' }).click();
   await page.locator('#savings-goal-name').fill(GOAL);
   await page.locator('#savings-goal-initial-deposit').fill('100');
   await page.getByRole('button', { name: 'Create goal' }).click();

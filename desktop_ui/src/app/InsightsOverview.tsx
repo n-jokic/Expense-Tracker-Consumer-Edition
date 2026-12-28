@@ -40,7 +40,7 @@ export function InsightsOverview({ client, csrfToken }: { client: ApiClient; csr
 
   return (
     <>
-      <section>
+      <section className="panel">
         <h2>What stands out this month</h2>
         {error ? <ErrorState message={error} /> : !overview ? <LoadingState message="Loading observations…" /> : overview.cards.length === 0 ? <EmptyState message="Log some expenses and income to see observations here." /> : (
           <ul className="insight-cards">
@@ -55,7 +55,7 @@ export function InsightsOverview({ client, csrfToken }: { client: ApiClient; csr
         )}
       </section>
       {ai?.ai_provider === 'local' || (ai?.ai_provider === 'api' && ai.api_key_set) ? (
-        <section>
+        <section className="panel">
           <h2>In short</h2>
           <p className="muted">{ai.ai_provider === 'api' ? API_NOTICE : LOCAL_NOTICE}</p>
           <button type="button" onClick={() => void writeSummary()} disabled={!csrfToken || writing}>{writing ? 'Writing…' : 'Write an AI summary'}</button>
@@ -63,7 +63,7 @@ export function InsightsOverview({ client, csrfToken }: { client: ApiClient; csr
         </section>
       ) : null}
       {overview && overview.categories.length > 0 ? (
-        <section>
+        <section className="panel">
           <h2>This month against last month</h2>
           <div className="table-scroll">
             <table aria-label="Categories by month">

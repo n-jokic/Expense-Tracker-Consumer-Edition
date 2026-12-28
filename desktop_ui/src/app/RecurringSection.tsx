@@ -122,7 +122,7 @@ export function RecurringSection({ client, csrfToken, bootstrap, onChanged }: {
   }
 
   return (
-    <section>
+    <section className="panel">
       <h2>Recurring commitments</h2>
       {formOpen ? (
         <form className="state-card activity-form" onSubmit={save}

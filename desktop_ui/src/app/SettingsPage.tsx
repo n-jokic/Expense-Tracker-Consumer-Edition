@@ -358,14 +358,14 @@ export function SettingsPage({ client, live, onAccountDeleted = () => {} }: { cl
   return (
     <main className="page" id="main-content">
       <h1>Settings</h1>
-      <p className="muted">Server time {bootstrap.server_time} · revision {bootstrap.revision}</p>
-      <section>
+      <div className="masonry">
+      <section className="panel">
         <h2>Preferences</h2>
         {rows.length === 0 ? <EmptyState message="No settings configured." /> : rows.map((row) => (
           <p className="activity-row" key={row.label}><span>{row.label}</span><strong>{row.value}</strong></p>
         ))}
       </section>
-      <section aria-labelledby="settings-edit-heading">
+      <section className="panel" aria-labelledby="settings-edit-heading">
         <h2 id="settings-edit-heading">Profile &amp; currency</h2>
         <p className="muted">Amounts are stored in EUR; the rates convert them for display. They refresh automatically on login when older than 3 days.</p>
         {formError && <p role="alert" aria-label={formError}>{formError}</p>}
@@ -382,8 +382,8 @@ export function SettingsPage({ client, live, onAccountDeleted = () => {} }: { cl
             {options.map((code) => <option key={code} value={code}>{code}</option>)}
           </select>
         </p>
-        <fieldset>
-          <legend>Rates (1 EUR = ?)</legend>
+        <details className="fold">
+          <summary>Rates (1 EUR = ?)</summary>
           {options.filter((code) => code !== 'EUR').map((code) => (
             <p className="activity-row" key={code}>
               <label htmlFor={`settings-rate-${code}`}>1 EUR = ? {code}</label>
@@ -393,7 +393,7 @@ export function SettingsPage({ client, live, onAccountDeleted = () => {} }: { cl
                        { ...draft, [code]: Number(event.target.value) }))} />
             </p>
           ))}
-        </fieldset>
+        </details>
         <p className="muted">{settings.rates_updated_at
           ? `Rates last updated from the live API: ${settings.rates_updated_at}`
           : 'Rates never fetched from the live API — using built-in defaults.'}</p>
@@ -406,7 +406,7 @@ export function SettingsPage({ client, live, onAccountDeleted = () => {} }: { cl
       <CategoriesSection client={client} csrfToken={csrfToken} />
       <DataSection client={client} csrfToken={csrfToken} />
       <SyncSection client={client} csrfToken={csrfToken} />
-      <section aria-labelledby="ai-heading">
+      <section className="panel" aria-labelledby="ai-heading">
         <h2 id="ai-heading">AI assistant</h2>
         <p className="muted">{AI_SECTION_CAPTION}</p>
         {aiError && <p className="muted">{`AI assistant unavailable: ${aiError}`}</p>}
@@ -507,7 +507,7 @@ export function SettingsPage({ client, live, onAccountDeleted = () => {} }: { cl
           </>
         )}
       </section>
-      <section aria-labelledby="ml-heading">
+      <section className="panel" aria-labelledby="ml-heading">
         <h2 id="ml-heading">ML models</h2>
         <p className="muted">Training runs automatically on your labelled expenses and only ever registers a candidate — activation is always your explicit choice. Any category correction produces a new candidate; the previously active model keeps serving until you switch.</p>
         {mlError && <p className="muted">{`ML models unavailable: ${mlError}`}</p>}
@@ -580,6 +580,7 @@ export function SettingsPage({ client, live, onAccountDeleted = () => {} }: { cl
           </>
         )}
       </section>
+      </div>
     </main>
   );
 }

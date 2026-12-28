@@ -48,6 +48,7 @@ test('account: categories, export, phones, password, sign out and account deleti
   expect((await download).suggestedFilename()).toBe('expenses_export.xlsx');
   await data.getByRole('button', { name: 'Back up now' }).click();
   await expect(data.getByRole('status')).toContainText('Backup saved to');
+  await page.locator('summary', { hasText: 'GitHub backup' }).click();
   const github = data.getByRole('form', { name: 'GitHub backup' });
   await github.getByLabel('Repository').fill('me/backup');
   await github.getByLabel('GitHub token').fill('e2e-token');
@@ -55,6 +56,7 @@ test('account: categories, export, phones, password, sign out and account deleti
   await expect(data.getByRole('status')).toHaveText('GitHub backup configuration saved.');
   await expect(github.getByLabel('GitHub token')).toHaveValue('');
 
+  await page.locator('summary', { hasText: 'Change password' }).click();
   const password = page.getByRole('form', { name: 'Change password' });
   await password.getByLabel('Current password').fill(PASSWORD);
   await password.getByLabel('New password', { exact: true }).fill(NEW_PASSWORD);

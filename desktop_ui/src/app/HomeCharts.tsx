@@ -155,7 +155,7 @@ export function HomeCharts({ client, period = 'current' }: { client: ApiClient; 
             />
           )}
         </section>
-        <section className="charts-wide">
+        <section>
           <h2>Top 10 largest expenses</h2>
           {charts.top_expenses.length === 0 ? <EmptyState message="No large expenses in this period." /> : (
             <div className="table-scroll">

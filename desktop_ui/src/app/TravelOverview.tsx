@@ -99,7 +99,7 @@ export function TravelOverview({ client, csrfToken, onSaved }: {
     ? Math.round((overview.spent_eur / overview.budget_eur) * 100) : null;
 
   return (
-    <section aria-labelledby="travel-overview-heading">
+    <section className="panel" aria-labelledby="travel-overview-heading">
       <h2 id="travel-overview-heading">Travel overview</h2>
       <div className="activity-edit-form income-edit-form">
         <label>Travel period
