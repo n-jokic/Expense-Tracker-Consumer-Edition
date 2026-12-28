@@ -144,6 +144,12 @@ export type HistoryExpense = {
   id: string; date: string | null; category: string; subcategory: string; description: string;
   amount: number; currency: string; amount_eur: number; notes: string; revision: string;
 };
+// Order email candidates. `uid` names the unread email of a fetched one.
+export type EmailCandidate = {
+  description: string; amount: number; category: string; subcategory: string; date: string | null;
+  confidence: number; source_email: string | null; uid: string | null;
+};
+export type FetchedEmails = { candidates: EmailCandidate[]; checked: number; uids_without_candidates: string[] };
 export type ExpenseHistory = { total: number; offset: number; items: HistoryExpense[] };
 export type ExpenseHistoryQuery = {
   search?: string; categories?: string[]; currencies?: string[];
@@ -304,9 +310,12 @@ export type PurchasesResponse = {
 // Pinned contracts for the Plan budget-mutation endpoints (Wave 5C-2).
 export type BudgetRow = {
   id: number; year: number; month: number;
-  category: string; subcategory: string; budgeted_eur: number;
+  category: string; subcategory: string; budgeted_eur: number; spent_eur: number;
 };
-export type PlanBudgetsResponse = { rows: BudgetRow[] };
+export type PlanBudgetsResponse = {
+  rows: BudgetRow[]; overall_budget_eur: number; month_spent_eur: number;
+};
+export type BudgetSuggestion = { category: string; amount_eur: number };
 export type BudgetUpsertInput = {
   year: number; month: number; category: string;
   subcategory: string; // "" = whole category
@@ -935,6 +944,16 @@ export function createApiClient(baseUrl = '') {
       currencies.forEach((currency) => params.append('currency', currency));
       return get<ExpenseHistory>(`/api/web/v1/activity/history?${params.toString()}`);
     },
+    parseEmail: (text: string, csrfToken: string) => post<{ candidates: EmailCandidate[] }>('/api/web/v1/activity/email/parse', { text }, csrfToken),
+    fetchEmails: (csrfToken: string) => post<FetchedEmails>('/api/web/v1/activity/email/fetch', {}, csrfToken),
+    markEmailsSeen: async (uids: string[], csrfToken: string) => {
+      const response = await fetch(`${baseUrl}/api/web/v1/activity/email/seen`, {
+        method: 'POST', credentials: 'include',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+        body: JSON.stringify({ uids }),
+      });
+      if (!response.ok) throw await requestError(response);
+    },
     updateExpense: (id: string, body: ExpensePatchInput, csrfToken: string, revision: string, idempotencyKey?: string) => patch<MutationResponse>(`/api/web/v1/activity/expenses/${encodeURIComponent(id)}`, body, csrfToken, revision, idempotencyKey),
     deleteExpense: (id: string, csrfToken: string, revision: string, idempotencyKey?: string) => remove<MutationResponse>(`/api/web/v1/activity/expenses/${encodeURIComponent(id)}`, csrfToken, revision, idempotencyKey),
     trashExpenses: (items: Array<{ id: string; revision: string }>, csrfToken: string, idempotencyKey?: string) => post<MutationResponse>('/api/web/v1/activity/expenses/trash', { items }, csrfToken, idempotencyKey),
@@ -979,13 +998,9 @@ export function createApiClient(baseUrl = '') {
       const params = new URLSearchParams({ period, limit: String(limit) });
       return get<PlanResponse>('/api/web/v1/plan?' + params.toString());
     },
-    planBudgets: (year?: number, month?: number) => {
-      const params = new URLSearchParams();
-      if (year !== undefined) params.set('year', String(year));
-      if (month !== undefined) params.set('month', String(month));
-      const query = params.toString();
-      return get<PlanBudgetsResponse>(`/api/web/v1/plan/budgets${query ? `?${query}` : ''}`);
-    },
+    // The rows of every month, newest first.
+    planBudgets: () => get<PlanBudgetsResponse>('/api/web/v1/plan/budgets?all_months=true'),
+    budgetSuggestions: () => get<BudgetSuggestion[]>('/api/web/v1/plan/budgets/suggestions'),
     upsertBudget: (body: BudgetUpsertInput, csrfToken: string, idempotencyKey?: string) =>
       post<MutationResponse>('/api/web/v1/plan/budgets', body, csrfToken, idempotencyKey),
     deleteBudget: (id: number, csrfToken: string, idempotencyKey?: string) =>

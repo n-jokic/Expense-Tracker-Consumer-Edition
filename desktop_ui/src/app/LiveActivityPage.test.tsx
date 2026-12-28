@@ -215,6 +215,14 @@ describe('LiveActivityPage full log form and history', () => {
     await waitFor(() => expect(restoreExpense).toHaveBeenCalledWith(
       'expense-9', 'csrf-token', 'rev-9', expect.any(String)));
   });
+
+  it('downloads all expenses and shows a failed download', async () => {
+    const downloadExport = vi.fn().mockRejectedValue(new Error('No disk space'));
+    await open(pageClient({ downloadExport }));
+    fireEvent.click(screen.getByRole('button', { name: 'Download all expenses (Excel)' }));
+    expect(await screen.findByText('No disk space')).toBeInTheDocument();
+    expect(downloadExport).toHaveBeenCalledWith('expenses');
+  });
 });
 
 const analyzed: ReceiptAnalyzeResponse = {

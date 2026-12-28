@@ -193,6 +193,25 @@ def test_a_trip_without_dates_has_no_pacing(travel):
     assert (someday["days"], someday["pace_series"], someday["spent_eur"]) == (0, [], 0)
 
 
+@pytest.mark.parametrize("start", [date(1, 1, 1), date(1600, 1, 1)])
+def test_a_stored_trip_from_long_ago_still_loads_and_can_be_deleted(travel, start):
+    _spend(travel.user_id, TODAY, 20.0)
+    trip_id = db.add_trip(travel.user_id, {
+        "name": "Old", "start_date": start, "end_date": TODAY,
+        "envelope_eur": 100.0})
+    trip = _trips(travel)["Old"]
+    assert (trip["pace_series"], trip["spent_eur"]) == ([], 20.0)
+    assert travel.send("POST", f"/trips/{trip_id}/delete", {}).status_code == 200
+    assert _trips(travel) == {}
+
+
+def test_a_new_trip_starts_in_1900_or_later(travel):
+    body = {"name": "Typo", "start_date": "0202-05-01", "end_date": "2026-05-04"}
+    response = travel.send("POST", "/trips", body)
+    assert code(response) == (422, "MUTATION_REJECTED")
+    assert "1900" in response.json()["error"]["message"]
+
+
 def test_place_and_weather_send_only_the_search_and_the_trip_window(
         travel, monkeypatch):
     urls = []

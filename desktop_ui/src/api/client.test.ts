@@ -239,18 +239,16 @@ describe('desktop API client', () => {
     );
   });
 
-  it('requests plan budget rows with optional year and month query params', async () => {
+  it('requests the plan budget rows of every month', async () => {
     const fetchMock = vi.fn().mockImplementation(
       () => Promise.resolve(new Response(JSON.stringify({ rows: [] }), { status: 200 })),
     );
     vi.stubGlobal('fetch', fetchMock);
     const client = createApiClient('http://127.0.0.1:9000');
-    await client.planBudgets(2026, 9);
     await client.planBudgets();
     expect(fetchMock.mock.calls[0][0]).toBe(
-      'http://127.0.0.1:9000/api/web/v1/plan/budgets?year=2026&month=9',
+      'http://127.0.0.1:9000/api/web/v1/plan/budgets?all_months=true',
     );
-    expect(fetchMock.mock.calls[1][0]).toBe('http://127.0.0.1:9000/api/web/v1/plan/budgets');
     expect(fetchMock.mock.calls[0][1]).toMatchObject({ credentials: 'include' });
   });
 
