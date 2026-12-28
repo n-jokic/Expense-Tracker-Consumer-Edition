@@ -23,7 +23,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints
 from domain.errors import error_responses as _error_responses
 from services import household_commands
 from .activity_mutations import MutationResponse
-from .contracts import ErrorResponse
+from .contracts import ErrorResponse, RowId
 
 _ERROR_RESPONSES = {status: {"model": ErrorResponse}
                     for status in (401, 404, 405, 422, 500)}
@@ -237,7 +237,7 @@ def register_household_routes(
                  response_model=HouseholdMutationResponse,
                  responses=_HOUSEHOLD_MUTATION_ERROR_RESPONSES)
     def kick_household_member(
-        member_id: int,
+        member_id: RowId,
         body: HouseholdActionRequest,
         idempotency_key: str | None = Header(
             default=None, alias="Idempotency-Key"),

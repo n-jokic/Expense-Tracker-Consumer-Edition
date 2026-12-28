@@ -17,7 +17,7 @@ from llm import (
     find_bundled_model, generate_summary, local_diagnostic,
     local_runtime_status,
 )
-from services.settings_commands import AI_NEW_KEY_MESSAGE
+from services.settings_commands import AI_NEW_KEY_MESSAGE, api_server
 
 log = logging.getLogger("llm.settings_ai")
 
@@ -154,7 +154,10 @@ def render_ai_settings(user_id: int, settings: dict) -> None:
             # Streamlit sets ai_saved/ai_test on submit; we act after the with.
             if ((ai_saved or ai_test) and ai_provider == "api" and not ai_key
                     and settings.get("ai_api_key_enc")
-                    and ai_api_kind != (cur_kind or "openai_compatible")):
+                    and (ai_api_kind != (cur_kind or "openai_compatible")
+                         or api_server({"ai_api_kind": ai_api_kind,
+                                        "ai_api_base": ai_base})
+                         != api_server(settings))):
                 st.error(AI_NEW_KEY_MESSAGE)
                 return
             if ai_saved:
