@@ -115,7 +115,7 @@ export function CategoriesSection({ client, csrfToken }: {
           <h3>Delete {deleting.name}?</h3>
           {usage(deleting) > 0 ? (
             <>
-              <p>{`Used by ${deleting.expense_count} expenses, ${deleting.recurring_count} recurring templates and ${deleting.budget_count} budgets.`}</p>
+              <p>{`Used by ${deleting.expense_count} expenses, ${deleting.recurring_count} recurring templates, ${deleting.budget_count} budgets and ${deleting.purchase_count} planned purchases.`}</p>
               <label htmlFor="category-move-to">Move them to</label>
               <select id="category-move-to" value={moveTo} required onChange={(event) => setMoveTo(event.target.value)}>
                 <option value="">Choose a category</option>
@@ -162,5 +162,5 @@ export function CategoriesSection({ client, csrfToken }: {
 }
 
 function usage(item: SettingsCategory): number {
-  return item.expense_count + item.recurring_count + item.budget_count;
+  return item.expense_count + item.recurring_count + item.budget_count + item.purchase_count;
 }
