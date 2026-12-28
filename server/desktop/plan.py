@@ -29,7 +29,7 @@ from services import budget_commands
 from services import finance_queries as finance
 from services import savings_commands
 from .activity_mutations import MutationResponse
-from .contracts import ErrorResponse
+from .contracts import ErrorResponse, RowId
 from .home_activity import PeriodResponse, _period
 
 _ERROR_RESPONSES = {status: {"model": ErrorResponse}
@@ -560,7 +560,7 @@ def register_plan_routes(
     @router.delete("/plan/budgets/{budget_id}", response_model=MutationResponse,
                    responses=_MUTATION_ERROR_RESPONSES)
     def delete_budget(
-        budget_id: int,
+        budget_id: RowId,
         idempotency_key: str | None = Header(
             default=None, alias="Idempotency-Key"),
         user: dict[str, Any] = Depends(csrf_guard),

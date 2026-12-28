@@ -506,8 +506,8 @@ AI_API_KEY_MAX = 4096
 # Legacy wording (app_pages/settings_ai.py): the save toast, the "no provider"
 # fallback warning, and the defensive unexpected-failure template.
 AI_SAVED_MESSAGE = "AI settings saved."
-AI_NEW_KEY_MESSAGE = ("The stored API key belongs to the previous API family. "
-                      "Enter the API key for the new one.")
+AI_NEW_KEY_MESSAGE = ("The stored API key belongs to the previous API family "
+                      "or address. Enter the API key for the new one.")
 TEST_SUMMARY_FALLBACK_MESSAGE = ("No summary generated — check the provider, "
                                  "the model path, or the API key, then try "
                                  "again.")
@@ -594,6 +594,20 @@ def _reject(message: str) -> SettingsRejected:
     return SettingsRejected({"code": "MUTATION_REJECTED", "message": message})
 
 
+def api_server(settings: dict) -> tuple[str, str]:
+    """(scheme, host) that receives the API key with these settings."""
+    from urllib.parse import urlsplit
+
+    from ai.providers.base import resolve_endpoint
+    base, _ = resolve_endpoint(settings.get("ai_api_kind") or "openai_compatible",
+                               settings.get("ai_api_base"), None)
+    try:
+        parts = urlsplit(base)
+    except ValueError:  # not a valid address
+        return "", base
+    return parts.scheme, parts.netloc
+
+
 def ai_update(user_id: int, *, ai_provider: str | None = None,
               ai_api_kind: str | None = None, ai_api_base: str | None = None,
               ai_api_model: str | None = None,
@@ -657,6 +671,11 @@ def ai_update(user_id: int, *, ai_provider: str | None = None,
                 raise _reject("The API base URL is too long.")
             if base != (current.get("ai_api_base") or ""):
                 clean["ai_api_base"] = base
+                # The stored key must not go to another server.
+                if (current.get("ai_api_key_enc") and not ai_api_key
+                        and api_server({**current, **clean})
+                        != api_server(current)):
+                    raise _reject(AI_NEW_KEY_MESSAGE)
         if ai_api_model is not None:
             model = str(ai_api_model).strip()
             if len(model) > AI_API_MODEL_MAX:

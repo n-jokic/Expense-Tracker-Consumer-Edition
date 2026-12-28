@@ -55,24 +55,12 @@ def _signed_amounts(line: str) -> list[tuple[float, int, int]]:
         if m.group("lead") or m.group("trail"):
             val = -abs(val)
         out.append((val, m.start("amt"), m.end()))
-    # de-duplicate overlaps (lookarounds already prevent most)
-    deduped: list[tuple[float, int, int]] = []
-    seen_spans: list[tuple[int, int]] = []
-    for val, start, end in out:
-        span = (start, end)
-        # True interior overlap only: a later amount that merely STARTS where
-        # the previous one ended (qty rows "2 x 289,99 579,98") must survive.
-        if any(span[0] < e and s < span[1] for s, e in seen_spans):
-            continue
-        seen_spans.append(span)
-        deduped.append((val, start, end))
-    return deduped
+    return out
 
 
 def _clean_description(text: str) -> str:
     text = _QTY_PREFIX_RE.sub("", text)
-    text = re.sub(r"[\s\-–•*·.,;:]+$", "", text)
-    return re.sub(r"\s+", " ", text).strip()
+    return re.sub(r"\s+", " ", text).rstrip(" -–•*·.,;:").strip()
 
 
 def extract_line_items(raw_text: str | None = None,
@@ -93,7 +81,8 @@ def extract_line_items(raw_text: str | None = None,
 
     items: list[dict] = []
     for line in raw_text.splitlines():
-        s = line.strip()
+        # One space per gap: the patterns below are slow on long gaps.
+        s = re.sub(r"\s+", " ", line).strip()
         if not s or len(s) < 3:
             continue
         low = s.lower()

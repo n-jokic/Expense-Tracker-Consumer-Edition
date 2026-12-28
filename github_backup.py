@@ -42,7 +42,8 @@ _lock = threading.Lock()
 
 def _headers(token: str) -> dict:
     return {
-        "Authorization": f"Bearer {token}",
+        # A line break from pasting would put the token into an error text.
+        "Authorization": f"Bearer {''.join(token.split())}",
         "Accept": "application/vnd.github+json",
         "X-GitHub-Api-Version": "2022-11-28",
         "User-Agent": "Expense-Tracker-Backup",

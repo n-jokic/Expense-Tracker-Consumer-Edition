@@ -100,6 +100,7 @@ NULLABLE_FIELDS = {
 # Fields a NEW record must include (the server fills id/user_id itself);
 # updates may send any subset.
 REQUIRED_FIELDS = {
+    "savings": ("date",),
     "savings_accounts": ("goal_name",),
     "loans": ("name",),
     "holdings": ("symbol",),
@@ -532,8 +533,11 @@ def validate_fields(table: str, fields: dict, rates: dict | None = None):
         try:
             if spec == "date":
                 clean[k] = date.fromisoformat(str(v)[:10])
+                if not 1900 <= clean[k].year <= 2200:
+                    errors.append(f"{k} must be in the years 1900 to 2200")
             elif spec == "str":
                 s = str(v)
+                s.encode("utf-8")  # a lone surrogate cannot be stored
                 max_len = 120 if table == "dashboards" and k == "name" else STR_MAX
                 if len(s) > max_len:
                     errors.append(f"{k} too long")
@@ -584,6 +588,9 @@ def validate_fields(table: str, fields: dict, rates: dict | None = None):
                         errors.append(f"{k} must be 1..{MAX_DASHBOARD_DEFINITION_VERSION}")
                         continue
                 iv = int(v)
+                if abs(iv) > 2147483647:
+                    errors.append(f"{k} is out of range")
+                    continue
                 clean[k] = iv
             elif spec == "datetime":
                 # Full timestamps (holdings.last_price_date)
@@ -717,7 +724,7 @@ def validate_fields(table: str, fields: dict, rates: dict | None = None):
                     clean[k] = bool(v)
                 else:
                     errors.append(f"{k} invalid type")
-        except (TypeError, ValueError) as e:
+        except (TypeError, ValueError, OverflowError) as e:
             # Preserve business-guard messages; otherwise generic
             msg = str(e)
             if k == "definition_json" or "must be" in msg or "unknown" in msg:
@@ -756,6 +763,10 @@ def validate_fields(table: str, fields: dict, rates: dict | None = None):
         # the row invisible in every portfolio view.
         if "symbol" in clean and not str(clean["symbol"]).strip():
             errors.append("symbol must not be blank")
+    if table == "trips":
+        for k in ("dest_currency", "envelope_currency"):
+            if len(clean.get(k) or "") > 12:
+                errors.append(f"{k} too long")
     if table == "budgets":
         if "year" in clean and not (2000 <= int(clean["year"]) <= 2100):
             errors.append("year must be 2000..2100")

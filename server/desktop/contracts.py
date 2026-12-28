@@ -2,6 +2,9 @@
 
 from datetime import datetime
 
+from typing import Annotated
+
+from fastapi import Path
 from pydantic import BaseModel, ConfigDict, Field
 
 # The error envelope lives in the domain layer so the desktop API and the sync
@@ -14,6 +17,10 @@ __all__ = [
     "LoginResponse", "RegisterRequest", "RegisterResponse", "HealthResponse", "Taxonomy", "BootstrapSettings",
     "BootstrapResponse",
 ]
+
+
+# SQLite cannot look up a larger number.
+RowId = Annotated[int, Path(ge=0, le=2**63 - 1)]
 
 
 class User(BaseModel):

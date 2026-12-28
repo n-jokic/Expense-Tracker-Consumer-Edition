@@ -18,6 +18,8 @@ import imaplib
 import re
 from email.header import decode_header, make_header
 
+_MAX_BODY_CHARS = 100_000  # the paste form has the same limit
+
 
 def is_configured(settings: dict | None) -> bool:
     s = settings or {}
@@ -57,10 +59,13 @@ def fetch_unseen_emails(host: str, user: str, password: str,
                     or not isinstance(msg_data[0], tuple)):
                 continue
             raw = msg_data[0][1]
-            msg = email.message_from_bytes(raw)
-            subject = _header_text(msg.get("Subject"))
-            sender = _header_text(msg.get("From"))
-            body = _extract_text(msg)
+            try:
+                msg = email.message_from_bytes(raw)
+                subject = _header_text(msg.get("Subject"))
+                sender = _header_text(msg.get("From"))
+                body = _extract_text(msg)[:_MAX_BODY_CHARS]
+            except RecursionError:  # parts nested too deep: nothing to read
+                subject = sender = body = ""
             # mark as read so the next poll does not re-offer it
             if mark_seen:
                 conn.uid("STORE", num, "+FLAGS", "\\Seen")
@@ -101,7 +106,7 @@ def _extract_text(msg) -> str:
             return _part_text(part)
     for part in msg.walk():
         if part.get_content_type() == "text/html":
-            return re.sub(r"<[^>]+>", " ", _part_text(part))
+            return re.sub(r"<[^<>]+>", " ", _part_text(part))
     return ""
 
 

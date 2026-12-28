@@ -674,6 +674,8 @@
             "name": "conflict_id",
             "required": true,
             "schema": {
+              "maximum": 9223372036854775807,
+              "minimum": 0,
               "title": "Conflict Id",
               "type": "integer"
             }

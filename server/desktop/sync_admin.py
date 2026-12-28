@@ -15,6 +15,7 @@ from pydantic import BaseModel, ConfigDict
 
 from services import sync_admin_commands
 from .activity_mutations import MutationResponse
+from .contracts import RowId
 from .plan_actions import (_CREATE_ERRORS, _IF_MATCH, _KEY, _READ_ERRORS,
                            _WRITE_ERRORS, _response)
 
@@ -97,7 +98,7 @@ def register_sync_admin_routes(
 
     @router.post("/conflicts/{conflict_id}/resolve",
                  response_model=MutationResponse, responses=_WRITE_ERRORS)
-    def resolve_conflict(conflict_id: int, body: ResolveInput,
+    def resolve_conflict(conflict_id: RowId, body: ResolveInput,
                          if_match: str | None = _IF_MATCH,
                          idempotency_key: str | None = _KEY,
                          user: dict[str, Any] = Depends(require_csrf)):

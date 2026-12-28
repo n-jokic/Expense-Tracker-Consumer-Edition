@@ -213,6 +213,8 @@ def _validate_currency(currency: str) -> str:
 def _q2(value) -> float:
     """Quantize to cents (half-up) — same semantics as commands._q2."""
     from decimal import Decimal, ROUND_HALF_UP
+    if abs(float(value)) >= 1e15:  # too large for cents; the caps reject it
+        return float(value)
     return float(Decimal(str(float(value))).quantize(Decimal("0.01"),
                                                      rounding=ROUND_HALF_UP))
 
