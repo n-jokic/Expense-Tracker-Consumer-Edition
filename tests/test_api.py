@@ -250,10 +250,10 @@ def test_expired_token_rejected(client, test_user):
     assert r.json()["error"]["code"] == "UNAUTHORIZED"
 
 
-def test_unknown_fields_rejected_via_api(client, auth_token):
+def test_reserved_field_names_rejected_via_api(client, auth_token):
     r = client.post("/api/v2/sync",
                     json={"changes": [{"table": "expenses", "id": "e9",
-                                       "fields": {"evil": 1}}]},
+                                       "fields": {"suggest_source": "x"}}]},
                     headers={"Authorization": f"Bearer {auth_token}"})
     assert r.status_code == 200
     body = r.json()

@@ -4,7 +4,10 @@ detection against the server state, and produce server snapshots.
 
 v2 security model:
 - Every change is validated against a per-table field schema (explicit
-  whitelist + type/enum coercion); unknown fields are REJECTED, not dropped.
+  whitelist + type/enum coercion).
+- Fields this version does not know are kept in sync_extra_fields and returned
+  unchanged with the record. They never reach a database column. Names that
+  belong to any synced table or model are REJECTED (see split_unknown_fields).
 - `since` is the device's server-recorded last_sync_at (issued by the
   server) — the client cannot pass null/future timestamps to bypass conflict
   detection. A client can only name an EARLIER cursor: the one it had stored
@@ -28,17 +31,20 @@ Loans and holdings: deletion wins. An edit of a deleted row is a conflict,
 and deleting a deleted row succeeds without changing it.
 """
 
+import json
 import math
+import re
 from datetime import datetime, date
 
 from sqlalchemy import and_, or_
 
 from sqlalchemy.exc import IntegrityError
+from sqlalchemy.orm.attributes import flag_modified
 
 from db import (
     get_session, Expense, Income, Savings, SavingsAccount, Loan, Holding,
     Budget, Recurring, Trip, Dashboard, User,
-    SyncConflict, add_sync_conflict, log_audit, get_settings, _utcnow,
+    SyncConflict, SyncExtraFields, add_sync_conflict, log_audit, get_settings, _utcnow,
 )
 from utils import (
     CATEGORIES, ALL_SUBCATS, remap_category_subcategory,
@@ -109,6 +115,8 @@ MAX_CHANGES = 500        # reject sync calls with more changes
 SNAPSHOT_LIMIT = 5000    # cap snapshot rows per table
 STR_MAX = 500            # cap string field length
 MAX_DASHBOARD_DEFINITION_VERSION = 100
+MAX_EXTRA_BYTES = 8192   # cap unknown fields per record (JSON text)
+MAX_EXTRA_DEPTH = 10     # cap their nesting
 
 
 def _validate_dashboard_definition(value):
@@ -183,6 +191,76 @@ FIELD_SCHEMAS = {
         "is_default": "bool", "deleted_at": "datetime",
     },
 }
+
+
+# Names with a meaning somewhere in the synced data. They are never "unknown":
+# storing e.g. is_deleted for a loan would tell the phone that it was deleted.
+RESERVED_FIELDS = set(PROTECTED).union(
+    *FIELD_SCHEMAS.values(),
+    *(model.__table__.columns.keys() for model in SYNC_MODELS.values()))
+
+
+def split_unknown_fields(table: str, fields: dict) -> tuple[dict, dict]:
+    """Split fields into (to validate, unknown but safe to keep).
+
+    A reserved or malformed name stays in the first part, where
+    validate_fields rejects it."""
+    known, extra = {}, {}
+    for k, v in (fields or {}).items():
+        unknown = (k not in RESERVED_FIELDS
+                   and not hasattr(SYNC_MODELS.get(table), k)
+                   and re.fullmatch(r"[A-Za-z][A-Za-z0-9_]{0,63}", k))
+        (extra if unknown else known)[k] = v
+    return known, extra
+
+
+def _json_depth(value) -> int:
+    children = (value.values() if isinstance(value, dict)
+                else value if isinstance(value, list) else ())
+    return 1 + max(map(_json_depth, children), default=0)
+
+
+class ExtraFieldsError(ValueError):
+    """Unknown fields that cannot be stored."""
+
+
+def check_extra_fields(extra: dict) -> None:
+    """Raise for values that are too large or could not be sent back as JSON."""
+    try:
+        size = len(json.dumps(extra, allow_nan=False, ensure_ascii=False).encode("utf-8"))
+        depth = _json_depth(extra)
+    except (ValueError, RecursionError):
+        raise ExtraFieldsError("unknown fields are not valid JSON") from None
+    if size > MAX_EXTRA_BYTES or depth > MAX_EXTRA_DEPTH:
+        raise ExtraFieldsError(f"unknown fields exceed {MAX_EXTRA_BYTES} bytes "
+                               f"or {MAX_EXTRA_DEPTH} levels")
+
+
+def _extra_fields(session, table: str, record_ids: list) -> dict:
+    """{record id: unknown fields} for the given records."""
+    return {row.record_id: row.fields for row in session.query(SyncExtraFields).filter(
+        SyncExtraFields.table_name == table,
+        SyncExtraFields.record_id.in_(record_ids))}
+
+
+def store_extra_fields(session, table: str, obj, extra: dict) -> None:
+    """Merge unknown fields into the stored ones, in the caller's transaction."""
+    if not extra:
+        return
+    row = session.get(SyncExtraFields, (table, obj.id))
+    merged = {**(row.fields if row else {}), **extra}
+    # Compare as JSON text: Python treats 1, 1.0 and True as equal.
+    if row and json.dumps(merged) == json.dumps(row.fields):
+        return
+    check_extra_fields(merged)
+    if row is None:
+        row = SyncExtraFields(table_name=table, record_id=obj.id)
+        session.add(row)
+    row.user_id = obj.user_id
+    row.fields = merged
+    flag_modified(row, "fields")
+    if hasattr(obj, "updated_at"):
+        obj.updated_at = _utcnow()  # other devices must receive the change
 
 
 def _norm_dt(dt):
@@ -419,8 +497,9 @@ def _recompute_derived_eur(table: str, clean: dict, rates: dict, existing=None) 
 def validate_fields(table: str, fields: dict, rates: dict | None = None):
     """Validate/coerce a change's fields against the table's schema.
 
-    Returns (clean_fields, errors). Unknown fields, server-managed fields,
-    bad types, oversized strings, non-finite numbers, business-rule violations
+    Returns (clean_fields, errors). Unknown fields (apply_changes splits off
+    the ones that are safe to keep), server-managed fields, bad types,
+    oversized strings, non-finite numbers, business-rule violations
     (>0, caps, enums), and currency mismatches are errors — nothing is
     silently dropped. When rates is provided, derived *_eur fields are
     overwritten server-side via to_eur (PATTERN-01).
@@ -743,7 +822,7 @@ def _dashboard_record_by_id(session, record_id):
     return canonical_id, (matches[0] if matches else None)
 
 
-def create_record(user_id, table, record_id, fields):
+def create_record(user_id, table, record_id, fields, extra=None):
     """Create a record; returns (ok, final_id).
 
     Record ids are globally unique (primary keys). A requested id that is
@@ -760,6 +839,8 @@ def create_record(user_id, table, record_id, fields):
         return False, None
     if any(k not in fields for k in REQUIRED_FIELDS.get(table, ())):
         return False, None
+    if extra and not fields:
+        return False, None  # never create an otherwise empty row
     # Server-side EUR recompute before persistence (PATTERN-01)
     try:
         rates = _get_user_rates(user_id)
@@ -798,6 +879,7 @@ def create_record(user_id, table, record_id, fields):
             if table == "dashboards" and obj.is_default:
                 _demote_dashboard_defaults(s, user_id, exclude_id=final_id)
             s.add(obj)
+            store_extra_fields(s, table, obj, extra)
             log_audit(s, user_id, "CREATE", table, final_id,
                       {**fields, "via": "sync"})
     except IntegrityError:
@@ -867,12 +949,13 @@ def _dashboard_owned_by_other_user(user_id, record_id):
                 and int(dashboard.household_id) == int(household_id))
 
 
-def _apply_update(user_id, table, record_id, clean, since):
+def _apply_update(user_id, table, record_id, clean, since, extra=None):
     """Read-compare-write in ONE session/transaction (atomic). Returns
     None when the record does not exist for this user, {"updated": True}
     on success, or {"conflict": ..., "server": ...} when a conflict is
     detected and the change is NOT applied."""
     model = SYNC_MODELS[table]
+    extra = extra or {}
     with get_session() as s:
         if table == "dashboards":
             record_id, obj = _dashboard_record_by_id(s, record_id)
@@ -898,30 +981,34 @@ def _apply_update(user_id, table, record_id, clean, since):
         except ValueError as e:
             # Treat recompute failure as a validation failure: do not apply
             return {"error": str(e)}
-        server_record = _serialize(obj)
+        server_record = {**_extra_fields(s, table, [obj.id]).get(obj.id, {}),
+                         **_serialize(obj)}
+
+        def conflict(**result):
+            return {"conflict": json_safe({**clean, **extra}),
+                    "server": json_safe(server_record), **result}
+
         # A device retries a change when the response was lost. Its cursor has
         # already advanced, so the timestamp check below would let it through.
         # The retry can carry more fields if the user edited again meanwhile.
         # EUR values are ignored because rates can change between retries.
         def base_fields(fields):
             return {k: v for k, v in (fields or {}).items()
-                    if not k.endswith("_eur")}
+                    if not (k.endswith("_eur") and k in FIELD_SCHEMAS[table])}
         open_conflicts = s.query(SyncConflict).filter(
             SyncConflict.user_id == user_id,
             SyncConflict.table_name == table,
             SyncConflict.record_id == record_id,
             SyncConflict.resolved.is_(False)).all()
-        sent = base_fields(json_safe(clean))
+        sent = base_fields(json_safe({**clean, **extra}))
         known = [base_fields(c.device_value) for c in open_conflicts]
         if any(k and k.items() <= sent.items() for k in known):
-            return {"conflict": json_safe(clean),
-                    "server": json_safe(server_record),
-                    "recorded": sent in known}
+            return conflict(recorded=sent in known)
         if table in ("loans", "holdings") and obj.deleted_at is not None:
             if clean.get("deleted_at") is not None:
+                store_extra_fields(s, table, obj, extra)
                 return {"updated": True}
-            return {"conflict": json_safe(clean),
-                    "server": json_safe(server_record)}
+            return conflict()
         # Resurrection gate (T4-003): a soft-deleted row must NOT be
         # undeleted by a device push. If the stored row is tombstoned and the
         # incoming change carries an explicitly falsy is_deleted (the
@@ -932,13 +1019,11 @@ def _apply_update(user_id, table, record_id, clean, since):
         # check below is untouched.
         if (getattr(obj, "is_deleted", False)
                 and clean.get("is_deleted") is False):
-            return {"conflict": json_safe(clean),
-                    "server": json_safe(server_record)}
+            return conflict()
         if (hasattr(obj, "deleted_at") and obj.deleted_at is not None
                 and clean.get("deleted_at") is None
                 and "deleted_at" in clean):
-            return {"conflict": json_safe(clean),
-                    "server": json_safe(server_record)}
+            return conflict()
         if table == "dashboards":
             try:
                 _normalize_dashboard_fields(s, user_id, clean, existing=obj)
@@ -949,15 +1034,15 @@ def _apply_update(user_id, table, record_id, clean, since):
         server_updated = _norm_dt(getattr(obj, "updated_at", None))
         changed_on_server = (since is not None and server_updated is not None
                              and server_updated > since)
-        if changed_on_server and fields_differ(server_record, clean):
-            return {"conflict": json_safe(clean),
-                    "server": json_safe(server_record)}
+        if changed_on_server and fields_differ(server_record, {**clean, **extra}):
+            return conflict()
         if table == "dashboards" and clean.get("is_default") is True:
             _demote_dashboard_defaults(s, user_id, exclude_id=obj.id)
         for k, v in clean.items():
             if k in PROTECTED or not hasattr(obj, k):
                 continue
             setattr(obj, k, v)
+        store_extra_fields(s, table, obj, extra)
         if table == "trips" and clean.get("deleted_at") is not None:
             now = _utcnow()
             s.query(Expense).filter(
@@ -1000,7 +1085,12 @@ def apply_changes(user_id: int, changes: list, since=None) -> dict:
                 failed.append({"id": rid, "table": table,
                                "error": str(exc)})
                 continue
-        clean, errors = validate_fields(table, ch.get("fields") or {}, rates=rates)
+        known, extra = split_unknown_fields(table, ch.get("fields") or {})
+        clean, errors = validate_fields(table, known, rates=rates)
+        try:
+            check_extra_fields(extra)
+        except ValueError as exc:
+            errors.append(str(exc))
         if errors:
             failed.append({"id": rid, "table": table,
                            "error": "; ".join(errors)})
@@ -1015,13 +1105,13 @@ def apply_changes(user_id: int, changes: list, since=None) -> dict:
                                "error": "dashboard is owned by another household member"})
                 continue
             res = _apply_update(user_id, table, rid, clean,
-                                earlier_cursor(ch.get("base"), since))
+                                earlier_cursor(ch.get("base"), since), extra)
         except ValueError as exc:
             failed.append({"id": rid, "table": table, "error": str(exc)})
             continue
         if res is None:
             try:
-                ok, final_id = create_record(user_id, table, rid, clean)
+                ok, final_id = create_record(user_id, table, rid, clean, extra)
             except ValueError as exc:
                 failed.append({"id": rid, "table": table, "error": str(exc)})
                 continue
@@ -1090,8 +1180,9 @@ def snapshot_page(user_id: int, since=None, limit: int = SNAPSHOT_LIMIT,
             if after.get(table) is not None:
                 qq = qq.filter(id_col > after[table])
             rows = qq.limit(limit + 1).all()
-        page = rows[:limit]
-        out[table] = [_serialize(r) for r in page]
+            page = rows[:limit]
+            extras = _extra_fields(s, table, [r.id for r in page])
+        out[table] = [{**extras.get(r.id, {}), **_serialize(r)} for r in page]
         if page:
             next_after[table] = str(page[-1].id)
         if len(rows) > limit:

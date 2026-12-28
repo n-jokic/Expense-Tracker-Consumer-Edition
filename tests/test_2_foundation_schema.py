@@ -51,7 +51,8 @@ EXPECTED_TABLES = [
     "devices", "expenses", "holding_lots", "holding_prices", "holdings",
     "households", "income", "income_templates", "loans", "ml_feedback_events",
     "ml_models", "mutation_idempotency", "portfolio_transactions", "recurring",
-    "salary_raises", "savings", "savings_accounts", "sync_conflicts", "trips",
+    "salary_raises", "savings", "savings_accounts", "sync_conflicts",
+    "sync_extra_fields", "trips",
     "user_milestones", "user_settings", "user_taxonomy", "users",
 ]
 

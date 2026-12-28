@@ -316,10 +316,10 @@ def test_sync_supports_savings_accounts(test_user):
     accs = get_savings_accounts(test_user)
     assert accs.iloc[0]["annual_rate"] == 4.25
 
-    # unknown fields are rejected, not dropped
+    # a name that belongs to another table is rejected, not stored as unknown
     res = apply_changes(test_user, [{
         "table": "savings_accounts", "id": "acc-sync-1",
-        "fields": {"hacker_field": 1},
+        "fields": {"trip_id": "t1"},
     }])
     assert res["failed"] and "unknown field" in res["failed"][0]["error"]
 

@@ -781,6 +781,19 @@ class SyncConflict(Base):
     resolved     = Column(Boolean, default=False)
 
 
+class SyncExtraFields(Base):
+    """Fields of a synced record that this version does not know. They are kept
+    and returned unchanged, never written to a real column (see sync_core).
+
+    A later version that adds one of these names as a synced column must copy
+    the stored values into it: a real column hides the stored value."""
+    __tablename__ = "sync_extra_fields"
+    table_name = Column(String, primary_key=True)
+    record_id  = Column(String, primary_key=True)
+    user_id    = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
+    fields     = Column(JSON, nullable=False)
+
+
 class UserSettings(Base):
     __tablename__ = "user_settings"
     id               = Column(Integer, primary_key=True, autoincrement=True)
@@ -4390,6 +4403,11 @@ def delete_user_account(user_id):
                 dashboard.is_default = False
                 dashboard.revision = int(dashboard.revision or 0) + 1
                 dashboard.updated_at = _utcnow()
+                s.query(SyncExtraFields).filter(
+                    SyncExtraFields.table_name == "dashboards",
+                    SyncExtraFields.record_id == dashboard.id).update(
+                        {SyncExtraFields.user_id: dashboard.user_id},
+                        synchronize_session=False)
             else:
                 s.delete(dashboard)
         s.query(Trip).filter(Trip.user_id == user_id).delete(
@@ -4409,6 +4427,8 @@ def delete_user_account(user_id):
         s.query(CustomMilestone).filter(CustomMilestone.user_id == user_id).delete(
             synchronize_session=False)
         s.query(SyncConflict).filter(SyncConflict.user_id == user_id).delete(
+            synchronize_session=False)
+        s.query(SyncExtraFields).filter(SyncExtraFields.user_id == user_id).delete(
             synchronize_session=False)
         s.query(Loan).filter(Loan.user_id == user_id).delete(
             synchronize_session=False)
@@ -4884,9 +4904,11 @@ def apply_record_fields(user_id, table_name, record_id, fields) -> bool:
             record_id = canonical_dashboard_id(record_id)
             import sync_core
             rates = sync_core._get_user_rates(user_id)
-            fields, errors = sync_core.validate_fields(table_name, fields, rates=rates)
+            known, extra = sync_core.split_unknown_fields(table_name, fields)
+            fields, errors = sync_core.validate_fields(table_name, known, rates=rates)
             if errors:
                 raise ValueError("; ".join(errors))
+            fields.update(extra)
         return _apply_record_fields_in_session(
             s, user_id, table_name, record_id, fields)
 
@@ -4954,6 +4976,9 @@ def _apply_record_fields_in_session(session, user_id, table_name, record_id,
                     except ValueError:
                         continue
             setattr(obj, k, v)
+    from sync_core import split_unknown_fields, store_extra_fields
+    store_extra_fields(session, table_name, obj,
+                       split_unknown_fields(table_name, fields)[1])
     if table_name in ("trips", "dashboards"):
         obj.revision = int(obj.revision or 0) + 1
         obj.updated_at = _utcnow()
@@ -5008,8 +5033,11 @@ def resolve_sync_conflict_atomic(user_id, conflict_id, choice):
                 except Exception:
                     from utils import get_rates
                     rates = get_rates({})
+                known, extra = sync_core.split_unknown_fields(
+                    existing.table_name, device_value)
                 clean, errors = sync_core.validate_fields(
-                    existing.table_name, device_value, rates=rates)
+                    existing.table_name, known, rates=rates)
+                clean.update(extra)
                 if errors:
                     # Do not let a dashboard claim survive invalid definition
                     # or scope data; the transaction context rolls back the
@@ -5018,6 +5046,8 @@ def resolve_sync_conflict_atomic(user_id, conflict_id, choice):
                 try:
                     applied = _apply_record_fields_in_session(
                         s, user_id, existing.table_name, record_id, clean)
+                except sync_core.ExtraFieldsError:
+                    raise  # columns are already set: roll back, keep the conflict
                 except ValueError:
                     if existing.table_name == "dashboards":
                         raise
