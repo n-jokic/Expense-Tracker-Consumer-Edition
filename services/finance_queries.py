@@ -914,9 +914,17 @@ def parse_chart_period(spec: str | None) -> Period:
 
     Month forms delegate to month_period (domain/periods.py:49-62); quarters
     and years use quarter_period / year_period (domain/periods.py:37-46).
-    Raises ValueError on anything else (the route maps that to 422
+    Raises ValueError on anything else, before 1900 or over 50 years: the
+    charts have a row for each day (the route maps that to 422
     PERIOD_INVALID, mirroring _period() in server/desktop/home_activity.py).
     """
+    period = _read_chart_period(spec)
+    if period.start.year < 1900 or (period.end_exclusive - period.start).days > 50 * 366:
+        raise ValueError("The period must start in 1900 or later and last at most 50 years")
+    return period
+
+
+def _read_chart_period(spec: str | None) -> Period:
     text = (spec or "current").strip().lower()
     if ".." in text:  # first and last day, both included
         try:

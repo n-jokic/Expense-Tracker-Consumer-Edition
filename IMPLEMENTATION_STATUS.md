@@ -93,7 +93,7 @@ Evidence: `tests/test_desktop_account.py`, `AccountSection.test.tsx`,
 |---|---|
 | Change password (current password needed) | yes, and it signs out the other desktop sessions of the user (NJO-48). Paired phones stay paired |
 | Delete the account with all data (type DELETE) | yes |
-| Sign out | yes, and signing in again needs no restart |
+| Sign out | yes, and signing in again needs no restart, also after a long time or when the session has ended (NJO-51) |
 | Add, rename and reorder categories, edit subcategories | yes, one revision covers the whole list |
 | Delete a category and move its entries | yes. A move is refused if both categories have a budget in the same month |
 | Register and first-run setup | yes, see below |

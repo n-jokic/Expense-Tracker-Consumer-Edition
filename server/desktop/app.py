@@ -236,20 +236,14 @@ def create_app(auth_dependency: Callable[..., dict[str, Any]] = get_current_user
 
     def set_bootstrap_cookie(request: Request, response: Response,
                              bootstrap: str) -> None:
-        response.set_cookie(_BOOTSTRAP_COOKIE, bootstrap, max_age=300,
+        response.set_cookie(_BOOTSTRAP_COOKIE, bootstrap,
                             httponly=True, samesite="strict",
                             secure=request.url.scheme == "https",
                             path="/api/web/v1/session")
 
     def end_session(request: Request, response: Response) -> None:
-        """Sign out, and let this browser sign in again without a restart. A
-        bearer client had no desktop session, so it gets no such cookie."""
-        token = request.cookies.get(_SESSION_COOKIE)
-        sessions.revoke(token)
+        sessions.revoke(request.cookies.get(_SESSION_COOKIE))
         response.delete_cookie(_SESSION_COOKIE, path="/")
-        if token:
-            set_bootstrap_cookie(request, response,
-                                 sessions.exchange(sessions.startup_secret))
 
     @api.post("/api/web/v1/session/exchange", responses=_ERROR_RESPONSES,
               tags=["session"])
@@ -302,7 +296,10 @@ def create_app(auth_dependency: Callable[..., dict[str, Any]] = get_current_user
         response.set_cookie(_SESSION_COOKIE, token, httponly=True,
                             samesite="strict", secure=request.url.scheme == "https",
                             max_age=sessions.session_ttl_seconds, path="/")
-        response.delete_cookie(_BOOTSTRAP_COOKIE, path="/api/web/v1/session")
+        # For the next sign-in: this session can end by a sign-out, by its time
+        # limit or by a password change in another window.
+        set_bootstrap_cookie(request, response,
+                             sessions.exchange(sessions.startup_secret))
         # Like the legacy app: old portfolio prices refresh at sign-in.
         from market_data import maybe_refresh_in_background
         maybe_refresh_in_background(int(user["id"]))
