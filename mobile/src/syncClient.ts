@@ -121,6 +121,8 @@ export type PushOutcome = {
   failedIds: string[];
   /** Raw applied entries for precise outbox acks. */
   appliedEntries: Array<{ table: string; id: string }>;
+  /** Entries the server stored as conflicts; they are acked too. */
+  conflictEntries: Array<{ table: string; id: string }>;
   /** Server-side id remaps (create collided with another user's id). */
   newIdMap: Array<{ table: string; from: string; to: string }>;
   truncated: boolean;
@@ -166,6 +168,10 @@ export async function pushChanges(
     .map((a) => a as Record<string, unknown>)
     .filter((a) => typeof a.table === "string" && typeof a.id === "string")
     .map((a) => ({ table: a.table as string, id: a.id as string }));
+  const conflictEntries = (Array.isArray(json.conflicts) ? json.conflicts : [])
+    .map((c) => c as Record<string, unknown>)
+    .filter((c) => typeof c.table === "string" && typeof c.id === "string")
+    .map((c) => ({ table: c.table as string, id: c.id as string }));
   const newIdMap = rawApplied
     .map((a) => a as Record<string, unknown>)
     .filter((a) => typeof a.id === "string" && typeof a.new_id === "string")
@@ -173,6 +179,7 @@ export async function pushChanges(
   return {
     ...summarizeSyncResult(json),
     appliedEntries,
+    conflictEntries,
     newIdMap,
     truncated: json.truncated === true,
     snapshotPage: Number(json.snapshot_page ?? snapshotPage),

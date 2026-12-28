@@ -36,7 +36,9 @@ export class Outbox {
     }));
   }
 
-  /** Remove successfully-applied entries; failed/conflicted stay queued. */
+  /** Remove entries that the server applied or recorded as a conflict; failed
+   *  entries stay queued. Re-sending a conflicted edit after the conflict is
+   *  resolved would overwrite the newer server version. */
   ack(applied: AppliedEntry[], drained: DrainedChange[] = [], remaps: IdRemap[] = []): void {
     const done = new Set(
       applied

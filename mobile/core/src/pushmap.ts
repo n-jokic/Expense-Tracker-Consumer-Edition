@@ -98,9 +98,13 @@ export function newHoldingFields(h: HoldingLike): Record<string, unknown> {
   };
 }
 
-/** Symbol is required when a create is replaced by a pre-sync delete. */
-export function holdingDeletionFields(symbol: string): Record<string, unknown> {
-  return { symbol, quantity: 0, cost_total: 0, cost_eur: 0 };
+/** Loans and holdings have no is_deleted column, only deleted_at. The name or
+ *  symbol is required when a create is replaced by a pre-sync delete. */
+export function loanDeletionFields(name: string, deletedAtIso: string): Record<string, unknown> {
+  return { name, deleted_at: deletedAtIso };
+}
+export function holdingDeletionFields(symbol: string, deletedAtIso: string): Record<string, unknown> {
+  return { symbol, deleted_at: deletedAtIso };
 }
 
 /**

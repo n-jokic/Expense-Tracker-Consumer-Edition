@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { Outbox } from "../src/outbox.ts";
 import { completeSnapshotPages, getBootstrap, pullAll, pushChanges } from "../../src/syncClient.ts";
 
 test("self-signed HTTPS sync is rejected before network access", async () => {
@@ -111,6 +112,26 @@ test("page bound rejects an incomplete snapshot instead of silently accepting it
       completeSnapshotPages("http://127.0.0.1:8502", "token", first, 2),
       /nothing was marked fully synced/,
     );
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("a conflicted change leaves the outbox and is not sent again", async () => {
+  const original = globalThis.fetch;
+  globalThis.fetch = async () => response({
+    applied: [{ table: "loans", id: "ok", status: "updated" }],
+    conflicts: [{ table: "loans", id: "stale" }],
+    failed: [{ table: "loans", id: "bad", error: "unknown status" }],
+    snapshot: {}, truncated: false, snapshot_page: 0,
+  });
+  try {
+    const outbox = new Outbox();
+    for (const id of ["ok", "stale", "bad"]) outbox.push("loans", id, { name: id });
+    const drained = outbox.drain();
+    const result = await pushChanges("http://127.0.0.1:8502", "token", drained, null);
+    outbox.ack([...result.appliedEntries, ...result.conflictEntries], drained, result.newIdMap);
+    assert.deepEqual(outbox.toJSON().map((e) => e.id), ["bad"]);
   } finally {
     globalThis.fetch = original;
   }

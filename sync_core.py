@@ -20,7 +20,11 @@ v2 security model:
 Conflict rule (simple and reviewable): if a record was edited on the server
 AFTER the device's last sync AND the device wants to write different values,
 the change is NOT applied — it is recorded in sync_conflicts for manual
-resolution in Settings → Sync.
+resolution in Settings → Sync. Re-sending a change whose conflict is still
+unresolved returns the same conflict, also after the device cursor advanced.
+
+Loans and holdings: deletion wins. An edit of a deleted row is a conflict,
+and deleting a deleted row succeeds without changing it.
 """
 
 import math
@@ -33,7 +37,7 @@ from sqlalchemy.exc import IntegrityError
 from db import (
     get_session, Expense, Income, Savings, SavingsAccount, Loan, Holding,
     Budget, Recurring, Trip, Dashboard, User,
-    add_sync_conflict, log_audit, get_settings, _utcnow,
+    SyncConflict, add_sync_conflict, log_audit, get_settings, _utcnow,
 )
 from utils import (
     CATEGORIES, ALL_SUBCATS, remap_category_subcategory,
@@ -710,6 +714,8 @@ def fields_differ(server_record: dict, fields: dict) -> bool:
         if k in PROTECTED or k not in server_record:
             continue
         sv = server_record[k]
+        if isinstance(v, (datetime, date)):
+            v = v.isoformat()  # server_record holds ISO strings
         try:
             if float(sv) == float(v):
                 continue
@@ -886,6 +892,29 @@ def _apply_update(user_id, table, record_id, clean, since):
             # Treat recompute failure as a validation failure: do not apply
             return {"error": str(e)}
         server_record = _serialize(obj)
+        # A device retries a change when the response was lost. Its cursor has
+        # already advanced, so the timestamp check below would let it through.
+        # The retry can carry more fields if the user edited again meanwhile.
+        # EUR values are ignored because rates can change between retries.
+        def base_fields(fields):
+            return {k: v for k, v in (fields or {}).items()
+                    if not k.endswith("_eur")}
+        open_conflicts = s.query(SyncConflict).filter(
+            SyncConflict.user_id == user_id,
+            SyncConflict.table_name == table,
+            SyncConflict.record_id == record_id,
+            SyncConflict.resolved.is_(False)).all()
+        sent = base_fields(json_safe(clean))
+        known = [base_fields(c.device_value) for c in open_conflicts]
+        if any(k and k.items() <= sent.items() for k in known):
+            return {"conflict": json_safe(clean),
+                    "server": json_safe(server_record),
+                    "recorded": sent in known}
+        if table in ("loans", "holdings") and obj.deleted_at is not None:
+            if clean.get("deleted_at") is not None:
+                return {"updated": True}
+            return {"conflict": json_safe(clean),
+                    "server": json_safe(server_record)}
         # Resurrection gate (T4-003): a soft-deleted row must NOT be
         # undeleted by a device push. If the stored row is tombstoned and the
         # incoming change carries an explicitly falsy is_deleted (the
@@ -999,8 +1028,9 @@ def apply_changes(user_id: int, changes: list, since=None) -> dict:
                 entry["new_id"] = final_id  # id remapped for this client
             applied.append(entry)
         elif "conflict" in res:
-            add_sync_conflict(user_id, table, rid,
-                              res["conflict"], res["server"])
+            if not res.get("recorded"):
+                add_sync_conflict(user_id, table, rid,
+                                  res["conflict"], res["server"])
             conflicts.append({"id": rid, "table": table})
         elif "error" in res:
             failed.append({"id": rid, "table": table, "error": res["error"]})
@@ -1016,6 +1046,9 @@ def snapshot_page(user_id: int, since=None, limit: int = SNAPSHOT_LIMIT,
     ``until`` freezes timestamped membership. Rows changed after that instant
     are intentionally delivered by the next sync because the device cursor is
     advanced to ``until``, never to the end of a multi-request transfer.
+
+    Loans, holdings and dashboards are always sent in full, so a device that
+    lost a response still receives every row and deletion.
     """
     out = {}
     truncated = False
@@ -1025,7 +1058,8 @@ def snapshot_page(user_id: int, since=None, limit: int = SNAPSHOT_LIMIT,
     next_after = dict(after)
     for table, model in SYNC_MODELS.items():
         stamp_col = getattr(model, "updated_at", None)
-        has_stamp = stamp_col is not None
+        has_stamp = (stamp_col is not None
+                     and table not in ("loans", "holdings", "dashboards"))
         id_col = model.id
         with get_session() as s:
             if table == "dashboards":
@@ -1040,9 +1074,9 @@ def snapshot_page(user_id: int, since=None, limit: int = SNAPSHOT_LIMIT,
             else:
                 qq = (s.query(model).filter(model.user_id == user_id)
                       .order_by(id_col.asc()))
-            if since is not None and has_stamp and table != "dashboards":
+            if since is not None and has_stamp:
                 qq = qq.filter(stamp_col > since)
-            if until is not None and has_stamp and table != "dashboards":
+            if until is not None and has_stamp:
                 qq = qq.filter(stamp_col <= until)
             if after.get(table) is not None:
                 qq = qq.filter(id_col > after[table])
