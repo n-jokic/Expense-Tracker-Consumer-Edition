@@ -22,8 +22,9 @@ which delegate to forecasting.py). These tests pin the EXISTING behavior:
 - user isolation, 422 envelopes for bad period/limit params, 401 control.
 """
 
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 import math
+from pathlib import Path
 
 import pytest
 from fastapi import FastAPI, HTTPException
@@ -31,6 +32,7 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
+from streamlit.testing.v1 import AppTest
 
 import db
 from auth import hash_password
@@ -38,9 +40,10 @@ from domain.errors import http_error, unexpected_error, validation_error
 from server.desktop.insights import InsightsResponse, register_insights_routes
 from services import finance_queries as finance
 
+_ROOT = Path(__file__).resolve().parents[1]
 _INSIGHTS = "/api/web/v1/insights"
 _SEVERITIES = {"high", "medium", "low"}
-_MODELS = {"last_month", "mean_3", "mean_6", "ewma", "ets"}
+_MODELS = {"last_month", "mean_3", "mean_6", "ewma", "ets", "hybrid"}
 
 
 @pytest.fixture()
@@ -113,7 +116,8 @@ def test_insights_empty_user_is_a_clean_typed_state(users):
         "forecast": {"total_eur": None, "lower_eur": None, "upper_eur": None,
                      "fallback": True, "history_months": 0,
                      "selected_model": "last_month",
-                     "selection_reason": "baseline (no history)"},
+                     "selection_reason": "baseline (no history)",
+                     "backtest_origins": 0, "metrics": [], "by_category": []},
         "anomalies": [],
         # Wave-8D additive sections degrade to their empty shapes (the
         # legacy forecast page's "Log expenses to see a forecast" state and
@@ -135,7 +139,9 @@ def test_insights_section_field_sets_are_exact(users):
                                   "change_pct", "direction"}
     assert set(body["forecast"]) == {"total_eur", "lower_eur", "upper_eur",
                                      "fallback", "history_months",
-                                     "selected_model", "selection_reason"}
+                                     "selected_model", "selection_reason",
+                                     "backtest_origins", "metrics",
+                                     "by_category"}
 
 
 # ── Period grammar (month-only, unlike /home/charts) ─────────────────────────
@@ -425,6 +431,14 @@ def test_insights_forecast_parity_with_finance_queries(users):
         "history_months": raw["history_months"],
         "selected_model": raw["selected_model"],
         "selection_reason": raw["selection_reason"],
+        "backtest_origins": 3,
+        "metrics": [{"model": name, "mae_eur": item["mae"],
+                     "smape_pct": item["smape"], "bias_eur": item["bias"]}
+                    for name, item in raw["model_metrics"].items()],
+        "by_category": [
+            {"category": name, "amount_eur": raw["by_category"][name]}
+            for name in sorted(raw["by_category"],
+                               key=raw["by_category"].get, reverse=True)],
     }
 
 
@@ -465,6 +479,7 @@ def test_insights_forecast_defensive_coercions(users, monkeypatch):
         "history_months": 0,         # negative clamped to 0 (Field ge=0)
         "selected_model": "baseline",
         "selection_reason": "",
+        "backtest_origins": 0, "metrics": [], "by_category": [],
     }
 
 
@@ -613,7 +628,8 @@ def test_insights_response_model_forbids_unknown_fields(users):
         "cycle_anchored": True, "days_in_period": 31, "days_elapsed": 11,
         "days_remaining": 20, "spent_so_far_eur": 0.0, "daily_avg_eur": 0.0,
         "projected_total_eur": 0.0, "lower_eur": 0.0, "upper_eur": 0.0,
-        "band_basis": "naive_15pct", "fixed_eur": 0.0,
+        "band_basis": "naive_15pct", "method": "average", "salary_eur": 0.0,
+        "fixed_eur": 0.0,
         "discretionary_eur": 0.0, "under_fixed": False,
         "budget_total_eur": 0.0, "on_track": True, "over_under_eur": 0.0,
         "target_per_day_eur": 0.0, "nope": 1,
@@ -646,7 +662,8 @@ def _salary(uid, d, amount=3000.0, source="Primary Salary",
 _DEPTH_KEYS = {"cycle_start", "cycle_end", "cycle_anchored", "days_in_period",
                "days_elapsed", "days_remaining", "spent_so_far_eur",
                "daily_avg_eur", "projected_total_eur", "lower_eur",
-               "upper_eur", "band_basis", "fixed_eur", "discretionary_eur",
+               "upper_eur", "band_basis", "method", "salary_eur",
+               "fixed_eur", "discretionary_eur",
                "under_fixed", "budget_total_eur", "on_track",
                "over_under_eur", "target_per_day_eur"}
 
@@ -900,3 +917,93 @@ def test_insights_forecast_depth_and_subscriptions_are_user_scoped(users):
     assert [row["description"] for row in mine["subscriptions"]] == ["Netflix"]
     assert theirs["forecast_depth"] is None
     assert theirs["subscriptions"] == []
+
+
+# ── The other forecast methods, model quality and savings scenario (NJO-47) ──
+
+_CYCLE = _INSIGHTS + "/cycle"
+
+
+def _legacy_forecast(user_id, method):
+    page = AppTest.from_file(str(_ROOT / "app.py"), default_timeout=60)
+    for key, value in {
+            "authenticated": True, "user_id": user_id, "username": "forecast",
+            "display_name": "F", "household_id": None,
+            "onboarding_complete": True, "onboarding_step": 0}.items():
+        page.session_state[key] = value
+    page.run()
+    page.session_state["forecast_method"] = method
+    page.switch_page(str(_ROOT / "app_pages" / "forecast.py"))
+    page.run()
+    assert not page.exception
+    return page
+
+
+@pytest.mark.parametrize("method,legacy", [
+    ("average", "Period average"), ("recent", "7-day average"),
+    ("model", "ML model")])
+def test_forecast_methods_and_scenario_match_the_legacy_page(users, method,
+                                                              legacy):
+    user_id, today = users[0], date.today()
+    _salary(user_id, today - timedelta(days=12), 1234.0)
+    first = today.replace(day=1)
+    for back in range(1, 9):
+        first = (first - timedelta(days=1)).replace(day=1)
+        for category, amount in (("Food", 200.0 + 17 * back),
+                                 ("Travel", 90.0 + 40 * (back % 3))):
+            _expense(user_id, first + timedelta(days=3), category, amount)
+    _expense(user_id, today, "Food", 70.0)
+    _expense(user_id, today - timedelta(days=11), "Food", 20.0)
+    db.add_recurring(user_id, {"category": "Bills", "description": "Internet",
+                               "amount": 60.0, "amount_eur": 60.0,
+                               "currency": "EUR", "active": True})
+    with _client(user_id) as client:
+        depth = client.get(_CYCLE, params={"method": method}).json()
+        model = client.get(_INSIGHTS).json()["forecast"]
+    assert depth["method"] == method
+    assert depth["salary_eur"] == 1234.0
+
+    page = _legacy_forecast(user_id, legacy)
+    text = " ".join(item.value for item in [*page.caption, *page.info])
+    for shown in (f"€{depth['lower_eur']:,.2f} – €{depth['upper_eur']:,.2f}",
+                  f"Pacing **€{depth['daily_avg_eur']:,.2f}/day",
+                  f"on track for **€{depth['projected_total_eur']:,.2f}**"):
+        assert shown in text
+    page.slider(key="scen_salary").set_value(1000.0)
+    page.slider(key="scen_rec_delta").set_value(50).run()
+    metrics = {item.label: item.value for item in page.metric}
+    spend = depth["fixed_eur"] * 1.5 + depth["discretionary_eur"]
+    assert metrics["Projected spend"] == f"€{spend:,.2f}"
+    assert metrics["Savings rate"] == f"{(1000 - spend) / 10:.0f}%"
+
+    if method == "model":
+        assert model["metrics"] and model["by_category"]
+        assert (f"{model['backtest_origins']} rolling origins · selection: "
+                f"{model['selection_reason']}") in text
+        backtest, categories = (item.value for item in page.dataframe)
+        assert [tuple(row) for row in backtest.itertuples()] == [
+            (m["model"], m["mae_eur"], m["smape_pct"], m["bias_eur"])
+            for m in model["metrics"]]
+        assert [tuple(row) for row in categories.itertuples(index=False)] == [
+            (c["category"], c["amount_eur"]) for c in model["by_category"]]
+
+
+def test_the_model_method_falls_back_to_the_average_without_history(users):
+    _expense(users[0], date.today(), "Food", 60.0)
+    with _client(users[0]) as client:
+        average = client.get(_CYCLE).json()
+        assert average["method"] == "average"
+        assert client.get(_CYCLE, params={"method": "model"}).json() == average
+        assert client.get(_CYCLE, params={"method": "magic"}).status_code == 422
+
+
+def test_a_salary_in_another_currency_is_converted_on_both_pages(users):
+    _expense(users[0], date.today(), "Food", 60.0)
+    db.save_settings(users[0], {
+        "salary_amount": 117000.0, "salary_currency": "RSD",
+        "currency_rates": {"RSD": 117.0},
+        "rates_updated_at": datetime.now(timezone.utc)})
+    with _client(users[0]) as client:
+        assert client.get(_CYCLE).json()["salary_eur"] == 1000.0
+    page = _legacy_forecast(users[0], "Period average")
+    assert page.slider(key="scen_salary").value == 1000.0

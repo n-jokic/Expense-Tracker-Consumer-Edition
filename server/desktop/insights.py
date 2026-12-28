@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import date as Date
 import math
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 
 import pandas as pd
 from fastapi import APIRouter, Depends, Query
@@ -45,6 +45,17 @@ class ExpenseInsight(BaseModel):
     amount_eur: float
 
 
+class ModelMetrics(BaseModel):
+    """Backtest error of one candidate model, in EUR and percent."""
+
+    model_config = ConfigDict(extra="forbid")
+
+    model: str
+    mae_eur: float | None
+    smape_pct: float | None
+    bias_eur: float | None
+
+
 class ForecastResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -55,6 +66,9 @@ class ForecastResponse(BaseModel):
     history_months: int = Field(ge=0)
     selected_model: str = Field(max_length=32)
     selection_reason: str = Field(max_length=240)
+    backtest_origins: int = Field(ge=0)
+    metrics: list[ModelMetrics]
+    by_category: list[CategoryInsight]
 
 
 class AnomalyResponse(BaseModel):
@@ -70,9 +84,9 @@ class AnomalyResponse(BaseModel):
 
 
 class ForecastDepthResponse(BaseModel):
-    """Salary-cycle projection (Wave-8D) — the legacy forecast page's default
-    "Period average" view: cycle anchor, burn-rate projection with the naive
-    ±15% band, fixed/discretionary split and the budget verdict."""
+    """Salary-cycle projection (Wave-8D) — the legacy forecast page: cycle
+    anchor, projection with its range, fixed/discretionary split, the budget
+    verdict, and the monthly salary for the savings scenario."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -88,6 +102,9 @@ class ForecastDepthResponse(BaseModel):
     lower_eur: float
     upper_eur: float
     band_basis: str = Field(max_length=24)
+    # The method that was used: "model" needs history and falls back.
+    method: Literal["average", "recent", "model"]
+    salary_eur: float
     fixed_eur: float
     discretionary_eur: float
     under_fixed: bool
@@ -163,6 +180,16 @@ def _forecast(value: dict[str, Any]) -> ForecastResponse:
         history_months=max(int(value.get("history_months") or 0), 0),
         selected_model=str(value.get("selected_model") or "baseline"),
         selection_reason=str(value.get("selection_reason") or ""),
+        backtest_origins=int(value.get("backtest_origins") or 0),
+        metrics=[ModelMetrics(
+            model=name, mae_eur=item["mae"], smape_pct=item["smape"],
+            bias_eur=item["bias"])
+            for name, item in (value.get("model_metrics") or {}).items()],
+        by_category=[
+            CategoryInsight(category=str(category), amount_eur=_number(amount))
+            for category, amount in sorted(
+                (value.get("by_category") or {}).items(),
+                key=lambda pair: -pair[1])],
     )
 
 
@@ -187,9 +214,10 @@ def _anomalies(user_id: int, limit: int) -> list[AnomalyResponse]:
     return result
 
 
-def _forecast_depth(user_id: int) -> ForecastDepthResponse | None:
+def _forecast_depth(user_id: int, method: str = "average"
+                    ) -> ForecastDepthResponse | None:
     try:
-        value = finance.forecast_depth(user_id)
+        value = finance.forecast_depth(user_id, method=method)
     except Exception:
         return None
     if not value:
@@ -207,6 +235,8 @@ def _forecast_depth(user_id: int) -> ForecastDepthResponse | None:
         lower_eur=_number(value.get("lower_eur")),
         upper_eur=_number(value.get("upper_eur")),
         band_basis=str(value.get("band_basis") or "naive_15pct"),
+        method=value["method"],
+        salary_eur=_number(value.get("salary_eur")),
         fixed_eur=_number(value.get("fixed_eur")),
         discretionary_eur=_number(value.get("discretionary_eur")),
         under_fixed=bool(value.get("under_fixed")),
@@ -283,5 +313,15 @@ def register_insights_routes(api, current_user: Callable[..., dict[str, Any]]) -
             forecast_depth=_forecast_depth(uid),
             subscriptions=_subscriptions(uid, limit),
         )
+
+    @router.get("/insights/cycle",
+                response_model=ForecastDepthResponse | None,
+                responses=_ERROR_RESPONSES)
+    def cycle_forecast(
+        method: Literal["average", "recent", "model"] = Query("average"),
+        user: dict[str, Any] = Depends(current_user),
+    ) -> ForecastDepthResponse | None:
+        """The salary-cycle section of /insights with another method."""
+        return _forecast_depth(int(user["user_id"]), method)
 
     api.include_router(router)

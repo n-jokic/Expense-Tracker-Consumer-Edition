@@ -42,7 +42,7 @@ claims below reflect pre-incident review state.
 | Savings | Plan route savings section (5D complete incl. verified rework) + terms & interest (5E complete: open/settle/archive/restore + monthly interest post; PlanPage term section; terms e2e) | goal, entry and term edits, trash, projections and charts @NJO-14 (coverage table below) |
 | Recurring/loans/big purchases | Plan route | all actions @NJO-13 (coverage tables below) |
 | Travel | `/travel` | all actions @NJO-45 (coverage table below) |
-| Portfolio+terms / Insights+forecast / Household / Settings+AI | respective routes | Portfolio+terms = wealth @G1 (Option A), portfolio actions @NJO-14 (coverage table below); Insights @G6; Household = full mutations @G2 (share prefs owner-only household-level, join-switch pinned; CAS waived decision 9); Settings = minimal @G3 (currency/rates/display-name; secrets-safe allowlist; CAS waived decision 10); travel/dashboard datasets → waves 6/7 |
+| Portfolio+terms / Insights+forecast / Household / Settings+AI | respective routes | Portfolio+terms = wealth @G1 (Option A), portfolio actions @NJO-14 (coverage table below); Insights @G6, all forecast actions @NJO-47 (coverage table below); Household = full mutations @G2 (share prefs owner-only household-level, join-switch pinned; CAS waived decision 9); Settings = minimal @G3 (currency/rates/display-name; secrets-safe allowlist; CAS waived decision 10); travel/dashboard datasets → waves 6/7 |
 | ask, audit_log, rewards, log_income | ask @NJO-11 (`/ask`: read-only answers, budget proposals with idempotent, revision-checked apply; no chat history, charts or agent add/edit/undo cards); audit_log @G4 (GET /audit-log + AuditLogPage); rewards @G5 (GET /rewards + RewardsPage; writes @NJO-14); log_income @NJO-12 (`/income`: log, edit, delete, undo, fixed salary, raises, income cards, auto-allocation rules; idempotent and revision-checked; totals compared with the legacy page in `tests/test_desktop_income.py`; no xlsx export or type filter; phone sync of income rows checked through the sync API, not on a physical phone) | audit_log ✅ (Optionals #52); rewards ✅ (Optionals #55); ask partial; log_income near-full |
 | Dashboards (new 2.0 capability) | `/dashboards` full CRUD | never a deletion basis |
 
@@ -129,6 +129,26 @@ with the running legacy page), `PlanPage.test.tsx`, browser run
 
 A suggestion is in EUR, so "Use" also sets the currency to EUR. The legacy form
 keeps the chosen currency and puts the EUR number into it.
+
+### NJO-47: action coverage of the forecast page
+
+Evidence: `tests/test_desktop_insights.py` (it compares all three methods, the
+savings scenario and the model tables with the running legacy page),
+`InsightsPage.test.tsx`, browser run `desktop_ui/e2e/insights.e2e.ts`.
+
+| Legacy action (`app_pages/forecast.py`) | Desktop (`/insights`) |
+|---|---|
+| Forecast method: period average, 7-day average, model | yes. Without enough history the model method shows the period average and says so |
+| Projection with its range, pacing, days left, budget verdict | yes. Amounts are shown in EUR |
+| Fixed bills against discretionary spending | yes |
+| Savings scenario: sliders for monthly income and fixed bills | yes |
+| Model accuracy: MAE, sMAPE, bias, rolling origins, reason | yes, always visible (legacy: only with the model method) |
+| Predicted next month by category | yes, always visible (legacy: only with the model method) |
+
+Two number changes. The desktop forecast (and the Ask answer that uses it) now
+gives the recurring bills to the model, as the legacy page does, so another
+model can win. On both pages, a salary in another currency is converted to EUR
+before the savings scenario; the legacy page used the plain number as EUR.
 
 ### NJO-45: action coverage of the travel page
 

@@ -31,7 +31,13 @@ import pandas as pd
 
 import db
 import finance as fin
-from domain.money import NEAR_LIMIT_THRESHOLD, SAVINGS_GOAL_PCT, SAVINGS_TARGET_PCT
+from domain.money import (
+    NEAR_LIMIT_THRESHOLD,
+    SAVINGS_GOAL_PCT,
+    SAVINGS_TARGET_PCT,
+    get_rates,
+    to_eur,
+)
 from domain.periods import (
     Period,
     month_bounds,
@@ -632,13 +638,19 @@ def anomalies(user_id: int, multiplier: float = 2.0, limit: int = 100) -> list[d
 
 def forecast(user_id: int) -> dict:
     import forecasting as fc
-    return dict(fc.forecast_next_month(db.get_expenses(user_id)))
+    # The recurring templates add the "hybrid" candidate, as on the legacy page.
+    return dict(fc.forecast_next_month(db.get_expenses(user_id),
+                                       db.get_recurring(user_id)))
 
 
 def forecast_depth(user_id: int, salary_day: int = 10,
-                   today: date | None = None) -> dict | None:
-    """Salary-cycle burn-rate projection — desktop port of the legacy
-    forecast page's default "Period average" method (app_pages/forecast.py).
+                   today: date | None = None,
+                   method: str = "average") -> dict | None:
+    """Salary-cycle projection — desktop port of the legacy forecast page
+    (app_pages/forecast.py). ``method`` is "average" (whole cycle so far, the
+    default), "recent" (last 7 days) or "model" (the next-month model). The
+    model needs history: without it, the result is the average, and the
+    returned ``method`` says so.
 
     Data assembly mirrors the page verbatim, delegating every computation to
     the shared forecasting engine (no math duplication):
@@ -649,8 +661,7 @@ def forecast_depth(user_id: int, salary_day: int = 10,
     - pacing: forecasting.period_days + period_average_projection
       (forecast.py:62-63, 132-133);
     - band: forecasting.projection_band, the naive ±15% band
-      (forecast.py:136-139) — the ML-model variant already ships as the
-      existing ``forecast`` section;
+      (forecast.py:136-139), or the model's own range;
     - fixed vs discretionary: forecasting.projection_breakdown over the
       active recurring total (forecast.py:142-147);
     - budget verdict: settings monthly_budget, else the cycle-start month's
@@ -671,6 +682,10 @@ def forecast_depth(user_id: int, salary_day: int = 10,
 
     # Anchor on the latest salary entry (forecast.py:41-58).
     latest_salary = None
+    settings = db.get_settings(user_id) or {}
+    salary_eur = to_eur(float(settings.get("salary_amount") or 0.0),
+                        settings.get("salary_currency") or "EUR",
+                        get_rates(settings))
     income = db.get_income(user_id)
     if income is not None and not income.empty:
         salary_rows = income
@@ -681,8 +696,10 @@ def forecast_depth(user_id: int, salary_day: int = 10,
         if not salary_rows.empty:
             salary_rows = salary_rows[salary_rows["date"].notna()]
             if not salary_rows.empty:
-                latest_salary = _as_date(
-                    salary_rows.sort_values("date").iloc[-1]["date"])
+                latest = salary_rows.sort_values("date").iloc[-1]
+                latest_salary = _as_date(latest["date"])
+                if salary_eur <= 0:
+                    salary_eur = float(latest["actual_eur"] or 0.0)
 
     period_start, period_end = compute_salary_cycle(today, salary_day,
                                                     latest_salary)
@@ -696,11 +713,27 @@ def forecast_depth(user_id: int, salary_day: int = 10,
     daily_avg, projected = fc.period_average_projection(
         total_spent, days_elapsed, days_in_period)
     lower, upper = fc.projection_band(projected)
+    band_basis = "naive_15pct"
+    if method == "recent":
+        recent = in_cycle[in_cycle["date"]
+                          >= pd.Timestamp(today) - pd.Timedelta(days=6)]
+        daily_avg, projected = fc.seven_day_projection(
+            float(recent["amount_eur"].fillna(0).sum()), len(recent),
+            total_spent, days_elapsed, days_in_period)
+        lower, upper = fc.projection_band(projected)
+    elif method == "model":
+        model = forecast(user_id)
+        if model["fallback"] or not math.isfinite(float(model["total"])):
+            method = "average"
+        else:
+            projected = float(model["total"])
+            daily_avg = projected / days_in_period
+            lower, upper = model["lower"], model["upper"]
+            band_basis = "model"
 
     breakdown = fc.projection_breakdown(projected,
                                         get_recurring_monthly_total(user_id))
 
-    settings = db.get_settings(user_id) or {}
     raw_budget = float(settings.get("monthly_budget") or 0.0)
     total_budget = raw_budget if math.isfinite(raw_budget) and raw_budget > 0 else 0.0
     if total_budget <= 0:
@@ -725,7 +758,10 @@ def forecast_depth(user_id: int, salary_day: int = 10,
         "projected_total_eur": round(float(projected), 2),
         "lower_eur": round(float(lower), 2),
         "upper_eur": round(float(upper), 2),
-        "band_basis": "naive_15pct",
+        "band_basis": band_basis,
+        "method": method,
+        "salary_eur": (round(salary_eur, 2)
+                       if math.isfinite(salary_eur) and salary_eur > 0 else 0.0),
         "fixed_eur": round(float(breakdown["fixed"]), 2),
         "discretionary_eur": round(float(breakdown["discretionary"]), 2),
         "under_fixed": bool(breakdown["under_fixed"]),

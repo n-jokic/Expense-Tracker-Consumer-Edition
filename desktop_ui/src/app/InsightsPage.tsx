@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import type { ApiClient, InsightsResponse } from '../api/client';
+import { InsightsForecast } from './InsightsForecast';
 
 export function InsightsPage({ client, live }: { client: ApiClient; live: boolean }) {
   const [insights, setInsights] = useState<InsightsResponse | null>(null);
@@ -41,22 +42,7 @@ export function InsightsPage({ client, live }: { client: ApiClient; live: boolea
           <h2>Anomalies</h2>
           {insights.anomalies.length === 0 ? <EmptyState message="No anomaly flags found." /> : insights.anomalies.map((item) => <p className="activity-row" key={item.date + '-' + item.description}><span>{item.description || item.category}<small className="muted">{' · '}{item.severity}</small></span><strong>€{item.amount_eur.toFixed(2)}</strong></p>)}
         </section>
-        <section>
-          <h2>Salary-cycle forecast</h2>
-          {insights.forecast_depth === null ? <EmptyState message="Log expenses to see a forecast." /> : (() => {
-            const depth = insights.forecast_depth;
-            return (
-              <>
-                <p className="activity-row"><span>{depth.cycle_start} → {depth.cycle_end}<small className="muted">{` · ${depth.days_in_period} days · ${depth.days_elapsed} in · ${depth.days_remaining} left`}</small></span></p>
-                <p className="activity-row"><span>Projected total<small className="muted">{` · €${depth.lower_eur.toFixed(2)} – €${depth.upper_eur.toFixed(2)}`}</small></span><strong>€{depth.projected_total_eur.toFixed(2)}</strong></p>
-                <p className="activity-row"><span>Spent so far</span><strong>€{depth.spent_so_far_eur.toFixed(2)}</strong></p>
-                <p className="activity-row"><span>Daily average</span><strong>€{depth.daily_avg_eur.toFixed(2)}</strong></p>
-                <p className="activity-row"><span>Fixed bills / discretionary</span><strong>€{depth.fixed_eur.toFixed(2)} / €{depth.discretionary_eur.toFixed(2)}</strong></p>
-                <p className="activity-row"><span>{depth.on_track ? 'On track' : 'Overspend risk'}<small className="muted">{` · budget €${depth.budget_total_eur.toFixed(2)}`}</small></span><strong>{depth.on_track ? `€${depth.over_under_eur.toFixed(2)} projected` : `€${depth.over_under_eur.toFixed(2)} over`}</strong></p>
-              </>
-            );
-          })()}
-        </section>
+        <InsightsForecast client={client} insights={insights} />
         <section>
           <h2>Subscriptions</h2>
           {insights.subscriptions.length === 0 ? <EmptyState message="No recurring subscriptions detected." /> : insights.subscriptions.map((item) => (

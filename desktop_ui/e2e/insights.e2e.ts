@@ -1,0 +1,32 @@
+import { expect, test } from '@playwright/test';
+
+// Forecast methods, savings scenario and model quality on /insights (NJO-47).
+// The user is seeded in tools/e2e_server.py.
+test('insights: change the method, try a savings scenario, read the model quality', async ({ page }) => {
+  await page.goto('/#startup_secret=e2e-secret');
+  await page.locator('input[autocomplete="username"]').fill('e2e_insights_user');
+  await page.locator('input[type="password"]').fill('e2e-insights-password-1234');
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
+  await page.getByRole('link', { name: 'Insights', exact: true }).click();
+
+  const backtest = page.getByRole('table', { name: 'Model backtest' });
+  await expect(backtest.getByRole('row').filter({ hasText: 'last month' })).toBeVisible();
+  await expect(page.getByText(/5 rolling origins/)).toBeVisible();
+  const categories = page.locator('section').filter({ has: page.getByRole('heading', { name: 'Predicted next month by category' }) });
+  await expect(categories.getByText('Travel')).toBeVisible();
+
+  const answer = page.waitForResponse((response) => response.url().includes('/insights/cycle?method=model'));
+  await page.getByLabel('Forecast method').selectOption('model');
+  const model = await (await answer).json();
+  expect(model.method).toBe('model');
+  await expect(page.getByText(`€${model.lower_eur.toFixed(2)} – €${model.upper_eur.toFixed(2)}`)).toBeVisible();
+
+  await expect(page.getByText('Monthly income: €1000.00')).toBeVisible();
+  await page.getByLabel(/Monthly income/).press('Home');
+  await expect(page.getByText('Monthly income: €0.00')).toBeVisible();
+  await expect(page.getByText('This scenario spends more than you earn.')).toBeVisible();
+  await page.getByLabel(/Change fixed bills/).press('ArrowRight');
+  await expect(page.getByText('Change fixed bills: 5%')).toBeVisible();
+  if (process.env.E2E_SHOT) await page.screenshot({ path: process.env.E2E_SHOT, fullPage: true });
+});
