@@ -42,7 +42,7 @@ claims below reflect pre-incident review state.
 | Savings | Plan route savings section (5D complete incl. verified rework) + terms & interest (5E complete: open/settle/archive/restore + monthly interest post; PlanPage term section; terms e2e) | partial — remaining: legacy term-edit deliberately deferred (#37); Wealth-page term display = 5G |
 | Recurring/loans/big purchases | Plan route | recurring and loan actions @NJO-13 (coverage tables below); big purchases read-only |
 | Travel / Portfolio+terms / Insights+forecast / Household / Settings+AI | respective routes | Portfolio+terms = wealth @G1 (Option A); Insights @G6; Household = full mutations @G2 (share prefs owner-only household-level, join-switch pinned; CAS waived decision 9); Settings = minimal @G3 (currency/rates/display-name; secrets-safe allowlist; CAS waived decision 10); travel/dashboard datasets → waves 6/7 |
-| ask, audit_log, rewards, log_income | ask @NJO-11 (`/ask`: read-only answers, budget proposals with idempotent, revision-checked apply; no chat history, charts or agent add/edit/undo cards); audit_log @G4 (GET /audit-log + AuditLogPage); rewards @G5 (read-only GET /rewards + RewardsPage; custom-milestone mutations deferred); log_income @NJO-12 (`/income`: log, edit, delete, undo, fixed salary, raises, income cards, auto-allocation rules; idempotent and revision-checked; totals compared with the legacy page in `tests/test_desktop_income.py`; no xlsx export or type filter; phone sync of income rows not yet checked) | audit_log ✅ (Optionals #52); rewards ✅ read-only (Optionals #55); ask partial; log_income near-full |
+| ask, audit_log, rewards, log_income | ask @NJO-11 (`/ask`: read-only answers, budget proposals with idempotent, revision-checked apply; no chat history, charts or agent add/edit/undo cards); audit_log @G4 (GET /audit-log + AuditLogPage); rewards @G5 (read-only GET /rewards + RewardsPage; custom-milestone mutations deferred); log_income @NJO-12 (`/income`: log, edit, delete, undo, fixed salary, raises, income cards, auto-allocation rules; idempotent and revision-checked; totals compared with the legacy page in `tests/test_desktop_income.py`; no xlsx export or type filter; phone sync of income rows checked through the sync API, not on a physical phone) | audit_log ✅ (Optionals #52); rewards ✅ read-only (Optionals #55); ask partial; log_income near-full |
 | Dashboards (new 2.0 capability) | `/dashboards` full CRUD | never a deletion basis |
 
 ### NJO-13: action coverage of the recurring and loan pages
@@ -69,6 +69,20 @@ an existing item needs its `revision` as If-Match.
 | Mark paid off, reopen | yes |
 | Delete (payments remain as expenses) | yes, after a confirmation |
 | Remaining debt, next interest and principal, payoff date, overdue, payment history | yes |
+
+### NJO-14: account and categories
+
+Evidence: `tests/test_desktop_account.py`, `AccountSection.test.tsx`,
+`CategoriesSection.test.tsx`, browser run `desktop_ui/e2e/account.e2e.ts`.
+
+| Legacy action (`app_pages/settings.py`, sidebar) | Desktop |
+|---|---|
+| Change password (current password needed) | yes |
+| Delete the account with all data (type DELETE) | yes |
+| Sign out | yes, and signing in again needs no restart |
+| Add, rename and reorder categories, edit subcategories | yes, one revision covers the whole list |
+| Delete a category and move its entries | yes. A move is refused if both categories have a budget in the same month |
+| Register and first-run setup | no, legacy only |
 
 ## Accepted slices (pre-incident; work survives in the restored tree)
 
