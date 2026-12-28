@@ -10,10 +10,18 @@ would otherwise point the suite — including tests that DROP and recreate
 tables — at the live database.
 """
 
+import datetime
 import os
 import pathlib
 import tempfile
 import uuid
+
+import time_machine
+
+# The run starts after noon of the current day, and the clock then ticks on.
+# Otherwise a run that crosses midnight mixes two dates, because many test
+# files set TODAY once at import (NJO-27).
+time_machine.travel(datetime.datetime.now().astimezone().replace(hour=12)).start()
 
 # DSH harness runs with workspace-write sandbox: writes are only allowed
 # under the session workspace. System temp (via tempfile.mkdtemp default)
