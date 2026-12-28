@@ -150,9 +150,12 @@ def preview_portfolio_csv(source, *, format: str = "generic", broker: str = "", 
                          tuple(duplicates), hashlib.sha256(raw).hexdigest())
 
 
-def commit_portfolio_import(user_id: int, preview: PreviewResult):
-    """Atomically apply validated buys/sells; unsupported rows remain preview-only."""
+def commit_portfolio_import(user_id: int, preview: PreviewResult, session=None):
+    """Atomically apply validated buys/sells; unsupported rows remain preview-only.
+
+    With ``session``, the caller commits and bumps the revision."""
     import uuid
+    from contextlib import nullcontext
     from datetime import time, timezone
 
     from db import (_utcnow, Holding, HoldingLot, HoldingPrice, Income,
@@ -173,7 +176,8 @@ def commit_portfolio_import(user_id: int, preview: PreviewResult):
 
     affected = []
     changed = False
-    with get_session() as session:
+    caller_owned = session is not None
+    with (nullcontext(session) if caller_owned else get_session()) as session:
         user = session.query(User).filter(User.id == int(user_id)).first()
         if user is None:
             raise CommandError("User not found.")
@@ -345,7 +349,7 @@ def commit_portfolio_import(user_id: int, preview: PreviewResult):
             affected.append(transaction_id)
             changed = True
 
-        if changed:
+        if changed and not caller_owned:
             user.data_revision = int(user.data_revision or 0) + 1
 
     return CommandResult(changed=changed,
