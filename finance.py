@@ -60,6 +60,19 @@ def derive_hourly_rate(income_rows, salary_eur: float = 0.0) -> tuple[float, str
     return 0.0, "none"
 
 
+def classify_quadrant(work_hours: float, usage_hours: float,
+                      median_work: float, median_usage: float) -> str:
+    high_usage = usage_hours > median_usage
+    high_work  = work_hours > median_work
+    if high_usage and not high_work:
+        return "Quick wins"
+    if high_usage and high_work:
+        return "Plan & save"
+    if not high_usage and not high_work:
+        return "Maybe later"
+    return "Reconsider"
+
+
 def calculate_early_repayment_surcharge(amount: float, mode: str,
                                         value: float) -> float:
     """Calculate a non-negative surcharge in the same currency as ``amount``."""
