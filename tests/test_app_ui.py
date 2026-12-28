@@ -334,6 +334,46 @@ def test_ask_page_pills_show_on_empty_chat(ui_user):
     assert not at.session_state["ask_history"]
 
 
+def _save_ml_version(uid):
+    from datetime import datetime
+    from db import save_ml_model
+    from ml.registry import ModelInfo
+
+    return save_ml_model(uid, ModelInfo(
+        "categorizer", 1, 42, datetime(2026, 1, 1), "fp", {"accuracy": 0.9}))
+
+
+@pytest.mark.parametrize("label", [
+    "Deactivate", "Activate", "Discard", "Activate selected", "Discard selected"])
+def test_stale_ml_click_does_not_change_the_models(ui_user, label):
+    """NJO-23: another session changes the models while this tab is open."""
+    from db import activate_ml_model, get_active_ml_model, list_ml_models
+
+    v1, v2 = _save_ml_version(ui_user), _save_ml_version(ui_user)
+    if label == "Deactivate":
+        activate_ml_model(ui_user, "categorizer", v1.version)
+    at = _authenticated(ui_user)
+    at.switch_page(os.path.join(APP_DIR, "app_pages", "settings.py"))
+    at.run()
+    assert not at.exception
+    button = next(b for b in at.button if b.label == label)
+
+    # The tab still shows the state above when the other session acts.
+    if label == "Deactivate":
+        activate_ml_model(ui_user, "categorizer", v2.version)
+    elif label in ("Activate", "Discard"):
+        _save_ml_version(ui_user)
+    else:
+        activate_ml_model(ui_user, "categorizer", v2.version)
+    active = get_active_ml_model(ui_user, "categorizer")
+    versions = [m.version for m in list_ml_models(ui_user)]
+
+    button.click().run()
+    assert not at.exception
+    assert get_active_ml_model(ui_user, "categorizer") == active
+    assert [m.version for m in list_ml_models(ui_user)] == versions
+
+
 def test_settings_page_renders_ai_section(ui_user):
     """The AI assistant settings moved to app_pages/settings_ai.py must still
     render inside the Settings → Notifications tab (C2)."""

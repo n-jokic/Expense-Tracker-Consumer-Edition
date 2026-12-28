@@ -205,6 +205,8 @@ with tab_ml:
         by_name: dict[str, list] = {}
         for m in models:
             by_name.setdefault(m.name, []).append(m)
+        # Button keys hold the version and revision on screen, so a click on a
+        # state that another session has changed does nothing (NJO-23).
         for name in sorted(by_name):
             versions = sorted(by_name[name], key=lambda m: m.version)
             active = get_active_ml_model(user_id, name)
@@ -223,7 +225,7 @@ with tab_ml:
                 st.caption(ml_status_line(active.version, _labelled))
                 hc1, hc2, _ = st.columns([1, 1, 3])
                 with hc1:
-                    if st.button("Deactivate", key=f"ml_deactivate_{name}",
+                    if st.button("Deactivate", key=f"ml_deactivate_{name}_{active.version}_{active.revision}",
                                  icon=":material/pause_circle:",
                                  help="Turn suggestions off. Artifacts and history are kept."):
                         deactivate_ml_model(user_id, name)
@@ -243,13 +245,13 @@ with tab_ml:
                                f"{newest.trained_rows} rows")
                     cc1, cc2, _rest = st.columns([1, 1, 3])
                     with cc1:
-                        if st.button("Activate", key=f"ml_activate_new_{name}",
+                        if st.button("Activate", key=f"ml_activate_new_{name}_{newest.version}_{newest.revision}",
                                      type="primary", icon=":material/check_circle:"):
                             activate_ml_model(user_id, name, newest.version)
                             st.success(f"{name} v{newest.version} activated.")
                             st.rerun()
                     with cc2:
-                        if st.button("Discard", key=f"ml_discard_new_{name}",
+                        if st.button("Discard", key=f"ml_discard_new_{name}_{newest.version}_{newest.revision}",
                                      icon=":material/delete:",
                                      help="Remove this candidate only. The active model and other versions are untouched."):
                             try:
@@ -276,13 +278,13 @@ with tab_ml:
                 b1, b2, _ = st.columns([1, 1, 3])
                 with b1:
                     if st.button(f"Activate selected",
-                                 key=f"ml_activate_{name}",
+                                 key=f"ml_activate_{name}_{chosen.version}_{chosen.revision}",
                                  disabled=bool(active and chosen.version == active.version)):
                         activate_ml_model(user_id, name, chosen.version)
                         st.success(f"{name} v{chosen.version} activated.")
                         st.rerun()
                 with b2:
-                    if st.button("Discard selected", key=f"ml_discard_hist_{name}",
+                    if st.button("Discard selected", key=f"ml_discard_hist_{name}_{chosen.version}_{chosen.revision}",
                                  disabled=bool(active and chosen.version == active.version),
                                  help="Delete this non-active candidate version."):
                         try:
