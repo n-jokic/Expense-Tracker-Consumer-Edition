@@ -41,7 +41,7 @@ const budgetRow = {
 const savingsData: PlanSavingsGoalsResponse = {
   goals: [{
     goal_name: 'Emergency', balance_eur: 500, target_eur: 10000,
-    interest_rate_pct: 1.5, progress: 0.05, currency: 'EUR',
+    interest_rate_pct: 1.5, progress: 0.05, currency: 'EUR', revision: 'rev-g',
   }],
   total_balance_eur: 500, interest_total_eur: 0, unallocated_eur: 1200,
 };
@@ -53,6 +53,7 @@ const termsData: PlanSavingsTermsResponse = {
     current_value_eur: 403.25, maturity_value_eur: 412.18,
     days_left: 334, matured: false, status: 'active',
     start_date: '2026-09-01', maturity_date: '2027-09-01',
+    amount: 400, early_annual_rate: null, revision: 'rev-t',
   }],
   locked_eur: 402.5, count: 1,
 };
@@ -80,6 +81,9 @@ function baseClient(overrides: Partial<Record<keyof ApiClient, unknown>> = {}) {
     savingsTerms: vi.fn().mockResolvedValue(termsData),
     recurring: vi.fn().mockResolvedValue({ items: [], order_revision: 'o1' }),
     loans: vi.fn().mockResolvedValue({ items: [] }),
+    savingsRecords: vi.fn().mockResolvedValue({
+      entries: [], trash: [], term_trash: [], goals: [], saved_this_year_eur: 0, interest_eur: 0,
+    }),
     purchases: vi.fn().mockResolvedValue({
       items: [], goals: [], hourly_rate_eur: 0, hourly_rate_source: 'none',
       median_work_hours: 20, median_usage_hours: 10, order_revision: 'o1',
@@ -521,8 +525,7 @@ describe('PlanPage term deposits', () => {
     expect(row).toHaveTextContent('active');
     expect(screen.getByRole('button', { name: 'Settle CD-12' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Archive CD-12' })).toBeInTheDocument();
-    // Decision (c): term edit is deliberately not exposed on the page.
-    expect(screen.queryByRole('button', { name: /Edit CD-12/ })).toBeNull();
+    expect(screen.getByRole('button', { name: 'Edit CD-12' })).toBeInTheDocument();
     // The locked KPI comes straight from the GET payload.
     expect(screen.getByText('Locked (term)')).toBeInTheDocument();
     expect(screen.getByText('€402.50')).toBeInTheDocument();

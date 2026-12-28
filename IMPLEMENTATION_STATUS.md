@@ -39,7 +39,7 @@ claims below reflect pre-incident review state.
 | Log expense | Activity route `/activity` | near-full (5A) |
 | Bank import view | Import route `/import` (5A e2e-proven) | partial |
 | Budgets | Plan route `/plan` (5C mutations) | partial |
-| Savings | Plan route savings section (5D complete incl. verified rework) + terms & interest (5E complete: open/settle/archive/restore + monthly interest post; PlanPage term section; terms e2e) | partial — remaining: legacy term-edit deliberately deferred (#37); Wealth-page term display = 5G |
+| Savings | Plan route savings section (5D complete incl. verified rework) + terms & interest (5E complete: open/settle/archive/restore + monthly interest post; PlanPage term section; terms e2e) | goal, entry and term edits, trash, projections and charts @NJO-14 (coverage table below) |
 | Recurring/loans/big purchases | Plan route | all actions @NJO-13 (coverage tables below) |
 | Travel / Portfolio+terms / Insights+forecast / Household / Settings+AI | respective routes | Portfolio+terms = wealth @G1 (Option A); Insights @G6; Household = full mutations @G2 (share prefs owner-only household-level, join-switch pinned; CAS waived decision 9); Settings = minimal @G3 (currency/rates/display-name; secrets-safe allowlist; CAS waived decision 10); travel/dashboard datasets → waves 6/7 |
 | ask, audit_log, rewards, log_income | ask @NJO-11 (`/ask`: read-only answers, budget proposals with idempotent, revision-checked apply; no chat history, charts or agent add/edit/undo cards); audit_log @G4 (GET /audit-log + AuditLogPage); rewards @G5 (read-only GET /rewards + RewardsPage; custom-milestone mutations deferred); log_income @NJO-12 (`/income`: log, edit, delete, undo, fixed salary, raises, income cards, auto-allocation rules; idempotent and revision-checked; totals compared with the legacy page in `tests/test_desktop_income.py`; no xlsx export or type filter; phone sync of income rows checked through the sync API, not on a physical phone) | audit_log ✅ (Optionals #52); rewards ✅ read-only (Optionals #55); ask partial; log_income near-full |
@@ -97,6 +97,36 @@ Evidence: `tests/test_desktop_account.py`, `AccountSection.test.tsx`,
 | Delete a category and move its entries | yes. A move is refused if both categories have a budget in the same month |
 | Register and first-run setup | no, legacy only |
 
+### NJO-14: phones and sync conflicts
+
+Evidence: `tests/test_desktop_sync_admin.py`, `SyncSection.test.tsx`, browser
+run `desktop_ui/e2e/account.e2e.ts`.
+
+| Legacy action (`app_pages/settings.py`, Sync tab) | Desktop |
+|---|---|
+| List paired phones with the last sync | yes |
+| Pairing code with QR code and payload | yes. No idempotency key, because a stored reply would keep a second copy of the code |
+| Revoke a phone | yes. No revision, because a sync changes the row and must not block a revoke |
+| Resolve a conflict with the phone or PC version | yes. Shows the PC record as it is now, and stops if it changed after the list was read |
+
+### NJO-14: action coverage of the savings page
+
+Every change runs in one transaction with an Idempotency-Key, and a change to
+an existing item needs its `revision` as If-Match. Restore uses the older
+restore routes, which need the key only.
+
+| Legacy action (`app_pages/savings.py`) | Desktop |
+|---|---|
+| Deposit, withdraw, create a goal, open, settle, archive and restore a term | yes (5D and 5E) |
+| Edit the target and rate of a goal | yes. The name is changed with Rename |
+| Edit an entry | yes. The EUR value changes only when the amount or currency changes. Date, amount, currency, rate and notes of an entry that a term or a purchase owns are fixed |
+| Move an entry to the trash, restore entries and terms | yes. As in legacy, these actions and an entry edit do not check that the goal or the unallocated cash stays above 0 |
+| Edit a term deposit | yes, active terms only. **Different on purpose:** a changed amount also debits or credits the goal, so the total stays the same; legacy changes only the term |
+| Progress with locked money, interest earned, average entry, projection | yes. Interest is counted once per goal |
+| Charts: balance, interest rate, projections | yes |
+| Values in the display currency | no, EUR like the rest of the Plan page |
+| Excel export | not here; planned as part of the Settings export |
+
 ## Accepted slices (pre-incident; work survives in the restored tree)
 
 Wave 0 audit + ledger (0.3/0.4); S1 golden regen; S2 concurrent-seed race fix
@@ -126,7 +156,7 @@ PASS, security-auditor 1 Required [R3 — now verified fixed]).
 | 34 | Pre-5E: extract `run_idempotent` orchestration helper in services/idempotency.py (4th copy looms in 5E terms/interest; extends to undo path) | Optional | filed 2026-09-08 (architecture-reviewer, 5D) |
 | 35 | Pin posted-only `interest_total_eur` + 1M-vs-10M target-cap product stances with accrual-fixture tests | Optional | filed 2026-09-08 |
 | 36 | Restoration single-source files (unverifiable, rebuilt-to-contract): services/undo.py tail, UNDO_COMMANDS trio, ml/registry.py, README v1.2.1 sections, desktop_ui Travel/Wealth/Settings pages + tests, index.html | — | standing risk register |
-| 37 | Term EDIT deliberately not exposed on the 5E wire: legacy raw-edit (app_pages/savings.py:327-379 via db.update_savings_account) can change the locked amount without the goal debit = zero-sum break. Design a safe-edit (rename/date/notes only, or amount-with-debit) before ever porting | Required-if-ported | filed 2026-09-08 (5E discovery) |
+| 37 | Term EDIT deliberately not exposed on the 5E wire: legacy raw-edit (app_pages/savings.py:327-379 via db.update_savings_account) can change the locked amount without the goal debit = zero-sum break. Design a safe-edit (rename/date/notes only, or amount-with-debit) before ever porting | Required-if-ported | **RESOLVED @NJO-14** (`services/savings_edit_commands.edit_term` moves the difference between the term and its goal in the same transaction; `tests/test_desktop_savings_edits.py`); was: filed 2026-09-08 (5E discovery) |
 | 38 | REQUIRED-B-class sync findings (5E scope): open_term_from_goal goal debit and settle_term_account principal credit write EUR into the native `deposited` field with non-EUR currency (inconsistent triples; sync _recompute_derived_eur rewrites) — add optional `deposited` params, legacy-default byte-identical, new surface passes native | Required (5E) | **RESOLVED @c5e7452** (optional `deposited` params on open_term_from_goal/settle_term_account, default None = legacy byte-identical; native values on both term paths verified in-tree 2026-10-04); was: filed 2026-09-08 (5E discovery); fixes pinned in STATE.md 5E contract |
 | 39 | Direct run_idempotent unit tests (lifecycle order via recording stub, key-gate-before-hash, validate-before-claim leaves no claim, release_on_error=False keeps claim, on_error None-vs-mapped, keyless touches no state) — currently pinned only transitively via consumers | Optional | filed 2026-09-09 (5E-0 verifier + architecture) |
 | 40 | Hardcoded digest pins for the six savings operations + keyless-NaN ordering pin (mirroring the 620089f9… budget pin) | Optional | filed 2026-09-09 (5E-0 verifier) |

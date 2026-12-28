@@ -79,6 +79,9 @@ E2E_INCOME_PASSWORD = "e2e-income-password-1234"
 # purchases.e2e.ts.
 E2E_PLAN_USERNAME = "e2e_plan_user"
 E2E_PLAN_PASSWORD = "e2e-plan-password-1234"
+# Kept in sync with desktop_ui/e2e/savings-edits.e2e.ts.
+E2E_WEALTH_USERNAME = "e2e_wealth_user"
+E2E_WEALTH_PASSWORD = "e2e-wealth-password-1234"
 
 # Kept in sync with desktop_ui/e2e/account.e2e.ts, which changes the password
 # and then deletes the account.
@@ -154,12 +157,15 @@ def _seed_plan_actions_user() -> int:
 
 
 def _seed_account_user() -> int:
-    """Fifth harness identity: password, category and account deletion spec."""
+    """Fifth harness identity: password, category, sync and deletion spec."""
     import db
     user_id = _seed_income_user(E2E_ACCOUNT_USERNAME, E2E_ACCOUNT_PASSWORD,
                                 "E2E Account User", 1000.0, "e2e account seed")
-    for row in SEED_EXPENSES:
-        db.add_expense(user_id, dict(row))
+    ids = [db.add_expense(user_id, dict(row)) for row in SEED_EXPENSES]
+    db.complete_pairing(db.create_pairing_device(user_id)[1], "E2E phone")
+    db.add_sync_conflict(user_id, "expenses", ids[1],
+                         {"description": "Chair from the phone"},
+                         {"description": "E2E seed office chair"})
     return user_id
 
 
@@ -255,6 +261,8 @@ def main() -> int:
     _seed_income_user(E2E_INCOME_USERNAME, E2E_INCOME_PASSWORD,
                       "E2E Income User", 1000.0, "e2e income seed")
     _seed_plan_actions_user()
+    _seed_income_user(E2E_WEALTH_USERNAME, E2E_WEALTH_PASSWORD,
+                      "E2E Wealth User", 5000.0, "e2e wealth seed")
     _seed_account_user()
     application = create_app(
         session_store=DesktopSessionStore(startup_secret=E2E_SECRET),
