@@ -45,7 +45,6 @@ No legacy page is deletion-safe. These points are open:
 | Revision checks on budget and savings actions | NJO-55, waits for the owner's decision |
 | Transport of the phone sync on the home network | NJO-56, waits for the owner's decision |
 | Optional items of the desktop API | NJO-61 |
-| An activated category model stops after the next new expense | NJO-62 |
 | A release build of the Android app would block sync over HTTP | NJO-64 |
 | Agent instruction files describe the app of August 2026 | NJO-63 |
 | Windows package, upgrade and recovery | NJO-17 |
@@ -101,7 +100,7 @@ proven: a real API key and a real local model.
 | Model file and GPU layers, or address, model and key | yes. The key is write-only |
 | Test summary, with a notice of what is sent | yes |
 | See the model versions with their metrics | yes |
-| Activate, deactivate, discard a version | yes, revision-checked @NJO-9. For an activated version see NJO-62 |
+| Activate, deactivate, discard a version | yes, revision-checked @NJO-9. An activated version keeps serving after new expenses @NJO-62 |
 
 ### Household, bank import and audit log pages
 

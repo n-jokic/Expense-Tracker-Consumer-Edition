@@ -1072,10 +1072,10 @@ are local to your data, degrade gracefully, and never block the UI.
 - **Freshness:** the model is cached per
   `(user, model version, dataset fingerprint)`. Any correction, addition, or
   deletion of an expense changes the fingerprint and trains a new candidate.
-  Account deletion clears the cache.
-- **Known problem (NJO-62):** an activated version gives suggestions only while
-  the expenses are exactly the ones it was trained on. After the next change the
-  app uses the keyword map until you activate the new candidate.
+  The active version keeps the expenses it was trained on in the database, so it
+  gives the same suggestions until you activate another version. Account deletion
+  clears the cache. A version activated before this was added can need one more
+  activation of the newest candidate.
 - **Precedence:** classifier → keyword map → manual review. You always see and
   can change the suggestion before anything is saved.
 - **Telemetry (measurement-first):** every suggestion records its source
@@ -1097,7 +1097,7 @@ ML tab shows exactly one of these states:
 - **Active**: the live version with its metrics; if your data changed since
   it was trained, the tab says so ("your data changed since training"). A new
   automatic training run registers a **new candidate**. Until you activate it,
-  the keyword rules handle suggestions (NJO-62). **Deactivate** turns suggestions off
+  the active version keeps giving suggestions. **Deactivate** turns suggestions off
   without deleting anything; **Discard** removes one non-active candidate
   only. Every activate/deactivate/discard is audited.
 
