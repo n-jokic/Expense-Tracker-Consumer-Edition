@@ -177,6 +177,28 @@ export type RecurringTemplate = RecurringInput & {
   revision: string;
 };
 export type RecurringResponse = { items: RecurringTemplate[]; order_revision: string };
+// Plan loans (NJO-13). `remaining` and `expected_payment` are in the loan currency.
+export type FeeType = 'fixed' | 'percent';
+export type LoanInput = {
+  name: string; principal: number; currency: string; annual_rate: number;
+  start_date: string; term_months: number; payment_day: number;
+  early_repayment_surcharge_type: FeeType; early_repayment_surcharge_value: number;
+  notes: string;
+};
+export type LoanItem = Omit<LoanInput, 'start_date'> & {
+  id: string; start_date: string | null; principal_eur: number;
+  status: 'active' | 'paid_off';
+  monthly_payment_eur: number; remaining_eur: number; remaining: number;
+  expected_payment: number; remaining_months: number; payoff_date: string | null;
+  interest_paid_eur: number; next_interest_eur: number; next_principal_eur: number;
+  total_cost_eur: number; repaid_ratio: number; overdue: boolean;
+  payments: Array<{ id: string; date: string; amount_eur: number; surcharge_eur: number; type: string }>;
+  revision: string;
+};
+export type EarlyRepaymentInput = {
+  principal: number; fee_type: FeeType; fee_value: number; date: string;
+  save_fee_as_default: boolean;
+};
 // Pinned contracts for the Plan budget-mutation endpoints (Wave 5C-2).
 export type BudgetRow = {
   id: number; year: number; month: number;
@@ -782,6 +804,19 @@ export function createApiClient(baseUrl = '') {
       post<MutationResponse>(`/api/web/v1/plan/recurring/${encodeURIComponent(id)}/log`, body, csrfToken, idempotencyKey, revision),
     reorderRecurring: (body: { category: string; ids: string[] }, csrfToken: string, revision: string, idempotencyKey?: string) =>
       post<MutationResponse>('/api/web/v1/plan/recurring/reorder', body, csrfToken, idempotencyKey, revision),
+    loans: () => get<{ items: LoanItem[] }>('/api/web/v1/plan/loans'),
+    createLoan: (body: LoanInput, csrfToken: string, idempotencyKey?: string) =>
+      post<MutationResponse>('/api/web/v1/plan/loans', body, csrfToken, idempotencyKey),
+    updateLoan: (id: string, body: LoanInput, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      patch<MutationResponse>(`/api/web/v1/plan/loans/${encodeURIComponent(id)}`, body, csrfToken, revision, idempotencyKey),
+    deleteLoan: (id: string, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      remove<MutationResponse>(`/api/web/v1/plan/loans/${encodeURIComponent(id)}`, csrfToken, revision, idempotencyKey),
+    payLoan: (id: string, body: { amount: number; date: string }, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      post<MutationResponse>(`/api/web/v1/plan/loans/${encodeURIComponent(id)}/payments`, body, csrfToken, idempotencyKey, revision),
+    repayLoanEarly: (id: string, body: EarlyRepaymentInput, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      post<MutationResponse>(`/api/web/v1/plan/loans/${encodeURIComponent(id)}/early-repayment`, body, csrfToken, idempotencyKey, revision),
+    setLoanArchived: (id: string, archived: boolean, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      post<MutationResponse>(`/api/web/v1/plan/loans/${encodeURIComponent(id)}/${archived ? 'archive' : 'reopen'}`, {}, csrfToken, idempotencyKey, revision),
     savingsGoals: () => get<PlanSavingsGoalsResponse>('/api/web/v1/plan/savings/goals'),
     createSavingsGoal: (body: SavingsCreateInput, csrfToken: string, idempotencyKey?: string) =>
       post<MutationResponse>('/api/web/v1/plan/savings/goals', body, csrfToken, idempotencyKey),

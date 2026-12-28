@@ -75,7 +75,7 @@ E2E_TERMS_INCOME_EUR = 1000.0
 # Kept in sync with desktop_ui/e2e/income.e2e.ts (own balances, as above).
 E2E_INCOME_USERNAME = "e2e_income_user"
 E2E_INCOME_PASSWORD = "e2e-income-password-1234"
-# Kept in sync with desktop_ui/e2e/recurring.e2e.ts.
+# Kept in sync with desktop_ui/e2e/recurring.e2e.ts and loans.e2e.ts.
 E2E_PLAN_USERNAME = "e2e_plan_user"
 E2E_PLAN_PASSWORD = "e2e-plan-password-1234"
 

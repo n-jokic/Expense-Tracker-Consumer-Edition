@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
+import { LoansSection } from './LoansSection';
 import { RecurringSection } from './RecurringSection';
 import {
   createOperationKeys, withOperationKey,
@@ -868,6 +869,8 @@ export function PlanPage({ client, live, csrfToken }: {
       </section>
       <RecurringSection client={client} csrfToken={csrfToken} bootstrap={bootstrap}
                         onChanged={refreshPlanSummary} />
+      <LoansSection client={client} csrfToken={csrfToken} bootstrap={bootstrap}
+                    debt={plan.debt} onChanged={refreshPlanSummary} />
       <div className="plan-grid">
         <section>
           <h2>Budgets</h2>

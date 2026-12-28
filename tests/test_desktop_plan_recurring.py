@@ -3,34 +3,15 @@
 from datetime import date
 
 import pytest
-from fastapi.testclient import TestClient
 
 import db
-from auth import hash_password
-from server.desktop.app import create_app
-from server.desktop.sessions import DesktopSessionStore
+from plan_client import PlanClient, code, new_user, signed_in
 
 URL = "/api/web/v1/plan/recurring"
 TODAY = date.today()
 
 
-class Plan:
-    """The signed-in desktop client of one user."""
-
-    def __init__(self, client: TestClient, user_id: int, csrf: str):
-        self.client, self.user_id, self.csrf = client, user_id, csrf
-
-    def send(self, method, path, body=None, *, rev=None, key=None):
-        headers = {"X-CSRF-Token": self.csrf}
-        if rev is not None:
-            headers["If-Match"] = rev
-        if key is not None:
-            headers["Idempotency-Key"] = key
-        return self.client.request(method, URL + path, json=body, headers=headers)
-
-    def items(self):
-        return self.client.get(URL).json()["items"]
-
+class Plan(PlanClient):
     def item(self, description="Gym"):
         return next(i for i in self.items() if i["description"] == description)
 
@@ -44,25 +25,8 @@ class Plan:
 
 @pytest.fixture()
 def plan():
-    db.init_db()
-    username = "plan_recurring"
-    if db.username_exists(username):
-        db.delete_user_account(db.get_user_by_username(username)["id"])
-    user_id = db.create_user(username, f"{username}@example.test",
-                             hash_password("test1234"), username)
-    app = create_app(session_store=DesktopSessionStore(startup_secret="s"))
-    with TestClient(app) as client:
-        client.headers["Origin"] = "http://testserver"
-        client.post("/api/web/v1/session/exchange", json={"secret": "s"})
-        login = client.post("/api/web/v1/session/login",
-                            json={"username": username, "password": "test1234"})
-        assert login.status_code == 200, login.text
-        yield Plan(client, user_id, login.json()["csrf_token"])
-    db.delete_user_account(user_id)
-
-
-def _code(response):
-    return response.status_code, response.json()["error"]["code"]
+    with signed_in("plan_recurring", URL, Plan) as client:
+        yield client
 
 
 def _body(item, **changes):
@@ -80,7 +44,7 @@ def test_create_converts_with_the_user_rate_and_prevents_a_duplicate(plan):
     assert len(plan.items()) == 1
 
 
-@pytest.mark.parametrize("fields, code", [
+@pytest.mark.parametrize("fields, expected", [
     ({"category": "Nope"}, "MUTATION_REJECTED"),
     ({"subcategory": "Nope"}, "MUTATION_REJECTED"),
     ({"currency": "XXX"}, "UNSUPPORTED_CURRENCY"),
@@ -89,11 +53,11 @@ def test_create_converts_with_the_user_rate_and_prevents_a_duplicate(plan):
     ({"due_day": 32}, "VALIDATION_ERROR"),
     ({"start_month": "2026-13"}, "VALIDATION_ERROR"),
 ])
-def test_invalid_template_changes_nothing(plan, fields, code):
+def test_invalid_template_changes_nothing(plan, fields, expected):
     before = db.get_data_revision(plan.user_id)
     response = plan.send("POST", "", {
         "description": "Gym", "category": "Groceries", "amount": 30, **fields})
-    assert _code(response) == (422, code)
+    assert code(response) == (422, expected)
     assert plan.items() == []
     assert db.get_data_revision(plan.user_id) == before
 
@@ -152,8 +116,8 @@ def test_stale_client_cannot_overwrite_remove_or_log(plan):
                                ("DELETE", "", None), ("POST", "/log", log)):
         path = f"/{item['id']}{path}"
         stale = plan.send(method, path, body, rev=item["revision"], key="same")
-        assert _code(stale) == (409, "PLAN_REVISION_CONFLICT")
-        assert _code(plan.send(method, path, body)) == (428, "PLAN_REVISION_REQUIRED")
+        assert code(stale) == (409, "PLAN_REVISION_CONFLICT")
+        assert code(plan.send(method, path, body)) == (428, "PLAN_REVISION_REQUIRED")
     assert plan.item()["amount"] == 50.0
     assert db.get_expenses(plan.user_id).empty
     # The rejection released the key, so the same key works after a reload.
@@ -169,7 +133,7 @@ def test_remove_and_bring_back(plan):
     assert removed["state"] == "inactive"
     log = plan.send("POST", f"/{item['id']}/log",
                     {"amount": 1, "date": TODAY.isoformat()}, rev=removed["revision"])
-    assert _code(log) == (422, "MUTATION_REJECTED")
+    assert code(log) == (422, "MUTATION_REJECTED")
     plan.send("PATCH", f"/{item['id']}", _body(removed, active=True),
               rev=removed["revision"])
     assert plan.item()["state"] == "due"
@@ -185,29 +149,25 @@ def test_reorder_checks_the_order_the_client_saw(plan):
     body = {"category": "Groceries", "ids": [second["id"], first["id"]]}
     assert plan.send("POST", "/reorder", body, rev=revision).status_code == 200
     assert [i["description"] for i in plan.items()] == ["B", "A"]
-    assert _code(plan.send("POST", "/reorder", body, rev=revision)) == (
+    assert code(plan.send("POST", "/reorder", body, rev=revision)) == (
         409, "PLAN_REVISION_CONFLICT")
     fresh = plan.client.get(URL).json()["order_revision"]
     partial = plan.send("POST", "/reorder", {**body, "ids": [first["id"]]}, rev=fresh)
-    assert _code(partial) == (422, "MUTATION_REJECTED")
+    assert code(partial) == (422, "MUTATION_REJECTED")
 
 
 def test_another_users_template_is_not_found(plan):
-    username = "plan_recurring_other"
-    if db.username_exists(username):
-        db.delete_user_account(db.get_user_by_username(username)["id"])
-    other = db.create_user(username, f"{username}@example.test",
-                           hash_password("test1234"), username)
+    other = new_user("plan_recurring_other")
     try:
         foreign = db.add_recurring(other, {"description": "X", "amount": 1,
                                            "amount_eur": 1, "category": "Groceries"})
         response = plan.send("DELETE", f"/{foreign}", rev="x")
-        assert _code(response) == (404, "RECURRING_NOT_FOUND")
+        assert code(response) == (404, "RECURRING_NOT_FOUND")
     finally:
         db.delete_user_account(other)
 
 
 def test_writes_need_a_csrf_token(plan):
     plan.csrf = "wrong"
-    assert _code(plan.send("POST", "", {"description": "Gym", "category": "Groceries",
+    assert code(plan.send("POST", "", {"description": "Gym", "category": "Groceries",
                                         "amount": 1})) == (403, "CSRF_INVALID")
