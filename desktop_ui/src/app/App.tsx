@@ -20,6 +20,8 @@ import { HouseholdPage } from './HouseholdPage';
 import { SettingsPage } from './SettingsPage';
 import { AuditLogPage } from './AuditLogPage';
 import { RewardsPage } from './RewardsPage';
+import { CreateAccountPage } from './CreateAccountPage';
+import { SetupPage } from './SetupPage';
 import '../styles.css';
 
 const navItems = [
@@ -77,7 +79,7 @@ function ActivityPage({ client, live }: { client: ReturnType<typeof createApiCli
   );
 }
 
-function LoginPage({ onLogin }: { onLogin: (username: string, password: string) => Promise<void> }) {
+function LoginPage({ onLogin, onCreateAccount }: { onLogin: (username: string, password: string) => Promise<void>; onCreateAccount: (() => void) | null }) {
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [error, setError] = useState<string | null>(null);
@@ -103,6 +105,7 @@ function LoginPage({ onLogin }: { onLogin: (username: string, password: string) 
         {error && <p className="form-error" role="alert">{error}</p>}
         <button type="submit" disabled={busy || !username || !password}>{busy ? 'Signing in…' : 'Sign in'}</button>
       </form>
+      {onCreateAccount && <p><button type="button" onClick={onCreateAccount}>Create account</button></p>}
     </main>
   );
 }
@@ -284,6 +287,8 @@ function AuthenticatedApp() {
   const [session, setSession] = useState<Session | null>(null);
   const [csrfToken, setCsrfToken] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [creating, setCreating] = useState(false);
+  const [setupLater, setSetupLater] = useState(false);
 
   useEffect(() => {
     let active = true;
@@ -303,14 +308,24 @@ function AuthenticatedApp() {
   if (error) return <ErrorState message={error} />;
   if (!session) return <LoadingState message="Opening desktop session…" />;
   if (!session.authenticated) {
-    return <LoginPage onLogin={async (username, password) => {
+    const login = async (username: string, password: string) => {
       const result = await client.login(username, password);
-      setSession({ authenticated: true, user: result.user, csrf_token: result.csrf_token });
+      setSession({ ...session, authenticated: true, user: result.user, csrf_token: result.csrf_token, setup_complete: result.setup_complete });
       setCsrfToken(result.csrf_token);
-    }} />;
+      setCreating(false);
+      setSetupLater(false);
+    };
+    return creating
+      ? <CreateAccountPage client={client} onLogin={login} onSignIn={() => setCreating(false)} />
+      : <LoginPage onLogin={login} onCreateAccount={session.registration_enabled ? () => setCreating(true) : null} />;
+  }
+  // Only offered: the app also works while the setup is unfinished.
+  if (session.setup_complete === false && csrfToken && !setupLater) {
+    return <SetupPage client={client} csrfToken={csrfToken} displayName={String(session.user?.display_name ?? '')}
+                      onFinished={() => setSession({ ...session, setup_complete: true })} onLater={() => setSetupLater(true)} />;
   }
   return <DesktopShell client={client} csrfToken={csrfToken} live onSignedOut={() => {
-    setSession({ authenticated: false, user: null, csrf_token: null });
+    setSession({ ...session, authenticated: false, user: null, csrf_token: null });
     setCsrfToken(null);
   }} />;
 }

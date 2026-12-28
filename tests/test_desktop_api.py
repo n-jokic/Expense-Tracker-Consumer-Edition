@@ -70,7 +70,9 @@ def _web_session_user(tmp_path):
 
 def test_unauthenticated_session_and_protected_routes_have_stable_errors() -> None:
     with TestClient(app) as client:
-        assert client.get("/api/web/v1/session").json() == {"authenticated": False, "user": None, "csrf_token": None}
+        assert client.get("/api/web/v1/session").json() == {
+            "authenticated": False, "user": None, "csrf_token": None,
+            "setup_complete": None, "registration_enabled": True}
         response = client.get("/api/web/v1/me")
         assert response.status_code == 401
         assert response.json() == {"error": {"code": "UNAUTHENTICATED", "message": "Authentication required", "details": None}}
@@ -219,6 +221,7 @@ def test_authorized_session_and_bootstrap_use_injected_auth(monkeypatch) -> None
     })
     monkeypatch.setattr(desktop_app, "effective_taxonomy", lambda uid: (["Groceries"], {"Groceries": ["Groceries"]}))
     monkeypatch.setattr(desktop_app, "get_data_revision", lambda uid: 3)
+    monkeypatch.setattr(desktop_app, "_setup_complete", lambda uid: True)
     monkeypatch.setattr(desktop_app, "get_household_by_member", lambda uid: None)
     app.dependency_overrides[get_current_user] = _authorized
     try:
@@ -258,7 +261,9 @@ def test_openapi_contains_only_the_desktop_slice() -> None:
     paths = spec["paths"]
     assert set(paths) == {
         "/api/web/v1/session", "/api/web/v1/session/exchange",
-        "/api/web/v1/session/login", "/api/web/v1/me",
+        "/api/web/v1/session/login", "/api/web/v1/session/register",
+        "/api/web/v1/setup/preferences", "/api/web/v1/setup/opening",
+        "/api/web/v1/setup/opening/preview", "/api/web/v1/me",
         "/api/web/v1/bootstrap", "/api/web/v1/dashboard-catalog",
                 "/api/web/v1/dashboards", "/api/web/v1/dashboards/{dashboard_id}", "/health",
                 "/api/web/v1/dashboards/{dashboard_id}/data", "/api/web/v1/panel-previews",
