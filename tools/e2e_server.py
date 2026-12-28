@@ -113,6 +113,7 @@ def _seed_user() -> int:
         db.delete_user_account(db.get_user_by_username(E2E_USERNAME)["id"])
     user_id = int(db.create_user(E2E_USERNAME, f"{E2E_USERNAME}@example.test",
                                  hash_password(E2E_PASSWORD), E2E_DISPLAY_NAME))
+    db.set_onboarding_complete(user_id)
     for row in SEED_EXPENSES:
         db.add_expense(user_id, dict(row))
     return user_id
@@ -131,6 +132,7 @@ def _seed_income_user(username: str, password: str, display_name: str,
     user_id = int(db.create_user(
         username, f"{username}@example.test",
         hash_password(password), display_name))
+    db.set_onboarding_complete(user_id)
     db.add_income(user_id, {
         "date": date(2026, 1, 15), "source": "Salary",
         "income_type": "Salary",

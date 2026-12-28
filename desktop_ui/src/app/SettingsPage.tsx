@@ -11,7 +11,7 @@ import { CategoriesSection } from './CategoriesSection';
 
 // Legacy parity (app_pages/settings.py Currency tab): the editor lists every
 // supported currency with EUR first; rates are "1 EUR = ?" for the rest.
-function currencyOptions(rates: Record<string, number>): string[] {
+export function currencyOptions(rates: Record<string, number>): string[] {
   return ['EUR', ...Object.keys(rates).filter((code) => code !== 'EUR').sort()];
 }
 
