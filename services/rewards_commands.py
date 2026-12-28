@@ -47,6 +47,28 @@ def fun_categories(settings: dict) -> list[str]:
             settings.get("fun_categories") or DEFAULT_FUN_CATEGORIES if name]
 
 
+def fun_money_month(settings: dict, expenses, today) -> dict:
+    """Spent, allowance and milestone bonus of this calendar month."""
+    from math import isfinite
+    from utils import fun_spent
+
+    def number(value) -> float:
+        value = float(value or 0.0)
+        return value if isfinite(value) else 0.0
+
+    month = f"{today.year:04d}-{today.month:02d}"
+    bonuses = settings.get("fun_bonuses") or {}
+    if month in bonuses:
+        bonus = number(bonuses[month])
+    else:  # the older single-bonus fields
+        bonus = (number(settings.get("fun_bonus_amount"))
+                 if settings.get("fun_bonus_month") == month else 0.0)
+    return {"spent_eur": round(fun_spent(expenses, fun_categories(settings),
+                                         today.year, today.month), 2),
+            "allowance_eur": number(settings.get("fun_money")) + bonus,
+            "bonus_eur": bonus}
+
+
 def save_fun_money(user_id: int, amount_eur: float, categories: list[str], *,
                    if_match: str | None,
                    idempotency_key: str | None) -> PlanOutcome:

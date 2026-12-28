@@ -6,7 +6,7 @@ import {
 } from 'lucide-react';
 import { EmptyState } from '../components/States';
 import { LoadingState, ErrorState } from '../components/States';
-import { createApiClient, type ActivityExpenses, type Dashboard, type DashboardDataResponse, type DashboardDraftResponse, type DashboardPanel, type HomeResponse, type Session } from '../api/client';
+import { createApiClient, type ActivityExpenses, type Dashboard, type DashboardDataResponse, type DashboardDraftResponse, type DashboardPanel, type Session } from '../api/client';
 import { TravelPage } from './TravelPage';
 import { LiveActivityPage } from './LiveActivityPage';
 import { ImportPage } from './ImportPage';
@@ -14,7 +14,7 @@ import { IncomePage } from './IncomePage';
 import { PlanPage } from './PlanPage';
 import { InsightsPage } from './InsightsPage';
 import { AskPage } from './AskPage';
-import { HomeCharts } from './HomeCharts';
+import { HomePage } from './HomePage';
 import { WealthPage } from './WealthPage';
 import { HouseholdPage } from './HouseholdPage';
 import { SettingsPage } from './SettingsPage';
@@ -40,56 +40,6 @@ const navItems = [
   { path: '/settings', label: 'Settings', icon: Settings },
   { path: '/audit-log', label: 'Audit log', icon: History },
 ] as const;
-
-function HomePage({ client, live }: { client: ReturnType<typeof createApiClient>; live: boolean }) {
-  const [home, setHome] = useState<HomeResponse | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!live) return;
-    client.home().then(setHome).catch((reason) => setError(reason instanceof Error ? reason.message : 'Could not load Home'));
-  }, [client, live]);
-
-  if (live && error) return <main className="page" id="main-content"><ErrorState message={error} /></main>;
-  if (live && !home) return <main className="page" id="main-content"><LoadingState message="Loading your overview…" /></main>;
-  if (live && home) {
-    return (
-      <main className="page" id="main-content">
-        <p className="eyebrow">Expense Tracker 2.0</p>
-        <h1>Home</h1>
-        <p className="muted">{home.period.start} – {home.period.end_exclusive} · your private overview</p>
-        <div className="kpi-grid">
-          {home.kpis.map((kpi) => (
-            <section className="state-card" key={kpi.key}>
-              <p className="muted">{kpi.key.replaceAll('_', ' ')}</p>
-              <strong className="kpi-value">{kpi.key === 'plan_progress' ? `${Math.round(kpi.value * 100)}%` : `€${kpi.value.toFixed(2)}`}</strong>
-            </section>
-          ))}
-        </div>
-        <section>
-          <h2>Needs attention</h2>
-          {home.attention_items.length === 0 ? <EmptyState message="Nothing needs your attention right now." /> : home.attention_items.map((item) => <p className="state-card" key={`${item.category}-${item.message}`}>{item.message}: {item.category} · €{item.amount_eur.toFixed(2)}</p>)}
-        </section>
-        <section>
-          <h2>Recent activity</h2>
-          {home.recent_activity.length === 0 ? <EmptyState message="No expenses in this period." /> : home.recent_activity.map((item) => <p className="activity-row" key={item.id}><span>{item.description || item.category}</span><strong>€{item.amount_eur.toFixed(2)}</strong></p>)}
-        </section>
-        <HomeCharts client={client} />
-      </main>
-    );
-  }
-  return (
-    <main className="page" id="main-content">
-      <p className="eyebrow">Expense Tracker 2.0</p>
-      <h1>Home</h1>
-      <p className="muted">Your spending workspace is ready for the next slice.</p>
-      <section>
-        <h2>No expenses yet</h2>
-        <EmptyState message="Connect the web API to load your account and recent activity." />
-      </section>
-    </main>
-  );
-}
 
 function PlaceholderPage({ label }: { label: string }) {
   return (
@@ -325,7 +275,7 @@ function DesktopShell({ client, csrfToken, live, onSignedOut = () => {} }: { cli
           {signOutError && <p className="form-error" role="alert">{signOutError}</p>}
         </nav>
         <Routes>
-          <Route path="/" element={<HomePage client={client} live={live} />} />
+          <Route path="/" element={<HomePage client={client} live={live} csrfToken={csrfToken} />} />
           {navItems.slice(1).map(({ path, label }) => (
             <Route key={path} path={path} element={path === '/dashboards' ? <DashboardsPage client={client} csrfToken={csrfToken} live={live} /> : path === '/activity' ? (live ? <LiveActivityPage client={client} live csrfToken={csrfToken} /> : <ActivityPage client={client} live={live} />) : path === '/income' ? <IncomePage client={client} live={live} csrfToken={csrfToken} /> : path === '/import' ? (live ? <ImportPage client={client} csrfToken={csrfToken} live /> : <PlaceholderPage label="Import" />) : path === '/travel' ? <TravelPage client={client} live={live} csrfToken={csrfToken} /> : path === '/plan' ? <PlanPage client={client} live={live} csrfToken={csrfToken} /> : path === '/insights' ? <InsightsPage client={client} live={live} csrfToken={csrfToken} /> : path === '/ask' ? <AskPage client={client} csrfToken={csrfToken} live={live} /> : path === '/wealth' ? <WealthPage client={client} live={live} csrfToken={csrfToken} /> : path === '/household' ? <HouseholdPage client={client} live={live} csrfToken={csrfToken} /> : path === '/settings' ? <SettingsPage client={client} live={live} onAccountDeleted={onSignedOut} /> : path === '/audit-log' ? <AuditLogPage client={client} live={live} /> : path === '/rewards' ? <RewardsPage client={client} live={live} csrfToken={csrfToken} /> : <PlaceholderPage label={label} />} />
           ))}

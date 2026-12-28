@@ -9,6 +9,7 @@ import pandas as pd
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
+import db
 from services import finance_queries as finance
 from .contracts import ErrorResponse
 
@@ -80,7 +81,7 @@ class HomeResponse(BaseModel):
 
     period: PeriodResponse
     kpis: list[KPI] = Field(max_length=4)
-    attention_items: list[AttentionItem] = Field(max_length=3)
+    attention_items: list[AttentionItem] = Field(max_length=20)
     recent_activity: list[ExpenseRow] = Field(max_length=10)
 
 
@@ -179,6 +180,16 @@ def _period(month: str) -> PeriodResponse:
     return PeriodResponse(start=start, end_exclusive=end)
 
 
+def chart_period(spec: str) -> finance.Period:
+    try:
+        return finance.parse_chart_period(spec)
+    except ValueError as exc:
+        # Same structured envelope pattern as _period() above so the
+        # handler surfaces PERIOD_INVALID instead of the generic fallback.
+        raise HTTPException(status_code=422, detail={
+            "code": "PERIOD_INVALID", "message": str(exc)}) from exc
+
+
 def _expense_rows(frame: pd.DataFrame) -> list[ExpenseRow]:
     if frame is None or frame.empty:
         return []
@@ -203,33 +214,38 @@ def register_home_activity_routes(api, current_user: Callable[..., dict[str, Any
     router = APIRouter(prefix="/api/web/v1")
 
     @router.get("/home", response_model=HomeResponse, responses=_ERROR_RESPONSES)
-    def home(period: str = Query("current", max_length=20),
+    def home(period: str = Query("current", max_length=30),
              user: dict[str, Any] = Depends(current_user)) -> HomeResponse:
         uid = int(user["user_id"])
-        selected = _period(period)
-        summary = finance.get_expense_summary(uid, period)
-        recent = finance.list_expenses(uid, period, limit=10)
-        budget = float(summary["budget_total_eur"] or 0.0)
-        spent = float(summary["spent_eur"] or 0.0)
+        selected = chart_period(period)
+        expenses = finance._period_frame(db.get_expenses(uid), selected)
+        income = finance._period_frame(db.get_income(uid), selected)
+        budgets = finance.budget_vs_actual_for_period(
+            db.get_budgets(uid), expenses, selected)
+        spent = float(finance._sum_col(expenses, "amount_eur"))
+        budget = sum(row["budget_eur"] for row in budgets)
         progress = round(spent / budget, 4) if budget > 0 else 0.0
         attention = [
-            AttentionItem(category=category,
-                          message="Budget exceeded",
-                          amount_eur=round(-float(values["remaining_eur"]), 2))
-            for category, values in finance.get_budget_vs_actual(
-                uid, selected.start.year, selected.start.month).items()
-            if float(values["remaining_eur"]) < 0
-        ][:3]
+            AttentionItem(
+                category=row["category"],
+                message=("Budget exceeded" if row["status"] == "over"
+                         else "Close to the budget, left to spend"),
+                amount_eur=round(abs(row["budget_eur"] - row["actual_eur"]), 2))
+            for row in sorted(budgets, key=lambda row: row["status"], reverse=True)
+            if row["status"] != "on_track"
+        ][:20]
         return HomeResponse(
-            period=selected,
+            period=PeriodResponse(start=selected.start,
+                                  end_exclusive=selected.end_exclusive),
             kpis=[
                 KPI(key="safe_to_spend", value=float(finance.unallocated_funds_eur(uid))),
-                KPI(key="income", value=float(summary["income_eur"])),
+                KPI(key="income", value=float(finance._sum_col(income, "actual_eur"))),
                 KPI(key="expenditure", value=spent),
                 KPI(key="plan_progress", value=progress),
             ],
             attention_items=attention,
-            recent_activity=_expense_rows(recent["expenses"]),
+            recent_activity=_expense_rows(
+                expenses.sort_values("date", ascending=False).head(10)),
         )
 
     @router.get("/activity/expenses", response_model=ExpenseListResponse, responses=_ERROR_RESPONSES)
@@ -259,7 +275,7 @@ def register_home_activity_routes(api, current_user: Callable[..., dict[str, Any
             currencies=currency, deleted=deleted, limit=limit, offset=offset)
 
     @router.get("/home/charts", response_model=HomeChartsResponse, responses=_ERROR_RESPONSES)
-    def home_charts(period: str = Query("current", max_length=20),
+    def home_charts(period: str = Query("current", max_length=30),
                     user: dict[str, Any] = Depends(current_user)) -> HomeChartsResponse:
         """Chart payloads for the desktop home screen.
 
@@ -271,13 +287,6 @@ def register_home_activity_routes(api, current_user: Callable[..., dict[str, Any
         only validates the orchestrator's dict against HomeChartsResponse.
         """
         uid = int(user["user_id"])
-        try:
-            selected = finance.parse_chart_period(period)
-        except ValueError as exc:
-            # Same structured envelope pattern as _period() above so the
-            # handler surfaces PERIOD_INVALID instead of the generic fallback.
-            raise HTTPException(status_code=422, detail={
-                "code": "PERIOD_INVALID", "message": str(exc)}) from exc
-        return HomeChartsResponse(**finance.home_chart_data(uid, selected))
+        return HomeChartsResponse(**finance.home_chart_data(uid, chart_period(period)))
 
     api.include_router(router)

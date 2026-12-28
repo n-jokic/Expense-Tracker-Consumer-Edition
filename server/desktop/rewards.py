@@ -48,7 +48,7 @@ from gamification import (CUSTOM_METRIC_LABELS, MILESTONES, MILESTONE_INDEX,
                           get_earned_milestones, get_logging_streak)
 from services import rewards_commands
 from services.plan_commands import row_revision
-from utils import fun_spent, progress_ratio
+from utils import progress_ratio
 from .activity_mutations import MutationResponse
 from .contracts import ErrorResponse
 from .plan_actions import (_CREATE_ERRORS, _IF_MATCH, _KEY, _WRITE_ERRORS,
@@ -252,18 +252,10 @@ def register_rewards_routes(api, current_user: Callable[..., dict[str, Any]],
         earned_dates = {r.milestone_id: r.earned_at for r in rows}
 
         # ── Fun money (legacy math verbatim, app_pages/rewards.py:56-71) ────
-        fun_allowance = _number(settings.get("fun_money"))
+        fun = rewards_commands.fun_money_month(settings, dfe, today)
         fun_cats = rewards_commands.fun_categories(settings)
-        fun_month = fun_spent(dfe, fun_cats, today.year, today.month)
         month_key = f"{today.year:04d}-{today.month:02d}"
         bonuses_map = settings.get("fun_bonuses") or {}
-        if month_key in bonuses_map:
-            bonus = _number(bonuses_map[month_key])
-        elif settings.get("fun_bonus_month") == month_key:
-            bonus = _number(settings.get("fun_bonus_amount"))
-        else:
-            bonus = 0.0
-        allowance = fun_allowance + bonus
 
         # ── Streaks (current via gamification, best like the page) ─────────
         streak = get_logging_streak(dfe)
@@ -359,13 +351,13 @@ def register_rewards_routes(api, current_user: Callable[..., dict[str, Any]],
         return RewardsResponse(
             as_of=today,
             fun_money=FunMoneyBlock(
-                spent_eur=fun_month,
-                allowance_eur=allowance,
-                bonus_eur=bonus,
+                spent_eur=fun["spent_eur"],
+                allowance_eur=fun["allowance_eur"],
+                bonus_eur=fun["bonus_eur"],
                 # progress_ratio returns 0.0 for a non-positive allowance —
                 # exactly the legacy "set your allowance" case.
-                progress_ratio=progress_ratio(fun_month, allowance),
-                base_eur=fun_allowance,
+                progress_ratio=progress_ratio(fun["spent_eur"], fun["allowance_eur"]),
+                base_eur=_number(settings.get("fun_money")),
                 categories=fun_cats,
                 category_options=list(dict.fromkeys(
                     [*db.effective_taxonomy(uid)[0], *fun_cats])),

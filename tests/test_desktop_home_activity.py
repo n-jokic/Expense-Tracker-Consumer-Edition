@@ -184,6 +184,7 @@ def test_charts_period_grammar_matrix(users):
         "2026-03": (date(2026, 3, 1), date(2026, 4, 1)),
         "2026-Q2": (date(2026, 4, 1), date(2026, 7, 1)),
         "2025": (date(2025, 1, 1), date(2026, 1, 1)),
+        "2026-01-10..2026-02-09": (date(2026, 1, 10), date(2026, 2, 10)),
     }
     with _client(user_id) as client:
         default = client.get(_CHARTS).json()
@@ -199,7 +200,8 @@ def test_charts_period_grammar_matrix(users):
 
 def test_charts_reject_invalid_periods_with_envelope_code(users):
     with _client(users[0]) as client:
-        for spec in ("bogus", "2026-13", "2026-Q5", "13-99", "26"):
+        for spec in ("bogus", "2026-13", "2026-Q5", "13-99", "26",
+                     "2026-02-10..2026-02-09", "2026-01-01..", "9999-12-30..9999-12-31"):
             response = client.get(_CHARTS, params={"period": spec})
             assert response.status_code == 422, spec
             body = response.json()
