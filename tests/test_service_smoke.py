@@ -154,6 +154,7 @@ def test_top_category_this_month_canonical():
     ])
     assert fq.top_category_this_month(df, 2025, 6) == ("Transport", 30.0)
     assert fq.top_category_this_month(pd.DataFrame(), 2025, 6) is None
+    assert fq.top_category_this_month(df.assign(category=None), 2025, 6) is None
 
 
 def test_unusual_expenses_canonical():

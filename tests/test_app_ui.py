@@ -201,6 +201,23 @@ def test_dashboard_task_hub_quick_actions(ui_user):
     assert "Quick actions" in main_text
 
 
+@pytest.mark.parametrize("with_expense", [False, True])
+def test_household_dashboard_without_a_category(ui_user, with_expense):
+    """NJO-53: the top category is a dash when no expense has a category."""
+    create_household(ui_user, "UI Test Home")
+    if with_expense:
+        add_expense(ui_user, {"date": date.today(), "category": None,
+                              "description": "x", "amount": 40.0,
+                              "currency": "EUR", "amount_eur": 40.0})
+    _clear_cached_readers()
+    at = _authenticated(ui_user)
+    at.session_state["dash_view"] = "Household"
+    at.switch_page(os.path.join(APP_DIR, "app_pages", "dashboard.py"))
+    at.run()
+    assert not at.exception, at.exception
+    assert _widget(at.metric, "Top category").value == "—"
+
+
 def test_household_invite_code_persists(ui_user):
     hh = get_household_by_member(ui_user)
     if not hh:
