@@ -1,4 +1,5 @@
-"""Plan actions for the desktop client (NJO-13): recurring templates and loans.
+"""Plan actions for the desktop client (NJO-13): recurring templates, loans
+and planned purchases.
 
 Thin handlers: the services own the transaction, the idempotency lifecycle
 and every check. Each item has a ``revision``; a change to it must send that
@@ -16,7 +17,8 @@ from fastapi.responses import JSONResponse
 from pydantic import BaseModel, ConfigDict, Field
 
 from domain.errors import error_payload, error_responses
-from services import loan_commands, recurring_commands
+from domain.money import MAX_SAVINGS_TARGET
+from services import loan_commands, planned_purchases, recurring_commands
 from services.plan_commands import PlanCommandError, PlanOutcome
 from .activity_mutations import MutationResponse
 
@@ -170,6 +172,76 @@ class LoansResponse(BaseModel):
     items: list[LoanItem]
 
 
+class PurchaseInput(BaseModel):
+    """All editable fields of a planned purchase. An edit replaces every
+    field. ``status`` must stay "bought" for a bought item, because only buy
+    and refund change that. ``funding_goal_ref`` is a ``ref`` of the listed
+    goals; "new_goal" creates the savings goal in the same transaction."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    name: str = Field(min_length=1, max_length=120)
+    category: str = Field(min_length=1, max_length=80)
+    price: float = Field(gt=0)
+    currency: str = Field(default="EUR", min_length=1, max_length=12)
+    usage_hours: float = Field(default=0.0, ge=0, le=744)
+    importance: int = Field(default=3, ge=1, le=5)
+    status: Literal["wishlist", "saving", "bought"] = "wishlist"
+    notes: str = Field(default="", max_length=500)
+    funding_source: Literal["unallocated", "savings_goal", "new_goal"] | None = None
+    funding_goal_ref: str | None = Field(default=None, max_length=64)
+    new_goal_name: str = Field(default="", max_length=80)
+    new_goal_target_eur: float = Field(default=0.0, ge=0, le=MAX_SAVINGS_TARGET)
+
+
+class PurchaseOrderInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    category: str = Field(max_length=80)
+    ids: list[str] = Field(min_length=1, max_length=500)
+
+
+class PurchaseItem(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    id: str
+    name: str
+    category: str
+    price: float
+    currency: str
+    price_eur: float
+    buy_price_eur: float
+    usage_hours: float
+    importance: int
+    status: str
+    notes: str
+    funding_source: str | None
+    funding_goal_ref: str | None
+    funding_summary: str
+    work_hours: float | None
+    quadrant: str | None
+    revision: str
+
+
+class PurchaseGoal(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    ref: str
+    name: str
+
+
+class PurchasesResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    items: list[PurchaseItem]
+    goals: list[PurchaseGoal]
+    hourly_rate_eur: float
+    hourly_rate_source: str  # income | salary | none
+    median_work_hours: float
+    median_usage_hours: float
+    order_revision: str
+
+
 def _response(outcome: PlanOutcome) -> MutationResponse:
     return MutationResponse(changed=outcome.changed, revision=outcome.revision,
                             affected_ids=list(outcome.affected_ids)[:10],
@@ -321,5 +393,70 @@ def register_plan_action_routes(
         return _response(loan_commands.set_archived(
             int(user["user_id"]), loan_id, archived=False,
             if_match=if_match, idempotency_key=idempotency_key))
+
+    @router.get("/purchases", response_model=PurchasesResponse,
+                responses=_READ_ERRORS)
+    def purchases(user: dict[str, Any] = Depends(current_user)):
+        return planned_purchases.list_purchases(int(user["user_id"]))
+
+    @router.post("/purchases", response_model=MutationResponse,
+                 responses=_CREATE_ERRORS)
+    def create_purchase(body: PurchaseInput,
+                        idempotency_key: str | None = _KEY,
+                        user: dict[str, Any] = Depends(require_csrf)):
+        return _response(planned_purchases.save_purchase(
+            int(user["user_id"]), body.model_dump(),
+            idempotency_key=idempotency_key))
+
+    @router.post("/purchases/reorder", response_model=MutationResponse,
+                 responses=_WRITE_ERRORS)
+    def reorder_purchases(body: PurchaseOrderInput,
+                          if_match: str | None = _IF_MATCH,
+                          idempotency_key: str | None = _KEY,
+                          user: dict[str, Any] = Depends(require_csrf)):
+        return _response(planned_purchases.reorder_purchases(
+            int(user["user_id"]), category=body.category, ids=body.ids,
+            if_match=if_match, idempotency_key=idempotency_key))
+
+    @router.patch("/purchases/{purchase_id}", response_model=MutationResponse,
+                  responses=_WRITE_ERRORS)
+    def edit_purchase(purchase_id: str,
+                      body: PurchaseInput,
+                      if_match: str | None = _IF_MATCH,
+                      idempotency_key: str | None = _KEY,
+                      user: dict[str, Any] = Depends(require_csrf)):
+        return _response(planned_purchases.save_purchase(
+            int(user["user_id"]), body.model_dump(), purchase_id=purchase_id,
+            if_match=if_match, idempotency_key=idempotency_key))
+
+    @router.delete("/purchases/{purchase_id}", response_model=MutationResponse,
+                   responses=_WRITE_ERRORS)
+    def delete_purchase(purchase_id: str,
+                        if_match: str | None = _IF_MATCH,
+                        idempotency_key: str | None = _KEY,
+                        user: dict[str, Any] = Depends(require_csrf)):
+        return _response(planned_purchases.delete_purchase(
+            int(user["user_id"]), purchase_id, if_match=if_match,
+            idempotency_key=idempotency_key))
+
+    @router.post("/purchases/{purchase_id}/buy", response_model=MutationResponse,
+                 responses=_WRITE_ERRORS)
+    def buy_purchase(purchase_id: str,
+                     if_match: str | None = _IF_MATCH,
+                     idempotency_key: str | None = _KEY,
+                     user: dict[str, Any] = Depends(require_csrf)):
+        return _response(planned_purchases.buy_purchase(
+            int(user["user_id"]), purchase_id, if_match=if_match,
+            idempotency_key=idempotency_key))
+
+    @router.post("/purchases/{purchase_id}/refund", response_model=MutationResponse,
+                 responses=_WRITE_ERRORS)
+    def refund_purchase(purchase_id: str,
+                        if_match: str | None = _IF_MATCH,
+                        idempotency_key: str | None = _KEY,
+                        user: dict[str, Any] = Depends(require_csrf)):
+        return _response(planned_purchases.refund_purchase(
+            int(user["user_id"]), purchase_id, if_match=if_match,
+            idempotency_key=idempotency_key))
 
     api.include_router(router)

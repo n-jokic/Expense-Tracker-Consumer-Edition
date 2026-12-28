@@ -90,10 +90,17 @@ test('income: log with and without auto-allocation, reload, edit, delete, restor
   await expect(list).toContainText('€250.00');
   expect(await balances(page)).toEqual({ ...split, income: 650, cash: 1500 });
   await list.getByRole('article').filter({ hasText: '€250.00' }).getByRole('button', { name: /^Delete/ }).click();
+  await list.getByRole('button', { name: 'Delete income, keep them' }).click();
   await expect(list.getByRole('article')).toHaveCount(1);
   expect(await balances(page)).toEqual({ income: 400, entries: 1, cash: 1250, savings: 150 });
   await page.getByText('Recently deleted (1)').click();
   await page.getByRole('button', { name: /^Restore Freelance/ }).click();
   await expect(list.getByRole('article')).toHaveCount(2);
   expect(await balances(page)).toEqual({ ...split, income: 650, cash: 1500 });
+
+  // ── Delete it again and undo its automatic deposit of 50 ───────────────────
+  await list.getByRole('article').filter({ hasText: '€250.00' }).getByRole('button', { name: /^Delete/ }).click();
+  await list.getByRole('button', { name: 'Delete income and undo them' }).click();
+  await expect(list.getByRole('article')).toHaveCount(1);
+  expect(await balances(page)).toEqual({ income: 400, entries: 1, cash: 1300, savings: 100 });
 });

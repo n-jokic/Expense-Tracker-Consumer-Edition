@@ -8,7 +8,7 @@ afterEach(cleanup);
 const entry: IncomeEntry = {
   id: 'inc-1', date: '2026-10-05', source: 'Freelance', income_type: 'Freelance',
   hours: null, rate: null, budgeted: 0, actual: 125, currency: 'USD',
-  budgeted_eur: 0, actual_eur: 100, notes: 'site', read_only: false, revision: 'rev-inc',
+  budgeted_eur: 0, actual_eur: 100, notes: 'site', read_only: false, revision: 'rev-inc', allocations: [],
 };
 const income: IncomeResponse = {
   start: '2026-10-01', end_exclusive: '2026-11-01', total_eur: 105, unallocated_eur: 900,
@@ -102,11 +102,25 @@ describe('IncomePage', () => {
     const client = await open();
     expect(screen.queryByRole('button', { name: 'Edit Term interest 2026-10-05' })).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Delete Freelance 2026-10-05' }));
-    await waitFor(() => expect(client.deleteIncome).toHaveBeenCalledWith('inc-1', 'csrf', 'rev-inc', expect.any(String)));
+    await waitFor(() => expect(client.deleteIncome).toHaveBeenCalledWith('inc-1', false, 'csrf', 'rev-inc', expect.any(String)));
     const restore = screen.getByRole('button', { name: 'Restore Freelance 2026-10-05', hidden: true });
     await waitFor(() => expect(restore).toBeEnabled());
     fireEvent.click(restore);
     await waitFor(() => expect(client.restoreIncome).toHaveBeenCalledWith('inc-3', 'csrf', 'rev-del', expect.any(String)));
+  });
+
+  it.each([
+    ['Delete income, keep them', false], ['Delete income and undo them', true],
+  ])('asks about automatic deposits before a delete: %s', async (choice, undo) => {
+    const split = { ...entry, allocations: [{ type: 'goal' as const, name: 'Holiday', amount_eur: 20 }] };
+    const client = await open({ income: vi.fn().mockResolvedValue({ ...income, entries: [split] }) });
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Freelance 2026-10-05' }));
+    const question = screen.getByRole('group', { name: 'Delete Freelance 2026-10-05?' });
+    expect(question.textContent).toContain('€20.00 · Holiday');
+    expect(document.activeElement).toBe(within(question).getByRole('button', { name: 'Delete income, keep them' }));
+    expect(client.deleteIncome).not.toHaveBeenCalled();
+    fireEvent.click(within(question).getByRole('button', { name: choice }));
+    await waitFor(() => expect(client.deleteIncome).toHaveBeenCalledWith('inc-1', undo, 'csrf', 'rev-inc', expect.any(String)));
   });
 
   it('loads the chosen month and logs a card', async () => {

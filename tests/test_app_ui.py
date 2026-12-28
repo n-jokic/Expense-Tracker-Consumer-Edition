@@ -5,7 +5,7 @@ hub, persisted household invite code, and expense-history pagination.
 
 import os
 import sys
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 from streamlit.testing.v1 import AppTest
@@ -158,6 +158,33 @@ def test_income_page_renders_active_salary_with_live_income_schema(ui_user):
     assert not at.exception, f"salary page failed with live income row: {at.exception}"
     text = _main_text(at, "markdown") + " " + _main_text(at, "caption")
     assert "My fixed salary" in text or "Salary" in text
+
+
+@pytest.mark.parametrize("currency, actual, salary", [
+    ("USD", 1100.0, (1000.0, "EUR")),    # 880 EUR: no raise
+    ("USD", 1500.0, (1500.0, "USD")),    # 1200 EUR: a raise
+    ("EUR", 1000.0, (1000.0, "EUR")),
+    ("EUR", 1001.0, (1001.0, "EUR")),
+])
+def test_logged_salary_is_a_raise_only_when_it_is_worth_more(
+        ui_user, currency, actual, salary):
+    """NJO-32: 1100 USD is not a raise over 1000 EUR."""
+    save_settings(ui_user, {
+        "salary_active": True, "salary_amount": 1000.0, "salary_currency": "EUR",
+        "currency_rates": {"USD": 1.25},
+        # The page would otherwise fetch live rates and replace this one.
+        "rates_updated_at": datetime.now(timezone.utc)})
+    at = _authenticated(ui_user)
+    at.switch_page(os.path.join(APP_DIR, "app_pages", "log_income.py"))
+    at.run()
+    next(w for w in at.selectbox if w.key == "inc_type").select("Salary").run()
+    next(w for w in at.selectbox if w.key == "inc_cur").select(currency).run()
+    next(w for w in at.checkbox if w.label.startswith("Use my fixed")).uncheck().run()
+    next(w for w in at.number_input if w.label.startswith("Actual")).set_value(actual)
+    _widget(at.button, "Save income").click().run()
+    assert not at.exception
+    saved = get_settings(ui_user)
+    assert (saved["salary_amount"], saved["salary_currency"]) == salary
 
 
 def test_dashboard_task_hub_quick_actions(ui_user):
