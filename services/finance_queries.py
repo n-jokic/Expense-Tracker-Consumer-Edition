@@ -273,7 +273,7 @@ def savings_projection(savings_df: pd.DataFrame, goal_name: str) -> dict:
     empty = {"current_balance": 0.0, "target": 0.0, "months_to_goal": None, "projected_date": None}
     if savings_df.empty:
         return empty
-    rows = savings_df[savings_df["goal_name"] == goal_name].sort_values("date")
+    rows = savings_df[savings_df["goal_name"] == goal_name].sort_values("date", kind="stable", na_position="first")
     if rows.empty:
         return empty
     latest = rows.iloc[-1]
@@ -353,6 +353,42 @@ def list_expenses(user_id: int, month: str = "current",
     df = df.sort_values("date", ascending=False).head(max(1, min(int(limit), 500)))
     return {"count": len(df), "total_eur": round(total, 2), "expenses": df,
             "month_start": start, "month_end": end}
+
+
+def expense_history(user_id: int, *, search: str = "",
+                    categories: list[str] | None = None,
+                    currencies: list[str] | None = None,
+                    deleted: bool = False, limit: int = 50,
+                    offset: int = 0) -> dict:
+    """One page of all active (or all trashed) expenses, newest first. An
+    offset past the end gives the last page. ``search`` looks only in the
+    description, as on the legacy page."""
+    from db import Expense
+    from services.plan_commands import row_revision
+
+    needle = search.strip().lower()
+    with db.get_session() as session:
+        order = ((Expense.deleted_at.desc(),) if deleted
+                 else (Expense.date.desc(), Expense.created_at.desc()))
+        rows = [row for row in session.query(Expense)
+                .filter(Expense.user_id == int(user_id),
+                        Expense.is_deleted.is_(True) if deleted
+                        else Expense.is_deleted.isnot(True))
+                .order_by(*order, Expense.id)
+                if needle in (row.description or "").lower()
+                and (not categories or row.category in categories)
+                and (not currencies or (row.currency or "EUR") in currencies)]
+        offset = min(offset, max(len(rows) - 1, 0) // limit * limit)
+        items = [{
+            "id": row.id, "date": row.date, "category": row.category or "",
+            "subcategory": row.subcategory or "",
+            "description": row.description or "",
+            "amount": float(row.amount or 0.0),
+            "currency": row.currency or "EUR",
+            "amount_eur": round(float(row.amount_eur or 0.0), 2),
+            "notes": row.notes or "", "revision": row_revision(row),
+        } for row in rows[offset:offset + limit]]
+    return {"total": len(rows), "offset": offset, "items": items}
 
 
 def search_expenses(user_id: int, query: str, limit: int = 20) -> dict:
@@ -441,7 +477,7 @@ def get_savings_summary(user_id: int) -> dict:
     sv = db.get_savings(user_id)
     if sv.empty:
         return {"goals": [], "total_balance_eur": 0.0, "interest_total_eur": 0.0}
-    sv = sv.sort_values("date")
+    sv = sv.sort_values("date", kind="stable", na_position="first")
     goals = []
     total_bal = 0.0
     interest_total = 0.0
@@ -449,7 +485,11 @@ def get_savings_summary(user_id: int) -> dict:
         rows = sv[sv["goal_name"] == name]
         last = rows.iloc[-1]
         bal = float(last.get("balance_eur") or 0.0)
-        tgt = float(last.get("target_eur") or 0.0)
+        # Interest, term and purchase entries can carry a target or rate of 0,
+        # so the last entry alone does not tell what the goal is set to.
+        targets = rows.loc[rows["target_eur"] > 0, "target_eur"]
+        earning = rows.loc[rows["deposited_eur"] > 0, "interest_rate"].fillna(0.0)
+        tgt = float(targets.iloc[-1]) if len(targets) else 0.0
         total_bal += bal
         # FIN-04: balances are POSTED principal, so interest is no longer
         # balance-minus-deposits. Interest shown = posted credits (rows with
@@ -460,12 +500,11 @@ def get_savings_summary(user_id: int) -> dict:
             posted_interest = float(
                 pd.to_numeric(rows.loc[mask, "deposited_eur"],
                               errors="coerce").fillna(0.0).sum())
-        pending = float(pd.to_numeric(rows.get("pending_interest_eur"),
-                                      errors="coerce").fillna(0.0).sum()) \
-            if "pending_interest_eur" in rows.columns else 0.0
+        # Every row carries the pending interest of the whole goal.
+        pending = float(last["pending_interest_eur"])
         interest_total += posted_interest + pending
         goals.append({"goal_name": name, "balance_eur": bal, "target_eur": tgt,
-                      "interest_rate_pct": float(last.get("interest_rate") or 0.0)})
+                      "interest_rate_pct": float(earning.iloc[-1]) if len(earning) else 0.0})
     return {"goals": goals, "total_balance_eur": total_bal, "interest_total_eur": interest_total}
 
 
@@ -989,7 +1028,7 @@ def savings_balance_series(savings: pd.DataFrame, period: Period) -> list[dict]:
     frame = _period_frame(savings, period)
     if frame is None or frame.empty or "goal_name" not in frame.columns:
         return []
-    frame = frame.sort_values("date")
+    frame = frame.sort_values("date", kind="stable")
     series = []
     for goal in frame["goal_name"].dropna().unique():
         rows = frame[frame["goal_name"] == goal]

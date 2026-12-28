@@ -13,23 +13,35 @@ export function withCurrent(options: string[], current: string): string[] {
 
 /** Runs one Plan write at a time, then reloads the list. The result is 'stale'
  * after a 409 or 404: the item on screen was out of date, so its form must
- * close. After any other failure the form stays open for a retry. */
+ * close. After any other failure the form stays open for a retry.
+ * If the server asks for a confirmation, `question` is set until its `answer`
+ * is called. After a yes, the same request runs again with confirmed = true. */
 export function usePlanActions(prefix: string, reload: () => Promise<void>) {
   const operationKeys = useMemo(() => createOperationKeys(prefix), [prefix]);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [question, setQuestion] = useState<{ text: string; answer: (yes: boolean) => void } | null>(null);
 
   async function run(
     scope: string,
-    request: (key: string) => Promise<{ message: string | null }>,
+    request: (key: string, confirmed: boolean) => Promise<{ message: string | null }>,
   ): Promise<'saved' | 'stale' | 'failed'> {
     setBusy(true);
     setError(null);
     setMessage(null);
     try {
-      const result = await withOperationKey(operationKeys, scope,
-        () => request(operationKeys.key(scope)));
+      const send = (confirmed: boolean) => withOperationKey(operationKeys, scope,
+        () => request(operationKeys.key(scope), confirmed));
+      const result = await send(false).catch(async (reason) => {
+        if ((reason as { code?: string }).code !== 'CONFIRMATION_REQUIRED') throw reason;
+        const yes = await new Promise<boolean>((resolve) => {
+          setQuestion({ text: (reason as Error).message, answer: resolve });
+        });
+        setQuestion(null);
+        return yes ? send(true) : null;
+      });
+      if (!result) return 'failed';
       setMessage(result.message);
       return 'saved';
     } catch (reason) {
@@ -42,5 +54,5 @@ export function usePlanActions(prefix: string, reload: () => Promise<void>) {
     }
   }
 
-  return { busy, error, message, run };
+  return { busy, error, message, question, run };
 }
