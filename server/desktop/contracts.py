@@ -11,7 +11,7 @@ from domain.errors import APIError, ErrorResponse
 __all__ = [
     "APIError", "ErrorResponse", "User", "HouseholdMember", "Household",
     "MeResponse", "SessionResponse", "StartupExchangeRequest", "LoginRequest",
-    "LoginResponse", "HealthResponse", "Taxonomy", "BootstrapSettings",
+    "LoginResponse", "RegisterRequest", "RegisterResponse", "HealthResponse", "Taxonomy", "BootstrapSettings",
     "BootstrapResponse",
 ]
 
@@ -53,6 +53,8 @@ class SessionResponse(BaseModel):
     authenticated: bool
     user: MeResponse | None = None
     csrf_token: str | None = None
+    setup_complete: bool | None = None  # None without a user
+    registration_enabled: bool
 
 
 class StartupExchangeRequest(BaseModel):
@@ -73,6 +75,22 @@ class LoginResponse(BaseModel):
 
     user: MeResponse
     csrf_token: str
+    setup_complete: bool
+
+
+class RegisterRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    username: str = Field(max_length=128)
+    email: str = Field(max_length=254)
+    password: str = Field(max_length=256)
+    display_name: str = Field(default="", max_length=160)
+
+
+class RegisterResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    created: bool
 
 
 class HealthResponse(BaseModel):

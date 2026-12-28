@@ -1,6 +1,24 @@
 export type ApiClient = ReturnType<typeof createApiClient>;
 
-export type Session = { authenticated: boolean; user: Record<string, unknown> | null; csrf_token?: string | null };
+export type Session = {
+  authenticated: boolean; user: Record<string, unknown> | null; csrf_token?: string | null;
+  setup_complete?: boolean | null; registration_enabled?: boolean;
+};
+export type RegisterInput = { username: string; email: string; password: string; display_name: string };
+// First setup (NJO-49). Preferences send `revision` as If-Match.
+export type SetupPreferences = {
+  default_currency: string; monthly_budget: number; rates: Record<string, number>; revision: string;
+};
+type OpeningRow = Record<string, string | number>;
+export type OpeningInput = {
+  as_of: string; unallocated_cash_eur: number; savings_goals: OpeningRow[];
+  term_deposits: OpeningRow[]; loans: OpeningRow[]; holdings: OpeningRow[];
+};
+export type OpeningPreview = {
+  existing_unallocated_eur: number; unallocated_cash_eur: number; resulting_unallocated_eur: number;
+  opening_adjustment_eur: number; liquid_savings_eur: number; term_deposits_eur: number;
+  loan_principal_eur: number; holding_cost_eur: number;
+};
 export type Me = Record<string, unknown>;
 export type Bootstrap = {
   user_id: number; revision: number;
@@ -13,7 +31,7 @@ export type Bootstrap = {
   taxonomy: { categories: string[]; subcategories: Record<string, string[]> };
   server_time: string;
 };
-export type LoginResult = { user: Me; csrf_token: string };
+export type LoginResult = { user: Me; csrf_token: string; setup_complete?: boolean };
 export type DashboardScalar = string | number | boolean;
 export type DashboardFilter = {
   field: string;
@@ -1183,6 +1201,15 @@ export function createApiClient(baseUrl = '') {
     },
     exchangeStartupSecret: (secret: string) => post<{ ready: boolean }>('/api/web/v1/session/exchange', { secret }),
     login: (username: string, password: string) => post<LoginResult>('/api/web/v1/session/login', { username, password }),
+    register: (body: RegisterInput, idempotencyKey: string) =>
+      post<{ created: boolean }>('/api/web/v1/session/register', body, undefined, idempotencyKey),
+    setupPreferences: () => get<SetupPreferences>('/api/web/v1/setup/preferences'),
+    saveSetupPreferences: (body: { default_currency: string; rate: number | null; monthly_budget: number }, csrfToken: string, revision: string, idempotencyKey: string) =>
+      post<MutationResponse>('/api/web/v1/setup/preferences', body, csrfToken, idempotencyKey, revision),
+    previewOpening: (body: OpeningInput, csrfToken: string) =>
+      post<OpeningPreview>('/api/web/v1/setup/opening/preview', body, csrfToken),
+    finishSetup: (body: OpeningInput, csrfToken: string, idempotencyKey: string) =>
+      post<MutationResponse>('/api/web/v1/setup/opening', body, csrfToken, idempotencyKey),
     logout: (csrfToken: string) => fetch(`${baseUrl}/api/web/v1/session`, {
       method: 'DELETE', credentials: 'include', headers: { 'X-CSRF-Token': csrfToken },
     }).then(async (response) => {

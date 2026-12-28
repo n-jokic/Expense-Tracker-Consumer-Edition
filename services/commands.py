@@ -591,8 +591,11 @@ def preview_opening_snapshot(payload: dict) -> dict:
     return normalized
 
 
-def create_opening_snapshot(user_id: int, payload: dict) -> CommandResult:
-    """Atomically add one retry-safe opening position and complete onboarding."""
+def create_opening_snapshot(user_id: int, payload: dict,
+                            session=None) -> CommandResult:
+    """Atomically add one retry-safe opening position and complete onboarding.
+
+    With ``session`` the caller commits and bumps the data revision."""
     import uuid
     from datetime import datetime, time, timezone
     from hashlib import sha256
@@ -603,7 +606,7 @@ def create_opening_snapshot(user_id: int, payload: dict) -> CommandResult:
     marker_prefix = (f"opening-snapshot:{int(user_id)}:"
                      f"{preview['idempotency_key']}:")
     marker = marker_prefix + preview["payload_hash"]
-    s = _session()
+    s = session or _session()
     affected = []
     try:
         existing = (s.query(Income).filter(
@@ -611,7 +614,8 @@ def create_opening_snapshot(user_id: int, payload: dict) -> CommandResult:
             Income.settlement_ref.startswith(marker_prefix, autoescape=True)).first())
         if existing is not None:
             if existing.settlement_ref == marker:
-                s.rollback()
+                if session is None:
+                    s.rollback()
                 return CommandResult(changed=False, revision=None,
                                      affected_ids=(str(existing.id),))
             raise CommandError("This onboarding key already committed a different opening snapshot.")
@@ -746,17 +750,21 @@ def create_opening_snapshot(user_id: int, payload: dict) -> CommandResult:
             affected.extend((holding_id, lot_id, transaction_id))
 
         user.onboarding_complete = True
-        user.data_revision = int(user.data_revision or 0) + 1
-        revision = int(user.data_revision)
+        revision = None
+        if session is None:
+            user.data_revision = int(user.data_revision or 0) + 1
+            revision = int(user.data_revision)
         log_audit(s, user_id, "UPDATE", "users", str(user_id),
                   {"onboarding_complete": True, "opening_snapshot": True,
                    "payload_hash": preview["payload_hash"]})
-        s.commit()
+        if session is None:
+            s.commit()
     except Exception:
         s.rollback()
         raise
     finally:
-        s.close()
+        if session is None:
+            s.close()
     return CommandResult(changed=True, revision=revision,
                          affected_ids=tuple(affected))
 

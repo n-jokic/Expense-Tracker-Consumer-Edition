@@ -4346,8 +4346,8 @@ def get_household_expenses(household_id, include_deleted=False):
 
 # ── User helpers (used by auth.py) ────────────────────────────────────────────
 
-def create_user(username, email, password_hash, display_name):
-    with get_session() as s:
+def create_user(username, email, password_hash, display_name, session=None):
+    with (nullcontext(session) if session is not None else get_session()) as s:
         user = User(username=username, email=email,
                     password_hash=password_hash,
                     display_name=display_name or username)
