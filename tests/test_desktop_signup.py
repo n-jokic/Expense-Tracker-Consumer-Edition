@@ -248,6 +248,20 @@ def test_a_rejected_opening_names_the_row_and_can_be_corrected(signed_in):
                           headers={"Idempotency-Key": "k1"}).status_code == 200
 
 
+@pytest.mark.parametrize("change, message", [
+    ({"unallocated_cash_eur": 1e300}, "Unallocated cash exceeds the 10,000,000 EUR limit."),
+    ({"holdings": [{"symbol": "X", "quantity": 1e-12}]},
+     "X quantity must be within (0, 1000000000]."),
+    ({"as_of": "2099-01-01"}, "As-of date must not be in the future."),
+])
+def test_extreme_values_are_rejected_with_a_reason(signed_in, change, message):
+    for path in ("/setup/opening/preview", "/setup/opening"):
+        response = signed_in.post(API + path, json={**OPENING, **change})
+        assert _code(response) == (422, "MUTATION_REJECTED")
+        assert response.json()["error"]["message"] == message
+    assert db.get_income(signed_in.user_id).empty
+
+
 def test_an_unfinished_setup_does_not_block_the_app(signed_in):
     assert signed_in.get(f"{API}/bootstrap").status_code == 200
     added = signed_in.post(f"{API}/settings/categories", json={"name": "Coffee"},

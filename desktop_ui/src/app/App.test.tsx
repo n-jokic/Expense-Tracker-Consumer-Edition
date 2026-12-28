@@ -115,6 +115,19 @@ describe('App', () => {
     });
   });
 
+  it('shows the sign-in page when Sign out finds an ended session', async () => {
+    window.sessionStorage.setItem('expense-tracker-native-session', '1');
+    vi.stubGlobal('fetch', vi.fn((url: string, init?: RequestInit) => Promise.resolve(
+      init?.method === 'DELETE'
+        ? new Response(JSON.stringify({ error: { code: 'UNAUTHENTICATED', message: 'Authentication required' } }), { status: 401 })
+        : url.endsWith('/session')
+          ? new Response(JSON.stringify({ authenticated: true, user: { id: 1 }, csrf_token: 'csrf', setup_complete: true }), { status: 200 })
+          : new Response('{}', { status: 500 }))));
+    render(<App />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
+    expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
+  });
+
   it('exchanges the native startup fragment before showing login', async () => {
     window.location.hash = '#startup_secret=native-secret';
     const fetchMock = vi.fn()

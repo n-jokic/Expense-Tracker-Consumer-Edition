@@ -26,14 +26,14 @@ class DesktopSessionStore:
         self.startup_secret = startup_secret or os.environ.get(
             "EXPENSE_TRACKER_DESKTOP_SECRET") or secrets.token_urlsafe(32)
         self.session_ttl_seconds = session_ttl_seconds
-        self._bootstraps: dict[str, float] = {}
+        # A bootstrap token lets one page sign in, once. It has no time limit:
+        # the page gave up the startup secret, so it cannot get a new token.
+        self._bootstraps: set[str] = set()
         self._sessions: dict[str, SessionRecord] = {}
         self._lock = threading.Lock()
 
     def _prune(self) -> None:
         now = time.monotonic()
-        self._bootstraps = {token: expiry for token, expiry in self._bootstraps.items()
-                            if expiry > now}
         self._sessions = {token: record for token, record in self._sessions.items()
                           if record.expires_at > now}
 
@@ -43,9 +43,8 @@ class DesktopSessionStore:
                 hashlib.sha256(self.startup_secret.encode()).digest()):
             return None
         with self._lock:
-            self._prune()
             token = secrets.token_urlsafe(32)
-            self._bootstraps[token] = time.monotonic() + 300
+            self._bootstraps.add(token)
             return token
 
     def consume_bootstrap(self, token: str | None) -> bool:
@@ -53,15 +52,13 @@ class DesktopSessionStore:
 
     def consume_bootstrap_after_auth(self, token: str | None) -> bool:
         with self._lock:
-            self._prune()
             if not token or token not in self._bootstraps:
                 return False
-            del self._bootstraps[token]
+            self._bootstraps.remove(token)
             return True
 
     def get_bootstrap(self, token: str | None) -> str | None:
         with self._lock:
-            self._prune()
             return token if token and token in self._bootstraps else None
 
     def issue(self, user_id: int) -> tuple[str, str]:
