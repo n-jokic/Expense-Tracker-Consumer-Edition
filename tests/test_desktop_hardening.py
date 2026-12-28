@@ -7,11 +7,13 @@ from fastapi.testclient import TestClient
 
 import db
 from desktop_client import API, code
-from server.desktop.app import app
+from server.desktop.app import app, create_app
 
 
-def test_api_description_is_not_served():
-    with TestClient(app) as client:
+def test_api_description_is_not_served(tmp_path):
+    # Any other address gives the start page of the desktop UI.
+    (tmp_path / "index.html").write_text("<title>Start</title>")
+    with TestClient(create_app(assets_root=tmp_path)) as client:
         for path in ("/openapi.json", "/docs", "/redoc"):
             response = client.get(path)
             assert "openapi" not in response.text.lower(), path
