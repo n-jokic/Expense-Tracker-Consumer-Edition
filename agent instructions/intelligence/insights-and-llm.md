@@ -226,7 +226,7 @@ def _sanitize_stat(value) -> str:
 4. Otherwise the planner loop: at most `MAX_TOOL_CALLS = 4` tool calls, each checked by `validate_tool_call`. Tool results are capped at `MAX_RESULT_ROWS = 100`.
 5. `_compose_answer`: the model writes the text from the tool results; without a model a fixed text is used.
 
-- With `read_only=True` the planner cannot run a mutation tool. The MCP tool `ask_data` and the desktop Ask page use it. The Streamlit page does not: there a model may ask for a mutation tool, and the page shows a confirm card or an undo card.
+- With `read_only=True` the planner cannot run a mutation tool. The MCP tool `ask_data` uses it. The desktop Ask page uses `offer_changes=True`: a mutation tool never runs, and the user confirms the offer of `ai/changes.py`. The Streamlit page uses neither: there a model may ask for a mutation tool, and the page shows a confirm card or an undo card.
 - `try_deterministic(user_id, question, settings)` runs steps 1 to 3 only. The phone API uses it, and the desktop tries it first.
 
 All generators unwrap `_generate(...).text` and return `text.strip() or None`. The providers catch their own errors and give `None`, and the callers wrap the call in `try/except`, so **email sending is never blocked** by the LLM.
