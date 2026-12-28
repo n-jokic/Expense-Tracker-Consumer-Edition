@@ -44,6 +44,17 @@ CASES = [
     ("how much did I spend in December", {}),
     ("how much did I spend yesterday", {}),
     ("how much did I spend in 2024", {}),
+    ("compare my spending June 2025 vs June 2024", {}),
+    ("Compare my grocery spending this month vs same month last year", {}),
+    ("is my Travel spending up compared to last quarter?", {}),
+    ("compare last 30 days vs previous 30 days", {}),
+    ("compare last 30 days vs previous 7 days", {}),
+    ("compare May vs June last year", {}),
+    ("compare this month vs last year", {}),
+    ("compare Lidl this month vs last month", {}),
+    ("Did I spend more on Healthcare this year than last year?", {}),
+    ("compare last summer vs last spring", {}),
+    ("was this winter more expensive than last winter for Utilities?", {}),
 ]
 
 

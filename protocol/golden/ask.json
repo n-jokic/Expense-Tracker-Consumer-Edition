@@ -85,20 +85,16 @@
       "tool": "debt_summary"
     },
     {
-      "ambiguous": false,
-      "args": {},
       "q": "compare food vs dining spending",
-      "tool": "compare_periods"
+      "tool": null
     },
     {
       "q": "what did I spend in january or february",
       "tool": null
     },
     {
-      "ambiguous": false,
-      "args": {},
       "q": "May I compare my spending in March?",
-      "tool": "compare_periods"
+      "tool": null
     },
     {
       "ambiguous": false,
@@ -125,6 +121,62 @@
     {
       "q": "how much did I spend in 2024",
       "tool": null
+    },
+    {
+      "ambiguous": false,
+      "args": {},
+      "q": "compare my spending June 2025 vs June 2024",
+      "tool": "compare_periods"
+    },
+    {
+      "ambiguous": false,
+      "args": {},
+      "q": "Compare my grocery spending this month vs same month last year",
+      "tool": "compare_periods"
+    },
+    {
+      "ambiguous": false,
+      "args": {},
+      "q": "is my Travel spending up compared to last quarter?",
+      "tool": "compare_periods"
+    },
+    {
+      "ambiguous": false,
+      "args": {},
+      "q": "compare last 30 days vs previous 30 days",
+      "tool": "compare_periods"
+    },
+    {
+      "q": "compare last 30 days vs previous 7 days",
+      "tool": null
+    },
+    {
+      "q": "compare May vs June last year",
+      "tool": null
+    },
+    {
+      "q": "compare this month vs last year",
+      "tool": null
+    },
+    {
+      "q": "compare Lidl this month vs last month",
+      "tool": null
+    },
+    {
+      "ambiguous": false,
+      "args": {},
+      "q": "Did I spend more on Healthcare this year than last year?",
+      "tool": "compare_periods"
+    },
+    {
+      "q": "compare last summer vs last spring",
+      "tool": null
+    },
+    {
+      "ambiguous": false,
+      "args": {},
+      "q": "was this winter more expensive than last winter for Utilities?",
+      "tool": "compare_periods"
     }
   ],
   "meta": {

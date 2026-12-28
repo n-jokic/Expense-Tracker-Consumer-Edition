@@ -109,3 +109,50 @@ def test_found_expenses_can_be_sent_to_the_page(desktop):
     assert "1 matching expense" in response.json()["answer"]
     row = response.json()["tool_calls"][0]["result"]["expenses"][0]
     assert row["description"] == "Lidl" and row["deleted_at"] is None
+
+
+@pytest.mark.parametrize("question, first, second, category", [
+    ("Compare my spending June 2025 vs June 2024", "2025-06-01 2025-07-01", "2024-06-01 2024-07-01", None),
+    ("Compare my grocery spending this month vs same month last year",
+     "2026-12-01 2027-01-01", "2025-12-01 2026-01-01", "Groceries"),
+    ("Compare Dining Out spending Q2 2025 vs Q2 2024",
+     "2025-04-01 2025-07-01", "2024-04-01 2024-07-01", "Dining Out"),
+    ("How does this month compare to last month?", "2026-12-01 2027-01-01", "2026-11-01 2026-12-01", None),
+    ("Is my Travel spending up compared to last quarter?",
+     "2026-10-01 2027-01-01", "2026-07-01 2026-10-01", "Travel"),
+    ("Compare last 30 days vs previous 30 days", "2026-11-29 2026-12-29", "2026-10-30 2026-11-29", None),
+    ("Compare last month vs previous month", "2026-11-01 2026-12-01", "2026-10-01 2026-11-01", None),
+    ("Compare June vs May 2025", "2025-06-01 2025-07-01", "2025-05-01 2025-06-01", None),
+    ("Was this winter more expensive than last winter for Utilities?",
+     "2026-12-01 2027-03-01", "2025-12-01 2026-03-01", "Housing & Utilities"),
+    ("Did I spend more on Transport this spring than last spring?",
+     "2026-03-01 2026-06-01", "2025-03-01 2025-06-01", "Transport"),
+    ("Did I spend more on Healthcare this year than last year?",
+     "2026-01-01 2027-01-01", "2025-01-01 2026-01-01", "Health"),
+    ("Compare housing in June last year vs June this year",
+     "2025-06-01 2025-07-01", "2026-06-01 2026-07-01", "Housing & Utilities"),
+])
+def test_a_comparison_uses_the_periods_and_the_category_of_the_question(
+        question, first, second, category):
+    assert fast_route(question) == "compare_periods"
+    args = infer_deterministic_args("compare_periods", question, date(2026, 12, 28))
+    assert f"{args['start_a']} {args['end_a']}" == first
+    assert f"{args['start_b']} {args['end_b']}" == second
+    assert args.get("category") == category
+
+
+@pytest.mark.parametrize("question", [
+    "Compare food vs dining spending", "Compare Lidl this month vs last month",
+    "Compare last summer vs last spring", "Did I spend more on rent than on food?", "Compare May vs June last year",
+    "Compare 5 June 2025 vs 6 June 2025", "Compare this month vs last year",
+    "Compare June, July and August", "How does that compare to groceries?"])
+def test_a_comparison_that_is_not_understood_is_left_to_the_planner(question):
+    assert fast_route(question) is None
+
+
+def test_the_answer_names_the_compared_periods(user):
+    _spend(user, "Lidl", 30.0, day=date(2024, 6, 3))
+    _spend(user, "Lidl", 45.0, day=date(2025, 6, 3))
+    _spend(user, "Rent", 800.0, "Housing & Utilities", day=date(2025, 6, 1))
+    answer = _answer(user, "Compare my grocery spending June 2024 vs June 2025")
+    assert "€30.00 (2024-06-01 to before 2024-07-01) vs €45.00 (2025-06-01 to before 2025-07-01)" in answer

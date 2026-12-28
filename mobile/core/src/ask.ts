@@ -14,7 +14,7 @@ const PATTERNS: Array<[RegExp, string]> = [
     [/improve.*financ|financial.*improve|doing financially|help.*financ/, "__coach__"],
     [/search my|find my|show my .*(?:purchases?|transactions?|expenses?)/, "search_transactions"],
     [/can i afford|afford.*(?:€|eur|euro)|purchase/, "purchase_scenario"],
-    [/compare|higher.*than|more expensive|spending.*vs|vs.*spending/, "compare_periods"],
+    [/compare|higher.*than|more expensive|spen[dt] (?:more|less)\b.*than|spending.*vs|vs.*spending/, "compare_periods"],
     [/top.*merchant|merchant.*breakdown|where.*shop/, "merchant_breakdown"],
     [/category.*breakdown|biggest expense category|top spending categor/, "category_breakdown"],
     [/search.*(?:purchase|transaction)|spend at|spent at|how much at/, "search_transactions"],
@@ -44,6 +44,47 @@ const HISTORY_TOOLS = new Set([
 // Periods that the month-based tools cannot answer.
 const OTHER_PERIOD = /\b(?:yesterday|today|tonight|weeks?|weekend|quarters?|years?|days)\b/;
 
+// Mirrors _COMPARED, _COMPARE_WORDS and _CATEGORY_HINTS in ai/router.py.
+const YEAR = (group: string) => `(?:(?: of|,)? (?<${group}>20\\d\\d|this year|last year))?`;
+const COMPARED = () => new RegExp(
+  `\\b(?:(?<month>${MONTHS.map(([name]) => name).join("|")})${YEAR("month_year")}`
+  + `|q(?<quarter>[1-4])${YEAR("quarter_year")}|(?<year>20\\d\\d)`
+  + "|same (?:month|quarter|period|time) (?<same>last year)"
+  + "|(?<which>this|last|previous) (?<unit>month|quarter|year)"
+  + "|(?<season_which>this|last) (?<season>spring|summer|autumn|fall|winter)"
+  + "|(?<days_which>last|previous|past) (?<days>[1-9]\\d{0,2}) days)\\b", "g");
+const COMPARE_WORDS = new Set((
+  "a all and are between by compare compared comparing comparison did do does down "
+  + "expense expenses expensive for has have higher how i in is it less lower me more much my "
+  + "of on or overall please show s spend spending spent than the to total up versus vs "
+  + "was were what with").split(" "));
+const CATEGORY_HINTS: Array<[string, string]> = [
+  ["groceries", "Groceries"], ["dining out", "Dining Out"], ["transport", "Transport"],
+  ["entertainment", "Entertainment"], ["utilities", "Housing & Utilities"], ["healthcare", "Health"],
+  ["shopping", "Shopping"], ["travel", "Travel"], ["housing", "Housing & Utilities"],
+  ["education", "Education"], ["other", "Other"], ["food & dining", "Food & Dining"], ["grocery", "Groceries"],
+];
+
+/** Whether a comparison names two periods of one length, or one that is
+ *  relative to today, and nothing else that would change the answer. */
+export function namesComparedPeriods(question: string): boolean {
+  const q = question.toLowerCase().replace(MAY_VERB, "");
+  const named = [...q.matchAll(COMPARED())].map((match) => match.groups ?? {});
+  const category = CATEGORY_HINTS.find(([hint]) => q.includes(hint))?.[1];
+  let rest = q.replace(COMPARED(), " ");
+  for (const [hint, name] of CATEGORY_HINTS) if (name === category) rest = rest.split(hint).join(" ");
+  if ((rest.match(/[\p{L}\p{N}_]+/gu) ?? []).some((word) => !COMPARE_WORDS.has(word))) return false;
+  if (named.length === 1) return Boolean(named[0].which || named[0].days);
+  if (named.length !== 2 || named[0].same) return false;
+  const years: Array<string | undefined> = named.filter((m) => m.month || m.quarter).map((m) => m.month_year ?? m.quarter_year);
+  if (years.includes(undefined) && years.some((year) => year?.endsWith("year"))) return false;
+  const seasons = named.filter((m) => m.season).map((m) => `${m.season_which} ${m.season}`);
+  if (seasons.some((s) => s.startsWith("last ") && !seasons.includes(s.replace("last ", "this ")))) return false;
+  const length = (m: Record<string, string | undefined>) => m.days ? `${m.days} days`
+    : m.month ? "month" : m.quarter || m.season ? "quarter" : m.year ? "year" : m.unit;
+  return Boolean(named[1].same) || length(named[0]) === length(named[1]);
+}
+
 export function fastRoute(question: string): string | null {
   const q = question.toLowerCase();
   for (const [re, tool] of PATTERNS) {
@@ -51,6 +92,7 @@ export function fastRoute(question: string): string | null {
     const namesMonth = MONTHS.some(([name]) => new RegExp(`\\b${name}\\b`).test(q));
     if (HISTORY_TOOLS.has(tool)
       && (OTHER_PERIOD.test(q) || (/\b20\d{2}\b/.test(q) && !namesMonth))) return null;
+    if (tool === "compare_periods" && !namesComparedPeriods(question)) return null;
     return tool;
   }
   return null;
