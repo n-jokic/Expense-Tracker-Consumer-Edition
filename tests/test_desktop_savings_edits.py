@@ -301,6 +301,35 @@ def test_summary_counts_interest_once_and_keeps_target_and_rate(savings):
     assert (goal["balance_eur"], goal["interest_rate_pct"]) == (455, 3.65)
 
 
+def test_many_entries_on_one_day_keep_the_last_balance(savings):
+    savings.goal("Other", amount=1)
+    savings.goal(amount=1)
+    for amount in range(2, 25):
+        commands.deposit_to_goal(savings.user_id, "Trip", float(amount))
+        commands.deposit_to_goal(savings.user_id, "Other", 1.0)
+    summary = fq.get_savings_summary(savings.user_id)
+    assert {goal["goal_name"]: goal["balance_eur"]
+            for goal in summary["goals"]} == {"Trip": 300, "Other": 24}
+    frame = db.get_savings(savings.user_id)
+    projection = fq.savings_projection(frame, "Trip")
+    assert projection["current_balance"] == 300
+
+
+def test_a_late_payout_keeps_the_rate_of_its_own_date(savings):
+    day = TODAY - timedelta(99)
+    savings.goal(interest_rate_pct=1.0, initial_deposit={
+        "amount": 500, "date": day.isoformat()})
+    commands.open_term_from_goal(savings.user_id, "Trip", "CD", 400.0, 3.0,
+                                 day, day + timedelta(10))
+    term = savings.terms()[0]
+    commands.deposit_to_goal(savings.user_id, "Trip", 10.0, interest_rate=5.0)
+    commands.settle_term_account(savings.user_id, term["id"],
+                                 realized_interest_eur=0.0,
+                                 payout_date=day + timedelta(10))
+    payout = next(e for e in savings.records()["entries"] if e["amount"] == 400)
+    assert payout["interest_rate"] == 1.0
+
+
 def test_money_left_in_a_goal_earns_interest_after_a_term_is_opened(savings):
     day = TODAY - timedelta(99)
     savings.goal(interest_rate_pct=3.65, initial_deposit={

@@ -64,7 +64,7 @@ if (flash := st.session_state.pop("sav_flash", None)):
 
 def goal_rows(df, goal_name):
     """Active entries of a goal, ordered by date."""
-    return df[df["goal_name"] == goal_name].sort_values("date")
+    return df[df["goal_name"] == goal_name].sort_values("date", kind="stable", na_position="first")
 
 
 def goal_attrs(rows):
@@ -74,7 +74,9 @@ def goal_attrs(rows):
     lat = rows.iloc[-1]
     tr = rows[rows["target_eur"] > 0]
     tgt = float(tr["target_eur"].iloc[-1]) if not tr.empty else 0.0
-    rate = float(lat["interest_rate"]) if pd.notna(lat["interest_rate"]) else 0.0
+    # A term debit can carry a rate of 0. The last deposit sets the rate.
+    earning = rows.loc[rows["deposited_eur"] > 0, "interest_rate"].fillna(0.0)
+    rate = float(earning.iloc[-1]) if len(earning) else 0.0
     return (tgt,
             rate,
             str(lat["currency"] or "EUR"))
@@ -598,7 +600,7 @@ if not dfs.empty:
     interest_total = 0.0
     total_balance  = 0.0
     for g in dfs["goal_name"].unique():
-        rows = dfs[dfs["goal_name"] == g].sort_values("date")
+        rows = dfs[dfs["goal_name"] == g].sort_values("date", kind="stable", na_position="first")
         bal = float(rows.iloc[-1]["balance_eur"])
         dep_sum = float(rows["deposited_eur"].sum())
         # FIN-04: balances are POSTED principal — interest shown is the
@@ -707,7 +709,7 @@ if not dfs.empty:
                     delete_account_dialog(user_id, acc_id, str(row["name"]))
 
     for idx, g in enumerate(goals):
-        rows  = dfs[dfs["goal_name"] == g].sort_values("date")
+        rows  = dfs[dfs["goal_name"] == g].sort_values("date", kind="stable", na_position="first")
         lat   = rows.iloc[-1]
         bal   = float(lat["balance_eur"])
         td    = float(rows["deposited_eur"].sum())

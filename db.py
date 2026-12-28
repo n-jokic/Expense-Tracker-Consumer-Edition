@@ -2792,7 +2792,8 @@ def get_savings(user_id, include_deleted=False):
         q = s.query(Savings).filter(Savings.user_id == user_id)
         if not include_deleted:
             q = q.filter(Savings.is_deleted.is_not(True))
-        rows = q.order_by(Savings.date.asc()).all()
+        # A stable order: the balance of a goal is read from its last entry.
+        rows = q.order_by(Savings.date.asc(), Savings.created_at.asc()).all()
     df = _to_df(rows, _SAV_COLS)
     df = _parse_dates(df, ["date", "created_at", "deleted_at"])
     return _recompute_savings_balances(df, asof=date.today())
@@ -2825,7 +2826,7 @@ def _recompute_savings_balances(df: pd.DataFrame, asof: date | None = None) -> p
         return df
     for goal in df["goal_name"].fillna("").unique():
         rows = df[df["goal_name"].fillna("") == goal].sort_values(
-            "date", na_position="first")
+            "date", kind="stable", na_position="first")
         deps = pd.to_numeric(rows["deposited_eur"], errors="coerce").fillna(0.0)
         df.loc[rows.index, "balance_eur"] = deps.cumsum().round(2).values
         pending_total = 0.0

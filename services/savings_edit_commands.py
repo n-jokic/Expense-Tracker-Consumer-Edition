@@ -230,7 +230,7 @@ def list_records(user_id: int) -> dict:
                 db_module.SavingsAccount.is_deleted.is_(True)).all()]
     goals = []
     for name, group in frame.groupby("goal_name"):
-        group = group.sort_values("date")
+        group = group.sort_values("date", kind="stable", na_position="first")
         posted = group.loc[group["accrual_key"].notna(), "deposited_eur"].sum()
         projection = savings_projection(frame, name)
         goals.append({

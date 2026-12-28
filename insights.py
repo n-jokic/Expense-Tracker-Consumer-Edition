@@ -127,7 +127,7 @@ def savings_projection(savings_df: pd.DataFrame, goal_name: str) -> dict:
     empty = {"current_balance": 0.0, "target": 0.0, "months_to_goal": None, "projected_date": None}
     if savings_df.empty:
         return empty
-    rows = savings_df[savings_df["goal_name"] == goal_name].sort_values("date")
+    rows = savings_df[savings_df["goal_name"] == goal_name].sort_values("date", kind="stable", na_position="first")
     if rows.empty:
         return empty
     latest = rows.iloc[-1]

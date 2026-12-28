@@ -980,17 +980,19 @@ def settle_term_account(user_id: int, account_id: str, *,
                                  affected_ids=(str(account_id),))
         principal = _q2(float(acc.amount_eur or 0.0))
         goal = str(acc.goal_name)
+        pay_day = payout_date or _date.today()
         # The payout earns the rate of the goal, not the rate of the term: a
         # deposit sets the rate for the whole goal from its date on.
+        # A payout in the past takes the rate of that day.
         last_deposit = (s.query(Savings.interest_rate)
                         .filter(Savings.user_id == user_id,
                                 Savings.goal_name == goal,
                                 Savings.is_deleted.isnot(True),
+                                Savings.date <= pay_day,
                                 Savings.deposited_eur > 0)
                         .order_by(Savings.date.desc(), Savings.created_at.desc())
                         .first())
         goal_rate = float(last_deposit.interest_rate or 0.0) if last_deposit else 0.0
-        pay_day = payout_date or _date.today()
 
         principal_credit = Savings(
             user_id=user_id, goal_name=goal, date=pay_day,

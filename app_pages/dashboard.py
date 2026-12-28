@@ -742,7 +742,7 @@ port_value = 0.0
 net_worth = 0.0
 if personal_view:
     if not dfs.empty:
-        last_bal = (dfs.sort_values("date")
+        last_bal = (dfs.sort_values("date", kind="stable", na_position="first")
                     .groupby("goal_name")["balance_eur"].last().dropna())
         sav_total = float(last_bal.sum()) if not last_bal.empty else 0.0
     dfh = q.holdings(user_id)

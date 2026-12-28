@@ -924,7 +924,7 @@ def list_goals(user_id: int, limit: int = 100) -> dict:
     currency_by_goal: dict[str, str] = {}
     revision_by_goal: dict[str, str] = {}
     if not frame.empty:
-        ordered = frame.sort_values("date", kind="stable")
+        ordered = frame.sort_values("date", kind="stable", na_position="first")
         for name, rows in ordered.groupby(
                 ordered["goal_name"].fillna("")):
             last = rows.iloc[-1]
