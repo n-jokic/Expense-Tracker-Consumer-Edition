@@ -75,9 +75,22 @@ def _clean(names: list[str]) -> list[str]:
     return list(dict.fromkeys(n.strip() for n in names if n.strip()))
 
 
+def _save(session, user_id: int, name: str, subcategories: list[str],
+          order: list[str]) -> None:
+    """Write one category, then number the whole list again in ``order``. The
+    stored positions have gaps and no fixed step, so a single position cannot
+    keep the category in its place."""
+    import db as db_module
+    db_module.upsert_user_category(int(user_id), name, subcategories,
+                                   session=session)
+    # The upsert updates rows in bulk, behind the loaded objects.
+    session.flush()
+    session.expire_all()
+    db_module.reorder_user_categories(int(user_id), order, session=session)
+
+
 def add_category(user_id: int, name: str, subcategories: list[str], *,
                  if_match: str | None, idempotency_key: str | None) -> PlanOutcome:
-    import db as db_module
     name, subcategories = name.strip(), _clean(subcategories)
 
     def change(session, order, subs):
@@ -85,8 +98,7 @@ def add_category(user_id: int, name: str, subcategories: list[str], *,
             raise ValueError(f"{name!r} already exists.")
         if len(order) >= MAX_CATEGORIES:
             raise ValueError(f"You can have at most {MAX_CATEGORIES} categories.")
-        db_module.upsert_user_category(int(user_id), name, subcategories,
-                                       len(order) * 1000, session=session)
+        _save(session, user_id, name, subcategories, [*order, name])
         return f"Added {name}."
 
     return _run(user_id, "taxonomy.add",
@@ -104,12 +116,11 @@ def edit_category(user_id: int, name: str, new_name: str,
     def change(session, order, subs):
         if name not in subs:
             raise ValueError(f"Category {name!r} does not exist.")
-        position = order.index(name) * 1000
         if new_name != name:
             db_module.rename_user_category(int(user_id), name, new_name,
                                            session=session)
-        db_module.upsert_user_category(int(user_id), new_name, subcategories,
-                                       position, session=session)
+        _save(session, user_id, new_name, subcategories,
+              [new_name if c == name else c for c in order])
         return f"Saved {new_name}."
 
     return _run(user_id, "taxonomy.edit",
