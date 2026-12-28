@@ -1,4 +1,4 @@
-"""Travel for the native desktop client: the read-only trip envelope reader
+"""Travel for the native desktop client: the trip envelope reader
 plus the Wave-7 legacy trip mutations (create / checklist + destination +
 participants update / soft delete with expense unlink).
 
@@ -10,11 +10,14 @@ conventions. Ids travel in paths only; free-text WRITE bodies carry
 max_length caps (#46 lesson) while the READ models serve what is stored
 (audit_log P3 precedent — sync/legacy rows may exceed the write caps). A GENERIC trip edit (envelope/dates/name after creation)
 is deliberately absent — the legacy page has none.
+
+Budget settings, spending per period, place search and weather are in
+server/desktop/travel_overview.py.
 """
 
 from __future__ import annotations
 
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 import math
 from typing import Annotated, Any, Callable, Literal
 
@@ -25,6 +28,8 @@ from pydantic import BaseModel, ConfigDict, Field
 import db
 from domain.errors import error_responses as _error_responses
 from services import travel_commands
+from services.travel_queries import trip_expenses, vacation_balance
+from utils import trip_days, trip_elapsed_days, trip_pace, trip_per_day
 from .activity_mutations import MutationResponse
 from .contracts import ErrorResponse
 
@@ -55,6 +60,14 @@ class TravelChecklistItem(BaseModel):
     done: bool = False
 
 
+class TravelPacePoint(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    date: date
+    spent_eur: float
+    planned_eur: float
+
+
 class TravelTrip(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -82,6 +95,19 @@ class TravelTrip(BaseModel):
     checklist_done: int = Field(ge=0)
     checklist_total: int = Field(ge=0)
     checklist: list[TravelChecklistItem] = Field(default_factory=list)
+    participants: list[str] = Field(default_factory=list)
+    # Pacing (utils.trip_*): 0 days when the trip has no dates.
+    days: int = 0
+    elapsed_days: int = 0
+    per_day_eur: float = 0.0
+    planned_to_date_eur: float = 0.0
+    pace: Literal["fast", "on", "none"] = "none"
+    # Total spent after each day against the even plan, from the day before
+    # the trip (legacy trip_pace_series).
+    pace_series: list[TravelPacePoint] = Field(default_factory=list)
+    # Upcoming trips only: what the vacation goal does not cover yet.
+    savings_gap_eur: float = 0.0
+    savings_per_month_eur: float = 0.0
 
 
 class TravelResponse(BaseModel):
@@ -138,6 +164,8 @@ class TravelUpdateRequest(BaseModel):
     checklist: list[dict[str, Any]] | None = None
     destination: str | None = Field(default=None, max_length=500)
     participants: list[str] | None = None
+    latitude: float | None = Field(default=None, ge=-90, le=90)
+    longitude: float | None = Field(default=None, ge=-180, le=180)
 
 
 class TravelActionRequest(BaseModel):
@@ -194,6 +222,10 @@ def _status(start: date | None, end: date | None, as_of: date) -> Literal["ACTIV
     return "ACTIVE"
 
 
+def _list(value: Any) -> list[Any]:
+    return value if isinstance(value, list) else []
+
+
 def _checklist_items(value: Any) -> list[dict[str, Any]]:
     """Renderable checklist rows (legacy checkbox parity): non-dict junk is
     filtered, mirroring _checklist_counts; text/done coerce defensively."""
@@ -207,18 +239,6 @@ def _checklist_counts(value: Any) -> tuple[int, int]:
     items = value if isinstance(value, list) else []
     valid = [item for item in items if isinstance(item, dict)]
     return sum(bool(item.get("done")) for item in valid), len(valid)
-
-
-def _spend_by_trip(expenses: pd.DataFrame) -> dict[str, float]:
-    if expenses is None or expenses.empty or "trip_id" not in expenses.columns:
-        return {}
-    linked = expenses[expenses["trip_id"].notna()].copy()
-    if linked.empty:
-        return {}
-    linked["trip_id"] = linked["trip_id"].astype(str)
-    linked["amount_eur"] = pd.to_numeric(linked["amount_eur"], errors="coerce").fillna(0.0)
-    return {str(trip_id): _number(amount)
-            for trip_id, amount in linked.groupby("trip_id")["amount_eur"].sum().items()}
 
 
 def register_travel_routes(
@@ -243,7 +263,9 @@ def register_travel_routes(
         selected_date = as_of or date.today()
         trips = db.get_trips(uid)
         expenses = db.get_expenses(uid)
-        spend = _spend_by_trip(expenses)
+        pairs = travel_commands.travel_pairs(db.get_settings(uid))
+        saved = vacation_balance(db.get_savings(uid)) or 0.0
+        spend_rows = []
         # Legacy parity (app_pages/travel.py): the Streamlit page renders
         # every trip (`trips.iterrows()`, no cap), so headline totals are
         # computed over ALL trips; `limit` only pages the returned rows.
@@ -253,9 +275,39 @@ def register_travel_routes(
                 trip_id = str(row.get("id") or "")
                 start = _as_date(row.get("start_date"))
                 end = _as_date(row.get("end_date"))
-                spent = _number(spend.get(trip_id))
+                rows = trip_expenses(
+                    expenses, pairs, trip_id, start,
+                    min(end, selected_date) if end else selected_date)
+                spend_rows.append(rows)
+                spent = _number(rows["amount_eur"].sum())
                 envelope = _number(row.get("envelope_eur"))
                 done, total = _checklist_counts(row.get("checklist_json"))
+                status = _status(start, end, selected_date)
+                pacing: dict[str, Any] = {}
+                if start is not None and end is not None:
+                    days = trip_days(start, end)
+                    elapsed = trip_elapsed_days(start, selected_date, days)
+                    per_day = trip_per_day(envelope, days)
+                    pacing = {
+                        "days": days, "elapsed_days": elapsed,
+                        "per_day_eur": per_day,
+                        "planned_to_date_eur": per_day * elapsed,
+                        "pace": trip_pace(status == "ACTIVE", spent, per_day,
+                                          elapsed, envelope)}
+                    if elapsed > 0:
+                        spent_on = rows.groupby(
+                            pd.to_datetime(rows["date"]))["amount_eur"].sum()
+                        pacing["pace_series"] = [
+                            {"date": day.date(),
+                             "spent_eur": float(spent_on[:day].sum()),
+                             "planned_eur": per_day * index}
+                            for index, day in enumerate(pd.date_range(
+                                start - timedelta(days=1), periods=elapsed + 1))]
+                if status == "UPCOMING" and envelope > saved:
+                    gap = envelope - saved
+                    months = max((start - selected_date).days / 30.4, 0.5)
+                    pacing |= {"savings_gap_eur": gap,
+                               "savings_per_month_eur": gap / months}
                 all_trips.append(TravelTrip(
                     id=trip_id,
                     name=str(row.get("name") or ""),
@@ -268,7 +320,7 @@ def register_travel_routes(
                     dest_currency=str(row.get("dest_currency") or "EUR"),
                     spent_eur=spent,
                     remaining_eur=round(envelope - spent, 2),
-                    status=_status(start, end, selected_date),
+                    status=status,
                     revision=max(int(row.get("revision") or 0), 0),
                     latitude=_optional_number(row.get("latitude")),
                     longitude=_optional_number(row.get("longitude")),
@@ -276,13 +328,19 @@ def register_travel_routes(
                     checklist_done=done,
                     checklist_total=total,
                     checklist=_checklist_items(row.get("checklist_json")),
+                    participants=[str(name) for name in
+                                  _list(row.get("participants_json"))],
+                    **pacing,
                 ))
         result = all_trips[:limit]
         return TravelResponse(
             as_of=selected_date,
             trips=result,
             total_envelope_eur=round(sum(item.envelope_eur for item in all_trips), 2),
-            total_spent_eur=round(sum(item.spent_eur for item in all_trips), 2),
+            # One expense can fall inside two overlapping trips.
+            total_spent_eur=round(float(
+                pd.concat(spend_rows).drop_duplicates("id")["amount_eur"].sum())
+                if spend_rows else 0.0, 2),
         )
 
     # ── Wave-7 mutations ──────────────────────────────────────────────────────
@@ -332,6 +390,7 @@ def register_travel_routes(
                 int(user["user_id"]), trip_id, checklist=body.checklist,
                 destination=body.destination,
                 participants=body.participants,
+                latitude=body.latitude, longitude=body.longitude,
                 idempotency_key=idempotency_key)
         except travel_commands.TravelCommandError as exc:
             raise HTTPException(status_code=exc.status,

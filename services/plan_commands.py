@@ -65,7 +65,8 @@ def run_plan_command(user_id: int, operation: str, payload: dict,
     would wait for this transaction's lock. ``payload`` holds only what the
     client sent, so a retry replays even if the rates or the row moved."""
     import db as db_module
-    from services.commands import CommandError, InsufficientFunds, LoanNotFound
+    from services.commands import (CommandError, ConfirmationRequired,
+                                   InsufficientFunds, LoanNotFound)
 
     engine = IdempotencyEngine(
         operation=operation, errors=_ENGINE_ERRORS, mode=ClaimMode.CALLER_TXN,
@@ -104,6 +105,8 @@ def run_plan_command(user_id: int, operation: str, payload: dict,
         raise PlanCommandError(404, "LOAN_NOT_FOUND", "Loan not found.") from exc
     except InsufficientFunds as exc:
         raise PlanCommandError(422, "INSUFFICIENT_FUNDS", str(exc)) from exc
+    except ConfirmationRequired as exc:
+        raise PlanCommandError(422, "CONFIRMATION_REQUIRED", str(exc)) from exc
     except CommandError as exc:
         raise rejected(str(exc)) from exc
     return outcome

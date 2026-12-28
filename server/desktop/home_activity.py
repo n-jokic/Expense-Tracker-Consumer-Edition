@@ -58,6 +58,23 @@ class ExpenseListResponse(BaseModel):
     period: PeriodResponse
 
 
+class HistoryRow(ExpenseRow):
+    """A row of the Activity history. ``revision`` goes back as If-Match."""
+
+    date: date | None
+    amount: float
+    notes: str
+    revision: str
+
+
+class HistoryResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    total: int
+    offset: int
+    items: list[HistoryRow]
+
+
 class HomeResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -227,6 +244,19 @@ def register_home_activity_routes(api, current_user: Callable[..., dict[str, Any
                                    total_eur=float(result["total_eur"]),
                                    expenses=_expense_rows(result["expenses"]),
                                    period=selected)
+
+    @router.get("/activity/history", response_model=HistoryResponse,
+                responses=_ERROR_RESPONSES)
+    def history(search: str = Query("", max_length=240),
+                category: list[str] = Query([], max_length=100),
+                currency: list[str] = Query([], max_length=50),
+                deleted: bool = False,
+                limit: int = Query(50, ge=1, le=100),
+                offset: int = Query(0, ge=0),
+                user: dict[str, Any] = Depends(current_user)):
+        return finance.expense_history(
+            int(user["user_id"]), search=search, categories=category,
+            currencies=currency, deleted=deleted, limit=limit, offset=offset)
 
     @router.get("/home/charts", response_model=HomeChartsResponse, responses=_ERROR_RESPONSES)
     def home_charts(period: str = Query("current", max_length=20),
