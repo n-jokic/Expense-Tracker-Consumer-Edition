@@ -35,6 +35,7 @@ const proposalAnswer: AskResponse = {
     type: 'budget_change', category: 'Dining Out', amount_eur: 350,
     year: 2026, month: 10, proposed: true, requires_confirmation: true,
     message: 'Proposed change: set Dining Out budget to €350 — confirm to apply.',
+    current_eur: 200, revision: 'rev-1',
   },
   error: null, requires_local_model: false,
 };
@@ -47,8 +48,8 @@ const needsModel: AskResponse = {
 
 const aiNone: AiSettingsView = {
   ai_provider: 'none', ai_api_kind: null, ai_api_base: null, ai_api_model: null,
-  ai_local_model: null, ai_local_gpu_layers: null, ocr_cloud_fallback: false,
-  api_key_set: false, ai_local_runtime_ready: null,
+  ai_local_model: null, ai_local_gpu_layers: null,
+  revision: 'ai-rev', api_key_set: false, ai_local_runtime_ready: null,
   ai_local_runtime_diagnostic: null,
 };
 
@@ -82,7 +83,7 @@ describe('AskPage', () => {
     });
     render(<AskPage client={client} csrfToken="csrf" live />);
     expect(await screen.findByText(/Provider: API/)).toBeInTheDocument();
-    expect(screen.getByText(/sanitized aggregate figures/)).toBeInTheDocument();
+    expect(screen.getByText(/can include transaction descriptions, dates and amounts/)).toBeInTheDocument();
     expect(client.aiSettings).toHaveBeenCalledTimes(1);
   });
 
@@ -117,8 +118,90 @@ describe('AskPage', () => {
     expect(client.applyAskProposal).toHaveBeenCalledWith({
       type: 'budget_change', category: 'Dining Out', amount_eur: 350,
       year: 2026, month: 10, confirmed: true,
-    }, 'csrf', expect.any(String));
+    }, 'csrf', 'rev-1', expect.any(String));
     expect(await screen.findByText(/Budget updated/)).toBeInTheDocument();
+  });
+
+  async function openProposal(client: ApiClient) {
+    const view = render(<AskPage client={client} csrfToken="csrf" live />);
+    fireEvent.change(await screen.findByLabelText('Your question'),
+                     { target: { value: 'Set my Dining Out budget to 350' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Ask' }));
+    await screen.findByRole('button', { name: 'Apply change' });
+    return view;
+  }
+
+  it('shows the category, amount, period and current budget of a proposal', async () => {
+    await openProposal(baseClient({ ask: vi.fn().mockResolvedValue(proposalAnswer) }));
+    expect(screen.getByText('Category: Dining Out · New budget: €350.00 · Period: October 2026')).toBeInTheDocument();
+    expect(screen.getByText('Replaces the current budget of €200.00.')).toBeInTheDocument();
+  });
+
+  it('offers no Apply button when the proposal has no category', async () => {
+    const proposal = { ...proposalAnswer.proposal!, category: null, revision: undefined };
+    const client = baseClient({ ask: vi.fn().mockResolvedValue({ ...proposalAnswer, proposal }) });
+    render(<AskPage client={client} csrfToken="csrf" live />);
+    fireEvent.change(await screen.findByLabelText('Your question'), { target: { value: 'Set my budget to 350' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Ask' }));
+    expect(await screen.findByText(/No budget category was found/)).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Apply change' })).toBeNull();
+  });
+
+  it('sends one request on a double-click and removes the button after success', async () => {
+    const client = baseClient({ ask: vi.fn().mockResolvedValue(proposalAnswer) });
+    await openProposal(client);
+    const button = screen.getByRole('button', { name: 'Apply change' });
+    fireEvent.click(button);
+    fireEvent.click(button);
+    expect(await screen.findByText(/Budget updated/)).toBeInTheDocument();
+    expect(client.applyAskProposal).toHaveBeenCalledTimes(1);
+    expect(screen.queryByRole('button', { name: 'Apply change' })).toBeNull();
+  });
+
+  it('reuses the key after a lost response and a rerender', async () => {
+    const applyAskProposal = vi.fn()
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce({ applied: true, requires_confirmation: false, revision: 9 });
+    const client = baseClient({ ask: vi.fn().mockResolvedValue(proposalAnswer), applyAskProposal });
+    const view = await openProposal(client);
+    fireEvent.click(screen.getByRole('button', { name: 'Apply change' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('never applied twice');
+    view.rerender(<AskPage client={client} csrfToken="csrf" live />);
+    fireEvent.click(screen.getByRole('button', { name: 'Apply change' }));
+    expect(await screen.findByText(/Budget updated/)).toBeInTheDocument();
+    const [first, retry] = applyAskProposal.mock.calls;
+    expect(retry).toEqual(first);
+  });
+
+  it('uses another key for another proposal after a lost response', async () => {
+    const other = { ...proposalAnswer, proposal: { ...proposalAnswer.proposal!, amount_eur: 400 } };
+    const applyAskProposal = vi.fn()
+      .mockRejectedValueOnce(new TypeError('Failed to fetch'))
+      .mockResolvedValueOnce({ applied: true, requires_confirmation: false, revision: 9 });
+    const client = baseClient({
+      ask: vi.fn().mockResolvedValueOnce(proposalAnswer).mockResolvedValueOnce(other), applyAskProposal,
+    });
+    await openProposal(client);
+    fireEvent.click(screen.getByRole('button', { name: 'Apply change' }));
+    await screen.findByRole('alert');
+    fireEvent.click(screen.getByRole('button', { name: 'Ask' }));
+    await screen.findByText(/New budget: €400.00/);
+    fireEvent.click(screen.getByRole('button', { name: 'Apply change' }));
+    await screen.findByText(/Budget updated/);
+    const [first, second] = applyAskProposal.mock.calls;
+    expect(second[3]).not.toBe(first[3]);
+  });
+
+  it('drops a stale proposal and asks for a new one', async () => {
+    const conflict = Object.assign(new Error('This budget was changed after the proposal was made.'),
+                                   { status: 409, code: 'PROPOSAL_REVISION_CONFLICT' });
+    await openProposal(baseClient({
+      ask: vi.fn().mockResolvedValue(proposalAnswer),
+      applyAskProposal: vi.fn().mockRejectedValue(conflict),
+    }));
+    fireEvent.click(screen.getByRole('button', { name: 'Apply change' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent('changed after the proposal');
+    expect(screen.queryByRole('button', { name: 'Apply change' })).toBeNull();
   });
 
   it('reports the requires_local_model state honestly with the server message', async () => {
@@ -139,7 +222,8 @@ describe('AskPage', () => {
     const input = screen.getByLabelText('Your question') as HTMLInputElement;
     expect(input.value).toBe('How much did I spend?');
     // the handoff param is consumed — a reload does not re-ask
-    expect(window.location.search).toBe('');  });
+    expect(window.location.search).toBe('');
+  });
 
   it('fills the input from the legacy starter recipes without asking', async () => {
     const client = baseClient();

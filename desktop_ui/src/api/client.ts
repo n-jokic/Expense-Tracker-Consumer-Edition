@@ -350,6 +350,9 @@ export type AskProposal = {
   type: string; category: string | null; amount_eur: number | null;
   year: number | null; month: number | null; proposed?: boolean;
   requires_confirmation?: boolean; message?: string;
+  // The budget that the change replaces (null = none yet) and its revision,
+  // which apply sends back as If-Match. Absent when no category was found.
+  current_eur?: number | null; revision?: string;
 };
 export type AskResponse = {
   answer: string | null; tool_calls: AskToolCall[];
@@ -359,8 +362,8 @@ export type AskResponse = {
 };
 // The apply body carries the pinned proposal FIELDS + the explicit
 // confirmed flag (the UI Apply button IS the confirmation — proposals are
-// never auto-executed). Server-side it re-validates everything in
-// services.commands.set_budget exactly like the mobile apply contract.
+// never auto-executed). The server re-validates everything and answers 409
+// PROPOSAL_REVISION_CONFLICT when the budget changed since the proposal.
 export type AskApplyInput = {
   type: string; category?: string | null; amount_eur?: number | null;
   year?: number | null; month?: number | null; confirmed: boolean;
@@ -571,7 +574,7 @@ export function createApiClient(baseUrl = '') {
   }
 
   async function post<T>(path: string, body: unknown, csrfToken?: string,
-                         idempotencyKey?: string, revision?: number): Promise<T> {
+                         idempotencyKey?: string, revision?: number | string): Promise<T> {
     const response = await fetch(`${baseUrl}${path}`, {
       method: 'POST',
       credentials: 'include',
@@ -764,8 +767,8 @@ export function createApiClient(baseUrl = '') {
       post<AiTestSummaryResponse>('/api/web/v1/settings/ai/test-summary', {}, csrfToken, idempotencyKey),
     ask: (question: string, csrfToken: string) =>
       post<AskResponse>('/api/web/v1/ask', { question }, csrfToken),
-    applyAskProposal: (body: AskApplyInput, csrfToken: string, idempotencyKey?: string) =>
-      post<AskApplyResponse>('/api/web/v1/ask/apply', body, csrfToken, idempotencyKey),
+    applyAskProposal: (body: AskApplyInput, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      post<AskApplyResponse>('/api/web/v1/ask/apply', body, csrfToken, idempotencyKey, revision),
     mlModels: () => get<MlModelsResponse>('/api/web/v1/ml/models'),
     activateMlModel: (modelId: number, revision: number, csrfToken: string, idempotencyKey?: string) =>
       post<MlMutationResponse>(`/api/web/v1/ml/models/${modelId}/activate`, {}, csrfToken, idempotencyKey, revision),

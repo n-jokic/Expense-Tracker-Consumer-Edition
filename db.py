@@ -3311,7 +3311,7 @@ def can_delete_user_category(user_id, category):
             "budget_count": int(n_bud)}
 
 
-def add_budget(user_id, row):
+def add_budget(user_id, row, session=None):
     """Upsert a budget row: one row per (user, year, month, category,
     subcategory) scope — saving the same scope again updates it instead of
     creating a duplicate that would be double-counted."""
@@ -3320,7 +3320,7 @@ def add_budget(user_id, row):
     category = row.get("category", "") or ""
     subcategory = row.get("subcategory", "") or ""
     value = float(row.get("budgeted_eur", 0))
-    with get_session() as s:
+    with (nullcontext(session) if session is not None else get_session()) as s:
         obj = (s.query(Budget)
                .filter(Budget.user_id == user_id, Budget.year == year,
                        Budget.month == month, Budget.category == category,
@@ -3341,6 +3341,8 @@ def add_budget(user_id, row):
             log_audit(s, user_id, "CREATE", "budgets", "new", row)
             s.flush()
         except Exception:
+            if session is not None:
+                raise  # The caller owns the transaction and rolls it back.
             s.rollback()
             # Race: another writer inserted same scope — update it instead.
             obj = (s.query(Budget)

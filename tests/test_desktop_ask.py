@@ -20,6 +20,8 @@ Reference contract is the MOBILE wire (api.py:339 /api/v2/ask and :371
   (200 requires_confirmation), every field re-validated in
   services.commands.set_budget (CommandError -> 400 PROPOSAL_INVALID) and
   the agent-mutation counter records after each real application.
+  DESKTOP DELTA (NJO-11): the period and the proposal's revision (If-Match)
+  are required, a stale revision is 409 PROPOSAL_REVISION_CONFLICT.
   DESKTOP DELTA (family law): the mutation accepts an optional
   Idempotency-Key honored through the ONE shared durable-idempotency
   engine (services.idempotency) — a keyed retry replays byte-identically
@@ -43,14 +45,17 @@ import json
 import uuid
 from datetime import date, datetime
 
+import pytest
+
 import llm
 from auth import hash_password
-from db import (add_expense, delete_user_account, get_budgets,
-                get_settings, get_user_by_username, init_db, save_settings,
+from db import (add_budget, add_expense, delete_user_account, get_budgets,
+                get_expenses, get_settings, get_user_by_username, init_db, save_settings,
                 username_exists)
 
 DAY = date.today()
 THIS_YEAR, THIS_MONTH = DAY.year, DAY.month
+PERIOD = {"year": THIS_YEAR, "month": THIS_MONTH}
 
 
 def _budget_rows(user_id: int) -> list[dict]:
@@ -97,8 +102,17 @@ def _ask(client, question: str, csrf: str | None = None):
                        headers=headers)
 
 
-def _apply(client, body: dict, csrf: str | None = None, key: str | None = None):
+def _revision(user_id: int, category: str) -> str:
+    from services.budget_commands import budget_target
+    return budget_target(user_id, category=category, year=THIS_YEAR,
+                         month=THIS_MONTH)[1]
+
+
+def _apply(client, body: dict, csrf: str | None = None, key: str | None = None,
+           revision: str | None = None):
     headers = {}
+    if revision:
+        headers["If-Match"] = revision
     if csrf:
         headers["X-CSRF-Token"] = csrf
     if key:
@@ -281,7 +295,8 @@ def test_apply_small_confirmed_amount_applies_via_the_owning_service(
         tmp_path) -> None:
     client, csrf, uid = _web_session_user(tmp_path, "applyok")
     response = _apply(client, {"type": "budget_change", "category": "Dining Out",
-                               "amount_eur": 120.0, "confirmed": True}, csrf)
+                               "amount_eur": 120.0, **PERIOD, "confirmed": True},
+                      csrf, revision=_revision(uid, "Dining Out"))
     assert response.status_code == 200
     body = response.json()
     assert body["applied"] is True and body["requires_confirmation"] is False
@@ -296,7 +311,7 @@ def test_apply_small_confirmed_amount_applies_via_the_owning_service(
 def test_apply_large_amount_requires_confirmation_first(tmp_path) -> None:
     client, csrf, uid = _web_session_user(tmp_path, "applybig")
     response = _apply(client, {"type": "budget_change", "category": "Groceries",
-                               "amount_eur": 5000.0, "confirmed": False}, csrf)
+                               "amount_eur": 5000.0, **PERIOD, "confirmed": False}, csrf)
     assert response.status_code == 200
     body = response.json()
     assert body["applied"] is False and body["requires_confirmation"] is True
@@ -310,7 +325,7 @@ def test_apply_unknown_category_is_proposal_invalid(tmp_path) -> None:
     client, csrf, _uid = _web_session_user(tmp_path, "applycat")
     response = _apply(client, {"type": "budget_change",
                                "category": "Nonexistent Cat",
-                               "amount_eur": 10.0, "confirmed": True}, csrf)
+                               "amount_eur": 10.0, **PERIOD, "confirmed": True}, csrf)
     assert response.status_code == 400
     err = response.json()["error"]
     assert err["code"] == "PROPOSAL_INVALID"
@@ -330,7 +345,8 @@ def test_apply_is_rate_limited(tmp_path) -> None:
     save_settings(uid, {"agent_call_counts": [
         datetime.utcnow().isoformat() for _ in range(20)]})
     response = _apply(client, {"type": "budget_change", "category": "Dining Out",
-                               "amount_eur": 50.0, "confirmed": True}, csrf)
+                               "amount_eur": 50.0, **PERIOD, "confirmed": True},
+                      csrf, revision=_revision(uid, "Dining Out"))
     assert response.status_code == 429
     assert response.json()["error"]["code"] == "AGENT_MUTATION_RATE_LIMITED"
 
@@ -338,10 +354,11 @@ def test_apply_is_rate_limited(tmp_path) -> None:
 def test_apply_idempotent_key_replays_without_a_second_write(tmp_path) -> None:
     client, csrf, uid = _web_session_user(tmp_path, "applyidem")
     body = {"type": "budget_change", "category": "Dining Out",
-            "amount_eur": 80.0, "confirmed": True}
-    first = _apply(client, body, csrf, key="ask-apply-1")
+            "amount_eur": 80.0, **PERIOD, "confirmed": True}
+    revision = _revision(uid, "Dining Out")
+    first = _apply(client, body, csrf, key="ask-apply-1", revision=revision)
     assert first.status_code == 200 and first.json()["applied"] is True
-    second = _apply(client, body, csrf, key="ask-apply-1")
+    second = _apply(client, body, csrf, key="ask-apply-1", revision=revision)
     assert second.status_code == 200
     assert second.json() == first.json(), "a keyed retry replays byte-identically"
     counts = (get_settings(uid) or {}).get("agent_call_counts") or []
@@ -354,12 +371,14 @@ def test_apply_idempotent_key_replays_without_a_second_write(tmp_path) -> None:
 def test_apply_key_reuse_with_different_payload_conflicts(tmp_path) -> None:
     client, csrf, uid = _web_session_user(tmp_path, "applyconflict")
     first = _apply(client, {"type": "budget_change", "category": "Dining Out",
-                            "amount_eur": 30.0, "confirmed": True},
-                   csrf, key="ask-apply-2")
+                            "amount_eur": 30.0, **PERIOD, "confirmed": True},
+                   csrf, key="ask-apply-2",
+                   revision=_revision(uid, "Dining Out"))
     assert first.status_code == 200
     second = _apply(client, {"type": "budget_change", "category": "Groceries",
-                             "amount_eur": 30.0, "confirmed": True},
-                    csrf, key="ask-apply-2")
+                             "amount_eur": 30.0, **PERIOD, "confirmed": True},
+                    csrf, key="ask-apply-2",
+                    revision=_revision(uid, "Groceries"))
     assert second.status_code == 409
     assert second.json()["error"]["code"] == "IDEMPOTENCY_KEY_REUSED"
     # The conflicted attempt wrote nothing.
@@ -371,7 +390,8 @@ def test_apply_key_reuse_with_different_payload_conflicts(tmp_path) -> None:
 def test_apply_without_key_writes_directly_like_mobile(tmp_path) -> None:
     client, csrf, uid = _web_session_user(tmp_path, "applynokey")
     response = _apply(client, {"type": "budget_change", "category": "Travel",
-                               "amount_eur": 200.0, "confirmed": True}, csrf)
+                               "amount_eur": 200.0, **PERIOD, "confirmed": True},
+                      csrf, revision=_revision(uid, "Travel"))
     assert response.status_code == 200
     assert response.json()["applied"] is True
     assert any(float(rec.get("budgeted_eur") or 0) == 200.0
@@ -389,7 +409,7 @@ def test_proposal_period_pins_apply_to_that_period(tmp_path) -> None:
     body = {"type": prop["type"], "category": prop["category"],
             "amount_eur": prop["amount_eur"], "year": prop["year"],
             "month": prop["month"], "confirmed": True}
-    response = _apply(client, body, csrf)
+    response = _apply(client, body, csrf, revision=prop["revision"])
     assert response.status_code == 200
     assert response.json()["affected_ids"] == [
         f"{prop['year']}-{prop['month']:02d}:Dining Out"]
@@ -398,3 +418,150 @@ def test_proposal_period_pins_apply_to_that_period(tmp_path) -> None:
     rows = [rec for rec in _budget_rows(uid)
             if rec.get("category") == "Dining Out"]
     assert rows, "the applied budget exists for the pinned period"
+
+
+# ── NJO-11: replay at the cap, revision checks, read-only Ask ────────────────
+
+def _change(amount: float = 80.0, category: str = "Dining Out") -> dict:
+    return {"type": "budget_change", "category": category,
+            "amount_eur": amount, **PERIOD, "confirmed": True}
+
+
+def _ticks(user_id: int) -> int:
+    return len((get_settings(user_id) or {}).get("agent_call_counts") or [])
+
+
+def test_completed_key_replays_at_the_cap_and_a_fresh_one_is_limited(
+        tmp_path, monkeypatch) -> None:
+    from services import commands
+    monkeypatch.setattr(commands, "MAX_AGENT_MUTATIONS_PER_DAY", 1)
+    client, csrf, uid = _web_session_user(tmp_path, "cap1")
+    revision = _revision(uid, "Dining Out")
+    first = _apply(client, _change(), csrf, key="k1", revision=revision)
+    assert first.status_code == 200
+    # The write moved the revision and used the whole quota. The retry sends
+    # the old revision, as a client with a lost response does.
+    replay = _apply(client, _change(), csrf, key="k1", revision=revision)
+    assert (replay.status_code, replay.json()) == (200, first.json())
+    fresh = _apply(client, _change(90.0), csrf, key="k2",
+                   revision=_revision(uid, "Dining Out"))
+    assert fresh.status_code == 429
+    assert _ticks(uid) == 1
+    assert [row["budgeted_eur"] for row in _budget_rows(uid)] == [80.0]
+    # The rejected claim was rolled back: the key works once quota is free.
+    save_settings(uid, {"agent_call_counts": []})
+    again = _apply(client, _change(90.0), csrf, key="k2",
+                   revision=_revision(uid, "Dining Out"))
+    assert again.status_code == 200
+
+
+def test_stale_or_missing_revision_writes_nothing(tmp_path) -> None:
+    client, csrf, uid = _web_session_user(tmp_path, "stale")
+    prop = _ask(client, "Set my Dining Out budget to 80", csrf).json()["proposal"]
+    assert prop["current_eur"] is None
+    missing = _apply(client, _change(), csrf, key="k1")
+    assert missing.status_code == 428
+    assert missing.json()["error"]["code"] == "PROPOSAL_REVISION_REQUIRED"
+    # An unrelated write does not make the proposal stale, the same budget does.
+    add_budget(uid, {**PERIOD, "category": "Groceries", "budgeted_eur": 10.0})
+    assert _revision(uid, "Dining Out") == prop["revision"]
+    add_budget(uid, {**PERIOD, "category": "Dining Out", "budgeted_eur": 55.0})
+    stale = _apply(client, _change(), csrf, key="k1", revision=prop["revision"])
+    assert stale.status_code == 409
+    assert stale.json()["error"]["code"] == "PROPOSAL_REVISION_CONFLICT"
+    assert {row["category"]: row["budgeted_eur"] for row in _budget_rows(uid)} \
+        == {"Groceries": 10.0, "Dining Out": 55.0}
+    assert _ticks(uid) == 0
+    renewed = _ask(client, "Set my Dining Out budget to 80", csrf).json()["proposal"]
+    assert renewed["current_eur"] == 55.0
+    assert _apply(client, _change(), csrf, key="k1",
+                  revision=renewed["revision"]).status_code == 200
+
+
+def test_apply_requires_the_displayed_period(tmp_path) -> None:
+    client, csrf, uid = _web_session_user(tmp_path, "period")
+    body = {key: value for key, value in _change().items() if key != "month"}
+    response = _apply(client, body, csrf, revision=_revision(uid, "Dining Out"))
+    assert response.status_code == 400
+    assert response.json()["error"]["code"] == "PROPOSAL_INVALID"
+    assert _budget_rows(uid) == []
+
+
+def test_failure_before_the_commit_leaves_nothing_behind(
+        tmp_path, monkeypatch) -> None:
+    from services import budget_commands, commands
+    _client, _csrf, uid = _web_session_user(tmp_path, "rollback")
+    args = dict(category="Dining Out", amount_eur=80.0, **PERIOD, confirmed=True,
+                if_match=_revision(uid, "Dining Out"), idempotency_key="k1")
+
+    def _broken(*_args, **_kwargs):
+        raise OSError("disk full")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(commands, "record_agent_mutation", _broken)
+        with pytest.raises(OSError):
+            budget_commands.apply_budget_proposal(uid, **args)
+    assert _budget_rows(uid) == [] and _ticks(uid) == 0
+    assert budget_commands.apply_budget_proposal(uid, **args).changed
+    assert _ticks(uid) == 1
+
+
+@pytest.mark.parametrize("keys, applied", [
+    (["same"] * 4, 4), (["a", "b", "c", "d"], 1), ([None] * 4, 1)])
+def test_parallel_applies_write_once(tmp_path, keys, applied) -> None:
+    from concurrent.futures import ThreadPoolExecutor
+    from services import budget_commands
+    _client, _csrf, uid = _web_session_user(tmp_path, "parallel")
+    revision = _revision(uid, "Dining Out")
+
+    def _run(key):
+        try:
+            return budget_commands.apply_budget_proposal(
+                uid, category="Dining Out", amount_eur=80.0, **PERIOD,
+                confirmed=True, if_match=revision, idempotency_key=key)
+        except budget_commands.ProposalRevisionConflict:
+            return None
+
+    with ThreadPoolExecutor(4) as pool:
+        results = [result for result in pool.map(_run, keys) if result]
+    assert len(results) == applied and len(set(results)) == 1
+    assert _ticks(uid) == 1
+
+
+def test_one_users_key_and_revision_do_not_reach_another_user(tmp_path) -> None:
+    client_a, csrf_a, uid_a = _web_session_user(tmp_path, "keys-a")
+    client_b, csrf_b, uid_b = _web_session_user(tmp_path, "keys-b")
+    for client, csrf, uid in ((client_a, csrf_a, uid_a), (client_b, csrf_b, uid_b)):
+        assert _apply(client, _change(), csrf, key="shared",
+                      revision=_revision(uid, "Dining Out")).status_code == 200
+        assert _ticks(uid) == 1 and len(_budget_rows(uid)) == 1
+
+
+def test_the_model_cannot_write_through_ask(tmp_path, monkeypatch) -> None:
+    client, csrf, uid = _web_session_user(tmp_path, "readonly")
+    from crypto import encrypt_str
+    save_settings(uid, {"ai_provider": "api", "ai_api_kind": "openai_compatible",
+                        "ai_api_base": "https://stub.invalid/v1",
+                        "ai_api_model": "stub-model",
+                        "ai_api_key_enc": encrypt_str("sk-test-key-1234567890")})
+    replies = iter([
+        json.dumps({"tool": "add_expense", "arguments": {
+            "description": "sk-test-key-1234567890", "amount_eur": 5,
+            "confirm": True}}),
+        json.dumps({"tool": "__answer__"}), "Done."])
+
+    def _fake_post(_url, **_kwargs):
+        from types import SimpleNamespace
+        reply = next(replies)
+        return SimpleNamespace(status_code=200, headers={},
+                               raise_for_status=lambda: None,
+                               json=lambda: {"choices": [
+                                   {"message": {"content": reply}}]})
+
+    monkeypatch.setattr(llm.requests, "post", _fake_post)
+    response = _ask(client, "What mindset should I have about money?", csrf)
+    assert response.status_code == 200
+    call = response.json()["tool_calls"][0]
+    assert call["error"] == "tool not allowed: add_expense"
+    assert "sk-test-key" not in response.text
+    assert get_expenses(uid).empty and _ticks(uid) == 0

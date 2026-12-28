@@ -2037,19 +2037,14 @@ def apply_auto_allocations(user_id: int, *, income_amount_eur: float,
     return summary
 
 
-def set_budget(user_id: int, category: str, amount_eur: float,
-               year: int | None = None, month: int | None = None) -> CommandResult:
-    """Apply one confirmed budget change from an advisor proposal (L3).
-
-    Every field is re-validated server-side; db.add_budget upserts and
-    audit-logs in a single transaction, then the shared data revision is
-    bumped so open browser sessions refresh. Raises CommandError on any
-    invalid input — callers must never trust the stored proposal blindly."""
+def validate_budget_change(user_id: int, category: str, amount_eur: float,
+                           year: int | None = None, month: int | None = None
+                           ) -> tuple[int, int, str, float]:
+    """Checked ``(year, month, category, amount)`` of one budget change.
+    Raises CommandError on any invalid input."""
     import math
 
     from datetime import date as _date
-
-    from db import add_budget as _db_add
 
     # #16: budgets may target any category in the user's effective taxonomy,
     # including freshly added custom ones — the static CAT_LIST no longer rules.
@@ -2073,8 +2068,23 @@ def set_budget(user_id: int, category: str, amount_eur: float,
         raise CommandError("budget period must be a valid year/month")
     if not (2000 <= yr <= 2100 and 1 <= mo <= 12):
         raise CommandError("budget period out of range")
+    return yr, mo, cat, round(amount, 2)
+
+
+def set_budget(user_id: int, category: str, amount_eur: float,
+               year: int | None = None, month: int | None = None) -> CommandResult:
+    """Apply one confirmed budget change from an advisor proposal (L3).
+
+    Every field is re-validated server-side; db.add_budget upserts and
+    audit-logs in a single transaction, then the shared data revision is
+    bumped so open browser sessions refresh. Raises CommandError on any
+    invalid input — callers must never trust the stored proposal blindly."""
+    from db import add_budget as _db_add
+
+    yr, mo, cat, amount = validate_budget_change(
+        user_id, category, amount_eur, year=year, month=month)
     _db_add(user_id, {"year": yr, "month": mo, "category": cat,
-                      "subcategory": "", "budgeted_eur": round(amount, 2)})
+                      "subcategory": "", "budgeted_eur": amount})
     return CommandResult(changed=True, revision=_bump(user_id),
                          affected_ids=(f"{yr}-{mo:02d}:{cat}",))
 
@@ -2860,11 +2870,11 @@ def confirm_threshold_eur(user_id: int) -> float:
     return v if v > 0 else DEFAULT_CONFIRM_THRESHOLD_EUR
 
 
-def mutations_last_24h(user_id: int) -> int:
+def mutations_last_24h(user_id: int, session=None) -> int:
     """Count of agent mutations in the trailing 24h (pruned on read)."""
     from datetime import datetime as _dt, timedelta
     from db import get_settings, save_settings
-    st = get_settings(int(user_id)) or {}
+    st = get_settings(int(user_id), session=session) or {}
     raw = list(st.get("agent_call_counts") or [])
     now = _dt.utcnow()
     fresh = []
@@ -2877,20 +2887,22 @@ def mutations_last_24h(user_id: int) -> int:
             continue
     if len(fresh) != len(raw):
         try:
-            save_settings(int(user_id), {"agent_call_counts": fresh})
+            save_settings(int(user_id), {"agent_call_counts": fresh},
+                          session=session)
         except Exception:
             pass
     return len(fresh)
 
 
-def record_agent_mutation(user_id: int) -> int:
+def record_agent_mutation(user_id: int, session=None) -> int:
     from datetime import datetime as _dt
     from db import get_settings, save_settings
-    mutations_last_24h(int(user_id))                  # prune first
-    st = get_settings(int(user_id)) or {}
+    mutations_last_24h(int(user_id), session=session)  # prune first
+    st = get_settings(int(user_id), session=session) or {}
     calls = list(st.get("agent_call_counts") or [])
     calls.append(_dt.utcnow().isoformat())
-    save_settings(int(user_id), {"agent_call_counts": calls})
+    save_settings(int(user_id), {"agent_call_counts": calls},
+                  session=session)
     return len(calls)
 
 
@@ -2898,6 +2910,6 @@ def mutation_requires_confirmation(user_id: int, amount_eur: float) -> bool:
     return float(amount_eur) > confirm_threshold_eur(int(user_id))
 
 
-def mutation_rate_limited(user_id: int) -> bool:
-    return mutations_last_24h(int(user_id)) >= MAX_AGENT_MUTATIONS_PER_DAY
+def mutation_rate_limited(user_id: int, session=None) -> bool:
+    return mutations_last_24h(int(user_id), session=session) >= MAX_AGENT_MUTATIONS_PER_DAY
 

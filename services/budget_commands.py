@@ -50,7 +50,12 @@ Failure semantics (receipt_commands pattern):
   budgets → BudgetNotFound (404 BUDGET_NOT_FOUND); unexpected exceptions
   propagate unchanged after the release.
 
-Optimistic concurrency (If-Match / revision checks) is NOT applicable to
+Ask proposals (NJO-11) are the exception to both rules above.
+apply_budget_proposal runs its claim, revision check, agent cap, write,
+counter tick and stored result in ONE transaction (CALLER_TXN), and the
+proposal carries a revision of the budget it was made for.
+
+For the Plan mutations, optimistic concurrency (If-Match) is NOT applicable to
 budget rows: the Budget model has no per-row revision column (db.py:484-498,
 uq_budget_scope is the only constraint) and no soft delete — the shared
 data-revision bump after each write is what desktop clients refresh on.
@@ -59,19 +64,21 @@ data-revision bump after each write is what desktop clients refresh on.
 from __future__ import annotations
 
 import math
+from contextlib import nullcontext
 from dataclasses import dataclass
 from datetime import date
 
 from domain.money import MAX_SAVINGS_TARGET, SUPPORTED_CURRENCIES, get_rates, to_eur
 from services.idempotency import (ClaimMode, ErrorMap, IdempotencyEngine,
                                   ReleasePolicy, canonical_request_hash,
-                                  run_idempotent)
+                                  run_idempotent, store_result_on_marker)
 
 # Shared operation scopes inside mutation_idempotency (one per wire
 # endpoint, mirroring receipt_commands.OPERATION / 5A-1 import saves).
 UPSERT_OPERATION = "plan.budget_upsert"
 DELETE_OPERATION = "plan.budget_delete"
 OVERALL_OPERATION = "plan.budget_overall"
+PROPOSAL_OPERATION = "ask.proposal_apply"
 
 # set_budget ceiling (commands.py:1947-1949 "flat 1M ceiling").
 MAX_BUDGET_EUR = 1_000_000.0
@@ -122,6 +129,22 @@ class BudgetIdempotencyInvalid(BudgetCommandError):
 
 class BudgetIdempotencyUnknownOutcome(BudgetCommandError):
     status = 409
+
+
+class ProposalInvalid(BudgetCommandError):
+    status = 400
+
+
+class ProposalRevisionRequired(BudgetCommandError):
+    status = 428
+
+
+class ProposalRevisionConflict(BudgetCommandError):
+    status = 409
+
+
+class AgentMutationLimit(BudgetCommandError):
+    status = 429
 
 
 _ENGINE_ERRORS = ErrorMap(
@@ -385,6 +408,102 @@ def set_overall_budget(user_id: int, *, amount: float,
         outcome=lambda revision: _outcome_and_cache(True, revision, ()),
         decode=_decode_stored,
     )
+
+
+def budget_target(user_id: int, *, category: str, year: int, month: int,
+                  session=None) -> tuple[float | None, str]:
+    """``(budgeted_eur, revision)`` of the row that a proposal would change.
+    None = no budget yet. The revision is a digest of only this row, so an
+    unrelated write does not make a proposal stale."""
+    import db as db_module
+    with (nullcontext(session) if session is not None
+          else db_module.get_session()) as s:
+        row = (s.query(db_module.Budget)
+               .filter_by(user_id=int(user_id), year=year, month=month,
+                          category=category, subcategory="").first())
+        current = float(row.budgeted_eur or 0.0) if row is not None else None
+    return current, canonical_request_hash({
+        "year": year, "month": month, "category": category,
+        "budgeted_eur": current})
+
+
+def apply_budget_proposal(user_id: int, *, category: str | None,
+                          amount_eur: float | None, year: int | None,
+                          month: int | None, confirmed: bool,
+                          if_match: str | None,
+                          idempotency_key: str | None = None
+                          ) -> BudgetSaveOutcome | None:
+    """Apply one Ask proposal exactly once per Idempotency-Key.
+
+    Returns None when the amount needs an explicit confirmation first.
+
+    A committed key replays before every other check, so a retry still
+    succeeds after the write moved the revision or reached the agent cap.
+    Any rejection rolls the claim back, so the same key can try again."""
+    import db as db_module
+    from services import commands
+
+    engine = IdempotencyEngine(
+        operation=PROPOSAL_OPERATION, errors=_ENGINE_ERRORS,
+        mode=ClaimMode.CALLER_TXN,
+        release_policy=ReleasePolicy.NEVER_RELEASE_ON_UNKNOWN,
+        hash_allow_nan=False)
+    payload_hash = engine.request_hash({
+        "category": category, "amount_eur": amount_eur, "year": year,
+        "month": month, "confirmed": confirmed})
+    if idempotency_key:
+        stored = engine.lookup_committed(int(user_id), idempotency_key,
+                                         payload_hash)
+        if stored is not None:
+            return _decode_stored(stored)
+
+    if year is None or month is None:
+        raise ProposalInvalid({
+            "code": "PROPOSAL_INVALID",
+            "message": "The proposal must name its year and month."})
+    try:
+        yr, mo, cat, amount = commands.validate_budget_change(
+            int(user_id), category, amount_eur, year=year, month=month)
+    except commands.CommandError as exc:
+        raise ProposalInvalid({
+            "code": "PROPOSAL_INVALID", "message": str(exc)}) from exc
+    if not confirmed and commands.mutation_requires_confirmation(
+            int(user_id), amount):
+        return None
+    if if_match is None:
+        raise ProposalRevisionRequired({
+            "code": "PROPOSAL_REVISION_REQUIRED",
+            "message": "If-Match revision is required"})
+
+    with db_module.get_session() as session:
+        marker, stored = engine.claim_on_session(
+            session, int(user_id), idempotency_key, payload_hash)
+        if stored is not None:
+            return _decode_stored(stored)
+        # The bump comes before the checks because it takes the write lock:
+        # nobody can change the budget or the counter until the commit.
+        revision = db_module.bump_data_revision(int(user_id), session=session)
+        _current, target_revision = budget_target(
+            user_id, category=cat, year=yr, month=mo, session=session)
+        if if_match.strip().strip('"') != target_revision:
+            raise ProposalRevisionConflict({
+                "code": "PROPOSAL_REVISION_CONFLICT",
+                "message": "This budget was changed after the proposal was "
+                           "made, so nothing was applied. Ask again to get "
+                           "a new proposal."})
+        if commands.mutation_rate_limited(int(user_id), session=session):
+            raise AgentMutationLimit({
+                "code": "AGENT_MUTATION_RATE_LIMITED",
+                "message": "agent mutation cap reached "
+                           f"({commands.MAX_AGENT_MUTATIONS_PER_DAY}/24h)"})
+        db_module.add_budget(int(user_id), {
+            "year": yr, "month": mo, "category": cat, "subcategory": "",
+            "budgeted_eur": amount}, session=session)
+        commands.record_agent_mutation(int(user_id), session=session)
+        outcome, cache = _outcome_and_cache(
+            True, revision, (f"{yr}-{mo:02d}:{cat}",))
+        store_result_on_marker(marker, cache)
+    return outcome
 
 
 def list_budget_rows(user_id: int, year: int | None = None,

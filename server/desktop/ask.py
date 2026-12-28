@@ -13,14 +13,14 @@ inspiration only). Mirrored semantics:
   response carries ``requires_local_model=true`` plus a helpful message —
   the mobile shape, minus mobile's sync ``protocol_version`` (sync is not
   a desktop concern — documented wire delta).
-* Apply mirrors api.py apply EXACTLY: the rolling-24h agent cap (429
+* Apply has the outcomes of api.py apply: the rolling-24h agent cap (429
   AGENT_MUTATION_RATE_LIMITED), budget_change-only (422
   UNSUPPORTED_PROPOSAL_TYPE), the confirm-threshold gate (200
   requires_confirmation with threshold_eur), full server-side
-  re-validation in services.commands.set_budget (CommandError -> 400
-  PROPOSAL_INVALID), and the agent-mutation counter tick after each real
-  application. The proposal is never trusted blindly; set_budget
-  re-validates every field and the write lands in ONE audited command.
+  re-validation (400 PROPOSAL_INVALID), and the agent-mutation counter
+  tick after each real application. The proposal is never trusted blindly.
+  Unlike mobile, the year and month are required: only the period that the
+  user saw may change.
 
 DESKTOP DELTAS from the mobile wire (each deliberate):
 
@@ -29,22 +29,21 @@ DESKTOP DELTAS from the mobile wire (each deliberate):
    cannot answer and a provider is actually usable from the user's stored
    AI settings, the full bounded orchestrator (``orchestrate``) answers —
    legacy-parity with app_pages/ask.py, which has always allowed API
-   providers, and consistent with the Wave 8-B disclosure posture: the
-   Ask page carries the verbatim W8-B copy about what reaches an external
-   provider, and the AI-01 sanitizer modes are provider-aware INSIDE the
-   orchestrator (external prompts carry redacted aggregates only). A
+   providers. The Ask page says what reaches an external provider, and the
+   AI-01 sanitizer modes are provider-aware INSIDE the orchestrator
+   (external prompts carry redacted tool results, which can include
+   transaction rows). A
    LOCAL provider counts as usable only when ``llm.local_runtime_status``
    is ready; anything else reports ``requires_local_model=true`` honestly.
-2. Idempotency law. The apply mutation accepts an OPTIONAL
-   Idempotency-Key honored through the ONE shared durable-idempotency
-   engine (services/idempotency.py, the settings/budgets family engine:
-   SEPARATE_TXN claim + release-on-failure, amounts hashed
-   ``allow_nan=False``). The execute step is the OWNING command service
-   (services.commands.set_budget) plus its counter tick — both run only
-   on a fresh attempt, so a keyed retry replays byte-identically without
-   a second write or a second tick; key reuse with a different payload is
-   409 IDEMPOTENCY_KEY_REUSED; a crash-window claim replays as 409
-   IDEMPOTENCY_UNKNOWN_OUTCOME — never a fabricated success.
+   The planner runs with ``read_only=True``: this page has no confirm or
+   undo card, so a model may not run a mutation tool.
+2. Idempotency and revision. Apply accepts an OPTIONAL Idempotency-Key and
+   REQUIRES the proposal's ``revision`` as If-Match (428 without it, 409
+   PROPOSAL_REVISION_CONFLICT when that budget changed since). The claim,
+   the checks, the write, the counter tick and the stored result share ONE
+   transaction in services.budget_commands.apply_budget_proposal. A
+   committed key replays before the cap and the revision check; key reuse
+   with a different payload is 409 IDEMPOTENCY_KEY_REUSED.
 3. CSRF. Both routes are POSTs and take the desktop family CSRF guard
    (``require_csrf``): session-cookie callers present X-CSRF-Token,
    pure-bearer callers (the mobile-style path) are accepted without a
@@ -64,9 +63,7 @@ DESKTOP DELTAS from the mobile wire (each deliberate):
 
 Layering: this module holds no sessions and no ORM references. Ask
 delegates to ai.orchestrator — the owning service for ask, exactly the
-layer api.py calls. Apply delegates to services.commands (the owning
-command service); the idempotency claim rides the shared engine, whose
-only persistence is through the existing db helpers.
+layer api.py calls. Apply delegates to services.budget_commands.
 """
 
 from __future__ import annotations
@@ -86,16 +83,14 @@ _ERROR_RESPONSES = {status: {"model": ErrorResponse}
 _ASK_ERROR_RESPONSES = _ERROR_RESPONSES
 # Apply adds the mobile-mirroring outcomes (400 PROPOSAL_INVALID, 429
 # agent cap) plus the desktop idempotency outcomes (400 invalid key,
-# 409 reuse/unknown).
+# 409 reuse/unknown) and the revision check (428 missing, 409 stale).
 _APPLY_ERROR_RESPONSES = _error_responses(
-    400, 401, 403, 404, 405, 409, 422, 429, 500)
+    400, 401, 403, 404, 405, 409, 422, 428, 429, 500)
 
 # Outbound text cap for composed answers (the coach composer joins up to
 # four deterministic paragraphs; 2000 chars keeps every legitimate shape
 # whole while bounding the wire).
 _MAX_OUTBOUND_TEXT_LEN = 2000
-
-_APPLY_OPERATION = "ask.proposal_apply"
 
 
 class AskQuestionRequest(BaseModel):
@@ -137,7 +132,7 @@ class AskResponse(BaseModel):
 
 class ApplyProposalRequest(BaseModel):
     """The phone-side confirmation body, field-for-field from api.py.
-    Re-validated server-side via services.commands.set_budget — the
+    Re-validated in services.budget_commands.apply_budget_proposal — the
     transmitted proposal is never trusted blindly."""
 
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
@@ -160,52 +155,6 @@ class ApplyProposalResponse(BaseModel):
     threshold_eur: float | None = None
     revision: int | None = None
     affected_ids: list[str] = Field(default_factory=list, max_length=10)
-
-
-# ── Typed idempotency outcomes (the ErrorMap factories) ─────────────────────
-
-class _KeyReused(Exception):
-    """Same Idempotency-Key, different payload — 409 IDEMPOTENCY_KEY_REUSED."""
-
-
-class _KeyInvalid(Exception):
-    """Malformed Idempotency-Key — 400 IDEMPOTENCY_KEY_INVALID."""
-
-
-class _UnknownOutcome(Exception):
-    """A claim with no decodable stored result — 409
-    IDEMPOTENCY_UNKNOWN_OUTCOME (verify the budget, retry with a NEW key)."""
-
-
-def _session_factory():
-    """Transactional session (db.get_session commits on clean exit) — the
-    engine's only sanctioned session source."""
-    from db import get_session
-    return get_session()
-
-
-def _engine():
-    """The shared durable-idempotency engine bound to the ask-apply scope
-    (SEPARATE_TXN claim + release-on-failure: the underlying write is
-    db.add_budget, an upsert-by-scope that cannot double-write, so a
-    failed attempt is burn-safe — the budgets family policy)."""
-    from services.idempotency import (ClaimMode, ErrorMap, IdempotencyEngine,
-                                      ReleasePolicy)
-    return IdempotencyEngine(
-        operation=_APPLY_OPERATION,
-        errors=ErrorMap(
-            on_conflict=lambda exc: _KeyReused(str(exc)),
-            on_invalid=lambda exc: _KeyInvalid(str(exc)),
-            on_unknown=lambda exc: _UnknownOutcome(
-                "The outcome of a previous attempt with this Idempotency-Key "
-                "is unknown — verify your budgets, then retry with a NEW "
-                "key."),
-        ),
-        mode=ClaimMode.SEPARATE_TXN,
-        release_policy=ReleasePolicy.RELEASE_ON_FAILURE,
-        hash_allow_nan=False,
-        session_factory=_session_factory,
-    )
 
 
 def _outbound_text(text: Any) -> str | None:
@@ -233,6 +182,9 @@ def _sanitize_ask_result(result: dict[str, Any]) -> dict[str, Any]:
     tool_calls = []
     for call in out.get("tool_calls") or []:
         call = dict(call)
+        # A model writes the arguments, so they need the same pass.
+        call["arguments"] = sanitize_tool_result(
+            dict(call.get("arguments") or {}), external=False)
         if isinstance(call.get("result"), dict):
             call["result"] = sanitize_tool_result(call["result"],
                                                   external=False)
@@ -276,7 +228,8 @@ def _planner_turn(user_id: int, question: str) -> dict[str, Any]:
                 "Settings → AI assistant.")
     from ai.orchestrator import orchestrate
 
-    return dict(orchestrate(user_id, question, settings))
+    # Ask only reads: a model must not write, not even with confirm=true.
+    return dict(orchestrate(user_id, question, settings, read_only=True))
 
 
 def register_ask_routes(
@@ -297,6 +250,7 @@ def register_ask_routes(
         user: dict[str, Any] = Depends(csrf_guard),
     ) -> AskResponse:
         from ai.orchestrator import try_deterministic
+        from services.budget_commands import budget_target
 
         user_id = int(user["user_id"])
         # Deterministic-FIRST with inert settings — exactly the mobile call:
@@ -305,6 +259,14 @@ def register_ask_routes(
         if result is None:
             result = _planner_turn(user_id, body.question)
         sanitized = _sanitize_ask_result(dict(result))
+        proposal = sanitized.get("proposal")
+        if proposal and proposal.get("category"):
+            # Added after the sanitizer, which redacts long hex strings.
+            current, revision = budget_target(
+                user_id, category=proposal["category"],
+                year=proposal["year"], month=proposal["month"])
+            proposal["current_eur"] = current
+            proposal["revision"] = revision
         return AskResponse(
             answer=sanitized.get("answer"),
             tool_calls=sanitized.get("tool_calls") or [],
@@ -321,74 +283,31 @@ def register_ask_routes(
         body: ApplyProposalRequest,
         idempotency_key: str | None = Header(
             default=None, alias="Idempotency-Key"),
+        if_match: str | None = Header(default=None, alias="If-Match"),
         user: dict[str, Any] = Depends(csrf_guard),
     ) -> ApplyProposalResponse:
-        from services import commands as _cmd
-        from services.idempotency import run_idempotent
+        from services import budget_commands
+        from services.commands import confirm_threshold_eur
 
         user_id = int(user["user_id"])
-        # Mobile order, mirrored exactly: cap -> type gate -> threshold gate
-        # -> owning-command write (+ counter tick) -> applied response.
-        if _cmd.mutation_rate_limited(user_id):
-            raise HTTPException(status_code=429, detail={
-                "code": "AGENT_MUTATION_RATE_LIMITED",
-                "message": (f"agent mutation cap reached "
-                            f"({_cmd.MAX_AGENT_MUTATIONS_PER_DAY}/24h)")})
         if body.type != "budget_change":
             raise HTTPException(status_code=422, detail={
                 "code": "UNSUPPORTED_PROPOSAL_TYPE",
                 "message": "unsupported proposal type"})
-        amount = float(body.amount_eur or 0)
-        if not body.confirmed and _cmd.mutation_requires_confirmation(
-                user_id, amount):
+        try:
+            outcome = budget_commands.apply_budget_proposal(
+                user_id, category=body.category, amount_eur=body.amount_eur,
+                year=body.year, month=body.month, confirmed=body.confirmed,
+                if_match=if_match, idempotency_key=idempotency_key)
+        except budget_commands.BudgetCommandError as exc:
+            raise HTTPException(status_code=exc.status,
+                                detail=exc.detail) from exc
+        if outcome is None:
             return ApplyProposalResponse(
                 applied=False, requires_confirmation=True,
-                threshold_eur=_cmd.confirm_threshold_eur(user_id))
-        proposal_payload = {
-            "type": body.type, "category": body.category,
-            "amount_eur": body.amount_eur, "year": body.year,
-            "month": body.month, "confirmed": body.confirmed,
-        }
-
-        def _execute(_validated: Any):
-            result = _cmd.set_budget(user_id, str(body.category or ""),
-                                     amount, year=body.year, month=body.month)
-            # Mobile records the agent mutation after the write; inside the
-            # engine's execute step it ticks exactly once per key (replays
-            # never re-enter execute).
-            _cmd.record_agent_mutation(user_id)
-            return result
-
-        def _outcome(result: Any) -> tuple[Any, dict]:
-            return result, {"changed": bool(result.changed),
-                            "revision": result.revision,
-                            "affected_ids": list(result.affected_ids)}
-
-        try:
-            result = run_idempotent(
-                _engine(), user_id, proposal_payload, idempotency_key,
-                execute=_execute, outcome=_outcome)
-        except _cmd.IdempotencyConflict as exc:
-            raise HTTPException(status_code=409, detail={
-                "code": "IDEMPOTENCY_KEY_REUSED",
-                "message": "Idempotency key reused with a different payload",
-            }) from exc
-        except (_KeyReused, _UnknownOutcome) as exc:
-            code = ("IDEMPOTENCY_KEY_REUSED"
-                    if isinstance(exc, _KeyReused)
-                    else "IDEMPOTENCY_UNKNOWN_OUTCOME")
-            raise HTTPException(status_code=409, detail={
-                "code": code, "message": str(exc)}) from exc
-        except _KeyInvalid as exc:
-            raise HTTPException(status_code=400, detail={
-                "code": "IDEMPOTENCY_KEY_INVALID",
-                "message": str(exc)}) from exc
-        except _cmd.CommandError as exc:
-            raise HTTPException(status_code=400, detail={
-                "code": "PROPOSAL_INVALID", "message": str(exc)}) from exc
+                threshold_eur=confirm_threshold_eur(user_id))
         return ApplyProposalResponse(
-            applied=True, requires_confirmation=False,
-            revision=result.revision,
-            affected_ids=list(result.affected_ids)[:10])
+            applied=True, revision=outcome.revision,
+            affected_ids=list(outcome.affected_ids))
 
     api.include_router(router)

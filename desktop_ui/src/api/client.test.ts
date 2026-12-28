@@ -841,8 +841,8 @@ describe('desktop API client', () => {
       type: 'budget_change', category: 'Dining Out', amount_eur: 350,
       year: 2026, month: 10, confirmed: true,
     };
-    const applied = await client.applyAskProposal(proposal, 'csrf', 'ask-1');
-    await client.applyAskProposal({ ...proposal, confirmed: true }, 'csrf');
+    const applied = await client.applyAskProposal(proposal, 'csrf', 'rev-1', 'ask-1');
+    await client.applyAskProposal({ ...proposal, confirmed: true }, 'csrf', 'rev-1');
     const [ask, keyedApply, keylessApply] = fetchMock.mock.calls;
     expect(ask[0]).toBe('http://127.0.0.1:9000/api/web/v1/ask');
     expect(ask[1]).toMatchObject({
@@ -856,7 +856,7 @@ describe('desktop API client', () => {
       method: 'POST', credentials: 'include',
       headers: {
         'Content-Type': 'application/json', 'X-CSRF-Token': 'csrf',
-        'Idempotency-Key': 'ask-1',
+        'If-Match': 'rev-1', 'Idempotency-Key': 'ask-1',
       },
       body: JSON.stringify(proposal),
     });

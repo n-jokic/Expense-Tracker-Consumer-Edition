@@ -1,18 +1,19 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { createOperationKeys, withOperationKey,
          type AiSettingsView, type ApiClient, type AskApplyInput,
-         type AskResponse } from '../api/client';
+         type AskProposal, type AskResponse } from '../api/client';
 
 // Legacy chat-page parity (app_pages/ask.py), as desktop-web data. The WIRE
 // contract follows the MOBILE surface (api.py /api/v2/ask + /ask/apply):
 // deterministic-first, proposals NEVER auto-executed (the Apply button is
 // the explicit, per-item confirmation), and an honest requires_local_model
 // state instead of pretending to know. Provider status comes from
-// GET /settings/ai (the Wave 8-B surface); the two disclosure strings below
-// are the Wave 8-B copy pinned VERBATIM (SettingsPage.tsx pins the same).
+// GET /settings/ai (the Wave 8-B surface). The API disclosure differs from
+// SettingsPage.tsx: that test sends fixed sample figures, but a question here
+// can send transactions (the search_transactions tool).
 const AI_DISCLOSURE_API =
-  'What this test sends to the external provider: your question plus sanitized aggregate figures (weekly totals, category names). Identifiers, emails, local file paths and anything credential-shaped are redacted first. Raw transactions never leave the device.';
+  'Common questions are answered on this PC. For other questions, the external provider gets your question and the results of the finance tools it asks for, which can include transaction descriptions, dates and amounts. Identifiers, emails, local file paths and anything credential-shaped are redacted first.';
 const AI_DISCLOSURE_LOCAL =
   'Nothing leaves the device with the local model — generation runs entirely on this PC.';
 const NO_PROVIDER_NOTE =
@@ -65,6 +66,11 @@ function ProviderBanner({ ai }: { ai: AiSettingsView | null }) {
   return <p className="muted">{NO_PROVIDER_NOTE}</p>;
 }
 
+function proposalPeriod({ year, month }: AskProposal): string {
+  return new Date(year ?? 0, (month ?? 1) - 1)
+    .toLocaleDateString('en', { month: 'long', year: 'numeric' });
+}
+
 function provenanceLine(result: Record<string, unknown>): string | null {
   const prov = result._provenance as Record<string, unknown> | undefined;
   if (!prov) return null;
@@ -90,10 +96,10 @@ export function AskPage({ client, csrfToken, live }: {
   const [question, setQuestion] = useState(() =>
     new URLSearchParams(window.location.search).get('ask')?.trim() ?? '');
   const [answer, setAnswer] = useState<AskResponse | null>(null);
-  const [busy, setBusy] = useState(false);
+  const [busy, setBusy] = useState<'ask' | 'apply' | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [applied, setApplied] = useState<string | null>(null);
-  const applyKeys = createOperationKeys('ask-apply');
+  const applyKeys = useMemo(() => createOperationKeys('ask-apply'), []);
 
   useEffect(() => {
     if (!live) return;
@@ -112,36 +118,48 @@ export function AskPage({ client, csrfToken, live }: {
 
   async function submit(event?: FormEvent) {
     event?.preventDefault();
-    if (!csrfToken || !question.trim()) return;
-    setBusy(true);
+    if (!csrfToken || busy || !question.trim()) return;
+    setBusy('ask');
     setError(null);
+    setAnswer(null);
     setApplied(null);
     try {
       setAnswer(await client.ask(question.trim(), csrfToken));
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'The assistant could not answer this time.');
     } finally {
-      setBusy(false);
+      setBusy(null);
     }
   }
 
   async function applyProposal() {
     const proposal = answer?.proposal;
-    if (!csrfToken || !proposal) return;
+    if (!csrfToken || busy || !proposal?.revision) return;
+    const revision = proposal.revision;
     const body: AskApplyInput = {
       type: proposal.type, category: proposal.category,
       amount_eur: proposal.amount_eur, year: proposal.year,
       month: proposal.month, confirmed: true,
     };
+    // One key per displayed proposal: a retry after a lost response replays
+    // the first result, and another proposal never reuses the key.
+    const scope = JSON.stringify([body, revision]);
+    setBusy('apply');
     setError(null);
     try {
-      const result = await withOperationKey(applyKeys, 'proposal', () =>
-        client.applyAskProposal(body, csrfToken, applyKeys.key('proposal')));
+      const result = await withOperationKey(applyKeys, scope, () =>
+        client.applyAskProposal(body, csrfToken, revision, applyKeys.key(scope)));
       setApplied(result.applied
         ? `Budget updated — revision ${result.revision ?? '?'}.`
         : `Not applied — confirm above your €${(result.threshold_eur ?? 0).toFixed(2)} threshold first.`);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'The proposal was rejected.');
+      const { status, code } = reason as { status?: number; code?: string };
+      if (code === 'PROPOSAL_REVISION_CONFLICT') setAnswer(null);
+      setError(status === undefined
+        ? 'No answer from the server, so the change may or may not be saved. Click Apply change again: it is never applied twice.'
+        : reason instanceof Error ? reason.message : 'The proposal was rejected.');
+    } finally {
+      setBusy(null);
     }
   }
 
@@ -157,11 +175,11 @@ export function AskPage({ client, csrfToken, live }: {
         <input id="ask-question" value={question} maxLength={2000}
                placeholder="Ask about your finances…"
                onChange={(event) => setQuestion(event.target.value)} />
-        <button type="submit" disabled={!csrfToken || busy || !question.trim()}>
-          {busy ? 'Thinking…' : 'Ask'}
+        <button type="submit" disabled={!csrfToken || busy !== null || !question.trim()}>
+          {busy === 'ask' ? 'Thinking…' : 'Ask'}
         </button>
       </form>
-      {busy && <LoadingState message="Thinking…" />}
+      {busy === 'ask' && <LoadingState message="Thinking…" />}
       <section aria-label="Try asking">
         <h2>Try asking</h2>
         {SUGGESTIONS.map((suggestion) => (
@@ -189,18 +207,26 @@ export function AskPage({ client, csrfToken, live }: {
               {answer.proposal && (
                 <div className="state-card" aria-label="Proposed change">
                   <strong>{answer.proposal.message || 'Proposed change requires confirmation.'}</strong>
-                  <p className="muted">{PROPOSAL_CAPTION}</p>
-                  <button type="button" onClick={() => void applyProposal()} disabled={!csrfToken}>Apply change</button>
+                  {answer.proposal.revision ? (
+                    <>
+                      <p>{`Category: ${answer.proposal.category} · New budget: €${(answer.proposal.amount_eur ?? 0).toFixed(2)} · Period: ${proposalPeriod(answer.proposal)}`}</p>
+                      <p className="muted">{answer.proposal.current_eur == null
+                        ? 'No budget is set for this category and period yet.'
+                        : `Replaces the current budget of €${answer.proposal.current_eur.toFixed(2)}.`}</p>
+                      <p className="muted">{PROPOSAL_CAPTION}</p>
+                      {!applied && <button type="button" onClick={() => void applyProposal()} disabled={!csrfToken || busy !== null}>{busy === 'apply' ? 'Applying…' : 'Apply change'}</button>}
+                    </>
+                  ) : <p className="muted">No budget category was found in your question, so there is nothing to apply. Name the category and ask again.</p>}
                   {applied && <p role="status" aria-label={applied}>{applied}</p>}
                 </div>
               )}
               {answer.tool_calls.length > 0 && (
                 <details className="state-card" aria-label="Sources — how this answer was computed">
                   <summary>Sources — how this answer was computed</summary>
-                  {answer.tool_calls.map((call) => {
+                  {answer.tool_calls.map((call, index) => {
                     const line = provenanceLine(call.result);
                     return (
-                      <p key={call.tool}>
+                      <p key={index}>
                         <strong>{call.tool}</strong>
                         {line && <span className="muted">{` · ${line}`}</span>}
                         {call.error && <span className="muted">{` · error: ${call.error}`}</span>}

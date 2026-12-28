@@ -42,7 +42,7 @@ claims below reflect pre-incident review state.
 | Savings | Plan route savings section (5D complete incl. verified rework) + terms & interest (5E complete: open/settle/archive/restore + monthly interest post; PlanPage term section; terms e2e) | partial — remaining: legacy term-edit deliberately deferred (#37); Wealth-page term display = 5G |
 | Recurring/loans/big purchases | Plan route (read-only) | partial read-only |
 | Travel / Portfolio+terms / Insights+forecast / Household / Settings+AI | respective routes | Portfolio+terms = wealth @G1 (Option A); Insights @G6; Household = full mutations @G2 (share prefs owner-only household-level, join-switch pinned; CAS waived decision 9); Settings = minimal @G3 (currency/rates/display-name; secrets-safe allowlist; CAS waived decision 10); travel/dashboard datasets → waves 6/7 |
-| ask, audit_log, rewards, log_income | audit_log @G4 (GET /audit-log + AuditLogPage); rewards @G5 (read-only GET /rewards + RewardsPage; custom-milestone mutations deferred) | audit_log ✅ (Optionals #52); rewards ✅ read-only (Optionals #55); ask → Gate 8; log_income → 5H-class slice |
+| ask, audit_log, rewards, log_income | ask @NJO-11 (`/ask`: read-only answers, budget proposals with idempotent, revision-checked apply; no chat history, charts or agent add/edit/undo cards); audit_log @G4 (GET /audit-log + AuditLogPage); rewards @G5 (read-only GET /rewards + RewardsPage; custom-milestone mutations deferred) | audit_log ✅ (Optionals #52); rewards ✅ read-only (Optionals #55); ask partial; log_income → 5H-class slice |
 | Dashboards (new 2.0 capability) | `/dashboards` full CRUD | never a deletion basis |
 
 ## Accepted slices (pre-incident; work survives in the restored tree)
