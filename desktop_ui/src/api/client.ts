@@ -223,6 +223,11 @@ export type DataSettings = {
     last_at: string | null; last_status: string | null; last_error: string | null; revision: string;
   };
   inbox: { host: string; user: string; password_set: boolean; revision: string };
+  email: Omit<EmailSettingsInput, 'password'> & { password_set: boolean; revision: string };
+};
+export type EmailSettingsInput = {
+  enabled: boolean; alert_email: string; host: string; port: number; user: string;
+  password: string | null; reminder_days: number; weekly_summary: boolean;
 };
 export type SettingsCategories = { categories: SettingsCategory[]; revision: string };
 // Plan recurring templates (NJO-13). Changes send `revision` as If-Match.
@@ -1119,6 +1124,10 @@ export function createApiClient(baseUrl = '') {
       post<MutationResponse>('/api/web/v1/data/github/run', {}, csrfToken, idempotencyKey),
     saveInbox: (body: { host: string; user: string; password: string | null }, csrfToken: string, revision: string, idempotencyKey?: string) =>
       post<MutationResponse>('/api/web/v1/data/inbox', body, csrfToken, idempotencyKey, revision),
+    saveEmailAlerts: (body: EmailSettingsInput, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      post<MutationResponse>('/api/web/v1/data/email', body, csrfToken, idempotencyKey, revision),
+    sendTestEmail: (csrfToken: string, idempotencyKey?: string) =>
+      post<MutationResponse>('/api/web/v1/data/email/test', {}, csrfToken, idempotencyKey),
     categories: () => get<SettingsCategories>('/api/web/v1/settings/categories'),
     addCategory: (body: { name: string; subcategories: string[] }, csrfToken: string, revision: string, idempotencyKey?: string) =>
       post<MutationResponse>('/api/web/v1/settings/categories', body, csrfToken, idempotencyKey, revision),

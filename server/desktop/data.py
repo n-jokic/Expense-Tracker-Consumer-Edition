@@ -1,6 +1,6 @@
-"""Export, backup and inbox settings for the desktop client (NJO-14).
+"""Export, backup, inbox and email settings for the desktop client (NJO-14).
 
-Thin handlers over services/data_commands.py. The two forms need their own
+Thin handlers over services/data_commands.py. The three forms need their own
 ``revision`` as If-Match. A stored token or password never leaves the server.
 """
 
@@ -12,6 +12,7 @@ from typing import Any, Callable
 from fastapi import APIRouter, Depends, Response
 from pydantic import BaseModel, ConfigDict, Field
 
+from domain.errors import error_responses
 from services import data_commands
 from .activity_mutations import MutationResponse
 from .plan_actions import (_CREATE_ERRORS, _IF_MATCH, _KEY, _READ_ERRORS,
@@ -50,6 +51,20 @@ class Inbox(BaseModel):
     revision: str
 
 
+class EmailAlerts(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool
+    alert_email: str
+    host: str
+    port: int
+    user: str
+    password_set: bool
+    reminder_days: int
+    weekly_summary: bool
+    revision: str
+
+
 class DataSettings(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -57,6 +72,7 @@ class DataSettings(BaseModel):
     last_backup: str | None
     github: GithubBackup
     inbox: Inbox
+    email: EmailAlerts
 
 
 class GithubInput(BaseModel):
@@ -74,6 +90,19 @@ class InboxInput(BaseModel):
     host: str = Field(max_length=255)
     user: str = Field(max_length=320)
     password: str | None = Field(default=None, max_length=4096)
+
+
+class EmailInput(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    enabled: bool
+    alert_email: str = Field(max_length=320)
+    host: str = Field(max_length=255)
+    port: int = Field(ge=1, le=65535)
+    user: str = Field(max_length=320)
+    password: str | None = Field(default=None, max_length=4096)
+    reminder_days: int = Field(ge=0, le=14)
+    weekly_summary: bool
 
 
 def _download(content: bytes, media_type: str, filename: str) -> Response:
@@ -135,5 +164,21 @@ def register_data_routes(
         return _response(data_commands.save_inbox(
             int(user["user_id"]), **body.model_dump(), if_match=if_match,
             idempotency_key=idempotency_key))
+
+    @router.post("/email", response_model=MutationResponse,
+                 responses=_WRITE_ERRORS)
+    def save_email(body: EmailInput, if_match: str | None = _IF_MATCH,
+                   idempotency_key: str | None = _KEY,
+                   user: dict[str, Any] = Depends(require_csrf)):
+        return _response(data_commands.save_email(
+            int(user["user_id"]), **body.model_dump(), if_match=if_match,
+            idempotency_key=idempotency_key))
+
+    @router.post("/email/test", response_model=MutationResponse,
+                 responses={**_CREATE_ERRORS, **error_responses(502)})
+    def test_email(idempotency_key: str | None = _KEY,
+                   user: dict[str, Any] = Depends(require_csrf)):
+        return _response(data_commands.send_test_email(
+            int(user["user_id"]), idempotency_key=idempotency_key))
 
     api.include_router(router)

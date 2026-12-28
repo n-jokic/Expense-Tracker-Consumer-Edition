@@ -11,12 +11,16 @@ import pytest
 
 import db
 import github_backup
+import notifications
 from crypto import decrypt_str
 from desktop_client import API, code, signed_in
 from services import daily_jobs
 
 GITHUB = {"enabled": True, "repo": "me/backup", "retention_days": 7}
 INBOX = {"host": "imap.example.test", "user": "me@example.test"}
+EMAIL = {"enabled": True, "alert_email": "me@example.test",
+         "host": "smtp.example.test", "port": 587, "user": "me",
+         "reminder_days": 0, "weekly_summary": True}
 
 
 def save(desktop, form, body, **kwargs):
@@ -74,6 +78,7 @@ def test_export_is_only_for_the_owner(desktop):
 @pytest.mark.parametrize("form, body, secret, column", [
     ("github", GITHUB, "token", "gh_token_enc"),
     ("inbox", INBOX, "password", "imap_app_password_enc"),
+    ("email", EMAIL, "password", "smtp_password_enc"),
 ])
 def test_a_secret_is_stored_encrypted_and_never_returned(desktop, form, body, secret, column):
     first = save(desktop, form, {**body, secret: "s3cret-value"}, key="k1")
@@ -113,12 +118,35 @@ def test_an_enabled_backup_needs_a_repository(desktop, repo):
         422, "MUTATION_REJECTED")
 
 
-def test_a_stored_password_is_not_sent_to_a_new_server(desktop):
-    save(desktop, "inbox", {**INBOX, "password": "s3cret"})
-    moved = {**INBOX, "host": "imap.other.test"}
-    assert code(save(desktop, "inbox", moved)) == (422, "MUTATION_REJECTED")
-    assert desktop.get("/data")["inbox"]["host"] == INBOX["host"]
-    assert save(desktop, "inbox", {**moved, "password": "new"}).status_code == 200
+@pytest.mark.parametrize("form, body", [("inbox", INBOX), ("email", EMAIL)])
+def test_a_stored_password_is_not_sent_to_a_new_server(desktop, form, body):
+    save(desktop, form, {**body, "password": "s3cret"})
+    moved = {**body, "host": "mail.other.test"}
+    assert code(save(desktop, form, moved)) == (422, "MUTATION_REJECTED")
+    assert desktop.get("/data")[form]["host"] == body["host"]
+    assert save(desktop, form, {**moved, "password": "new"}).status_code == 200
+
+
+def test_enabled_email_alerts_need_an_address(desktop):
+    assert code(save(desktop, "email", {**EMAIL, "alert_email": " "})) == (
+        422, "MUTATION_REJECTED")
+    off = {**EMAIL, "enabled": False, "alert_email": ""}
+    assert save(desktop, "email", off).status_code == 200
+
+
+def test_the_test_email_uses_the_saved_settings_once_per_key(desktop, monkeypatch):
+    sent = []
+    answers = iter([(False, "Connection refused"), (True, "OK")])
+    monkeypatch.setattr(notifications, "send_email",
+                        lambda *args: (sent.append(args[:5]), next(answers))[1])
+    assert code(desktop.post("/data/email/test")) == (422, "MUTATION_REJECTED")
+    save(desktop, "email", {**EMAIL, "password": "s3cret"})
+    failed = desktop.post("/data/email/test", key="k1")
+    assert code(failed) == (502, "EMAIL_FAILED") and "refused" in failed.text
+    for _ in range(2):  # the second call is a replay
+        assert desktop.post("/data/email/test", key="k1").json()["message"] == (
+            "Test email sent to me@example.test.")
+    assert sent == [("smtp.example.test", 587, "me", "s3cret", "me@example.test")] * 2
 
 
 # ── Backups ───────────────────────────────────────────────────────────────────
@@ -163,6 +191,7 @@ def test_daily_jobs_back_up_without_a_signed_in_user(desktop, monkeypatch):
 @pytest.mark.parametrize("path, body", [
     ("/data/backup", None), ("/data/github/run", None),
     ("/data/github", GITHUB), ("/data/inbox", INBOX),
+    ("/data/email", EMAIL), ("/data/email/test", None),
 ])
 def test_writes_need_the_csrf_token(desktop, path, body):
     desktop.csrf = "wrong"
