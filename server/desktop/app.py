@@ -24,6 +24,7 @@ from domain.errors import (
 )
 from domain.money import get_rates
 
+from .activity_email import register_activity_email_routes
 from .activity_import import register_activity_import_routes
 from .activity_receipts import register_activity_receipt_routes
 from .contracts import (
@@ -363,6 +364,7 @@ def create_app(auth_dependency: Callable[..., dict[str, Any]] = get_current_user
     register_travel_overview_routes(api, web_current_user, require_csrf)
     from .activity_mutations import register_activity_mutation_routes
     register_activity_mutation_routes(api, require_csrf)
+    register_activity_email_routes(api, require_csrf)
     register_activity_import_routes(api, web_current_user, require_csrf)
     register_activity_receipt_routes(api, web_current_user, require_csrf)
     from .plan import register_plan_routes
@@ -399,7 +401,7 @@ def create_app(auth_dependency: Callable[..., dict[str, Any]] = get_current_user
     from .audit_log import register_audit_log_routes
     register_audit_log_routes(api, web_current_user)
     from .rewards import register_rewards_routes
-    register_rewards_routes(api, web_current_user)
+    register_rewards_routes(api, web_current_user, require_csrf)
 
     @api.api_route("/api/web/v1", methods=["GET", "HEAD", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
                    include_in_schema=False)

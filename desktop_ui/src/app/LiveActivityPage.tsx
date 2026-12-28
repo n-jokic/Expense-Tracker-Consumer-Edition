@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
+import { EmailCandidates } from './EmailCandidates';
 import { ExpenseHistory } from './ExpenseHistory';
 import { todayIso, withCurrent } from './planActions';
 import {
@@ -378,6 +379,11 @@ export function LiveActivityPage({ client, live, csrfToken }: {
           </section>
         )}
       </details>
+      <EmailCandidates client={client} csrfToken={csrfToken} currencies={currencies} onBooked={async (token) => {
+        setSaved(null);
+        setUndoToken(token);
+        await refresh();
+      }} />
       {error && <ErrorState message={error} />}
       {undoToken && <p className="undo-bar"><span>{saved ?? 'Action saved.'}</span><button type="button" onClick={() => void undoLast()} disabled={busy}>Undo</button></p>}
       <ExpenseHistory

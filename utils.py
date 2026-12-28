@@ -63,7 +63,7 @@ import pandas as pd  # noqa: F401
 import streamlit as st  # noqa: F401
 import os as _os  # noqa: F401
 
-# effective_category_budgets / pool helpers / board / export / ... stay here
+# effective_category_budgets / board / export / ... stay here
 # until Phase 2/3 cleanly extracts them — this shim intentionally keeps the
 # legacy code path so existing callers (db.py, sync_core.py intra-function
 # imports, tests) don't break. The canonical domain/money exports above are
@@ -87,18 +87,6 @@ def effective_category_budgets(m_bud) -> dict:
             eff[cat] = float(g["budgeted_eur"].sum())
     return eff
 
-def _pool_members(entries) -> tuple[list, list]:
-    cats, subs = [], []
-    for e in (entries or []):
-        e = (e or "").strip()
-        if not e:
-            continue
-        if e in CATEGORIES:
-            cats.append(e)
-        elif e in ALL_SUBCATS:
-            subs.append(e)
-    return cats, subs
-
 def fun_spent(expenses_df, categories, year: int, month: int) -> float:
     if expenses_df is None or expenses_df.empty or not categories:
         return 0.0
@@ -106,10 +94,11 @@ def fun_spent(expenses_df, categories, year: int, month: int) -> float:
                     (expenses_df["date"].dt.month == month)]
     if m.empty:
         return 0.0
-    cats, subs = _pool_members(categories)
-    mask = m["category"].isin(cats) if cats else pd.Series(False, index=m.index)
-    if subs and "subcategory" in m.columns:
-        mask = mask | m["subcategory"].fillna("").isin(subs)
+    # Not limited to the built-in names: users add and rename categories.
+    pool = [str(c).strip() for c in categories if str(c or "").strip()]
+    mask = m["category"].isin(pool)
+    if "subcategory" in m.columns:
+        mask = mask | m["subcategory"].isin(pool)
     return float(m[mask]["amount_eur"].sum())
 
 def travel_spent(expenses_df, pairs, year: int) -> float:
