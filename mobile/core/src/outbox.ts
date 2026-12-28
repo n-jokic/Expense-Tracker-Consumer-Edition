@@ -43,23 +43,26 @@ export class Outbox {
   /** Remove entries that the server applied or recorded as a conflict; failed
    *  entries stay queued. Re-sending a conflicted edit after the conflict is
    *  resolved would overwrite the newer server version. An entry edited during
-   *  the sync stays queued on top of the version the server just accepted, so
-   *  its base becomes the new `cursor`. */
-  ack(applied: AppliedEntry[], drained: DrainedChange[] = [], remaps: IdRemap[] = [], cursor?: string | null): void {
-    const done = new Set(
-      applied
+   *  the sync stays queued. If the server applied its first part, its base
+   *  becomes the new `cursor`. After a conflict it keeps its base, so that the
+   *  rest conflicts too. */
+  ack(applied: AppliedEntry[], drained: DrainedChange[] = [], remaps: IdRemap[] = [], cursor?: string | null, conflicts: AppliedEntry[] = []): void {
+    const keys = (entries: AppliedEntry[]) => new Set(
+      entries
         .filter((a) => a && typeof a.table === "string" && typeof a.id === "string")
         .map((a) => `${(a.table as string)}:${(a.id as string)}`),
     );
+    const accepted = keys(applied);
+    const conflicted = keys(conflicts);
     const drainedGeneration = new Map(drained.map((e) => [`${e.table}:${e.id}`, e.generation]));
     const remap = new Map(remaps.map((m) => [`${m.table}:${m.from}`, m.to]));
     this.entries = this.entries.flatMap((e) => {
       const key = `${e.table}:${e.id}`;
-      if (!done.has(key)) return [e];
+      if (!accepted.has(key) && !conflicted.has(key)) return [e];
       const generation = drainedGeneration.get(key);
       if (generation === undefined || generation === e.generation) return [];
       const nextId = remap.get(key);
-      return [{ ...e, ...(nextId ? { id: nextId } : {}), ...(cursor ? { base: cursor } : {}) }];
+      return [{ ...e, ...(nextId ? { id: nextId } : {}), ...(cursor && !conflicted.has(key) ? { base: cursor } : {}) }];
     });
   }
 

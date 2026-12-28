@@ -132,6 +132,20 @@ def test_retried_push_applies_once_without_a_conflict(user, phone):
     assert len(db.get_expenses(user)) == 2
 
 
+def test_edit_made_while_its_first_part_conflicted_conflicts_too(user, phone):
+    rid = _pc_expense(user)
+    phone.sync()
+    base = phone.cursor
+    db.update_expense(user, rid, {"description": "PC"})
+    phone.sync(phone.edit(rid, description="x"))
+    # The user typed "y" during that sync. The phone keeps the original base.
+    result = phone.sync(phone.edit(rid, base=base, description="y"))
+    assert result["conflicts"] == [{"id": rid, "table": "expenses"}]
+    assert db.get_expenses(user).iloc[0]["description"] == "PC"
+    assert ({c["device_value"]["description"] for c in db.get_sync_conflicts(user)}
+            == {"x", "y"})
+
+
 def test_offline_create_edited_after_a_lost_first_response(user, phone):
     phone.sync(phone.edit("cursor-new", **_fields()), lost=True)
     result = phone.sync(phone.edit("cursor-new", **_fields(description="edited")))

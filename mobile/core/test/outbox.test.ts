@@ -63,3 +63,14 @@ test("an entry edited during its sync continues from the new cursor", () => {
   outbox.ack([{ table: "expenses", id: "e1" }], drained, [], "T2");
   assert.equal(outbox.drain()[0].base, "T2");
 });
+
+test("an entry edited during a sync that conflicted keeps its old base", () => {
+  const outbox = new Outbox();
+  outbox.push("expenses", "e1", { description: "x" }, "T1");
+  const drained = outbox.drain();
+  outbox.push("expenses", "e1", { description: "y" }, "T1");
+  outbox.ack([], drained, [], "T2", [{ table: "expenses", id: "e1" }]);
+  assert.deepEqual(outbox.toJSON(), [
+    { table: "expenses", id: "e1", fields: { description: "y" }, base: "T1" },
+  ]);
+});
