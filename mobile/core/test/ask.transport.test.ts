@@ -62,7 +62,7 @@ const proposal: AskProposalJson = {
   const f = fakeFetch({ "/api/v2/ask/apply": { status: 200, body: { applied: true, revision: 7, affected_ids: ["2026-06:Dining Out"] } } });
   const orig = globalThis.fetch;
   globalThis.fetch = f.fn;
-  const out = await applyProposal("http://x:8502", "t", proposal, true);
+  const out = await applyProposal("http://x:8502", "t", proposal, true, "key-1");
   globalThis.fetch = orig;
   check("apply applied", out.kind === "applied" && out.revision === 7 &&
     (out.affectedIds?.[0] ?? "") === "2026-06:Dining Out");
@@ -74,7 +74,7 @@ const proposal: AskProposalJson = {
   const f = fakeFetch({ "/api/v2/ask/apply": { status: 200, body: { applied: false, requires_confirmation: true, threshold_eur: 500 } } });
   const orig = globalThis.fetch;
   globalThis.fetch = f.fn;
-  const out = await applyProposal("http://x:8502", "t", proposal, false);
+  const out = await applyProposal("http://x:8502", "t", proposal, false, "key-1");
   globalThis.fetch = orig;
   check("apply needs-confirm mapping", out.kind === "needs_confirmation" && out.thresholdEur === 500);
 }
@@ -85,7 +85,7 @@ const proposal: AskProposalJson = {
   } } });
   const orig = globalThis.fetch;
   globalThis.fetch = f.fn;
-  const out = await applyProposal("http://x:8502", "t", proposal, true);
+  const out = await applyProposal("http://x:8502", "t", proposal, true, "key-1");
   globalThis.fetch = orig;
   check("apply rate-limit mapping", out.kind === "rate_limited");
   check("apply rate-limit envelope code", out.kind === "rate_limited" &&
@@ -98,11 +98,28 @@ const proposal: AskProposalJson = {
   } } });
   const orig = globalThis.fetch;
   globalThis.fetch = f.fn;
-  const out = await applyProposal("http://x:8502", "t", { ...proposal, category: "Nope" }, true);
+  const out = await applyProposal("http://x:8502", "t", { ...proposal, category: "Nope" }, true, "key-1");
   globalThis.fetch = orig;
   check("apply rejected mapping", out.kind === "rejected" && out.detail.includes("category"));
   check("apply rejected envelope code", out.kind === "rejected" &&
     out.detail.includes("PROPOSAL_INVALID"));
+}
+
+{
+  const f = fakeFetch({ "/api/v2/ask/apply": { status: 409, body: {
+    error: { code: "PROPOSAL_REVISION_CONFLICT", message: "changed", details: null },
+  } } });
+  const orig = globalThis.fetch;
+  globalThis.fetch = f.fn;
+  const out = await applyProposal("http://x:8502", "t", { ...proposal, revision: "rev-1" }, true, "key-1");
+  await applyProposal("http://x:8502", "t", proposal, true, "key-1");
+  globalThis.fetch = orig;
+  const [withRevision, without] = f.calls.map((c) => c.init.headers as Record<string, string>);
+  check("apply conflict mapping", out.kind === "conflict" &&
+    out.detail.includes("PROPOSAL_REVISION_CONFLICT"));
+  check("apply sends key and revision", withRevision["Idempotency-Key"] === "key-1" &&
+    withRevision["If-Match"] === "rev-1");
+  check("apply without a server revision", !("If-Match" in without));
 }
 
 if (failures.length) {
