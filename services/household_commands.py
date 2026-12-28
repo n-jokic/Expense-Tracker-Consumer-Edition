@@ -457,6 +457,11 @@ def household_view(user_id: int) -> dict | None:
         row = s.query(Household).filter(Household.id == household_id).first()
         owner_id = int(row.owner_id) if row is not None \
             and row.owner_id is not None else None
+    members = db_module.get_household_members(household_id)
+    expenses = db_module.get_household_expenses(household_id)
+    by_category = (expenses.groupby("category")["amount_eur"].sum()
+                   .sort_values(ascending=False))
+    by_member = expenses.groupby("user_id")["amount_eur"].sum()
     return {
         "id": household_id,
         "name": str(info.get("name") or ""),
@@ -464,5 +469,12 @@ def household_view(user_id: int) -> dict | None:
         "membership_revision": max(int(info.get("membership_revision") or 0), 0),
         "owner_id": owner_id,
         "share_prefs": dict(db_module.get_share_prefs(household_id) or {}),
-        "members": db_module.get_household_members(household_id),
+        "members": members,
+        "spending_by_category": [
+            {"category": str(category), "amount_eur": float(amount)}
+            for category, amount in by_category.items()],
+        "spending_by_member": [
+            {"member_id": int(m["id"]),
+             "amount_eur": float(by_member.get(m["id"], 0.0))}
+            for m in members],
     }

@@ -14,6 +14,8 @@ const householdData: HouseholdResponse = {
     owner_id: 7, invite_code: 'AB12CD34',
     share_prefs: { expenses: 'editable', budgets: 'hidden', income: 'hidden', loans: 'hidden' },
     members: [{ id: 7, display_name: 'Alex' }, { id: 8, display_name: 'Sam' }],
+    spending_by_category: [{ category: 'Groceries', amount_eur: 70 }, { category: 'Travel', amount_eur: 30 }],
+    spending_by_member: [{ member_id: 7, amount_eur: 85.5 }, { member_id: 8, amount_eur: 14.5 }],
   },
 };
 
@@ -54,6 +56,13 @@ describe('HouseholdPage', () => {
     expect(screen.getByRole('button', { name: 'Join household' })).toBeDisabled();
   });
 
+  it('shows combined spending by category and by member', async () => {
+    render(<HouseholdPage client={baseClient()} csrfToken="csrf-token" live />);
+    expect(await screen.findByRole('img', { name: 'Combined expenses: Groceries €70.00; Travel €30.00' })).toBeInTheDocument();
+    expect(screen.getByText('€85.50')).toBeInTheDocument();
+    expect(screen.getByText('€14.50')).toBeInTheDocument();
+  });
+
   it('creates a household through the pinned POST body and surfaces the code flow', async () => {
     const createHousehold = vi.fn().mockResolvedValue(mutationResult('Household created!'));
     const client = baseClient({ createHousehold }, noHousehold);
@@ -82,7 +91,7 @@ describe('HouseholdPage', () => {
     render(<HouseholdPage client={client} csrfToken="csrf-token" live />);
     expect(await screen.findByRole('heading', { name: 'Family' })).toBeInTheDocument();
     expect(screen.getByText('Alex · owner')).toBeInTheDocument();
-    expect(screen.getByText('Sam')).toBeInTheDocument();
+    expect(screen.getAllByText('Sam')[0]).toBeInTheDocument();
     expect(screen.getByText('AB12CD34')).toBeInTheDocument();
     // owner (viewer 7) can kick the OTHER member but never themselves
     expect(screen.getByRole('button', { name: 'Remove Sam' })).toBeInTheDocument();

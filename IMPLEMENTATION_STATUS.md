@@ -224,6 +224,12 @@ Evidence: `tests/test_desktop_rewards_actions.py`, `RewardsPage.test.tsx`.
 | Award badges and own milestones | yes, when the page opens and in the hourly check. Before, only the legacy app awarded them |
 | Fun money spent | changed for both: own and renamed categories count too, as on the phone |
 
+### NJO-14: household
+
+Evidence: `tests/test_desktop_household.py`, `HouseholdPage.test.tsx`. Combined
+spending by category and by member is on the desktop page. Two members with the
+same name are shown apart; the legacy page adds them together.
+
 ### NJO-14: action coverage of the savings page
 
 Every change runs in one transaction with an Idempotency-Key, and a change to

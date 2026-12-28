@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
+import { DonutChart } from '../components/charts';
 import {
   createOperationKeys, withOperationKey,
   type ApiClient, type HouseholdResponse, type ShareLevel,
@@ -224,6 +225,25 @@ export function HouseholdPage({ client, live, csrfToken }: {
             </p>
           );
         })}
+      </section>
+      <section aria-labelledby="combined-heading">
+        <h2 id="combined-heading">Combined expenses</h2>
+        <p className="muted">All expenses of the current members. When someone leaves, their expenses go with them.</p>
+        {household.spending_by_category.length === 0 ? <EmptyState message="No household expenses yet. Log some and they show up here." /> : (
+          <>
+            <DonutChart
+              ariaLabel={`Combined expenses: ${household.spending_by_category.map((row) => `${row.category} €${row.amount_eur.toFixed(2)}`).join('; ')}`}
+              slices={household.spending_by_category.map((row) => ({ label: row.category, value: row.amount_eur }))}
+            />
+            <h3>Spending by member</h3>
+            {household.spending_by_member.map((row) => (
+              <p className="activity-row" key={row.member_id}>
+                <span>{household.members.find((member) => member.id === row.member_id)?.display_name}</span>
+                <strong>€{row.amount_eur.toFixed(2)}</strong>
+              </p>
+            ))}
+          </>
+        )}
       </section>
       <section aria-labelledby="share-prefs-heading">
         <h2 id="share-prefs-heading">What members can see</h2>
