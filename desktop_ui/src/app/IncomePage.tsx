@@ -37,6 +37,7 @@ export function IncomePage({ client, live, csrfToken }: {
   const [busy, setBusy] = useState(false);
   const [type, setType] = useState('Salary');
   const [useFixed, setUseFixed] = useState(true);
+  const [typeFilter, setTypeFilter] = useState('');
   const [editing, setEditing] = useState<IncomeEntry | null>(null);
   const [deleting, setDeleting] = useState<string | null>(null);
   const [editingCard, setEditingCard] = useState<IncomeCard | null>(null);
@@ -105,6 +106,7 @@ export function IncomePage({ client, live, csrfToken }: {
 
   const token = csrfToken ?? '';
   const disabled = busy || !csrfToken;
+  const shown = income.entries.filter((entry) => !typeFilter || entry.income_type === typeFilter);
   const { salary, allocation } = setup;
   const hasSalary = salary.active && salary.amount > 0;
   const logsFixedSalary = type === 'Salary' && hasSalary && useFixed;
@@ -264,10 +266,18 @@ export function IncomePage({ client, live, csrfToken }: {
         <h2>Income history</h2>
         <label htmlFor="income-month">Month </label>
         <input id="income-month" type="month" value={month} onChange={(event) => { if (event.target.value) setMonth(event.target.value); }} />
+        <label htmlFor="income-type-filter"> Type </label>
+        <select id="income-type-filter" value={typeFilter} onChange={(event) => setTypeFilter(event.target.value)}>
+          <option value="">All types</option>
+          {options(INCOME_TYPES)}
+        </select>{' '}
+        <button type="button" onClick={() => {
+          client.downloadExport('income').catch((reason) => setError(reason instanceof Error ? reason.message : 'Could not export the income.'));
+        }}>Download all income (xlsx)</button>
         <p className="muted">Editing income does not change the deposits and loan payments that were made from it. When you delete income, you can choose to undo them.</p>
-        {income.entries.length === 0 ? <EmptyState message="No income in this month." /> : (
+        {shown.length === 0 ? <EmptyState message={income.entries.length === 0 ? 'No income in this month.' : 'No income of this type in this month.'} /> : (
           <div aria-label="Income list">
-            {income.entries.map((entry) => (editing?.id === entry.id ? (
+            {shown.map((entry) => (editing?.id === entry.id ? (
               // The form keeps the revision it was opened with, so a change made elsewhere is a conflict.
               <form className="activity-row activity-edit-form income-edit-form" key={entry.id} aria-label={`Edit ${entry.source}`} onSubmit={(event) => void saveEdit(event, editing)}>
                 <label>Date<input name="date" type="date" defaultValue={editing.date ?? ''} required /></label>

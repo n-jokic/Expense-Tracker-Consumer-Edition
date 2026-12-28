@@ -45,6 +45,23 @@ describe('IncomePage', () => {
       { income_type: 'Salary', notes: '', use_fixed_salary: true }, 'csrf', expect.any(String)));
   });
 
+  it('filters the history by type and downloads all income', async () => {
+    const downloadExport = vi.fn().mockResolvedValue(undefined);
+    const client = await open({ downloadExport });
+    const other = { ...income.entries[0], id: 'inc-7', source: 'Flat', income_type: 'Rental' };
+    client.income.mockResolvedValue({ ...income, entries: [income.entries[0], other] });
+    fireEvent.change(screen.getByLabelText('Month'), { target: { value: '2026-09' } });
+    const list = await screen.findByLabelText('Income list');
+    await within(list).findByText('Flat');
+    fireEvent.change(screen.getByLabelText('Type', { selector: '#income-type-filter' }), { target: { value: 'Rental' } });
+    expect(list.querySelectorAll('article')).toHaveLength(1);
+    expect(within(list).getByText('Flat')).toBeTruthy();
+    fireEvent.change(screen.getByLabelText('Type', { selector: '#income-type-filter' }), { target: { value: 'Bonus / Raise' } });
+    expect(screen.getByRole('status', { name: 'No income of this type in this month.' })).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'Download all income (xlsx)' }));
+    expect(downloadExport).toHaveBeenCalledWith('income');
+  });
+
   it('logs hourly work and shows what auto-allocation moved', async () => {
     const target = { pct: 20, detail: null, error: null };
     const client = await open({

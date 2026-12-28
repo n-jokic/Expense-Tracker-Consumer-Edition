@@ -79,6 +79,27 @@ describe('ImportPage', () => {
     expect(screen.getByText('Looks like an expense that is already tracked.')).toBeInTheDocument();
   });
 
+  it('imports the edited date, amount and currency', async () => {
+    const applyImport = vi.fn().mockResolvedValue({
+      changed: true, revision: 9, affected_ids: [], message: null,
+      summary: { imported: 1, skipped_duplicate: 0, skipped_invalid: 0, failed: 0 },
+    });
+    await parsePreview({
+      bootstrap: vi.fn().mockResolvedValue(bootstrap),
+      parseImport: vi.fn().mockResolvedValue(preview), applyImport,
+    } as unknown as ApiClient);
+    fireEvent.change(screen.getByLabelText('Amount for row 1'), { target: { value: '' } });
+    expect(screen.getByRole('button', { name: 'Import 1 selected row' })).toBeDisabled();
+    fireEvent.change(screen.getByLabelText('Amount for row 1'), { target: { value: '15.5' } });
+    fireEvent.change(screen.getByLabelText('Date for row 1'), { target: { value: '2026-08-31' } });
+    fireEvent.change(screen.getByLabelText('Currency for row 1'), { target: { value: 'USD' } });
+    expect(screen.getByText('Checked again on import')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Import 1 selected row' }));
+    await waitFor(() => expect(applyImport).toHaveBeenCalled());
+    expect(applyImport.mock.calls[0][0].rows).toEqual([expect.objectContaining(
+      { date: '2026-08-31', amount: 15.5, currency: 'USD', description: 'Coop' })]);
+  });
+
   it('keeps Apply disabled when no rows are included', async () => {
     const client = {
       bootstrap: vi.fn().mockResolvedValue(bootstrap),

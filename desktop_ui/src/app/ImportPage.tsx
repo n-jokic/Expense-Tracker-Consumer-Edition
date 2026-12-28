@@ -8,6 +8,9 @@ import {
 
 type ImportRowState = {
   row: ImportParseResponse['rows'][number];
+  date: string;
+  amount: string;
+  currency: string;
   description: string;
   category: string;
   subcategory: string;
@@ -55,6 +58,8 @@ export function ImportPage({ client, live, csrfToken }: {
   if (!bootstrap) return <main className="page" id="main-content"><LoadingState message="Loading import settings…" /></main>;
 
   const includedRows = rows.filter((row) => row.include);
+  const incomplete = includedRows.some((row) => !row.date || !Number(row.amount));
+  const currencies = Object.keys(bootstrap.rates).sort();
 
   function categoryOptions(current: string): string[] {
     const categories = bootstrap?.taxonomy.categories ?? [];
@@ -77,6 +82,9 @@ export function ImportPage({ client, live, csrfToken }: {
       setPreview(result);
       setRows(result.rows.map((row) => ({
         row,
+        date: row.date,
+        amount: String(row.amount),
+        currency: row.currency,
         description: row.description,
         category: row.category,
         subcategory: row.subcategory,
@@ -115,11 +123,11 @@ export function ImportPage({ client, live, csrfToken }: {
     const scope = 'import-apply';
     try {
       const result = await withOperationKey(operationKeys, scope, () => client.applyImport({
-        rows: includedRows.map(({ row, description, category, subcategory }) => ({
-          date: row.date,
+        rows: includedRows.map(({ date, amount, currency, description, category, subcategory }) => ({
+          date,
           description,
-          amount: row.amount,
-          currency: row.currency || null,
+          amount: Number(amount),
+          currency: currency || null,
           category: category || null,
           subcategory: subcategory || null,
         })),
@@ -150,7 +158,7 @@ export function ImportPage({ client, live, csrfToken }: {
         <label htmlFor="import-statement-currency">Statement currency</label>
         <select id="import-statement-currency" value={statementCurrency} onChange={(event) => setStatementCurrency(event.target.value)}>
           <option value="">Detect from statement</option>
-          {Object.keys(bootstrap.rates).sort().map((currency) => <option key={currency} value={currency}>{currency}</option>)}
+          {currencies.map((currency) => <option key={currency} value={currency}>{currency}</option>)}
         </select>
         <label htmlFor="import-invert-sign">
           <input id="import-invert-sign" type="checkbox" checked={invertSign} onChange={(event) => setInvertSign(event.target.checked)} />
@@ -158,6 +166,16 @@ export function ImportPage({ client, live, csrfToken }: {
         </label>
         <button type="submit" disabled={!file || parsing}>{parsing ? 'Parsing…' : 'Parse file'}</button>
       </form>
+      <details>
+        <summary>Supported formats and how to export</summary>
+        <ul>
+          <li>Revolut: App → Accounts → Statement → CSV</li>
+          <li>N26: App → My Account → Download statements → CSV</li>
+          <li>Wise: website → Statement → CSV</li>
+          <li>Any other bank: a CSV with the columns Date, Description and Amount, or a PDF statement</li>
+        </ul>
+        <p className="muted">Only expenses are imported, credits are skipped. If your bank writes expenses as positive amounts next to negative credits, select Invert amounts. Amounts are converted to EUR with your rates when you import.</p>
+      </details>
       {error && <ErrorState message={error} />}
       {summary && (
         <section className="state-card" role="status" aria-label="Import summary">
@@ -194,7 +212,11 @@ export function ImportPage({ client, live, csrfToken }: {
                 </tr>
               </thead>
               <tbody>
-                {rows.map((row, index) => (
+                {rows.map((row, index) => {
+                  // The server checked the values from the file, not the edited ones.
+                  const edited = row.date !== row.row.date || row.currency !== row.row.currency
+                    || Number(row.amount) !== row.row.amount;
+                  return (
                   <tr key={`${row.row.date}-${row.row.description}-${index}`}>
                     <td>
                       <input
@@ -204,7 +226,10 @@ export function ImportPage({ client, live, csrfToken }: {
                         onChange={(event) => setRow(index, { include: event.target.checked })}
                       />
                     </td>
-                    <td>{row.row.date}</td>
+                    <td>
+                      <input type="date" aria-label={`Date for row ${index + 1}`} value={row.date}
+                             onChange={(event) => setRow(index, { date: event.target.value })} />
+                    </td>
                     <td>
                       <input
                         aria-label={`Description for row ${index + 1}`}
@@ -232,25 +257,35 @@ export function ImportPage({ client, live, csrfToken }: {
                         {subcategoryOptions(row.category, row.subcategory).map((subcategory) => <option key={subcategory} value={subcategory}>{subcategory}</option>)}
                       </select>
                     </td>
-                    <td>{row.row.amount.toFixed(2)} {row.row.currency}</td>
-                    <td>{row.row.amount_eur === null ? '—' : `€${row.row.amount_eur.toFixed(2)}`}</td>
                     <td>
-                      {row.row.duplicate && <span className="duplicate-badge">Duplicate</span>}
-                      {row.row.issues.length > 0 && (
+                      <input type="number" step="0.01" aria-label={`Amount for row ${index + 1}`} value={row.amount}
+                             onChange={(event) => setRow(index, { amount: event.target.value })} />
+                      <select aria-label={`Currency for row ${index + 1}`} value={row.currency}
+                              onChange={(event) => setRow(index, { currency: event.target.value })}>
+                        {(currencies.includes(row.currency) ? currencies : [row.currency, ...currencies]).map((currency) => <option key={currency} value={currency}>{currency}</option>)}
+                      </select>
+                    </td>
+                    <td>{edited ? 'on import' : row.row.amount_eur === null ? '—' : `€${row.row.amount_eur.toFixed(2)}`}</td>
+                    <td>
+                      {edited && <span className="muted">Checked again on import</span>}
+                      {!edited && row.row.duplicate && <span className="duplicate-badge">Duplicate</span>}
+                      {!edited && row.row.issues.length > 0 && (
                         <ul className="import-issues">
                           {row.row.issues.map((issue) => <li key={issue}>{issue}</li>)}
                         </ul>
                       )}
                     </td>
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
             </table>
           </div>
           <form className="inline-form" aria-label="Apply import" onSubmit={applyStatement}>
-            <button type="submit" disabled={!csrfToken || applying || includedRows.length === 0}>
+            <button type="submit" disabled={!csrfToken || applying || includedRows.length === 0 || incomplete}>
               {applying ? 'Importing…' : `Import ${includedRows.length} selected row${includedRows.length === 1 ? '' : 's'}`}
             </button>
+            {incomplete && <p className="muted">Every selected row needs a date and an amount.</p>}
           </form>
         </section>
       )}
