@@ -63,7 +63,7 @@ def test_release_121_installer_contract_and_packaged_diagnostics():
     assert '#define AppVersion "1.2.1"' in installer
     assert "AppVersion={#AppVersion}" in installer
     assert "AppMutex=Local\\ExpenseTrackerLauncher" in installer
-    assert "CloseApplications=yes" in installer
+    assert "CloseApplications=force" in installer
     assert "CloseApplicationsFilter=ExpenseTracker.exe" in installer
     assert "%LOCALAPPDATA%\\ExpenseTracker" in installer
     assert "Name: \"{userappdata}\\ExpenseTracker\"" not in installer
