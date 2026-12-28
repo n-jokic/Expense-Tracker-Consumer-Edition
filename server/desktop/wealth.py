@@ -30,10 +30,12 @@ class HoldingItem(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     id: str = Field(min_length=1, max_length=64)
-    symbol: str = Field(max_length=32)
-    name: str = Field(default="", max_length=120)
+    # No length limits: an imported symbol can be long, and one long value
+    # must not fail the whole page.
+    symbol: str
+    name: str = ""
     quantity: float
-    currency: str = Field(max_length=12)
+    currency: str
     cost_eur: float
     last_price: float
     last_price_date: Date | None = None
