@@ -512,21 +512,34 @@ def apply_budget_proposal(user_id: int, *, category: str | None,
 
 
 def list_budget_rows(user_id: int, year: int | None = None,
-                     month: int | None = None,
+                     month: int | None = None, *, all_months: bool = False,
                      limit: int = 500) -> list[dict]:
     """User-scoped budget rows for one month, sorted by (category,
     subcategory), budgeted_eur rounded to 2dp (display parity with the
     legacy budgets page listing). Missing year/month default to the
-    current month (the page's _today anchoring). Read-only — no bump."""
+    current month (the page's _today anchoring). ``all_months`` returns
+    every month, newest first. ``spent_eur`` is what was spent in the row's
+    month on its category or subcategory. Read-only — no bump."""
     today = date.today()
     yr = int(year) if year is not None else today.year
     mo = int(month) if month is not None else today.month
-    from db import get_budgets
+    from db import get_budgets, get_expenses
     frame = get_budgets(int(user_id))
     if frame.empty:
         return []
-    rows = frame[(frame["year"] == yr) & (frame["month"] == mo)]
-    rows = rows.sort_values(["category", "subcategory"], kind="stable")
+    rows = frame if all_months else frame[
+        (frame["year"] == yr) & (frame["month"] == mo)]
+    rows = rows.sort_values(["year", "month", "category", "subcategory"],
+                            ascending=[False, False, True, True], kind="stable")
+    spent: dict[tuple, float] = {}
+    for expense in get_expenses(int(user_id)).itertuples():
+        amount = float(expense.amount_eur)
+        if math.isnan(amount):
+            continue
+        for subcategory in {"", str(expense.subcategory or "")}:
+            key = (expense.date.year, expense.date.month, expense.category,
+                   subcategory)
+            spent[key] = spent.get(key, 0.0) + amount
     return [{
         "id": int(row["id"]),
         "year": int(row["year"]),
@@ -534,4 +547,7 @@ def list_budget_rows(user_id: int, year: int | None = None,
         "category": str(row["category"] or ""),
         "subcategory": str(row["subcategory"] or ""),
         "budgeted_eur": round(float(row["budgeted_eur"] or 0.0), 2),
+        "spent_eur": round(spent.get(
+            (int(row["year"]), int(row["month"]), row["category"],
+             str(row["subcategory"] or "")), 0.0), 2),
     } for _, row in rows.head(max(1, int(limit))).iterrows()]

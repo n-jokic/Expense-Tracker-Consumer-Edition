@@ -14,15 +14,19 @@ release-on-failure stays burn-safe.
 """
 
 from datetime import date
+from pathlib import Path
 
 import pytest
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.testclient import TestClient
+from streamlit.testing.v1 import AppTest
 
 import db
 from auth import hash_password
 from domain.errors import validation_error as _validation_error
+
+_ROOT = Path(__file__).resolve().parents[1]
 
 
 def _user(suffix: str) -> int:
@@ -692,7 +696,7 @@ def test_get_budget_rows_scope_filter_sort_and_rounding():
         assert [r["budgeted_eur"] for r in rows] == [90.0, 10.12, 300.0]
         for row in rows:
             assert set(row) == {"id", "year", "month", "category",
-                                "subcategory", "budgeted_eur"}
+                                "subcategory", "budgeted_eur", "spent_eur"}
             assert (row["year"], row["month"]) == (2026, 8)
         assert empty.status_code == 200
         assert empty.json()["rows"] == []
@@ -708,6 +712,74 @@ def test_get_budget_rows_scope_filter_sort_and_rounding():
     finally:
         db.delete_user_account(first)
         db.delete_user_account(second)
+
+
+# ── NJO-46: suggestions, spending per row, all months ─────────────────────────
+
+def _spend(user_id, day, amount, category="Dining Out", subcategory=""):
+    db.add_expense(user_id, {
+        "date": day, "category": category, "subcategory": subcategory,
+        "description": "x", "amount": amount, "currency": "EUR",
+        "amount_eur": amount})
+
+
+def test_suggestions_match_the_legacy_page_and_save_nothing():
+    user_id = _user("suggest")
+    path = "/api/web/v1/plan/budgets/suggestions"
+    try:
+        with _client(user_id) as client:
+            _spend(user_id, date(2026, 1, 5), 100)
+            _spend(user_id, date(2026, 2, 5), 110)
+            assert client.get(path).json() == []        # two months only
+            _spend(user_id, date(2026, 3, 5), 120)
+            _spend(user_id, date(2026, 3, 6), 90, category="Transport")
+            suggested = client.get(path).json()
+        # Mean plus one step of the linear trend: 110 + 10, and 30 + 45.
+        assert suggested == [{"category": "Dining Out", "amount_eur": 120.0},
+                             {"category": "Transport", "amount_eur": 75.0}]
+        assert db.get_budgets(user_id).empty
+
+        page = AppTest.from_file(str(_ROOT / "app.py"), default_timeout=60)
+        for key, value in {
+                "authenticated": True, "user_id": user_id, "username": "suggest",
+                "display_name": "S", "household_id": None,
+                "onboarding_complete": True, "onboarding_step": 0}.items():
+            page.session_state[key] = value
+        page.run()
+        page.switch_page(str(_ROOT / "app_pages" / "budgets.py"))
+        page.run()
+        next(b for b in page.button
+             if b.label == "Suggest from my history").click().run()
+        assert not page.exception
+        text = [item.value for item in page.markdown]
+        for item in suggested:
+            assert (f"- **{item['category']}** · "
+                    f"€{item['amount_eur']:,.2f}") in text
+    finally:
+        db.delete_user_account(user_id)
+
+
+def test_rows_of_all_months_with_their_spending_and_the_overall_budget():
+    user_id = _user("spent")
+    today = date.today()
+    try:
+        with _client(user_id) as client:
+            for month, subcategory in ((2, ""), (3, ""), (3, "Coffee & Snacks")):
+                _upsert(client, year=2025, month=month, category="Dining Out",
+                        subcategory=subcategory, amount=100.0)
+            _spend(user_id, date(2025, 3, 1), 30, subcategory="Coffee & Snacks")
+            _spend(user_id, date(2025, 3, 31), 12.5)
+            _spend(user_id, date(2025, 3, 31), 500, category="Transport")
+            _spend(user_id, today, 40, category="Transport")
+            db.save_settings(user_id, {"monthly_budget": 800.0})
+            body = client.get("/api/web/v1/plan/budgets",
+                              params={"all_months": True}).json()
+        assert [(r["month"], r["subcategory"], r["spent_eur"])
+                for r in body["rows"]] == [
+            (3, "", 42.5), (3, "Coffee & Snacks", 30), (2, "", 0)]
+        assert (body["overall_budget_eur"], body["month_spent_eur"]) == (800, 40)
+    finally:
+        db.delete_user_account(user_id)
 
 
 # ── 5E-0b rework: POST-COMMIT failures keep the claim; PRE-write rejections
