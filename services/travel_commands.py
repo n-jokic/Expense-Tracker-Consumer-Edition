@@ -53,18 +53,21 @@ Legacy parity anchors (app_pages/travel.py):
   already-deleted trip, or not the owner's — the delegate scopes by
   user_id) → the typed 404 TRIP_NOT_FOUND.
 
-Scope: the travel-budget settings surface (decision 5) is DEFERRED and out
-of scope here.
+Travel budget settings (NJO-45) use the one-transaction runner of
+services/plan_commands.py, with a revision over the two stored fields.
 """
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime, timezone
 
 from services.idempotency import (ClaimMode, ErrorMap, IdempotencyEngine,
                                   ReleasePolicy, canonical_request_hash,
                                   run_idempotent)
+from services.plan_commands import (PlanOutcome, check_revision, rejected,
+                                    run_plan_command)
 
 # Shared operation scopes inside mutation_idempotency (one per wire
 # endpoint, mirroring household_commands' scopes).
@@ -366,9 +369,12 @@ def create_trip(user_id: int, *, name: str, destination: str = "",
 
 def update_trip(user_id: int, trip_id: str, *, checklist=None,
                 destination=None, participants=None,
+                latitude: float | None = None, longitude: float | None = None,
                 idempotency_key: str | None = None) -> TravelOutcome:
     """The ONLY legacy-sent update keys: checklist_json (packing checklist
     add/toggle) and destination + participants_json (the destination pick).
+    The coordinates belong to the destination: a new destination without
+    coordinates clears the old ones, so the weather is never for another place.
     A generic trip edit (envelope/dates/name) is deliberately absent — the
     legacy page has none. An empty update is rejected without touching
     ownership; otherwise db.update_trip's user scoping IS the ownership
@@ -377,8 +383,16 @@ def update_trip(user_id: int, trip_id: str, *, checklist=None,
     guard — so the claim releases and a same-key retry rejects again)."""
     payload = {"trip_id": str(trip_id), "checklist": checklist,
                "destination": destination, "participants": participants}
+    if latitude is not None or longitude is not None:
+        payload |= {"latitude": latitude, "longitude": longitude}
 
     def _validate() -> dict:
+        if (latitude is None) != (longitude is None) or (
+                latitude is not None and destination is None):
+            raise TravelRejected({
+                "code": "MUTATION_REJECTED",
+                "message": "Coordinates need a destination, a latitude and "
+                           "a longitude."})
         updates: dict = {}
         if checklist is not None:
             updates["checklist_json"] = _clean_checklist(checklist)
@@ -390,7 +404,11 @@ def update_trip(user_id: int, trip_id: str, *, checklist=None,
                 raise TravelRejected({
                     "code": "MUTATION_REJECTED",
                     "message": "destination too long"})
-            updates["destination"] = clean
+            updates |= {
+                "destination": clean, "latitude": latitude,
+                "longitude": longitude,
+                "geocoded_at": (datetime.now(timezone.utc).replace(tzinfo=None)
+                                if latitude is not None else None)}
         if participants is not None:
             updates["participants_json"] = _clean_participants(participants)
         if not updates:
@@ -443,3 +461,73 @@ def delete_trip(user_id: int, trip_id: str, *,
         outcome=_outcome_and_cache, decode=_decode_stored,
         on_error=_map_delegate_error,
     )
+
+
+# ── Travel budget settings ────────────────────────────────────────────────────
+
+def _category_key(value: str) -> str:
+    """Stored form of a pair: "Food" and "Food › (all)" become "Food › "."""
+    category, _, subcategory = str(value or "").partition("›")
+    subcategory = subcategory.strip()
+    if subcategory == "(all)":
+        subcategory = ""
+    return f"{category.strip()} › {subcategory}"
+
+
+def travel_pairs(settings: dict) -> list[str]:
+    from domain.money import DEFAULT_TRAVEL_CATEGORIES
+    return settings.get("travel_categories") or DEFAULT_TRAVEL_CATEGORIES
+
+
+def budget_settings(user_id: int) -> dict:
+    """The yearly budget, the categories that count as travel, and the
+    choices. An entry that is stored but no longer a category stays a choice,
+    because it still counts and a save must not drop it unseen."""
+    import db as db_module
+    settings = db_module.get_settings(int(user_id))
+    order, subcategories = db_module.effective_taxonomy(int(user_id))
+    options = [f"{name} › " for name in order] + [
+        f"{name} › {sub}" for name in order for sub in subcategories[name]]
+    selected = []
+    for value in travel_pairs(settings):
+        # A bare name that is not a category is an old subcategory entry.
+        bare = "›" not in str(value) and value not in order
+        selected.append(str(value) if bare else _category_key(value))
+    selected = list(dict.fromkeys(selected))
+    return {"budget_eur": _budget(settings), "categories": selected,
+            "options": options + [v for v in selected if v not in options],
+            "revision": _budget_revision(settings)}
+
+
+def _budget(settings: dict) -> float:
+    value = float(settings.get("travel_budget") or 0.0)
+    return value if math.isfinite(value) else 0.0
+
+
+def _budget_revision(settings: dict) -> str:
+    return canonical_request_hash({
+        "budget": _budget(settings),
+        "categories": settings.get("travel_categories")})
+
+
+def save_budget_settings(user_id: int, budget_eur: float,
+                         categories: list[str], *, if_match: str | None,
+                         idempotency_key: str | None) -> PlanOutcome:
+    import db as db_module
+
+    def execute(session, options):
+        check_revision(if_match, _budget_revision(
+            db_module.get_settings(int(user_id), session=session)), "TRAVEL")
+        unknown = [value for value in categories if value not in options]
+        if unknown:
+            raise rejected(f"{unknown[0]!r} is not one of your categories.")
+        db_module.save_settings(int(user_id), {
+            "travel_budget": float(budget_eur),
+            "travel_categories": list(dict.fromkeys(categories))},
+            session=session)
+        return True, (), "Travel budget saved."
+
+    return run_plan_command(
+        user_id, "travel.settings",
+        {"budget_eur": budget_eur, "categories": categories}, idempotency_key,
+        prepare=lambda: budget_settings(user_id)["options"], execute=execute)
