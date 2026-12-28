@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { LoansSection } from './LoansSection';
+import { PurchasesSection } from './PurchasesSection';
 import { RecurringSection } from './RecurringSection';
 import { SavingsRecordsSection, TermEditForm } from './SavingsRecordsSection';
 import {
@@ -900,6 +901,8 @@ export function PlanPage({ client, live, csrfToken }: {
                         onChanged={refreshPlanSummary} />
       <LoansSection client={client} csrfToken={csrfToken} bootstrap={bootstrap}
                     debt={plan.debt} onChanged={refreshPlanSummary} />
+      <PurchasesSection client={client} csrfToken={csrfToken} bootstrap={bootstrap}
+                        onChanged={refreshPlanSummary} />
       <div className="plan-grid">
         <section>
           <h2>Budgets</h2>
@@ -907,15 +910,6 @@ export function PlanPage({ client, live, csrfToken }: {
             <article className="activity-row" key={item.category}>
               <span>{item.category}<small className="muted">{' · '}{Math.round(item.utilization * 100)}% used</small></span>
               <strong>€{item.remaining_eur.toFixed(2)} left</strong>
-            </article>
-          ))}
-        </section>
-        <section>
-          <h2>Big purchases</h2>
-          {plan.big_purchases.length === 0 ? <EmptyState message="No big purchases in your list." /> : plan.big_purchases.map((item) => (
-            <article className="activity-row" key={item.id}>
-              <span>{item.name}<small className="muted">{' · '}{item.status}</small></span>
-              <strong>€{item.price_eur.toFixed(2)}</strong>
             </article>
           ))}
         </section>

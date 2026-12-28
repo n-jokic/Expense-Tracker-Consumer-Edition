@@ -199,6 +199,25 @@ export type EarlyRepaymentInput = {
   principal: number; fee_type: FeeType; fee_value: number; date: string;
   save_fee_as_default: boolean;
 };
+// Planned purchases (NJO-13). `funding_goal_ref` is a `ref` of `goals`.
+export type PurchaseStatus = 'wishlist' | 'saving' | 'bought';
+export type PurchaseInput = {
+  name: string; category: string; price: number; currency: string;
+  usage_hours: number; importance: number; status: PurchaseStatus; notes: string;
+  funding_source: 'unallocated' | 'savings_goal' | 'new_goal' | null;
+  funding_goal_ref: string | null;
+  new_goal_name?: string; new_goal_target_eur?: number;
+};
+export type PurchaseItem = Omit<PurchaseInput, 'funding_source' | 'new_goal_name' | 'new_goal_target_eur'> & {
+  id: string; funding_source: 'unallocated' | 'savings_goal' | null;
+  price_eur: number; buy_price_eur: number; funding_summary: string;
+  work_hours: number | null; quadrant: string | null; revision: string;
+};
+export type PurchasesResponse = {
+  items: PurchaseItem[]; goals: Array<{ ref: string; name: string }>;
+  hourly_rate_eur: number; hourly_rate_source: 'income' | 'salary' | 'none';
+  median_work_hours: number; median_usage_hours: number; order_revision: string;
+};
 // Pinned contracts for the Plan budget-mutation endpoints (Wave 5C-2).
 export type BudgetRow = {
   id: number; year: number; month: number;
@@ -874,6 +893,19 @@ export function createApiClient(baseUrl = '') {
       post<MutationResponse>(`/api/web/v1/plan/loans/${encodeURIComponent(id)}/early-repayment`, body, csrfToken, idempotencyKey, revision),
     setLoanArchived: (id: string, archived: boolean, csrfToken: string, revision: string, idempotencyKey?: string) =>
       post<MutationResponse>(`/api/web/v1/plan/loans/${encodeURIComponent(id)}/${archived ? 'archive' : 'reopen'}`, {}, csrfToken, idempotencyKey, revision),
+    purchases: () => get<PurchasesResponse>('/api/web/v1/plan/purchases'),
+    createPurchase: (body: PurchaseInput, csrfToken: string, idempotencyKey?: string) =>
+      post<MutationResponse>('/api/web/v1/plan/purchases', body, csrfToken, idempotencyKey),
+    updatePurchase: (id: string, body: PurchaseInput, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      patch<MutationResponse>(`/api/web/v1/plan/purchases/${encodeURIComponent(id)}`, body, csrfToken, revision, idempotencyKey),
+    deletePurchase: (id: string, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      remove<MutationResponse>(`/api/web/v1/plan/purchases/${encodeURIComponent(id)}`, csrfToken, revision, idempotencyKey),
+    buyPurchase: (id: string, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      post<MutationResponse>(`/api/web/v1/plan/purchases/${encodeURIComponent(id)}/buy`, {}, csrfToken, idempotencyKey, revision),
+    refundPurchase: (id: string, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      post<MutationResponse>(`/api/web/v1/plan/purchases/${encodeURIComponent(id)}/refund`, {}, csrfToken, idempotencyKey, revision),
+    reorderPurchases: (body: { category: string; ids: string[] }, csrfToken: string, orderRevision: string, idempotencyKey?: string) =>
+      post<MutationResponse>('/api/web/v1/plan/purchases/reorder', body, csrfToken, idempotencyKey, orderRevision),
     savingsGoals: () => get<PlanSavingsGoalsResponse>('/api/web/v1/plan/savings/goals'),
     createSavingsGoal: (body: SavingsCreateInput, csrfToken: string, idempotencyKey?: string) =>
       post<MutationResponse>('/api/web/v1/plan/savings/goals', body, csrfToken, idempotencyKey),
