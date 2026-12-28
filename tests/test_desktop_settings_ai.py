@@ -880,27 +880,6 @@ def test_two_users_ai_settings_are_isolated():
         db.delete_user_account(bob)
 
 
-def test_legacy_disclosure_copy_anchors_are_verbatim():
-    """The parity bar for the UI: the legacy per-provider disclosure copy
-    (app_pages/settings_ai.py :119-144) stays in the legacy source — guarded
-    here so a rewording of the disclosure fails this pin. The desktop UI pins
-    the same copy (unwrapped) in SettingsPage.test.tsx."""
-    import app_pages.settings_ai as legacy_source
-    src = open(legacy_source.__file__, encoding="utf-8").read()
-    for anchor in (
-        "your question plus sanitized aggregate figures",
-        "Identifiers, emails, ",
-        "local file paths and anything credential-shaped are ",
-        "Raw transactions never leave the device.",
-        "needs a *platform API* key ",
-        "ChatGPT/Claude/Gemini app subscriptions do not ",
-        "Claude does not allow OAuth logins in ",
-        "Nothing leaves the device with the ",
-        "generation runs entirely on this PC.",
-    ):
-        assert anchor in src, anchor
-
-
 def test_ai_view_serves_oversized_legacy_values_intact(tmp_path):
     """The READ model serves what is stored (audit_log/travel/ml precedent):
     the legacy text_inputs are uncapped, so a stored 400-char base (or long

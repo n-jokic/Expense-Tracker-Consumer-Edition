@@ -15,8 +15,8 @@ too few rows -> no anomalies, untrained classifier -> keyword-map fallback.
 
 import math
 from dataclasses import dataclass
+from functools import lru_cache
 import pandas as pd
-import streamlit as st
 
 MIN_HISTORY_MONTHS = 6
 MIN_ROWS_FOR_ANOMALIES = 20
@@ -894,12 +894,12 @@ def _dataset_fingerprint(expenses_df: pd.DataFrame) -> str:
     return f"{len(df)}|{digest}"
 
 
-@st.cache_resource(max_entries=8)
+@lru_cache(maxsize=8)
 def get_categorizer(user_id=None, model_version: int = CATEGORIZER_MODEL_VERSION,
                     fingerprint: str = "") -> _CategorizerModel:
     """One classifier per (user, model version, dataset fingerprint).
 
-    cache_resource keys on all arguments, so when the user corrects or
+    The cache keys on all arguments, so when the user corrects or
     deletes categorised expenses the fingerprint changes and a FRESH model is
     trained on the new labels — no stale suggestions after edits. Accounts
     never leak training data into each other's suggestions."""
@@ -908,7 +908,7 @@ def get_categorizer(user_id=None, model_version: int = CATEGORIZER_MODEL_VERSION
 
 def clear_categorizers():
     """Drop every cached categorizer (e.g. on account deletion)."""
-    get_categorizer.clear()
+    get_categorizer.cache_clear()
 
 
 def suggest_category(expenses_df: pd.DataFrame, text: str,
@@ -943,7 +943,7 @@ def suggest_category_and_subcategory(expenses_df: pd.DataFrame, text: str,
     category, otherwise 0.0 (keyword fallback). sub_conf is the submodel
     probability when the submodel decided the subcategory, otherwise 0.0.
     """
-    from bank_import import categorize_expense
+    from services.bank_import_commands import categorize_expense
 
     kw_cat, kw_sub = categorize_expense(text)
 

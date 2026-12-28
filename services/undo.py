@@ -96,8 +96,8 @@ def make_undo_token(inverse_command: str, inverse_args: dict | None,
     )
 
 
-# token_id -> UndoToken. Module-level on purpose: survives Streamlit reruns
-# within one process; a restart simply forfeits undo offers (safe direction).
+# token_id -> UndoToken. Module-level on purpose: lives as long
+# as the process; a restart simply forfeits undo offers (safe direction).
 _REGISTRY: dict[str, UndoToken] = {}
 _ORDER: list[str] = []
 _CONSUMED: set[str] = set()

@@ -29,7 +29,7 @@ def test_windows_launchers_use_validated_repo_python():
     # Both build the pages first, then start the desktop app (the default).
     for source, command in ((server_bat, '"%PYTHON%" '), (server_ps1, "& $python ")):
         start = source.index(command + "launcher.py\n")
-        assert source.index("import streamlit, webview") < start
+        assert source.index("import webview") < start
         assert source.index(command + "tools\\build_desktop_ui.py\n") < start
 
 

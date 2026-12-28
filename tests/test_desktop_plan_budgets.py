@@ -20,7 +20,6 @@ import pytest
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.testclient import TestClient
-from streamlit.testing.v1 import AppTest
 
 import db
 from auth import hash_password
@@ -725,7 +724,7 @@ def _spend(user_id, day, amount, category="Dining Out", subcategory=""):
         "amount_eur": amount})
 
 
-def test_suggestions_match_the_legacy_page_and_save_nothing():
+def test_suggestions_save_nothing():
     user_id = _user("suggest")
     path = "/api/web/v1/plan/budgets/suggestions"
     try:
@@ -740,23 +739,6 @@ def test_suggestions_match_the_legacy_page_and_save_nothing():
         assert suggested == [{"category": "Dining Out", "amount_eur": 120.0},
                              {"category": "Transport", "amount_eur": 75.0}]
         assert db.get_budgets(user_id).empty
-
-        page = AppTest.from_file(str(_ROOT / "app.py"), default_timeout=60)
-        for key, value in {
-                "authenticated": True, "user_id": user_id, "username": "suggest",
-                "display_name": "S", "household_id": None,
-                "onboarding_complete": True, "onboarding_step": 0}.items():
-            page.session_state[key] = value
-        page.run()
-        page.switch_page(str(_ROOT / "app_pages" / "budgets.py"))
-        page.run()
-        next(b for b in page.button
-             if b.label == "Suggest from my history").click().run()
-        assert not page.exception
-        text = [item.value for item in page.markdown]
-        for item in suggested:
-            assert (f"- **{item['category']}** · "
-                    f"€{item['amount_eur']:,.2f}") in text
     finally:
         db.delete_user_account(user_id)
 

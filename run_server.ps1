@@ -62,7 +62,7 @@ Write-Host " ============================================================"
 Write-Host ""
 
 # Install dependencies if one is missing
-& $python -c "import streamlit, webview" 2>$null
+& $python -c "import webview" 2>$null
 if ($LASTEXITCODE -ne 0) {
     Write-Host "Installing dependencies..."
     if ($uv) {

@@ -1,5 +1,8 @@
 # Insights & LLM — Agent Intelligence Contract
 
+> **Note (2026-12-28):** the Streamlit app was removed (NJO-19, ADR-035). Passages below about `app.py`, `app_pages/`, `queries.py`,
+> `insights.py`, `st.*` or a rerun are history. `bank_import.py` is now `services/bank_import_commands.py`. The calculations, the rules and the "Desktop app" notes are current.
+
 > **Source of truth:** `services/finance_queries.py`, `services/insight_cards.py`, `insights.py`, `llm.py`, `ai/`,
 > `app_pages/insights_view.py`, `app_pages/ask.py`, `app_pages/settings_ai.py`,
 > `server/desktop/insights.py`, `server/desktop/ask.py`, `server/desktop/settings.py`

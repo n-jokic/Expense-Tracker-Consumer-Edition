@@ -312,29 +312,3 @@ def test_transitions_are_audited(user):
     assert len(upd) >= 1
     details = _json.loads(upd.iloc[0]["details"] or "{}")
     assert details["action"] == "deactivate"
-
-
-# ── UI contract: the three states are rendered explicitly ────────────────────
-
-def test_settings_page_renders_all_three_states_in_source():
-    from pathlib import Path
-    src = Path(__file__).resolve().parents[1].joinpath(
-        "app_pages", "settings.py").read_text(encoding="utf-8")
-    # EMPTY state explains what happens next and the keyword fallback…
-    # (#23: the fallback wording moved into the dynamic ml_status_line.)
-    assert "No trained model yet" in src
-    assert "ml_status_line" in src
-    import forecasting as _fc
-    assert "Keyword rules" in _fc.ml_status_line(None, 0)
-    # …ACTIVE state shows status, metrics and a non-destructive deactivate…
-    assert ":green-badge[Active]" in src
-    assert "Deactivate" in src
-    assert "nothing was deleted" in src
-    # …CANDIDATE state awaits explicit review with activate/discard…
-    assert "Candidate" in src and "awaiting your review" in src
-    assert '"Activate"' in src and '"Discard"' in src
-    # …metrics are formatted (percent formatting helper present)…
-    assert "_fmt_metrics" in src
-    assert ":.0%" in src
-    # …and automatic training is described accurately.
-    assert "never goes live on its" in src

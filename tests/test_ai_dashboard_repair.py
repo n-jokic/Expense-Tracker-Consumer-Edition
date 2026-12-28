@@ -1,11 +1,6 @@
 """Focused acceptance checks for the visible dashboard/AI repair."""
 
-from pathlib import Path
-
 import pandas as pd
-
-ROOT = Path(__file__).resolve().parents[1]
-
 
 def test_forecast_readiness_rejects_gappy_observed_months():
     from forecasting import _ets_forecast
@@ -19,38 +14,12 @@ def test_forecast_readiness_rejects_gappy_observed_months():
     assert _ets_forecast(expenses) == (None, None, None)
 
 
-def test_dashboard_period_selector_is_main_content_only():
-    source = (ROOT / "app_pages" / "dashboard.py").read_text(encoding="utf-8")
-    assert "with st.sidebar" not in source
-    assert 'key="dash_period_kind"' in source
-    assert 'key="dash_custom_start"' in source
-    assert 'key="dash_custom_through"' in source
-
-
-def test_dashboard_exposes_ai_panel_empty_state_and_local_intelligence():
-    source = (ROOT / "app_pages" / "dashboard.py").read_text(encoding="utf-8")
-    assert "Customize dashboard with AI" in source
-    assert "No custom panels yet" in source
-    assert "Local intelligence" in source
-    # The text itself: test_desktop_home_overview.py::test_the_ai_and_model_status
-    assert "intelligence_status(" in source
-    for target in ("Forecast", "Insights", "Settings"):
-        assert target in source
-
-
-def test_ask_exposes_three_validated_panel_recipe_starters():
-    source = (ROOT / "app_pages" / "ask.py").read_text(encoding="utf-8")
-    assert "Build a dashboard panel" in source
-    starters = (
-        ("Show my spending trend chart", "__series__"),
-        ("Show my category breakdown chart", "category_breakdown"),
-        ("Show my top merchant breakdown chart", "merchant_breakdown"),
-    )
-    for starter, _route in starters:
-        assert starter in source
-
+def test_the_panel_starters_need_no_ai():
     from ai.router import fast_route
 
-    assert [fast_route(starter) for starter, _ in starters] == [
-        route for _, route in starters
-    ]
+    starters = {
+        "Show my spending trend chart": "__series__",
+        "Show my category breakdown chart": "category_breakdown",
+        "Show my top merchant breakdown chart": "merchant_breakdown",
+    }
+    assert {text: fast_route(text) for text in starters} == starters

@@ -1,5 +1,8 @@
 # Forecasting & Anomalies — Agent Intelligence Contract
 
+> **Note (2026-12-28):** the Streamlit app was removed (NJO-19, ADR-035). Passages below about `app.py`, `app_pages/`, `queries.py`,
+> `insights.py`, `st.*` or a rerun are history. `bank_import.py` is now `services/bank_import_commands.py`. The calculations, the rules and the "Desktop app" notes are current.
+
 > **Source of truth:** `forecasting.py` + `app_pages/forecast.py`; the desktop app reads the same helpers through `services/finance_queries.py`
 > **Tests:** `tests/test_forecasting.py`, `tests/test_forecast.py`, `tests/test_forecast_scenarios.py`, `tests/test_ml_improvements.py`, `tests/test_anomaly_phase4.py`, `tests/test_desktop_insights.py`
 > **Owner:** Agent 7 — Intelligence (Forecasting / Insights / LLM)

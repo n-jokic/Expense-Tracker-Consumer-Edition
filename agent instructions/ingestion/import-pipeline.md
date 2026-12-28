@@ -1,5 +1,8 @@
 # Import Pipeline — Bank CSV & PDF Statement Ingestion
 
+> **Note (2026-12-28):** the Streamlit app was removed (NJO-19, ADR-035). Passages below about `app.py`, `app_pages/`, `queries.py`,
+> `insights.py`, `st.*` or a rerun are history. `bank_import.py` is now `services/bank_import_commands.py`. The calculations, the rules and the "Desktop app" notes are current.
+
 > **Owner:** Agent 6 — Ingestion Pipeline
 > **Sources of truth:** `services/bank_import_commands.py` (parsing, checks and saving), `bank_import.py` (629, Streamlit page), `pdf_import.py` (562), `app_pages/bank_import_view.py` (7), `queries.py`, `db.py`, `utils.py`
 

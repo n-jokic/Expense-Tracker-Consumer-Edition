@@ -35,7 +35,7 @@ from db import (init_db, get_session, User, get_user_by_username, get_settings,
                 bump_data_revision)
 from utils import (CATEGORIES, CAT_LIST, INCOME_TYPES, SUPPORTED_CURRENCIES,
                    MAX_AMOUNT, get_rates, to_eur)
-import services.finance_queries as fq  # canonical finance queries (shared with Streamlit + AI)
+import services.finance_queries as fq  # canonical finance queries (shared with the desktop app + AI)
 
 server = MCPServer(
     name="expense-tracker",

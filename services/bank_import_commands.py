@@ -1,32 +1,10 @@
 """services/bank_import_commands.py — bank statement import + categorization
-suggestions as a service (Streamlit-free lift of the legacy repo-root
-bank_import.py; the legacy module must NEVER be imported from server code).
-
-Source lineage (bank_import.py unless noted):
-* KEYWORD_MAP + categorize_expense ............ bank_import.py:18-133
-* detect_bank_format / _pick / _to_numeric_locale /
-  _parse_date_series / _clean_currency /
-  normalize_bank_csv .......................... bank_import.py:138-314
-  (the Streamlit ``st.error`` branches raise ImportFileInvalid instead)
-* _to_eur_amount .............................. bank_import.py:319-338
-* row validation (amount/category/description/EUR cap) and the legacy
-  NaN/blank-currency handling ................. bank_import.py:341-403
-* suggestion columns + telemetry record ....... bank_import.py:405-465 and
-  bank_import.py:596-633 (classifier-vs-keyword source/confidence rules)
-* statement-currency inference + fill ......... bank_import.py:636-669
-* duplicate keys (existing ledger AND within
-  the submitted batch) ........................ bank_import.py:399-403 and
-  bank_import.py:723-731, 467
-* delimiter sniffing / file reading ........... bank_import.py:504-546
-  (PDF parsing delegated to pdf_import.extract_transactions_from_pdf)
-* one revision bump at the end ................ bank_import.py:748
-  (q.bump_db_version in legacy).
+suggestions. PDF parsing is delegated to pdf_import.
 
 Semantic choices kept from the legacy import (documented per the slice):
 * Per-row independence: a row that fails validation, is a duplicate, or
   raises during its write is counted and skipped — the loop continues and
-  there is NO batch rollback (legacy ``_save_edited_row`` + caller loop,
-  bank_import.py:737-745). Individual row writes use SAVEPOINTs
+  there is NO batch rollback. Individual row writes use SAVEPOINTs
   (``session.begin_nested``) so one poisoned row cannot roll back the
   already-imported rows of the same batch.
 * Unknown/blank currency: blank/NaN -> EUR; an unknown code never converts
@@ -92,7 +70,7 @@ class ImportUnsupportedType(ImportCommandError):
     status = 415
 
 
-# ── Keyword-based auto-categorisation (bank_import.py:18-133) ────────────────
+# ── Keyword-based auto-categorisation ────────────────
 
 KEYWORD_MAP = {
     # Groceries
@@ -212,7 +190,7 @@ def categorize_expense(description: str) -> tuple[str, str]:
     return "Other", "Miscellaneous"
 
 
-# ── Format detection & normalisation (bank_import.py:136-314) ────────────────
+# ── Format detection & normalisation ────────────────
 
 def detect_bank_format(df) -> str:
     cols = [c.lower() for c in df.columns]
@@ -325,7 +303,7 @@ def _clean_currency(series):
 def normalize_bank_csv(df, bank_format: str):
     """Return DataFrame with columns: date, description, amount, currency.
 
-    Raises ImportFileInvalid where the legacy page showed st.error."""
+    Raises ImportFileInvalid for a file that it cannot parse."""
     import pandas as pd
     try:
         if bank_format == "revolut":
@@ -410,7 +388,7 @@ def _sanitize_normalized_frame(frame):
 
 
 def _to_eur_amount(amount: float, currency, rates: dict) -> float:
-    """Convert a bank row amount to its EUR base value (bank_import.py:319-338).
+    """Convert a bank row amount to its EUR base value.
 
     NaN/blank currency is treated as EUR. A non-empty currency with no rate
     returns NaN so the row is flagged/skipped instead of silently passing
@@ -456,7 +434,7 @@ def _as_date(value):
 
 
 def _dup_key(date_value, description, amount_eur):
-    """Canonical duplicate key (bank_import.py:399-403, 723-731):
+    """Canonical duplicate key:
     (date, whitespace-normalized lowercased description, amount_eur@2dp)."""
     d = _as_date(date_value)
     if d is None:
@@ -471,7 +449,7 @@ def _dup_key(date_value, description, amount_eur):
 
 
 def _clean_nan_text(value) -> str:
-    """Legacy NaN-description rule (bank_import.py:386-393): None/NaN/'nan'
+    """Legacy NaN-description rule: None/NaN/'nan'
     become the empty string; everything else stays verbatim."""
     if value is None:
         return ""
@@ -482,7 +460,7 @@ def _clean_nan_text(value) -> str:
 
 
 def _category_issue(cat: str, sub: str, taxonomy: dict) -> str | None:
-    """Legacy category validation (bank_import.py:366-384): strict when the
+    """Legacy category validation: strict when the
     pair is under the current taxonomy, forgiving for legacy category names,
     rejecting only real errors (empty category / unknown subcategory)."""
     if not cat:
@@ -508,7 +486,7 @@ def _prepare_row(raw: dict, statement_currency: str | None, rates: dict,
                  taxonomy: dict):
     """Validate one reviewed row; returns (prepared_dict, issue_or_None).
 
-    Mirrors legacy _save_edited_row (bank_import.py:341-403): first failing
+    Mirrors legacy _save_edited_row: first failing
     check wins, amount_eur is always recomputed here (never trusted)."""
     get = raw.get if isinstance(raw, dict) else (lambda k, d=None: getattr(raw, k, d))
 
@@ -557,8 +535,7 @@ def _prepare_row(raw: dict, statement_currency: str | None, rates: dict,
 
 
 def _suggestion_dict(cat, sub, cat_conf, sub_conf) -> dict:
-    """One suggestion record with legacy source/confidence rules
-    (bank_import.py:604-625 + the model-version rule at 456-459)."""
+    """One suggestion record with legacy source/confidence rules."""
     import forecasting as _forecasting
 
     sub = "" if sub in (None, "—") else str(sub).strip()
@@ -594,9 +571,7 @@ def _suggestion_dict(cat, sub, cat_conf, sub_conf) -> dict:
 
 def _suggest_rows(descriptions, user_exp, user_id: int) -> list[dict]:
     """Suggest (category, subcategory) per description via the classifier with
-    the keyword map as fallback (bank_import.py:596-633). forecasting is
-    imported lazily — the desktop API must stay Streamlit-free at import time;
-    any classifier failure degrades to the lifted keyword map."""
+    the keyword map as fallback: any classifier failure degrades to it."""
     out = []
     for desc in descriptions:
         try:
@@ -624,10 +599,10 @@ def suggest_category(user_id: int, description: str) -> dict:
     return {"description": desc, **suggestion}
 
 
-# ── Statement parsing (preview, bank_import.py:504-591 + 636-694) ────────────
+# ── Statement parsing (preview) ────────────
 
 def _read_csv_dataframe(content: bytes):
-    """Delimiter-sniffing CSV reader (bank_import.py:515-546)."""
+    """Delimiter-sniffing CSV reader."""
     import pandas as pd
     sniff_sep = ","
     try:
@@ -689,7 +664,7 @@ def _parse_statement(user_id: int, filename: str, content: bytes,
             "message": "Unsupported statement type — upload a CSV or PDF export.",
             "details": None})
 
-    # Debit selection with the legacy invert toggle (bank_import.py:567-591).
+    # Debit selection with the legacy invert toggle.
     has_both_signs = bool((normalised["amount"] < 0).any()
                           and (normalised["amount"] > 0).any())
     expenses_only = normalised[
@@ -703,8 +678,8 @@ def _parse_statement(user_id: int, filename: str, content: bytes,
             "code": "IMPORT_FILE_INVALID",
             "message": "No importable rows found.", "details": None})
 
-    # Statement currency: explicit value wins, else the legacy inference
-    # (bank_import.py:636-669); blanks are filled with it.
+    # Statement currency: explicit value wins, else the legacy inference;
+    # blanks are filled with it.
     import db as db_module
     from domain.money import SUPPORTED_CURRENCIES
     settings = db_module.get_settings(int(user_id)) or {}
@@ -736,7 +711,7 @@ def _parse_statement(user_id: int, filename: str, content: bytes,
 def preview_bank_import(user_id: int, filename: str, content_bytes: bytes,
                         statement_currency=None, invert_sign: bool = False) -> dict:
     """Parse a statement and return the review payload. PURE read+parse —
-    never writes (legacy preview, bank_import.py:549-694)."""
+    never writes (legacy preview)."""
     import db as db_module
     from domain.money import get_rates
 
@@ -871,8 +846,7 @@ def _normalize_apply_row(raw, statement_currency) -> dict:
 
 
 def _telemetry_write_row(prepared: dict, suggestion: dict) -> dict:
-    """Build the persisted row incl. suggest_* telemetry
-    (legacy _save_edited_row, bank_import.py:405-466)."""
+    """Build the persisted row incl. suggest_* telemetry."""
     desc = prepared["description"]
     from domain.merchant import normalize_merchant
     final_cat = prepared["category"]
@@ -906,17 +880,12 @@ def _telemetry_write_row(prepared: dict, suggestion: dict) -> dict:
     }
 
 
-def apply_reviewed_import(user_id: int, rows: list[dict], rates: dict) -> dict:
-    """Use the rates and original suggestions from the local Streamlit review."""
-    return _apply_import(user_id, rows, None, None, review_rates=rates)
-
-
 def apply_bank_import(user_id: int, rows, idempotency_key=None,
                       statement_currency=None) -> dict:
     """Import reviewed rows: one transaction, claim-first durable idempotency,
     audit CREATE per row, ONE revision bump when anything was imported.
 
-    Per-row independence (legacy semantics, bank_import.py:737-745): a row
+    Per-row independence (legacy semantics): a row
     that fails revalidation is counted in skipped_invalid/skipped_duplicate
     and the loop continues; a row that raises during its write is counted in
     ``failed`` and rolled back to its SAVEPOINT only — the batch is NOT
@@ -933,11 +902,6 @@ def apply_bank_import(user_id: int, rows, idempotency_key=None,
     shape and post-commit ML feedback after the session closes. Same
     rationale as dashboard_commands._claim.
     """
-    return _apply_import(user_id, rows, idempotency_key, statement_currency)
-
-
-def _apply_import(user_id, rows, idempotency_key, statement_currency, *,
-                  review_rates=None):
     from db import (Expense, _add_expense_in_session, get_engine,
                     get_settings, log_audit)
     from domain.money import get_rates
@@ -957,8 +921,7 @@ def _apply_import(user_id, rows, idempotency_key, statement_currency, *,
             return dict(replay)
 
         import db as db_module
-        rates = (review_rates if review_rates is not None
-                 else get_rates(get_settings(int(user_id)) or {}))
+        rates = get_rates(get_settings(int(user_id)) or {})
         stmt_cur = (str(statement_currency).strip().upper() or None) \
             if statement_currency else None
 
@@ -967,14 +930,10 @@ def _apply_import(user_id, rows, idempotency_key, statement_currency, *,
             _prepare_row(row, stmt_cur, rates, taxonomy) for row in clean_rows]
         candidates = [prepared for prepared, issue in prepared_rows
                       if issue is None]
-        if review_rates is None:
-            # API clients cannot supply trusted suggestions or exchange rates.
-            suggestions = _suggest_rows([c["description"] for c in candidates],
-                                        db_module.get_expenses(int(user_id)),
-                                        user_id)
-        else:
-            suggestions = [row["suggestion"] for row, (_, issue) in
-                           zip(rows, prepared_rows) if issue is None]
+        # API clients cannot supply trusted suggestions or exchange rates.
+        suggestions = _suggest_rows([c["description"] for c in candidates],
+                                    db_module.get_expenses(int(user_id)),
+                                    user_id)
 
         # SQLite's legacy transaction mode does not begin on SELECT. Without
         # a claim write, releasing the first row savepoint could commit it

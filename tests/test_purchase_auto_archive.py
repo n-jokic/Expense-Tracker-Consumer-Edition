@@ -74,15 +74,7 @@ def _principal_left(uid, goal):
 
 
 def _audit_actions(uid, action, table="savings_goal"):
-    import queries as q
-    # Outside a Streamlit runtime, queries.db_version() falls back to a
-    # session-local counter that commands' _bump() never advances, so the
-    # ttl-cached _audit reader can serve stale frames mid-test.
-    try:
-        q._audit.clear()
-    except Exception:
-        pass
-    adf = q.audit(user_id=uid)
+    adf = db.get_audit_log(uid)
     if adf.empty:
         return []
     m = adf[(adf["action"] == action) & (adf["table_name"] == table)]

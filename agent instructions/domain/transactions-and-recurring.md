@@ -1,5 +1,8 @@
 # Transactions & Recurring — Ledger Reference
 
+> **Note (2026-12-28):** the Streamlit app was removed (NJO-19, ADR-035). Passages below about `app.py`, `app_pages/`, `queries.py`,
+> `insights.py`, `st.*` or a rerun are history. `bank_import.py` is now `services/bank_import_commands.py`. The calculations, the rules and the "Desktop app" notes are current.
+
 > **Sources:** `app_pages/log_expense.py`, `app_pages/log_income.py`, `app_pages/recurring.py`, `app_pages/audit_log.py`, `services/commands.py`, `db.py` (Expense/Income/Recurring/IncomeTemplate/AuditLog + `add/update/soft_delete/restore`), `finance.py:derive_hourly_rate`, `domain/periods.py:filter_started_templates, unlogged_templates`, `domain/taxonomy.py`, `domain/money.py:MAX_AMOUNT`, `queries.py:recurring/audit`
 >
 > **Desktop app:** the same areas are `LiveActivityPage` + `ExpenseHistory`, `IncomePage`, `RecurringSection` (on the Plan page) and `AuditLogPage` in `desktop_ui/src/app/`. Routes: `server/desktop/activity_mutations.py` (`/activity/*`), `income.py` (`/income/*`), `plan_actions.py` (`/plan/recurring*`), `audit_log.py`. Services: `services/commands.py`, `income_commands.py`, `recurring_commands.py`, `undo.py`. The sections below describe the Streamlit pages unless they say otherwise.
@@ -239,7 +242,7 @@ Links: [currency-and-taxonomy](../domain/currency-and-taxonomy.md), [caching-and
 - **Use existing telemetry cols** for any suggestion-rating feature: cols `suggest_*` already exist (nullable); don't add new tables without removing legacy telemetry first.
 - **Respect sentinel:** subcategory "—" → `""` on save; round-trip must stay consistent or budgets/recurring queries break.
 - **Pagination state:** new filters must call `_reset_hist_page` and respect `exp_hist_page` clamping after deletions.
-- **Tests to run:** `pytest tests/test_entry_editing.py tests/test_recurring.py tests/test_income.py tests/test_db.py -q` and smoke `tests/test_app_smoke.py`.
+- **Tests to run:** `pytest tests/test_entry_editing.py tests/test_recurring.py tests/test_income.py tests/test_db.py -q`.
 - **Preload before editing:** this file + `../persistence/data-model.md` + `../persistence/caching-and-revision.md` + `../domain/currency-and-taxonomy.md`. For recurring checklist also load `../connectivity/notifications-and-market-data.md`.
 
 ---

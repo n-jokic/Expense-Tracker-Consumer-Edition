@@ -2,8 +2,7 @@
 
 Boots the real native desktop app (server.desktop.app.create_app) on 127.0.0.1
 against a throwaway plain-SQLite database with one seeded user, so the browser
-exercises the genuine startup-secret -> login -> CSRF mutation path with no
-Streamlit involved. Run standalone for a manual smoke (ephemeral port, prints
+exercises the genuine startup-secret -> login -> CSRF mutation path. Run standalone for a manual smoke (ephemeral port, prints
 the URL) or via desktop_ui/e2e/web-server.mjs from `npx playwright test`.
 
 The only harness-specific surface is the read-only /__e2e/state endpoint the

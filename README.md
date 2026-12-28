@@ -5,12 +5,11 @@ auto-insights, gamification, bank-statement import, households, email alerts, a
 stock portfolio tracker, and an (experimental) phone sync API — all in one
 self-hosted Python app.
 
-There are three ways to use it. All of them work on one database on your PC:
+There are two ways to use it. Both work with one database on your PC:
 
 | Interface | What it is | State |
 |---|---|---|
-| **Desktop app** (React, own window) | Runs on your PC, only for this PC | The default. The open points are in [IMPLEMENTATION_STATUS.md](./IMPLEMENTATION_STATUS.md) |
-| **Browser app** (Streamlit) | A server on your PC. Any device on the same Wi-Fi opens it in a browser, so there is nothing to sync | Old, started with [`--browser`](#old-browser-app). The [feature guide](#feature-guide) describes it |
+| **Desktop app** (React, own window) | Runs on your PC, only for this PC | The main app. The open points are in [IMPLEMENTATION_STATUS.md](./IMPLEMENTATION_STATUS.md) |
 | **Phone app** (Expo/React Native) | Works offline and [syncs with the PC](#phone-sync-api-experimental--exporeact-native-companion) | Experimental, not tested on a physical phone |
 
 ---
@@ -67,11 +66,8 @@ the application package does not remove that database or its backups.
 
 </details>
 
-Streamlit was kept because it reuses the tested local Python finance/ML
-services and keeps the desktop/server and companion workflows aligned. We will
-reconsider that choice if the product needs offline browser state, complex drag-drop
-interactions, or native-window requirements that Streamlit cannot
-support cleanly.
+These releases used Streamlit for the pages. The React desktop app has replaced
+it since ([ADR-035](./DECISIONS.md)).
 
 Release validation of 1.2.0 (August 2026): the full Python suite passed
 (1,097 tests), `pip-audit` reported no known vulnerabilities in the installed
@@ -204,9 +200,8 @@ shells, shared palette enforced by tests).
 11. [Configuration](#configuration)
 12. [Project structure](#project-structure)
 13. [Running tests](#running-tests)
-14. [Hosting (VPS / server)](#hosting-later-vps--server)
-15. [Roadmap](#roadmap)
-16. [Documentation map](#documentation-map)
+14. [Roadmap](#roadmap)
+15. [Documentation map](#documentation-map)
 
 ---
 
@@ -237,13 +232,6 @@ Python interpreter. Then it starts the desktop app:
 - An installed copy keeps its own data in `%LOCALAPPDATA%\ExpenseTracker`. To
   move there from a checkout, close both apps and copy the content of `data\`
   into that folder, **before** the installed copy has entries of its own.
-
-### Old browser app
-
-`.venv\Scripts\python.exe launcher.py --browser` (installed:
-`ExpenseTracker.exe --browser`) starts the old Streamlit app and opens
-**http://localhost:8501**. It uses the same data folder. Close the desktop app
-first, because both use port 8502. The old app will be removed.
 
 > **First run on an existing installation:** the database is encrypted once,
 > automatically (SQLCipher, AES-256). The key lives in `data/.secret_key` —
@@ -284,7 +272,7 @@ Without Inno Setup the build stops after the program folder
 build_exe.bat
 ```
 
-Run the installer — it bundles the current checkout's Python/Streamlit app and
+Run the installer — it bundles the current checkout's desktop app and
 SQLCipher, installs under Program Files, and starts the app plus the phone-sync
 API without a system Python. The optional local-AI runtime is bundled only when
 `requirements-ai.txt` was installed in the build environment before running
@@ -304,73 +292,54 @@ live.
 > run the verified source build, or sign the release artifacts with a publisher
 > certificate trusted by that policy before distributing them.
 
-> The old browser app serves **plain HTTP** on your home network by default. Want HTTPS
-> for browsers instead? Set `EXPENSE_TRACKER_TLS=1` before you start
-> it — it generates a
-> self-signed certificate in the `certs` folder of the data folder (once) and
-> serves the app over HTTPS. Your browser will ask you to
-> accept the certificate the first time. The phone sync API uses HTTPS with
-> the same certificate in every case, unless you set `EXPENSE_TRACKER_TLS=0`
-> (see [sync transport](./mobile/sync-transport.md)).
-
 ## 📱 Using it from your phone
 
-1. Make sure the phone is on the **same Wi-Fi** as the PC.
-2. Start the [old browser app](#old-browser-app).
-3. In the app sidebar you'll see a **QR code** under "Phone access" — scan it
-   with the phone camera (Android: Google Lens; iOS: camera app) and the app
-   opens in the phone's browser.
-4. You can also type the address shown when the server starts, e.g.
-   `http://192.168.1.23:8501` or `http://DESKTOP-NAME:8501`.
+Install the [phone app](./mobile/README.md) (Android; experimental). It keeps its
+own encrypted copy of your entries, works offline, and syncs with the PC:
+
+1. Make sure the phone is on the **same Wi-Fi** as the PC, and start the app on
+   the PC.
+2. On the PC, open **Settings**, then **Sync**, and create a pairing code.
+3. On the phone, open the **Data** tab, scan the QR code and tap **Pair with this
+   PC**. Then tap **Pull from PC** to copy your entries.
+
+The sync uses HTTPS with a certificate that the PC makes once (see
+[sync transport](./mobile/sync-transport.md)). The PC pages themselves are only
+for the PC: another device cannot open them in a browser.
 
 **First run only:** if Windows Firewall asks, allow access on **Private
 networks**. If no prompt appears and the phone can't connect, allow the port
 manually (run as Administrator):
 
 ```bat
-netsh advfirewall firewall add rule name="Expense Tracker 8501" dir=in action=allow protocol=TCP localport=8501 profile=private
+netsh advfirewall firewall add rule name="Expense Tracker 8502" dir=in action=allow protocol=TCP localport=8502 profile=private
 ```
 
-**Tip:** give the PC a fixed IP (DHCP reservation in your router) so the URL
-stays the same forever.
+**Tip:** give the PC a fixed IP (DHCP reservation in your router) so the
+address in the pairing stays valid.
 
-> The server must be running on the PC for the phone to connect. Data lives in
+> The app must be running on the PC when the phone syncs. Data lives in
 > `%LOCALAPPDATA%\ExpenseTracker\expense_tracker.db` for the installed app
 > (automatic daily backups are saved to `backups/`). Source installs continue
 > to use `data/`.
 
 ## 🌍 Using the app outside your home network
 
-Three options, in order of simplicity:
-
-1. **Tailscale (recommended, free).** Install Tailscale on the PC and on the
-   phone; both join your private encrypted network. From anywhere, open the
-   app at the PC's tailnet address (e.g. `http://pc-name:8501`) — exactly like
-   being on the home Wi-Fi. Nothing is exposed to the public internet.
-2. **Cloudflare Tunnel (browser only, free).** Run `run_tunnel.bat` after
-   installing `cloudflared` — you get a public `https://…trycloudflare.com`
-   URL that works from any network. ⚠️ The URL is public: set
-   `ALLOW_REGISTRATION=false` first (env var or `.streamlit/secrets.toml`).
-3. **Self-host on a VPS.** `docker compose up -d`, put Caddy (see `Caddyfile`)
-   or nginx in front for HTTPS, set a domain, and optionally point
-   `DATABASE_URL` at a PostgreSQL instance. Compose has registration switched
-   off, so [create the first account](#hosting-later-vps--server) before you
-   open the server to the internet.
+The phone app works offline everywhere and syncs when you are home again. To sync
+from another network, install [Tailscale](https://tailscale.com/) on the PC and
+on the phone, so that both are in one private encrypted network, and use the
+Tailscale address of the PC for the sync. Do not open port 8502 to the internet.
 
 ---
 
 ## Feature guide
 
-This guide describes the browser app. The desktop app does the same work on its
-own pages; [IMPLEMENTATION_STATUS.md](./IMPLEMENTATION_STATUS.md) lists each
-action and the differences.
+The page names below are the ones in the sidebar of the desktop app. This guide was
+first written for the old browser app; where a detail differs,
+[IMPLEMENTATION_STATUS.md](./IMPLEMENTATION_STATUS.md) is right, because it lists
+each action with its evidence.
 
-The app is organised into six navigation groups: **Overview**, **Track**,
-**Plan**, **Understand**, **Play**, and **Household & Data**. Your panel collapse/layout
-choices are saved per account (atomically); if a change cannot be saved, a
-small warning tells you it will reset on reload instead of failing silently.
-
-### Overview — Dashboard
+### Home — overview
 
 - **KPI cards** for the selected period (month / quarter / year / custom): income,
   expenses, saved, net balance, and savings rate — with period-over-period
@@ -402,7 +371,7 @@ small warning tells you it will reset on reload instead of failing silently.
 
 ### Track — logging
 
-**Log expense** (`app_pages/log_expense.py`)
+**Log expense** (page **Activity**)
 
 - Multi-currency amounts with subcategories and notes; the EUR base value is
   computed from the current rate table and stored **together with the original
@@ -424,7 +393,7 @@ small warning tells you it will reset on reload instead of failing silently.
   **soft-deleted** and can be restored; the data is never silently destroyed.
 - Excel export of the expense list (formula-safe, see Security).
 
-**Log income** (`app_pages/log_income.py`)
+**Log income** (page **Income**)
 
 - Income types: **Salary, Hourly, Bonus/Raise, Freelance, Investment, Rental,
   Other**. Hourly entries store hours × rate and compute the total.
@@ -439,7 +408,7 @@ small warning tells you it will reset on reload instead of failing silently.
   dialog — and editing touches only that row.
 - Soft-delete + restore, like expenses.
 
-**Savings** (`app_pages/savings.py`)
+**Savings** (page **Plan**)
 
 - Named goals with a target; log **deposits and withdrawals** (balances are
   computed from the entry history and displayed verbatim — a legacy negative
@@ -499,7 +468,7 @@ Deletions are equally careful: expenses/income/savings are **soft-deleted**
 purchase confirmation, budget rows, device revocation, account deletion)
 require confirmation dialogs. Every change is written to the **audit log**.
 
-**Bank import** (`app_pages/bank_import_view.py`)
+**Bank import** (page **Import**)
 
 - CSV import for **Revolut, N26, Wise, and generic** formats, plus **PDF bank
   statements** (pdfplumber extracts both tables and free text).
@@ -521,7 +490,7 @@ require confirmation dialogs. Every change is written to the **audit log**.
 
 ### Plan — budgets & commitments
 
-**Budgets** (Plan → **Budgets** — its own page, no longer buried in Settings)
+**Budgets** (page **Plan**)
 
 - **Overall monthly budget** entered in your display currency with a live EUR
   preview (stored as the EUR base value), plus a live progress bar of this
@@ -536,7 +505,7 @@ require confirmation dialogs. Every change is written to the **audit log**.
 - Budgets feed the dashboard progress bars, in-app toasts, and optional email
   alerts.
 
-**Recurring expenses** (`app_pages/recurring.py`)
+**Recurring expenses** (page **Plan**)
 
 - Templates with category, subcategory, description, **typical amount and
   currency**, optional **due day**, optional **start month**, notes, and
@@ -557,7 +526,7 @@ require confirmation dialogs. Every change is written to the **audit log**.
   that arrangement persists across sessions too. Moving a template clears a
   subcategory that is not valid for its new category.
 
-**Loans** (`app_pages/loans.py`)
+**Loans** (page **Plan**)
 
 - Principal (any currency), annual interest rate, term in months, start date,
   and payment day.
@@ -588,7 +557,7 @@ require confirmation dialogs. Every change is written to the **audit log**.
 - Email reminders N days before the due day; deleting a loan keeps its payment
   expenses.
 
-**Big purchases** (`app_pages/big_purchases.py`)
+**Big purchases** (page **Plan**)
 
 - Wishlist items with price, expected usage (hours/month), and importance
   (1–5), plotted on a **4-quadrant priority matrix** (Quick wins / Plan & save /
@@ -605,13 +574,13 @@ require confirmation dialogs. Every change is written to the **audit log**.
 - Name, category, price, usage, importance, and notes are editable; deleting a
   wishlist row never touches the expense logged at purchase time.
 
-**Travel budget** (`app_pages/travel.py`)
+**Travel budget** (page **Travel**)
 
 - A yearly allowance (custom amount per year) with a category pool for flights,
   hotels, and vacation spending; Month/Quarter/Year/Custom filters prorate the
   allowance by covered calendar days and report on-pace/over-budget status.
 
-**Portfolio** (`app_pages/portfolio.py`)
+**Portfolio** (page **Wealth**)
 
 - Track stocks/ETFs by symbol with quantity, currency, and cost basis. The
   page leads with Generic and IBKR CSV import: preview rows before commit,
@@ -630,7 +599,7 @@ require confirmation dialogs. Every change is written to the **audit log**.
 
 ### Understand — analysis
 
-**Forecast** (`app_pages/forecast.py`)
+**Forecast** (page **Insights**)
 
 - Projects this month's total spending with three methods: period average,
   last-7-days burn rate, or the **ETS machine-learning forecast** (see ML
@@ -638,7 +607,7 @@ require confirmation dialogs. Every change is written to the **audit log**.
 - Salary-cycle awareness: spending between paychecks is scaled to the salary
   period.
 
-**Insights** (`app_pages/insights_view.py`)
+**Insights** (page **Insights**)
 
 - Month-over-month comparisons, top merchants, no-spend days, savings
   projection, raise/bonus highlights, subscription detection, anomaly scan,
@@ -647,7 +616,7 @@ require confirmation dialogs. Every change is written to the **audit log**.
 - With an AI provider configured, an optional **"In short"** narrative
   summarizes the month in plain language on top of the cards.
 
-**Ask your data** (`app_pages/ask.py`)
+**Ask your data** (page **Ask**)
 
 - A chat with your own finances, powered by the same AI assistant: ask
   "how much did I spend this month?", "what was my biggest category?", or
@@ -667,7 +636,7 @@ require confirmation dialogs. Every change is written to the **audit log**.
 
 ### Household & Data
 
-**Household** (`app_pages/household.py`)
+**Household** (page **Household**)
 
 - Create a household with a **shareable invite code** (always visible with a
   copy block after creation, plus a **Regenerate** button to revoke a leaked
@@ -689,7 +658,7 @@ phone sync. Budgets and fun money live on their own pages (see above).
 
 ### Gamification & fun money
 
-**Rewards & badges** (Play → **Rewards** — its own page)
+**Rewards & badges** (page **Rewards**)
 
 - **Fun money**: allowance and the fun-category pool are edited right on the
   page (no more digging through Settings), with this month's spend progress and
@@ -998,8 +967,8 @@ Notes:
 
 - The server targets one account: `EXPENSE_TRACKER_MCP_USERNAME`, or the
   first-created account when unset.
-- Writes bump the shared cache revision, so open browser sessions pick them
-  up on their next refresh; every write lands in the audit log with its
+- Writes bump the shared cache revision, so the open app picks them
+  up on its next refresh; every write lands in the audit log with its
   MCP origin.
 - Stdio mode (the default, and the OpenClaw setup above) trusts the local
   machine only. An optional HTTP mode (`python mcp_server.py --http`, port
@@ -1144,7 +1113,7 @@ silently interpreted as a 1:1 conversion.
 
 - **The whole database is encrypted at rest** (SQLCipher 4, AES-256). The key
   is derived from the master secret in `data/.secret_key` (or
-  `EXPENSE_TRACKER_DB_KEY` / the `encryption_key` Streamlit secret). An
+  `EXPENSE_TRACKER_DB_KEY`). An
   existing plaintext database is migrated automatically on first start, with
   verification and crash-safe rollback. **Back up `data/.secret_key`
   separately** — without it the database, the backups, the SMTP password, and
@@ -1157,20 +1126,15 @@ silently interpreted as a 1:1 conversion.
   contain no readable data, and the key is never included.
 - The phone sync uses HTTPS. The pairing QR code holds the fingerprint of the
   PC's self-signed certificate, and the phone accepts no other certificate.
-- Browser traffic on the LAN is plain HTTP by default (suitable for a trusted
-  home network). For encrypted traffic, set `EXPENSE_TRACKER_TLS=1` — the
-  launchers then serve the app over HTTPS with the same certificate.
-  (The certificate is self-signed, so trust it once in each browser. When you later host publicly, terminate TLS with a real certificate at the reverse
-  proxy instead.)
+- The desktop pages are served only on `127.0.0.1`, so no other device can open
+  them. Only the sync API (port 8502) is reachable on your network.
 - SMTP STARTTLS verifies the mail server's certificate and hostname by default.
 - Device tokens are stored hashed (SHA-256), expire after 90 days without use,
   and pairing codes are single-use, 10-minute, rate-limited (5 tries / 10 min).
 - Spreadsheet exports escape formula-like cells (=, +, -, @) so user-entered
   text can't execute when the file is opened.
-- Anyone on your network can create an account while registration is open.
-  When hosting publicly, set `ALLOW_REGISTRATION=false` (env var or
-  `st.secrets`) — the Docker Compose default is already `false`, and the
-  Streamlit port is bound to loopback with Caddy as the only public endpoint.
+- Anyone who can use the app on this PC can create an account while registration
+  is open. Set the environment variable `ALLOW_REGISTRATION=false` to close it.
 - Login attempts are throttled (5 per minute for each username).
 - The sync API is schema-validated and conflict-protected (see the sync
   section above).
@@ -1179,48 +1143,44 @@ silently interpreted as a 1:1 conversion.
 
 | Variable | Meaning | Default |
 |---|---|---|
-| `ALLOW_REGISTRATION` | `false` hides the create-account tab | `true` (app) / `false` (Docker) |
+| `ALLOW_REGISTRATION` | `false` hides the create-account tab | `true` |
 | `DATABASE_URL` | SQLAlchemy URL (e.g. PostgreSQL) | SQLite `data/expense_tracker.db` |
 | `DB_PATH` / `BACKUP_DIR` | SQLite file / backup location overrides (used by tests) | `data/…` |
 | `EXPENSE_TRACKER_DB_KEY` | Master secret override (64 hex chars, a base64 key, or a passphrase — hashed) | `data/.secret_key` |
 | `EXPENSE_TRACKER_NO_ENCRYPT` | `1` disables SQLCipher (escape hatch; encryption is the default) | unset (encrypted) |
 | `EXPENSE_TRACKER_MCP_USERNAME` | Account the MCP server reads/writes | first-created account |
-| `EXPENSE_TRACKER_TLS` | `1` serves the app over HTTPS too (self-signed cert) and advertises `https://` LAN URLs; `0` serves the phone sync API over plain HTTP | unset (app HTTP, sync API HTTPS) |
+| `EXPENSE_TRACKER_TLS` | `0` serves the phone sync API over plain HTTP | unset (HTTPS) |
 | `EXPENSE_TRACKER_DATA_DIR` | Folder for the database, key, certificates, backups and models | `data/` from source; `%LOCALAPPDATA%\ExpenseTracker` for the installed app |
 | `EXPENSE_TRACKER_API_PORT` | Port of the phone sync API (older name: `EXPENSE_TRACKER_SYNC_PORT`) | 8502 |
-| `STREAMLIT_SERVER_PORT` | Streamlit port | 8501 |
 
 ## Project structure
 
 ```
-app.py, app_pages/      # browser app (Streamlit): entry, sidebar, pages
-auth.py, onboarding.py  # login/registration, first-run wizard
-desktop_ui/             # new desktop app: React pages, unit and browser tests
+auth.py                 # accounts, passwords, login throttle
+desktop_ui/             # desktop app: React pages, unit and browser tests
 server/desktop/         # its local API (sessions, CSRF, one module per page)
-launcher.py             # start: desktop app, or --browser for the old app
+launcher.py             # starts the desktop app and the sync API
 mobile/                 # phone app (Expo/React Native) and its shared core
 api.py, sync_core.py    # phone sync API (port 8502) and sync protocol v4
 protocol/               # API contracts and golden files shared by PC and phone
 services/               # all writes and shared reads (atomic, audited)
 domain/                 # money, periods, categories, validation, API errors
-infra/, ui/             # network and export helpers; shared Streamlit parts
-db.py, queries.py       # models, migrations, backups; cached readers
+infra/, ui/             # export helpers; money and date formatting
+db.py                   # models, migrations, backups
 crypto.py               # master key: SQLCipher key + Fernet field encryption
 finance.py              # loan amortization + portfolio math
 forecasting.py, ml/     # forecast, anomalies, categorizer; model versions
 ai/, llm.py             # assistant: router, providers, safety, charts
-insights.py             # Insights page of the browser app
 gamification.py         # milestones, streaks, badges, fun-money rewards
 notifications.py        # email alerts/reminders/weekly summary
 ingestion/, ocr.py      # receipt OCR (RapidOCR, Tesseract as fallback)
-bank_import.py, pdf_import.py  # bank statements (CSV and PDF)
+pdf_import.py           # PDF bank statements (CSV: services/)
 market_data.py, rates.py       # price and exchange-rate refresh
 mcp_server.py           # MCP server for AI assistants (stdio or local HTTP)
 github_backup.py        # encrypted backups to GitHub + restore CLI
 make_cert.py            # self-signed certificate generator
 run_server.bat/.ps1     # start the desktop app + sync API from source
 build_exe.bat, ExpenseTracker.spec, installer.iss  # Windows package
-compose.yaml, Caddyfile, Dockerfile                # server deployment
 tests/, tools/          # Python tests; golden-file and test helpers
 ```
 
@@ -1267,43 +1227,15 @@ providers), portfolio snapshots, budget scoping, entry editing (including the
 formula-injection safety, cache invalidation, gamification achievements,
 database encryption (creation, plaintext→ciphertext migration, wrong keys,
 encrypted backups), GitHub backups (chunking, checksums, retention, error
-paths — with mocked HTTP), the MCP tools, the optional LLM layer, plus
-Streamlit AppTest smoke tests that run every page. Tests use a throwaway
+paths — with mocked HTTP), the MCP tools, and the optional LLM
+layer. Tests use a throwaway
 database and never touch `data/expense_tracker.db`.
-
-## Hosting later (VPS / server)
-
-The data layer is SQLAlchemy, so SQLite → PostgreSQL is configuration, not code:
-
-```bash
-docker compose up -d --build        # SQLite in a named volume; app on loopback,
-                                    # Caddy is the only public endpoint
-```
-
-```bash
-# or with PostgreSQL:
-export DATABASE_URL=postgresql+psycopg2://user:pass@host:5432/expenses
-export ALLOW_REGISTRATION=false
-pip install psycopg2-binary
-streamlit run app.py --server.address 0.0.0.0
-```
-
-Compose starts with `ALLOW_REGISTRATION=false`, so nobody can create an account,
-you included. Before you open the ports to the internet, start once with
-`ALLOW_REGISTRATION=true docker compose up -d`, create your account on
-`http://localhost:8501` of the server, and then start it again without the
-variable. Set your domain in `Caddyfile` first. The compose file does not run the
-phone sync API.
-
-For a public deployment, terminate HTTPS with a reverse proxy (Caddy, nginx,
-Cloudflare Tunnel) and disable open registration as above.
 
 ## Roadmap
 
 Active work is tracked in Linear, not here. The next steps are:
 
-- **Remove the old browser app** (NJO-19), and test the Windows package
-  (NJO-17).
+- **Windows package** — a test of the installer (NJO-17).
 - **Phone app** — a test on a physical phone (NJO-18).
 - **OCR** — an optional document model must first pass the
   [receipt benchmark](./reports/ocr-model-evaluation.md).
@@ -1358,7 +1290,7 @@ and [reports/](./reports/ocr-model-evaluation.md).
 
 ## Agent Knowledge System
 
-AI agents start at [`agent instructions/README.md`](./agent%20instructions/README.md) — the coordinator router for 19 domain docs (8 subsystems + 4 architecture docs) that map the codebase, dependency graph, execution flows, and invariants (G1–G13). See [`agent instructions/`](./agent%20instructions/) for shell/auth, persistence/crypto/caching, currency/taxonomy, ledger/recurring/audit, planning/wealth, ingestion, intelligence, and connectivity surfaces.
+AI agents start at [`agent instructions/README.md`](./agent%20instructions/README.md) — the coordinator router for 19 domain docs (8 subsystems + 4 architecture docs) that map the codebase, dependency graph, execution flows, and invariants (G1–G13, without G11). See [`agent instructions/`](./agent%20instructions/) for shell/auth, persistence/crypto/caching, currency/taxonomy, ledger/recurring/audit, planning/wealth, ingestion, intelligence, and connectivity surfaces.
 
 ## QA Bug Map
 

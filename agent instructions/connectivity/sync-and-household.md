@@ -1,5 +1,8 @@
 # Sync & Household — Connectivity Reference
 
+> **Note (2026-12-28):** the Streamlit app was removed (NJO-19, ADR-035). Passages below about `app.py`, `app_pages/`, `queries.py`,
+> `insights.py`, `st.*` or a rerun are history. `bank_import.py` is now `services/bank_import_commands.py`. The calculations, the rules and the "Desktop app" notes are current.
+
 > **Scope:** Device sync protocol (`api.py` + `sync_core.py`), persistence (`Device`, `SyncConflict`, `Household`), household UI (`app_pages/household.py`, `desktop_ui/src/app/HouseholdPage.tsx`), Settings → Sync. Covers pairing, push/pull, conflict lifecycle, and shared-household caching.
 
 > **Checked 2026-12-28** against `restore/main` at 617f525. The rules for the cursor, unknown fields and conflicts are in `mobile/sync-transport.md`, which wins where this file differs.

@@ -8,12 +8,8 @@ toggle. via_agent is computed with the legacy `_is_agent` discriminator
 containing the quoted key `"via"` (MCP bookings routed through the same
 audited commands).
 
-Reader: the same read the legacy page's `queries.audit` (queries.py:263)
-delegates to — db.get_audit_log, latest-first, capped at `limit`. The
-route module calls it directly (the wealth.py route-module read precedent)
-because queries.py's st.cache_data wrapper is inert outside a Streamlit
-runtime: its version key freezes at 0, so the desktop server would serve
-up-to-5-minute-stale windows right after a user mutation.
+Reader: db.get_audit_log, latest-first, capped at `limit`. The route module
+calls it directly (the wealth.py route-module read precedent).
 
 `details` is served as the RAW stored string (log_audit stores
 json.dumps(...) for dict payloads); the client pretty-prints JSON blobs.

@@ -1,10 +1,9 @@
 """
 services/finance_queries.py — canonical read/query services for finance data.
 
-Streamlit-free: imports none of ``streamlit`` / ``queries`` — callers supply
-or let the service read directly from ``db.*``. MCP, Streamlit (via queries.py
-wrappers if desired), and the future AI tool registry all consume these same
-functions so finance arithmetic has exactly one implementation.
+Callers supply the data or let the service read directly from ``db.*``. The
+desktop API, MCP and the AI tool registry all consume these same functions so
+finance arithmetic has exactly one implementation.
 
 Every function that touches the DB takes a ``user_id`` and reads fresh rows via
 ``db.get_*``; functions that only transform already-fetched DataFrames are pure
@@ -49,8 +48,7 @@ from domain.periods import (
     year_period,
 )
 
-# Inlined from utils.effective_category_budgets to keep this module
-# Streamlit-free (utils imports streamlit at top; R6 will move this to domain).
+# The same rule as utils.effective_category_budgets.
 def _effective_category_budgets(m_bud) -> dict:
     """Effective budget per category for a single month (budget-scope semantics)."""
     if m_bud is None or m_bud.empty:

@@ -1,5 +1,8 @@
 # Planning & Wealth — Domain Guide
 
+> **Note (2026-12-28):** the Streamlit app was removed (NJO-19, ADR-035). Passages below about `app.py`, `app_pages/`, `queries.py`,
+> `insights.py`, `st.*` or a rerun are history. `bank_import.py` is now `services/bank_import_commands.py`. The calculations, the rules and the "Desktop app" notes are current.
+
 > **Scope:** Budgets, Savings, Loans, Portfolio, Big Purchases, Travel, Forecast.  
 > **Audience:** Agent 5 — Planning & Wealth specialist. All amounts stored as `_eur` base values; display conversion via `get_rates / to_display` (`domain/money.py`, also exported by `utils.py`).  
 > **Source of truth:** `finance.py`, `market_data.py`, `domain/`, `services/`, `utils.py`, `db.py`, `app_pages/{budgets,savings,loans,portfolio,big_purchases,travel,forecast,rewards,dashboard}.py`, `insights.py`, `forecasting.py`.  

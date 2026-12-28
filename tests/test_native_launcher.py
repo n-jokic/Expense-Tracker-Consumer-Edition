@@ -30,7 +30,7 @@ def test_second_native_instance_foregrounds_same_version_without_starting_childr
     record = {
         "pid": 1234,
         "version": launcher.LAUNCHER_VERSION,
-        "ports": {"streamlit": 41234, "api": 9902},
+        "ports": {"desktop": 41234, "api": 9902},
     }
     calls = []
     monkeypatch.setitem(sys.modules, "webview", types.SimpleNamespace())
@@ -79,7 +79,7 @@ def test_incompatible_native_instance_is_rejected_without_terminating_it(monkeyp
     record = {
         "pid": 4321,
         "version": "1.2.0",
-        "ports": {"streamlit": 41234, "api": 9902},
+        "ports": {"desktop": 41234, "api": 9902},
     }
     probe = object()
     released = []
@@ -630,7 +630,7 @@ def test_concurrent_native_startup_waits_for_owner_metadata_then_foregrounds(mon
     record = {
         "pid": 1234,
         "version": launcher.LAUNCHER_VERSION,
-        "ports": {"streamlit": 41234, "api": 9902},
+        "ports": {"desktop": 41234, "api": 9902},
     }
     ticks = []
     metadata_written = threading.Event()
@@ -816,11 +816,9 @@ def test_spec_and_requirements_ship_native_shell_assets():
     assert "pywebview" in requirements
 
 
-def test_frozen_project_dir_ignores_saved_source_project(monkeypatch, tmp_path):
+def test_frozen_project_dir_is_the_bundle(monkeypatch, tmp_path):
     bundled = tmp_path / "bundle"
     bundled.mkdir()
-    (bundled / "app.py").write_text("", encoding="utf-8")
     monkeypatch.setattr(launcher.sys, "frozen", True, raising=False)
     monkeypatch.setattr(launcher.sys, "_MEIPASS", str(bundled), raising=False)
-    monkeypatch.setattr(launcher, "_saved_project", lambda: str(tmp_path / "source"))
     assert launcher._project_dir() == str(bundled)

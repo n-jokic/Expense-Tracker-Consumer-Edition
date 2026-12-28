@@ -1,5 +1,8 @@
 # Notifications & Market Data — Connectivity Reference
 
+> **Note (2026-12-28):** the Streamlit app was removed (NJO-19, ADR-035). Passages below about `app.py`, `app_pages/`, `queries.py`,
+> `insights.py`, `st.*` or a rerun are history. `bank_import.py` is now `services/bank_import_commands.py`. The calculations, the rules and the "Desktop app" notes are current.
+
 > **Scope:** Email delivery (`notifications.py`), SMTP secrets, budget/bill/loan/weekly alert checkers, settings UI, and portfolio market-data refresh (`market_data.py`). In the desktop app the same emails go out from `services/alert_emails.py`. Covers scheduling, dedupe markers, HTML safety, and external price fetchers.
 
 ---

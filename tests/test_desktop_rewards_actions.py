@@ -5,6 +5,7 @@ from datetime import date
 import pytest
 
 import db
+import rates
 from desktop_client import code, signed_in
 from services import daily_jobs
 
@@ -73,6 +74,7 @@ def test_a_milestone_is_won_once_and_pays_next_month(desktop):
 
 def test_the_background_check_awards_too(desktop, monkeypatch):
     monkeypatch.setattr(db, "backup_db", lambda: None)
+    monkeypatch.setattr(rates, "fetch_live_rates", lambda: None)
     desktop.expense()
     daily_jobs.run_due_jobs()
     assert "first_expense" in db.get_earned_milestone_ids(desktop.user_id)
