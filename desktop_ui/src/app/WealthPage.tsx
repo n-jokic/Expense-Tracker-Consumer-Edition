@@ -43,7 +43,7 @@ export function WealthPage({ client, live, csrfToken = null }: { client: ApiClie
         <section className="state-card"><p className="muted">Debt</p><strong className="kpi-value">{fromEur(wealth.debt_eur)}</strong></section>
       </div>
       <PortfolioSection client={client} csrfToken={csrfToken} onChanged={reloadWealth} />
-      <section>
+      <section className="panel">
         <h2>Term deposits</h2>
         {termsError && <ErrorState message={termsError} />}
         {termsError !== null

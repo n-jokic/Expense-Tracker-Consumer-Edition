@@ -83,7 +83,7 @@ export function CategoriesSection({ client, csrfToken }: {
   }
 
   return (
-    <section aria-labelledby="categories-heading">
+    <section className="panel" aria-labelledby="categories-heading">
       <h2 id="categories-heading">Categories</h2>
       <p className="muted">Every picker, budget and import uses this list. A rename also changes your existing records.</p>
       <form className="state-card activity-form" aria-label="Add category" onSubmit={add}>

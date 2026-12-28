@@ -173,18 +173,18 @@ export function HouseholdPage({ client, live, csrfToken }: {
         <EmptyState message="You are not part of a household yet." />
         {formError && <p role="alert" aria-label={formError}>{formError}</p>}
         {savedMessage && <p role="status" aria-label={savedMessage}>{savedMessage}</p>}
-        <section aria-labelledby="create-household-heading">
+        <section className="panel" aria-labelledby="create-household-heading">
           <h2 id="create-household-heading">Create household</h2>
-          <form onSubmit={submitCreate}>
+          <form className="activity-form" onSubmit={submitCreate}>
             <label htmlFor="hh-create-name">Household name</label>
             <input id="hh-create-name" value={createName} placeholder="e.g. The Smiths"
                    onChange={(event) => setCreateName(event.target.value)} />
             <button type="submit" disabled={!csrfToken || !createName.trim() || busy('create')}>Create household</button>
           </form>
         </section>
-        <section aria-labelledby="join-household-heading">
+        <section className="panel" aria-labelledby="join-household-heading">
           <h2 id="join-household-heading">Join existing</h2>
-          <form onSubmit={submitJoin}>
+          <form className="activity-form" onSubmit={submitJoin}>
             <label htmlFor="hh-join-code">Invite code</label>
             <input id="hh-join-code" value={joinCode} placeholder="e.g. AB12CD34"
                    onChange={(event) => setJoinCode(event.target.value)} />
@@ -204,10 +204,11 @@ export function HouseholdPage({ client, live, csrfToken }: {
   return (
     <main className="page" id="main-content">
       <h1>{household.name}</h1>
-      <p className="muted">Household membership · revision {household.membership_revision}</p>
+      <p className="muted">Household membership</p>
       {formError && <p role="alert" aria-label={formError}>{formError}</p>}
       {savedMessage && <p role="status" aria-label={savedMessage}>{savedMessage}</p>}
-      <section aria-labelledby="household-members-heading">
+      <div className="masonry">
+      <section className="panel" aria-labelledby="household-members-heading">
         <h2 id="household-members-heading">Members</h2>
         {household.members.map((member) => {
           const ownerTag = household.owner_id === member.id ? ' · owner' : '';
@@ -225,7 +226,7 @@ export function HouseholdPage({ client, live, csrfToken }: {
           );
         })}
       </section>
-      <section aria-labelledby="combined-heading">
+      <section className="panel" aria-labelledby="combined-heading">
         <h2 id="combined-heading">Combined expenses</h2>
         <p className="muted">All expenses of the current members. When someone leaves, their expenses go with them.</p>
         {household.spending_by_category.length === 0 ? <EmptyState message="No household expenses yet. Log some and they show up here." /> : (
@@ -244,7 +245,7 @@ export function HouseholdPage({ client, live, csrfToken }: {
           </>
         )}
       </section>
-      <section aria-labelledby="share-prefs-heading">
+      <section className="panel" aria-labelledby="share-prefs-heading">
         <h2 id="share-prefs-heading">What members can see</h2>
         <p className="muted">Expenses: shared (always editable)</p>
         {isOwner ? SHARE_AREAS.map((area) => {
@@ -270,14 +271,14 @@ export function HouseholdPage({ client, live, csrfToken }: {
                   disabled={!csrfToken || busy('share-prefs') || !prefsChanged}>Save sharing settings</button>
         )}
       </section>
-      <section aria-labelledby="invite-code-heading">
+      <section className="panel" aria-labelledby="invite-code-heading">
         <h2 id="invite-code-heading">Invite code</h2>
         <p><code>{household.invite_code}</code></p>
         <p className="muted">Share this code — members join with it.</p>
         <button type="button" onClick={() => void regenerateInvite()}
                 disabled={!csrfToken || busy('invite-regenerate')}>Regenerate invite code</button>
       </section>
-      <section aria-labelledby="leave-household-heading">
+      <section className="panel" aria-labelledby="leave-household-heading">
         <h2 id="leave-household-heading" className="muted">Membership</h2>
         {confirmLeave ? (
           <p>
@@ -290,6 +291,7 @@ export function HouseholdPage({ client, live, csrfToken }: {
           <button type="button" onClick={() => setConfirmLeave(true)}>Leave household</button>
         )}
       </section>
+      </div>
     </main>
   );
 }

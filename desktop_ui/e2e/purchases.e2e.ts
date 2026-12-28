@@ -91,6 +91,9 @@ test('purchases: drag, and move and collapse a category, all kept after a reload
 
   // The row can be dragged only when the save and every reload have ended.
   await expect(row('Freezer')).toHaveAttribute('draggable', 'true');
+  // Both rows must be on the screen, because a scroll after the mouse button
+  // goes down would start the drag on another row.
+  await row('Stove').scrollIntoViewIfNeeded();
   // The upper half of the row: the item goes above it.
   await row('Freezer').dragTo(row('Stove'), {
     sourcePosition: { x: 20, y: 10 }, targetPosition: { x: 20, y: 5 },

@@ -60,6 +60,7 @@ test('savings vertical slice: create 500, deposit 250, withdraw 200, archive blo
 
   // ── Open Plan via the app's own navigation ─────────────────────────────────
   await page.getByRole('link', { name: 'Plan', exact: true }).click();
+  await page.locator('summary', { hasText: 'New savings goal' }).click();
   await expect(page.locator('form[aria-label="New savings goal"]')).toBeVisible();
   await expect(page.getByRole('status', { name: 'No savings goals yet.' })).toBeVisible();
 

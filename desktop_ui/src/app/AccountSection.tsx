@@ -42,26 +42,28 @@ export function AccountSection({ client, csrfToken, onDeleted }: {
   }
 
   return (
-    <section aria-labelledby="account-heading">
+    <section className="panel" aria-labelledby="account-heading">
       <h2 id="account-heading">Account</h2>
-      <form className="state-card activity-form" aria-label="Change password" onSubmit={changePassword}>
-        <h3>Change password</h3>
-        <label htmlFor="account-current">Current password</label>
-        <input id="account-current" type="password" autoComplete="current-password" required
-               value={current} onChange={(event) => setCurrent(event.target.value)} />
-        <label htmlFor="account-new">New password</label>
-        <input id="account-new" type="password" autoComplete="new-password" required
-               aria-describedby="account-new-help"
-               value={next} onChange={(event) => setNext(event.target.value)} />
-        <small id="account-new-help" className="muted">At least 8 characters and one number.</small>
-        <label htmlFor="account-repeat">Confirm new password</label>
-        <input id="account-repeat" type="password" autoComplete="new-password" required
-               value={repeat} onChange={(event) => setRepeat(event.target.value)} />
-        {mismatch && <p className="form-error" role="alert">New passwords don&apos;t match.</p>}
-        {error && <p className="form-error" role="alert">{error}</p>}
-        {message && <p role="status">{message}</p>}
-        <button type="submit" disabled={!csrfToken || busy || !current || !next || next !== repeat}>Change password</button>
-      </form>
+      <details className="fold">
+        <summary>Change password</summary>
+        <form className="state-card activity-form" aria-label="Change password" onSubmit={changePassword}>
+          <label htmlFor="account-current">Current password</label>
+          <input id="account-current" type="password" autoComplete="current-password" required
+                 value={current} onChange={(event) => setCurrent(event.target.value)} />
+          <label htmlFor="account-new">New password</label>
+          <input id="account-new" type="password" autoComplete="new-password" required
+                 aria-describedby="account-new-help"
+                 value={next} onChange={(event) => setNext(event.target.value)} />
+          <small id="account-new-help" className="muted">At least 8 characters and one number.</small>
+          <label htmlFor="account-repeat">Confirm new password</label>
+          <input id="account-repeat" type="password" autoComplete="new-password" required
+                 value={repeat} onChange={(event) => setRepeat(event.target.value)} />
+          {mismatch && <p className="form-error" role="alert">New passwords don&apos;t match.</p>}
+          {error && <p className="form-error" role="alert">{error}</p>}
+          {message && <p role="status">{message}</p>}
+          <button type="submit" disabled={!csrfToken || busy || !current || !next || next !== repeat}>Change password</button>
+        </form>
+      </details>
       <details>
         <summary>Delete my account</summary>
         <form className="state-card activity-form" aria-label="Delete account" onSubmit={deleteAccount}>

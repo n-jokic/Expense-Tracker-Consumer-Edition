@@ -107,6 +107,7 @@ test('terms vertical slice: goal 600, open CD-12 400, zero-sum, settle matured, 
 
   // ── Open Plan via the app's own navigation ─────────────────────────────────
   await page.getByRole('link', { name: 'Plan', exact: true }).click();
+  await page.locator('summary', { hasText: 'New savings goal' }).click();
   await expect(page.locator('form[aria-label="New savings goal"]')).toBeVisible();
   await expect(page.getByRole('status', { name: 'No savings goals yet.' })).toBeVisible();
   await expect(page.getByRole('status', { name: 'No term deposits yet.' })).toBeVisible();
@@ -139,6 +140,7 @@ test('terms vertical slice: goal 600, open CD-12 400, zero-sum, settle matured, 
   const goalsTable = page.getByRole('table', { name: 'Savings goals' });
   await expect(goalsTable.getByRole('row').filter({ hasText: GOAL })).toContainText('€600.00');
 
+  await page.locator('summary', { hasText: 'Open term deposit' }).click();
   await page.locator('#term-goal').selectOption(GOAL);
   await page.locator('#term-name').fill(TERM);
   await page.locator('#term-amount').fill(String(TERM_AMOUNT));

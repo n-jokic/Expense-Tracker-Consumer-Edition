@@ -88,14 +88,14 @@ describe('RewardsPage', () => {
     expect(await screen.findByRole('heading', { name: 'Badge wall (1/42)' })).toBeInTheDocument();
     const earned = within(screen.getByLabelText('Earned badges'));
     expect(earned.getByText('🎯 First Step')).toBeInTheDocument();
-    expect(earned.getByText('· Earned 01 Oct 2026')).toBeInTheDocument();
+    expect(earned.getByText('Earned 01 Oct 2026')).toBeInTheDocument();
     const locked = within(screen.getByLabelText('Locked badges'));
     expect(locked.getByText('🔒 Level Up')).toBeInTheDocument();
-    expect(locked.getByText('· Got a raise · 0/1')).toBeInTheDocument();
+    expect(locked.getByText('Got a raise · 0/1')).toBeInTheDocument();
     expect(locked.getByText('🔒 Data Driven')).toBeInTheDocument();
-    expect(locked.getByText('· Logged 50 expenses · 2/50')).toBeInTheDocument();
+    expect(locked.getByText('Logged 50 expenses · 2/50')).toBeInTheDocument();
     expect(screen.getByRole('heading', { name: 'Earned badges (1)' })).toBeInTheDocument();
-    expect(screen.getByRole('heading', { name: 'Locked badges (2)' })).toBeInTheDocument();
+    expect(screen.getByText('Locked badges (2)')).toBeInTheDocument();
   });
 
   it('renders recent unlocks and the read-only custom milestones', async () => {

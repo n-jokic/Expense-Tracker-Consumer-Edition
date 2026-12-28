@@ -15,6 +15,7 @@ test('savings: edit a term, a goal and an entry, then trash and restore', async 
   await page.getByRole('link', { name: 'Plan', exact: true }).click();
 
   const unallocated = async () => (await (await page.request.get('/api/web/v1/plan/savings/goals')).json()).unallocated_eur;
+  await page.locator('summary', { hasText: 'New savings goal' }).click();
   await expect(page.locator('form[aria-label="New savings goal"]')).toBeVisible();
   const before = await unallocated();
   await page.locator('#savings-goal-name').fill('Sabbatical');
@@ -24,6 +25,7 @@ test('savings: edit a term, a goal and an entry, then trash and restore', async 
   const goalRow = page.getByRole('table', { name: 'Savings goals' }).getByRole('row').filter({ hasText: 'Sabbatical' });
   await expect(goalRow).toContainText('€600.00');
 
+  await page.locator('summary', { hasText: 'Open term deposit' }).click();
   await page.locator('#term-goal').selectOption('Sabbatical');
   await page.locator('#term-name').fill('Bond');
   await page.locator('#term-amount').fill('400');

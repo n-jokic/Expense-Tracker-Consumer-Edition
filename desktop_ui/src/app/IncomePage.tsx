@@ -195,10 +195,10 @@ export function IncomePage({ client, live, csrfToken }: {
     <main className="page" id="main-content">
       <h1>Income</h1>
       <div className="kpi-grid">
-        <section className="state-card"><p className="muted">income in this month</p><strong className="kpi-value">{fromEur(income.total_eur)}</strong></section>
-        <section className="state-card"><p className="muted">entries</p><strong className="kpi-value">{income.entries.length}</strong></section>
-        <section className="state-card"><p className="muted">unallocated cash</p><strong className="kpi-value">{fromEur(income.unallocated_eur)}</strong></section>
-        <section className="state-card"><p className="muted">fixed salary</p><strong className="kpi-value">{hasSalary ? money(salary.amount, salary.currency) : 'Off'}</strong></section>
+        <section className="state-card"><p className="muted">Income in this month</p><strong className="kpi-value">{fromEur(income.total_eur)}</strong></section>
+        <section className="state-card"><p className="muted">Entries</p><strong className="kpi-value">{income.entries.length}</strong></section>
+        <section className="state-card"><p className="muted">Unallocated cash</p><strong className="kpi-value">{fromEur(income.unallocated_eur)}</strong></section>
+        <section className="state-card"><p className="muted">Fixed salary</p><strong className="kpi-value">{hasSalary ? money(salary.amount, salary.currency) : 'Off'}</strong></section>
       </div>
 
       {error && <ErrorState message={error} />}
@@ -216,6 +216,8 @@ export function IncomePage({ client, live, csrfToken }: {
         </div>
       )}
 
+      <div className="split">
+      <div className="split-side">
       <form className="state-card activity-form" aria-label="Log income" onSubmit={(event) => void logIncome(event)}>
         <h2>Log income</h2>
         <label htmlFor="income-type">Income type</label>
@@ -260,8 +262,35 @@ export function IncomePage({ client, live, csrfToken }: {
           : 'Auto-allocation is off, so all of this income stays unallocated.'}</p>
         <button type="submit" disabled={disabled}>{busy ? 'Saving…' : 'Save income'}</button>
       </form>
-
-      <section>
+      <form className="state-card activity-form" key={`salary-${salary.revision}`} aria-label="Fixed salary" onSubmit={saveSalary}>
+        <h2>My fixed salary</h2>
+        <label htmlFor="salary-amount">Monthly salary</label>
+        <input id="salary-amount" name="amount" type="number" min="0" max="1000000" step="0.01" defaultValue={salary.amount} required />
+        <label htmlFor="salary-currency">Salary currency</label>
+        <select id="salary-currency" name="currency" defaultValue={salary.currency}>{options(currencies.includes(salary.currency) ? currencies : [...currencies, salary.currency])}</select>
+        <label htmlFor="salary-day">Payday (day of month)</label>
+        <input id="salary-day" name="day" type="number" min="1" max="31" defaultValue={salary.day} required />
+        <label><input name="active" type="checkbox" defaultChecked={salary.active} /> Active</label>
+        <button type="submit" disabled={disabled}>Save salary</button>
+      </form>
+      <details className="state-card receipt-panel">
+        <summary>{`Raises (${setup.raises.length})`}</summary>
+        {setup.raises.map((raise) => <p className="activity-row" key={raise.id}><span>{raise.effective_date}{raise.note ? ` · ${raise.note}` : ''}</span><strong>{money(raise.amount, raise.currency)}</strong></p>)}
+        <form className="activity-form" key={`raise-${salary.revision}`} aria-label="Record a raise" onSubmit={recordRaise}>
+          <label htmlFor="raise-amount">New monthly salary</label>
+          <input id="raise-amount" name="amount" type="number" min="0.01" max="1000000" step="0.01" required />
+          <label htmlFor="raise-currency">Raise currency</label>
+          <select id="raise-currency" name="currency" defaultValue={salary.currency}>{options(currencies.includes(salary.currency) ? currencies : [...currencies, salary.currency])}</select>
+          <label htmlFor="raise-date">Effective from</label>
+          <input id="raise-date" name="date" type="date" defaultValue={todayIso()} required />
+          <label htmlFor="raise-note">Note (optional)</label>
+          <input id="raise-note" name="note" maxLength={500} />
+          <button type="submit" disabled={disabled}>Record raise</button>
+        </form>
+      </details>
+      </div>
+      <div className="split-main">
+      <section className="panel">
         <h2>Income history</h2>
         <label htmlFor="income-month">Month </label>
         <input id="income-month" type="month" value={month} onChange={(event) => { if (event.target.value) setMonth(event.target.value); }} />
@@ -329,7 +358,7 @@ export function IncomePage({ client, live, csrfToken }: {
         )}
       </section>
 
-      <section>
+      <section className="panel">
         <h2>Recurring income cards</h2>
         {setup.cards.length === 0 ? <EmptyState message="No income cards yet." /> : setup.cards.map((card) => (
           <article className="activity-row" key={card.id}>
@@ -342,51 +371,26 @@ export function IncomePage({ client, live, csrfToken }: {
             </div>
           </article>
         ))}
-        <form className="state-card activity-form" key={editingCard?.id ?? 'new'} aria-label="Income card" onSubmit={(event) => void saveCard(event)}>
-          <h2>{editingCard ? `Edit ${editingCard.description}` : 'Add an income card'}</h2>
-          <label htmlFor="card-description">Description</label>
-          <input id="card-description" name="description" maxLength={120} defaultValue={editingCard?.description} required />
-          <label htmlFor="card-type">Card income type</label>
-          <select id="card-type" name="type" defaultValue={editingCard?.income_type ?? 'Other'}>{options(INCOME_TYPES)}</select>
-          <label htmlFor="card-amount">Card amount</label>
-          <input id="card-amount" name="amount" type="number" min="0" max="1000000" step="0.01" defaultValue={editingCard?.amount} required />
-          <label htmlFor="card-currency">Card currency</label>
-          <select id="card-currency" name="currency" defaultValue={editingCard?.currency}>{options(currencies)}</select>
-          <label htmlFor="card-due-day">Due day of month (optional)</label>
-          <input id="card-due-day" name="due_day" type="number" min="1" max="31" defaultValue={editingCard?.due_day ?? ''} />
-          <div className="inline-form">
-            <button type="submit" disabled={disabled}>{editingCard ? 'Save card' : 'Add card'}</button>
-            {editingCard && <button type="button" disabled={busy} onClick={() => setEditingCard(null)}>Cancel</button>}
-          </div>
-        </form>
+        <details className="fold" key={editingCard?.id ?? 'new'} open={editingCard !== null}>
+          <summary>{editingCard ? `Edit ${editingCard.description}` : 'Add an income card'}</summary>
+          <form className="state-card activity-form" aria-label="Income card" onSubmit={(event) => void saveCard(event)}>
+            <label htmlFor="card-description">Description</label>
+            <input id="card-description" name="description" maxLength={120} defaultValue={editingCard?.description} required />
+            <label htmlFor="card-type">Card income type</label>
+            <select id="card-type" name="type" defaultValue={editingCard?.income_type ?? 'Other'}>{options(INCOME_TYPES)}</select>
+            <label htmlFor="card-amount">Card amount</label>
+            <input id="card-amount" name="amount" type="number" min="0" max="1000000" step="0.01" defaultValue={editingCard?.amount} required />
+            <label htmlFor="card-currency">Card currency</label>
+            <select id="card-currency" name="currency" defaultValue={editingCard?.currency}>{options(currencies)}</select>
+            <label htmlFor="card-due-day">Due day of month (optional)</label>
+            <input id="card-due-day" name="due_day" type="number" min="1" max="31" defaultValue={editingCard?.due_day ?? ''} />
+            <div className="inline-form">
+              <button type="submit" disabled={disabled}>{editingCard ? 'Save card' : 'Add card'}</button>
+              {editingCard && <button type="button" disabled={busy} onClick={() => setEditingCard(null)}>Cancel</button>}
+            </div>
+          </form>
+        </details>
       </section>
-
-      <form className="state-card activity-form" key={`salary-${salary.revision}`} aria-label="Fixed salary" onSubmit={saveSalary}>
-        <h2>My fixed salary</h2>
-        <label htmlFor="salary-amount">Monthly salary</label>
-        <input id="salary-amount" name="amount" type="number" min="0" max="1000000" step="0.01" defaultValue={salary.amount} required />
-        <label htmlFor="salary-currency">Salary currency</label>
-        <select id="salary-currency" name="currency" defaultValue={salary.currency}>{options(currencies.includes(salary.currency) ? currencies : [...currencies, salary.currency])}</select>
-        <label htmlFor="salary-day">Payday (day of month)</label>
-        <input id="salary-day" name="day" type="number" min="1" max="31" defaultValue={salary.day} required />
-        <label><input name="active" type="checkbox" defaultChecked={salary.active} /> Active</label>
-        <button type="submit" disabled={disabled}>Save salary</button>
-      </form>
-      <details className="state-card receipt-panel">
-        <summary>{`Raises (${setup.raises.length})`}</summary>
-        {setup.raises.map((raise) => <p className="activity-row" key={raise.id}><span>{raise.effective_date}{raise.note ? ` · ${raise.note}` : ''}</span><strong>{money(raise.amount, raise.currency)}</strong></p>)}
-        <form className="activity-form" key={`raise-${salary.revision}`} aria-label="Record a raise" onSubmit={recordRaise}>
-          <label htmlFor="raise-amount">New monthly salary</label>
-          <input id="raise-amount" name="amount" type="number" min="0.01" max="1000000" step="0.01" required />
-          <label htmlFor="raise-currency">Raise currency</label>
-          <select id="raise-currency" name="currency" defaultValue={salary.currency}>{options(currencies.includes(salary.currency) ? currencies : [...currencies, salary.currency])}</select>
-          <label htmlFor="raise-date">Effective from</label>
-          <input id="raise-date" name="date" type="date" defaultValue={todayIso()} required />
-          <label htmlFor="raise-note">Note (optional)</label>
-          <input id="raise-note" name="note" maxLength={500} />
-          <button type="submit" disabled={disabled}>Record raise</button>
-        </form>
-      </details>
 
       <form
         className="state-card" aria-label="Auto-allocation"
@@ -431,6 +435,8 @@ export function IncomePage({ client, live, csrfToken }: {
         </div>
         {setup.goals.length + setup.loans.length === 0 && <p>Create a savings goal on the Plan page first.</p>}
       </form>
+      </div>
+      </div>
     </main>
   );
 }

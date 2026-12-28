@@ -394,7 +394,8 @@ Redesign, first part (2026-12-28): the menu has Home, Activity, Plan, Wealth
 and Insights, and Settings at the right; the other pages are inside these. Home
 starts with "Left to spend", the same number as "Budget remaining" on Plan. The
 "Quick actions" panel is gone, because the menu has its links. The
-other pages have only the new colors so far; the phone app is not changed yet.
+other pages show each part in a panel; forms that are not used often are folded.
+The phone app is not changed yet.
 
 ### NJO-14: action coverage of the savings page
 

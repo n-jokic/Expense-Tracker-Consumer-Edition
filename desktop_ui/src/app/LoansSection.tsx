@@ -184,7 +184,7 @@ export function LoansSection({ client, csrfToken, bootstrap, debt, onChanged }: 
   }
 
   return (
-    <section>
+    <section className="panel">
       <h2>Loans</h2>
       {debt.active_loan_count > 0 && (
         <p className="muted">

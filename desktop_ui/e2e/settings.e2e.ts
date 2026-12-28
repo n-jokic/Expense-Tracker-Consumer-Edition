@@ -77,6 +77,7 @@ test('display currency: pages convert, records keep the typed amount', async ({ 
 
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
   await page.getByLabel('Default display currency').selectOption('RSD');
+  await page.locator('summary', { hasText: 'Rates (1 EUR' }).click();
   await page.getByLabel('1 EUR = ? RSD').fill('100');
   await page.getByRole('button', { name: 'Save settings' }).click();
   await expect(page.getByRole('button', { name: 'Save settings' })).toBeDisabled();

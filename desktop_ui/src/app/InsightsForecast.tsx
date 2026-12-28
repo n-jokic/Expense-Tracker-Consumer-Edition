@@ -33,7 +33,7 @@ export function InsightsForecast({ client, insights }: { client: ApiClient; insi
 
   return (
     <>
-      <section>
+      <section className="panel">
         <h2>Salary-cycle forecast</h2>
         {depth === null ? <EmptyState message="Log expenses to see a forecast." /> : (
           <>
@@ -63,7 +63,7 @@ export function InsightsForecast({ client, insights }: { client: ApiClient; insi
         )}
       </section>
       {depth === null || error ? null : (
-        <section>
+        <section className="panel">
           <h2>Savings scenario</h2>
           {depth.salary_eur <= 0 ? <EmptyState message="Set your salary on the Income page to model savings." /> : (
             <>
@@ -81,7 +81,7 @@ export function InsightsForecast({ client, insights }: { client: ApiClient; insi
           )}
         </section>
       )}
-      <section>
+      <section className="panel">
         <h2>Model quality</h2>
         <p className="muted">
           {model.selected_model.replaceAll('_', ' ')} · {model.history_months} months of history · {model.backtest_origins} rolling origins · {model.selection_reason.replaceAll('_', ' ')}
@@ -99,7 +99,7 @@ export function InsightsForecast({ client, insights }: { client: ApiClient; insi
           </div>
         )}
       </section>
-      <section>
+      <section className="panel">
         <h2>Predicted next month by category</h2>
         {model.by_category.length === 0 ? <EmptyState message="No category has enough history yet (needs 6+ months)." /> : model.by_category.map((item) => <p className="activity-row" key={item.category}><span>{item.category}</span><strong>{fromEur(item.amount_eur)}</strong></p>)}
       </section>

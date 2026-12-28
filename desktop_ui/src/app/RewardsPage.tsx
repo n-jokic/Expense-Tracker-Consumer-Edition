@@ -62,7 +62,8 @@ export function RewardsPage({ client, live, csrfToken }: { client: ApiClient; li
       {actionError && <ErrorState message={actionError} />}
       {message && <p className="state-card" role="status">{message}</p>}
 
-      <section aria-labelledby="fun-money-heading">
+      <div className="masonry">
+      <section className="panel" aria-labelledby="fun-money-heading">
         <h2 id="fun-money-heading">Fun money</h2>
         <div className="kpi-grid">
           <section className="state-card">
@@ -102,7 +103,7 @@ export function RewardsPage({ client, live, csrfToken }: { client: ApiClient; li
         </details>
       </section>
 
-      <section aria-labelledby="streak-heading">
+      <section className="panel" aria-labelledby="streak-heading">
         <h2 id="streak-heading">Streak</h2>
         <div className="kpi-grid">
           <section className="state-card">
@@ -117,7 +118,7 @@ export function RewardsPage({ client, live, csrfToken }: { client: ApiClient; li
         {rewards.milestones.next_hint && <p className="muted">{`💡 ${rewards.milestones.next_hint}`}</p>}
       </section>
 
-      <section aria-labelledby="badges-heading">
+      <section className="panel" aria-labelledby="badges-heading">
         <h2 id="badges-heading">{`Badge wall (${rewards.milestones.earned_count}/${rewards.milestones.catalog_total})`}</h2>
         <h3>{`Earned badges (${earnedBadges.length})`}</h3>
         {earnedBadges.length === 0 ? (
@@ -125,25 +126,27 @@ export function RewardsPage({ client, live, csrfToken }: { client: ApiClient; li
         ) : (
           <div aria-label="Earned badges">
             {earnedBadges.map((badge) => (
-              <p className="state-card" key={badge.id}>
+              <p className="activity-row" key={badge.id}>
                 <strong>{`${badge.icon} ${badge.title}`}</strong>
-                <span className="muted">{` · Earned ${formatDay(badge.earned_at)}${badge.reward_eur > 0 ? ` · +${fromEur(badge.reward_eur)} fun money` : ''}`}</span>
+                <span className="muted">{`Earned ${formatDay(badge.earned_at)}${badge.reward_eur > 0 ? ` · +${fromEur(badge.reward_eur)} fun money` : ''}`}</span>
               </p>
             ))}
           </div>
         )}
-        <h3>{`Locked badges (${lockedBadges.length})`}</h3>
-        <div aria-label="Locked badges">
-          {lockedBadges.map((badge) => (
-            <p className="state-card" key={badge.id}>
-              <strong>{`🔒 ${badge.title}`}</strong>
-              <span className="muted">{` · ${badge.desc}${badge.progress_hint ? ` · ${badge.progress_hint}` : ''}`}</span>
-            </p>
-          ))}
-        </div>
+        <details className="fold">
+          <summary>{`Locked badges (${lockedBadges.length})`}</summary>
+          <div aria-label="Locked badges">
+            {lockedBadges.map((badge) => (
+              <p className="activity-row" key={badge.id}>
+                <strong>{`🔒 ${badge.title}`}</strong>
+                <span className="muted">{`${badge.desc}${badge.progress_hint ? ` · ${badge.progress_hint}` : ''}`}</span>
+              </p>
+            ))}
+          </div>
+        </details>
       </section>
 
-      <section aria-labelledby="unlocks-heading">
+      <section className="panel" aria-labelledby="unlocks-heading">
         <h2 id="unlocks-heading">Recent unlocks</h2>
         {rewards.recent_unlocks.length === 0 ? (
           <EmptyState message="No badges unlocked yet — log your first expense to start!" />
@@ -159,7 +162,7 @@ export function RewardsPage({ client, live, csrfToken }: { client: ApiClient; li
         )}
       </section>
 
-      <section aria-labelledby="custom-milestones-heading">
+      <section className="panel" aria-labelledby="custom-milestones-heading">
         <h2 id="custom-milestones-heading">My milestones</h2>
         <p className="muted">Your own goals with a fun-money reward. Each one is won once, and the reward lands in next month&apos;s fun money.</p>
         <MilestoneForm metrics={rewards.metrics} disabled={!csrfToken || busy}
@@ -201,6 +204,7 @@ export function RewardsPage({ client, live, csrfToken }: { client: ApiClient; li
           </div>
         )}
       </section>
+      </div>
     </main>
   );
 }
@@ -225,9 +229,9 @@ function Progress({ ratio, label }: { ratio: number; label: string }) {
       aria-valuemin={0}
       aria-valuemax={100}
       aria-valuenow={percent}
-      style={{ background: '#e5e7eb', borderRadius: 999, height: 8, overflow: 'hidden' }}
+      style={{ background: 'var(--border)', borderRadius: 999, height: 8, overflow: 'hidden' }}
     >
-      <div style={{ width: `${percent}%`, background: '#4f46e5', height: '100%' }} />
+      <div style={{ width: `${percent}%`, background: 'var(--accent)', height: '100%' }} />
     </div>
   );
 }

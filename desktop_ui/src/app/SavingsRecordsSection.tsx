@@ -164,7 +164,7 @@ export function SavingsRecordsSection({ client, csrfToken, bootstrap, goals, ter
   const trashCount = records.trash.length + records.term_trash.length;
 
   return (
-    <section>
+    <section className="panel">
       <h2>Savings progress</h2>
       {question && <ConfirmState question={question} />}
       {(error || message) && (error ? <ErrorState message={error} /> : <p className="state-card" role="status">{message}</p>)}
@@ -225,7 +225,7 @@ export function SavingsRecordsSection({ client, csrfToken, bootstrap, goals, ter
             <DateLineChart ariaLabel="Interest rate over time" series={history((row) => row.interest_rate)}
                            format={(value) => `${value}%`} />
           </section>
-          <section className="charts-wide">
+          <section>
             <h3>Goal projections</h3>
             {projections.every((goal) => goal.points.length === 0)
               ? <EmptyState message="No projection yet. A goal needs a target, and recent deposits larger than recent withdrawals." />

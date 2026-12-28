@@ -188,7 +188,7 @@ export function ImportPage({ client, live, csrfToken }: {
         </section>
       )}
       {preview && (
-        <section aria-label="Statement review">
+        <section className="panel" aria-label="Statement review">
           <h2>Review {preview.counts.total} parsed row(s)</h2>
           <p className="muted">
             {preview.counts.importable} importable · {preview.counts.duplicate} duplicate · {preview.counts.invalid} invalid

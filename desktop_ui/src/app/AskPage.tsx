@@ -251,22 +251,26 @@ export function AskPage({ client, csrfToken, live, chat, onChat }: {
         </button>
       </form>
       {busy === 'ask' && <LoadingState message="Thinking…" />}
-      <section aria-label="Try asking">
+      <section className="panel" aria-label="Try asking">
         <h2>Try asking</h2>
-        {SUGGESTIONS.map((suggestion) => (
-          <button type="button" key={suggestion} onClick={() => setQuestion(suggestion)}>{suggestion}</button>
-        ))}
+        <div className="link-row">
+          {SUGGESTIONS.map((suggestion) => (
+            <button type="button" key={suggestion} onClick={() => setQuestion(suggestion)}>{suggestion}</button>
+          ))}
+        </div>
       </section>
-      <section aria-label="Build a dashboard panel">
+      <section className="panel" aria-label="Build a dashboard panel">
         <h2>Build a dashboard panel</h2>
         <p className="muted">Pick a validated recipe to preview it here, then save it to Home if it fits.</p>
-        {PANEL_STARTERS.map((starter) => (
-          <button type="button" key={starter} onClick={() => setQuestion(starter)}>{starter}</button>
-        ))}
+        <div className="link-row">
+          {PANEL_STARTERS.map((starter) => (
+            <button type="button" key={starter} onClick={() => setQuestion(starter)}>{starter}</button>
+          ))}
+        </div>
       </section>
       {error && <ErrorState message={error} />}
       {earlier.length > 0 && (
-        <section aria-label="Earlier in this chat">
+        <section className="panel" aria-label="Earlier in this chat">
           <h2>Earlier in this chat</h2>
           {earlier.map((message, index) => (
             <p key={index} className={message.role === 'user' ? undefined : 'state-card'}><strong>{message.role === 'user' ? 'You' : 'Assistant'}:</strong> {message.content}</p>
