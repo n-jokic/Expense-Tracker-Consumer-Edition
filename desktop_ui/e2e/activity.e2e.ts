@@ -148,6 +148,7 @@ test('activity: foreign amount, duplicate warning, filters, trash and restore', 
     await form.getByRole('button', { name: 'Add expense' }).click();
   };
   await fill();
+  await expect(form.getByLabel('Description')).toHaveValue('');
   const list = page.getByLabel('Expense list');
   await page.getByLabel('Search descriptions').fill(name);
   await page.getByRole('button', { name: 'Search' }).click();

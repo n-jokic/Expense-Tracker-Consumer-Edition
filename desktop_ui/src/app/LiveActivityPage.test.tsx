@@ -98,6 +98,31 @@ describe('LiveActivityPage', () => {
     expect(createExpense.mock.calls[0][2]).toBe(createExpense.mock.calls[1][2]);
   });
 
+  it('keeps the text of the next entry that is typed during the save and the reload', async () => {
+    let finishSave = (_value: unknown) => {};
+    let finishReload = (_value: unknown) => {};
+    const activityExpenses = vi.fn()
+      .mockResolvedValueOnce(data)
+      .mockReturnValueOnce(new Promise((resolve) => { finishReload = resolve; }));
+    const client = pageClient({
+      activityExpenses, createExpense: vi.fn(() => new Promise((resolve) => { finishSave = resolve; })),
+    });
+    render(<LiveActivityPage client={client} live csrfToken="csrf-token" />);
+    const description = await screen.findByLabelText('Description');
+    const amount = screen.getByLabelText('Amount (EUR)');
+    fireEvent.change(description, { target: { value: 'Lunch' } });
+    fireEvent.change(amount, { target: { value: '12.50' } });
+    fireEvent.submit(screen.getByRole('form', { name: 'Add expense' }));
+    fireEvent.change(description, { target: { value: 'Bus' } });
+    finishSave(saved);
+    await waitFor(() => expect(amount).toHaveValue(null));
+    fireEvent.change(amount, { target: { value: '2' } });
+    finishReload(data);
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Add expense' })).toBeEnabled());
+    expect(description).toHaveValue('Bus');
+    expect(amount).toHaveValue(2);
+  });
+
   it('keeps the undo action visible and shows a returned undo failure', async () => {
     const client = pageClient({
       createExpense: vi.fn().mockResolvedValue({
