@@ -131,7 +131,7 @@ Internet → Caddy (80/443, auto TLS) → reverse_proxy app:8501 (Streamlit)
 
 **MCP tool shapes (all return `{"ok": true/false, ...}`):**
 
-- `expense_summary(month="current"|"last"|"YYYY-MM") → {month, spent_eur, income_eur, net_eur, budget_total_eur, budget_remaining_eur, top_category, fun_money_eur, monthly_budget_eur}`
+- `expense_summary(month="current"|"last"|"YYYY-MM") → {month, spent_eur, income_eur, net_eur, budget_total_eur, budget_spent_eur, budget_remaining_eur, top_category, fun_money_eur, monthly_budget_eur}`
 - `list_expenses(month, category?, limit capped 500) → {count, total_eur, expenses:[{date,category,subcategory,description,amount,currency,amount_eur,notes}]}`
 - `search_expenses(query, limit capped 100) → {count, expenses:[...]}` — case-insensitive contains over description/category/subcategory/notes; empty query → `{ok:false, error:"query must not be empty"}`
 - `list_income(month) → {count, total_eur, income:[...]}`
