@@ -330,6 +330,10 @@ def create_trip(user_id: int, *, name: str, destination: str = "",
                               and end < start):
             raise TravelRejected({
                 "code": "MUTATION_REJECTED", "message": _LEGACY_RANGE_GUARD})
+        if start is not None and start.year < 1900:
+            raise TravelRejected({
+                "code": "MUTATION_REJECTED",
+                "message": "The start date must be in 1900 or later."})
         row = {
             "name": clean_name,
             "destination": str(destination or "").strip(),
