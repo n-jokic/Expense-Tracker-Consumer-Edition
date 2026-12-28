@@ -391,6 +391,11 @@ export type SavingsTermEditInput = {
   goal_name: string; name: string; amount: number; currency: string;
   annual_rate: number; start_date: string; maturity_date: string;
 };
+// The current month: rule-based cards (** marks bold) and every category.
+export type InsightsOverview = {
+  cards: Array<{ severity: 'success' | 'info' | 'warning' | 'error'; text: string }>;
+  categories: Array<{ category: string; current_eur: number; previous_eur: number; change_pct: number; direction: 'up' | 'down' | 'same' }>;
+};
 export type ForecastMethod = 'average' | 'recent' | 'model';
 export type InsightsResponse = {
   period: { start: string; end_exclusive: string };
@@ -417,8 +422,7 @@ export type InsightsResponse = {
     budget_total_eur: number; on_track: boolean;
     over_under_eur: number; target_per_day_eur: number;
   } | null;
-  // Read-only subscription watch (legacy Insights watch minus the
-  // add-to-recurring action — that mutation is deliberately absent).
+  // Subscription watch. "Add" sends a row to POST /plan/recurring.
   subscriptions: Array<{
     description: string; category: string; amount_eur: number;
     months_seen: number; avg_gap_days: number; cadence: string;
@@ -1122,6 +1126,9 @@ export function createApiClient(baseUrl = '') {
       post<PortfolioImportPreview>('/api/web/v1/portfolio/import/preview', body, csrfToken),
     importPortfolio: (body: PortfolioImportInput, csrfToken: string, idempotencyKey?: string) =>
       post<MutationResponse>('/api/web/v1/portfolio/import', body, csrfToken, idempotencyKey),
+    insightsOverview: () => get<InsightsOverview>('/api/web/v1/insights/overview'),
+    insightsSummary: (csrfToken: string) =>
+      post<{ summary: string | null; message: string | null }>('/api/web/v1/insights/summary', {}, csrfToken),
     cycleForecast: (method: ForecastMethod) =>
       get<InsightsResponse['forecast_depth']>('/api/web/v1/insights/cycle?method=' + method),
     wealth: (asOf?: string, limit = 50) => {

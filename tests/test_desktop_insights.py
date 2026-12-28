@@ -69,7 +69,8 @@ def _client(user_id: int) -> TestClient:
     app.add_exception_handler(HTTPException, http_error)
     app.add_exception_handler(StarletteHTTPException, http_error)
     app.add_exception_handler(Exception, unexpected_error)
-    register_insights_routes(app, lambda: {"user_id": user_id})
+    register_insights_routes(app, lambda: {"user_id": user_id},
+                             lambda: {"user_id": user_id})
     return TestClient(app)
 
 
@@ -924,7 +925,7 @@ def test_insights_forecast_depth_and_subscriptions_are_user_scoped(users):
 _CYCLE = _INSIGHTS + "/cycle"
 
 
-def _legacy_forecast(user_id, method):
+def _legacy_page(user_id, name, **state):
     page = AppTest.from_file(str(_ROOT / "app.py"), default_timeout=60)
     for key, value in {
             "authenticated": True, "user_id": user_id, "username": "forecast",
@@ -932,8 +933,9 @@ def _legacy_forecast(user_id, method):
             "onboarding_complete": True, "onboarding_step": 0}.items():
         page.session_state[key] = value
     page.run()
-    page.session_state["forecast_method"] = method
-    page.switch_page(str(_ROOT / "app_pages" / "forecast.py"))
+    for key, value in state.items():
+        page.session_state[key] = value
+    page.switch_page(str(_ROOT / "app_pages" / name))
     page.run()
     assert not page.exception
     return page
@@ -963,7 +965,7 @@ def test_forecast_methods_and_scenario_match_the_legacy_page(users, method,
     assert depth["method"] == method
     assert depth["salary_eur"] == 1234.0
 
-    page = _legacy_forecast(user_id, legacy)
+    page = _legacy_page(user_id, "forecast.py", forecast_method=legacy)
     text = " ".join(item.value for item in [*page.caption, *page.info])
     for shown in (f"€{depth['lower_eur']:,.2f} – €{depth['upper_eur']:,.2f}",
                   f"Pacing **€{depth['daily_avg_eur']:,.2f}/day",
@@ -1005,5 +1007,86 @@ def test_a_salary_in_another_currency_is_converted_on_both_pages(users):
         "rates_updated_at": datetime.now(timezone.utc)})
     with _client(users[0]) as client:
         assert client.get(_CYCLE).json()["salary_eur"] == 1000.0
-    page = _legacy_forecast(users[0], "Period average")
+    page = _legacy_page(users[0], "forecast.py")
     assert page.slider(key="scen_salary").value == 1000.0
+
+
+# ── Cards, category comparison and AI summary (NJO-52) ───────────────────────
+
+def test_the_overview_matches_the_legacy_page(users):
+    user_id, today = users[0], date.today()
+    last_month = today.replace(day=1) - timedelta(days=5)
+    _salary(user_id, last_month, 900.0)
+    _salary(user_id, today, 1000.0)
+    _expense(user_id, last_month, "Food", 100.0)
+    _expense(user_id, last_month, "Travel", 50.0)
+    _expense(user_id, today, "Food", 150.0)
+    _expense(user_id, today, "Entertainment", 30.0, "Cinema")
+    db.save_settings(user_id, {"monthly_budget": 120.0, "fun_money": 40.0,
+                               "travel_budget": 500.0})
+    db.add_savings(user_id, {"date": last_month, "goal_name": "Car",
+                             "target": 1000.0, "target_eur": 1000.0,
+                             "deposited": 100.0, "deposited_eur": 100.0,
+                             "currency": "EUR"})
+    db.add_recurring(user_id, {"category": "Bills", "description": "Internet",
+                               "amount": 30.0, "amount_eur": 30.0,
+                               "currency": "EUR", "active": True})
+    with _client(user_id) as client:
+        body = client.get(_INSIGHTS + "/overview").json()
+
+    page = _legacy_page(user_id, "insights_view.py")
+    texts = [card["text"] for card in body["cards"]]
+    for start in ("You've spent **€180.00** this month", "Your biggest spend",
+                  "**Car**: Balance", "You've already exceeded",
+                  "You're saving **82%**", "Top spending this month",
+                  "Your fixed costs are **€30.00/month**", "Raise detected!",
+                  "Income this month is led by", "Fun money on track",
+                  "Travel budget: **€"):
+        assert any(text.startswith(start) for text in texts), start
+    shown = [item.value for item in page.markdown]
+    assert [text for text in shown if text in texts] == texts
+
+    legacy = page.dataframe[-1].value
+    assert [tuple(row) for row in legacy.itertuples(index=False)] == [
+        (c["category"], c["current_eur"], c["previous_eur"],
+         f"{ {'up': '▲', 'down': '▼', 'same': '—'}[c['direction']] } "
+         f"{abs(c['change_pct']):.0f}%")
+        for c in body["categories"]]
+
+
+def test_the_overview_of_a_new_user_is_empty(users):
+    with _client(users[0]) as client:
+        assert client.get(_INSIGHTS + "/overview").json() == {
+            "cards": [], "categories": []}
+
+
+def test_the_summary_uses_the_saved_api_family_and_says_why_it_failed(
+        users, monkeypatch):
+    import ai.orchestrator
+    from ai.providers.base import GenerationResult
+    from crypto import encrypt_str
+
+    _expense(users[0], date.today(), "Food", 60.0, "Mail me@example.test")
+    db.save_settings(users[0], {"ai_provider": "api", "ai_api_kind": "gemini",
+                               "ai_api_key_enc": encrypt_str("test-key")})
+    seen = []
+
+    class Provider:
+        def generate(self, request):
+            seen.append(request.user)
+            return answer
+
+    def provider(settings):
+        seen.append(settings["ai_api_kind"])
+        return Provider()
+
+    monkeypatch.setattr(ai.orchestrator, "_get_provider", provider)
+    with _client(users[0]) as client:
+        answer = GenerationResult("You spent 60 EUR.", "")
+        assert client.post(_INSIGHTS + "/summary").json() == {
+            "summary": "You spent 60 EUR.", "message": None}
+        assert seen[0] == "gemini"
+        assert "Spent this month: 60.0 EUR" in seen[1]
+        answer = GenerationResult(None, "The provider refused the key.")
+        assert client.post(_INSIGHTS + "/summary").json() == {
+            "summary": None, "message": "The provider refused the key."}
