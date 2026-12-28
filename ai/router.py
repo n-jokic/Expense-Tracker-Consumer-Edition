@@ -30,7 +30,7 @@ DETERMINISTIC_PATTERNS: list[tuple[str, str]] = [
     (r"improve.*financ|financial.*improve|doing financially|help.*financ", "__coach__"),
     (r"search my|find my|show my .*(?:purchases?|transactions?|expenses?)", "search_transactions"),
     (r"can i afford|afford.*(?:€|eur|euro)|purchase", "purchase_scenario"),
-    (r"compare|higher.*than|more expensive|spending.*vs|vs.*spending", "compare_periods"),
+    (r"compare|higher.*than|more expensive|(?:spen[dt]|how much) (?:more|less)\b.*than|spending.*vs|vs.*spending", "compare_periods"),
     (r"top.*merchant|merchant.*breakdown|where.*shop", "merchant_breakdown"),
     (r"category.*breakdown|biggest expense category|top spending categor", "category_breakdown"),
     (r"search.*(?:purchase|transaction)|spend at|spent at|how much at", "search_transactions"),
@@ -57,7 +57,7 @@ DETERMINISTIC_PATTERNS: list[tuple[str, str]] = [
 _CATEGORY_HINTS = [
     "groceries", "dining out", "transport", "entertainment", "utilities",
     "healthcare", "shopping", "travel", "housing", "education", "other",
-    "food & dining",
+    "food & dining", "grocery",
 ]
 
 # "May I set…" asks for permission and does not name a month (NJO-34).
@@ -70,17 +70,20 @@ _MONTHS = {
     )
 }
 
+def _category_name(hint: str) -> str:
+    # Return canonical capitalised form
+    return {
+        "healthcare": "Health",
+        "utilities": "Housing & Utilities",
+        "housing": "Housing & Utilities",
+        "food & dining": "Food & Dining",
+        "grocery": "Groceries",
+    }.get(hint, hint.title())
+
+
 def _extract_category(question: str) -> str | None:
     q = question.lower()
-    for cat in _CATEGORY_HINTS:
-        if cat in q:
-            # Return canonical capitalised form
-            return {
-                "healthcare": "Health",
-                "utilities": "Housing & Utilities",
-                "food & dining": "Food & Dining",
-            }.get(cat, cat.title())
-    return None
+    return next((_category_name(hint) for hint in _CATEGORY_HINTS if hint in q), None)
 
 
 # These tools report what already happened.
@@ -116,6 +119,103 @@ def _extract_month(question: str, today: date, tool: str = "") -> tuple[int, int
     return today.year, today.month
 
 
+# A period that a comparison can name. The phone has the same expression.
+_YEAR = r"(?:(?: of|,)? (?P<%s>20\d\d|this year|last year))?"
+_COMPARED = re.compile(
+    r"\b(?:(?P<month>" + "|".join(_MONTHS) + ")" + _YEAR % "month_year"
+    + r"|q(?P<quarter>[1-4])" + _YEAR % "quarter_year"
+    + r"|(?P<year>20\d\d)"
+    r"|same (?:month|quarter|period|time) (?P<same>last year)"
+    r"|(?P<which>this|last|previous) (?P<unit>month|quarter|year)"
+    r"|(?P<season_which>this|last) (?P<season>spring|summer|autumn|fall|winter)"
+    r"|(?P<days_which>last|previous|past) (?P<days>[1-9]\d{0,2}) days)\b")
+
+# The other words of a comparison that needs only two periods and a category.
+_COMPARE_WORDS = frozenset(
+    "a all and are between by compare compared comparing comparison did do does down "
+    "expense expenses expensive for has have higher how i in is it less lower me more much my "
+    "of on or overall please show s spend spending spent than the to total up versus vs "
+    "was were what with".split())
+
+
+def _compared_periods(question: str, today: date) -> tuple[tuple[date, date], ...] | None:
+    """The two periods (start, exclusive end) that a comparison names.
+
+    One period such as "last month" is compared with the one next to it.
+    None when the question needs more than these periods and a category: a
+    comparison of other periods would be a wrong answer."""
+    q = re.sub(_MAY_VERB, "", question.lower())
+    named = list(_COMPARED.finditer(q))
+    category, rest = _extract_category(q), _COMPARED.sub(" ", q)
+    for hint in _CATEGORY_HINTS:
+        if _category_name(hint) == category:
+            rest = rest.replace(hint, " ")
+    if set(re.findall(r"\w+", rest)) - _COMPARE_WORDS:
+        return None
+
+    years = [match["month_year"] or match["quarter_year"] for match in named
+             if match["month"] or match["quarter"]]
+    fixed_years = {int(year) for year in years if year and year.isdigit()}
+    if None in years and ({"this year", "last year"} & set(years)):
+        return None  # "May vs June last year": the year of May is open
+    seasons = {(match["season_which"], match["season"]) for match in named if match["season"]}
+    if any(which == "last" and ("this", season) not in seasons for which, season in seasons):
+        return None  # "last summer" alone can be the one of this year
+    now = today.year * 12 + today.month - 1
+    # (unit, length, position): months count from year 0, days are ordinals.
+    periods: list[tuple[str, int, int]] = []
+    for match in named:
+        before = periods[-1] if periods else None
+        if match["month"] or match["quarter"]:
+            unit, length = "months", 1 if match["month"] else 3
+            offset = _MONTHS[match["month"]] - 1 if match["month"] else int(match["quarter"]) * 3 - 3
+            year = match["month_year"] or match["quarter_year"]
+            if year is None and len(fixed_years) == 1:
+                position = min(fixed_years) * 12 + offset
+            elif year is None:  # its latest occurrence
+                position = today.year * 12 + offset
+                position -= 12 if position > now else 0
+            elif year.isdigit():
+                position = int(year) * 12 + offset
+            else:
+                position = (today.year - (year == "last year")) * 12 + offset
+        elif match["year"]:
+            unit, length, position = "months", 12, int(match["year"]) * 12
+        elif match["same"]:
+            if before is None:
+                return None
+            unit, length, position = before
+            position -= 12 if unit == "months" else 365
+        elif match["season"]:  # winter starts in December
+            unit, length = "months", 3
+            position = today.year * 12 + {"spring": 2, "summer": 5, "winter": 11}.get(match["season"], 8)
+            position -= (12 if position > now else 0) + (12 if match["season_which"] == "last" else 0)
+        elif match["days"]:
+            unit, length = "days", int(match["days"])
+            position = today.toordinal() + 1 - length
+        else:
+            unit, length = "months", {"month": 1, "quarter": 3, "year": 12}[match["unit"]]
+            position = now // length * length - (0 if match["which"] == "this" else length)
+        if "previous" in (match["which"], match["days_which"]) and before:
+            position = before[2] - length
+        periods.append((unit, length, position))
+
+    if len(periods) == 1 and (named[0]["which"] or named[0]["days"]):
+        unit, length, position = periods[0]
+        if named[0]["which"] in ("last", "previous"):
+            position += length
+        periods = [(unit, length, position), (unit, length, position - length)]
+    if len(periods) != 2 or periods[0][:2] != periods[1][:2] or periods[0] == periods[1]:
+        return None
+
+    def day(unit: str, position: int) -> date:
+        return (date.fromordinal(position) if unit == "days"
+                else date(position // 12, position % 12 + 1, 1))
+
+    return tuple((day(unit, position), day(unit, position + length))
+                 for unit, length, position in periods)
+
+
 def fast_route(question: str) -> str | None:
     """Return a tool name for deterministic fast-path, or None to use planner."""
     q = question.lower()
@@ -125,6 +225,8 @@ def fast_route(question: str) -> str | None:
                     re.search(_OTHER_PERIOD, q)
                     or (re.search(r"\b20\d{2}\b", q)
                         and not re.search(rf"\b(?:{'|'.join(_MONTHS)})\b", q))):
+                return None
+            if tool == "compare_periods" and _compared_periods(question, date.today()) is None:
                 return None
             return tool
     return None
@@ -336,13 +438,13 @@ def infer_deterministic_args(tool: str, question: str, today: date | None = None
     if tool == "project_savings":
         return {"goal_name": ""}
     if tool == "compare_periods":
-        # Default to this month vs last month
-        first_this = today.replace(day=1)
-        first_prev = (first_this - __import__("datetime").timedelta(days=1)).replace(day=1)
-        def _end_exclusive(d):
-            return (d.replace(day=28) + __import__("datetime").timedelta(days=4)).replace(day=1)
-        return {
-            "start_a": first_this.isoformat(), "end_a": _end_exclusive(first_this).isoformat(),
-            "start_b": first_prev.isoformat(), "end_b": _end_exclusive(first_prev).isoformat(),
-        }
+        periods = _compared_periods(question, today)
+        if periods is None:
+            return {}
+        (start_a, end_a), (start_b, end_b) = periods
+        args = {"start_a": start_a.isoformat(), "end_a": end_a.isoformat(),
+                "start_b": start_b.isoformat(), "end_b": end_b.isoformat()}
+        if cat:
+            args["category"] = cat
+        return args
     return {}

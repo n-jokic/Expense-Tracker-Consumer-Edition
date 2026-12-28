@@ -200,7 +200,11 @@ def _deterministic_answer(tool: str, result: dict) -> str:
             diff = result.get("difference_eur", 0)
             pct = result.get("change_pct")
             pct_s = f" ({pct:.1f}%)" if pct is not None else ""
-            return f"Total €{total:.2f} vs €{prev:.2f} previously — difference €{diff:.2f}{pct_s}. Based on {prov.get('row_count', '?')} transactions [{calc}]."
+            # Name the periods: the question can put the older one first.
+            first, second = prov.get("period"), prov.get("previous_period")
+            periods = (f" ({first.replace('..', ' to before ')})", f" ({second.replace('..', ' to before ')})") \
+                if first and second else ("", "")
+            return f"Total €{total:.2f}{periods[0]} vs €{prev:.2f}{periods[1]} — difference €{diff:.2f}{pct_s}. Based on {prov.get('row_count', '?')} transactions [{calc}]."
         if total is not None:
             return f"Total €{total:.2f} [{calc}]. {_amount_list(result.get('breakdown') or {})}".strip()
     if tool == "category_breakdown":
