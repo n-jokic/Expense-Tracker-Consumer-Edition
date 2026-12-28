@@ -6,6 +6,8 @@
 import { parseBootstrap, summarizeSyncResult, type BootstrapJson, type ChangeInput } from "../core/src/sync.ts";
 
 export const PROTOCOL_VERSION = 4;
+/** Sent as `since` until the phone has stored a cursor: send everything. */
+const NOTHING_STORED = "1970-01-01T00:00:00";
 
 function normalizeUrl(url: string): string {
   const normalized = url.trim().replace(/\/+$/, "");
@@ -126,6 +128,8 @@ export type PushOutcome = {
   /** Server-side id remaps (create collided with another user's id). */
   newIdMap: Array<{ table: string; from: string; to: string }>;
   truncated: boolean;
+  /** Set on the last page only. Store it after the snapshot is stored. */
+  cursor: string | null;
   snapshotPage: number;
   snapshot: Record<string, unknown>;
 };
@@ -138,9 +142,9 @@ export async function pushChanges(
   snapshotPage = 0,
 ): Promise<PushOutcome> {
   const body = {
-    since,
+    since: since ?? NOTHING_STORED,
     schema_version: PROTOCOL_VERSION,
-    changes: changes.map((c) => ({ table: c.table, id: c.id, fields: c.fields })),
+    changes: changes.map((c) => ({ table: c.table, id: c.id, fields: c.fields, ...(c.base ? { base: c.base } : {}) })),
     snapshot_page: snapshotPage,
   };
   const res = await fetch(normalizeUrl(baseUrl) + "/api/v2/sync", {
@@ -182,6 +186,7 @@ export async function pushChanges(
     conflictEntries,
     newIdMap,
     truncated: json.truncated === true,
+    cursor: typeof json.cursor === "string" ? json.cursor : null,
     snapshotPage: Number(json.snapshot_page ?? snapshotPage),
     snapshot: (json.snapshot ?? {}) as Record<string, unknown>,
   };
@@ -189,6 +194,7 @@ export async function pushChanges(
 
 export type PullPageResult = {
   snapshot: Record<string, unknown>;
+  cursor: string | null;
   pages: number;
   newIdMap: Array<{ table: string; from: string; to: string }>;
 };
@@ -208,7 +214,7 @@ export async function completeSnapshotPages(
       merged[t] = [...((merged[t] as unknown[]) ?? []), ...((rows as unknown[]) ?? [])];
     }
     newIdMap = [...newIdMap, ...r.newIdMap];
-    if (!r.truncated) return { snapshot: merged, pages: page + 1, newIdMap };
+    if (!r.truncated) return { snapshot: merged, cursor: r.cursor, pages: page + 1, newIdMap };
     r = await pushChanges(baseUrl, token, [], null, page + 1);
   }
   throw new Error(`snapshot exceeds ${maxPages} pages; nothing was marked fully synced`);
@@ -217,9 +223,10 @@ export async function completeSnapshotPages(
 export async function pullAll(
   baseUrl: string,
   token: string,
+  since: string | null,
   maxPages = 100,
 ): Promise<PullPageResult> {
-  const first = await pushChanges(baseUrl, token, [], null, 0);
+  const first = await pushChanges(baseUrl, token, [], since, 0);
   return completeSnapshotPages(baseUrl, token, first, maxPages);
 }
 

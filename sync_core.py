@@ -7,7 +7,8 @@ v2 security model:
   whitelist + type/enum coercion); unknown fields are REJECTED, not dropped.
 - `since` is the device's server-recorded last_sync_at (issued by the
   server) — the client cannot pass null/future timestamps to bypass conflict
-  detection.
+  detection. A client can only name an EARLIER cursor: the one it had stored
+  when the user made the edit (`base`).
 - Compare-and-update runs in ONE database session (no TOCTOU window).
 - Record existence checks are scoped to the user (no cross-account oracle).
 - Business invariants (>0, <=MAX_AMOUNT / MAX_SAVINGS_TARGET, enum checks)
@@ -18,7 +19,7 @@ v2 security model:
   with validation (INTEGRATION-C-001).
 
 Conflict rule (simple and reviewable): if a record was edited on the server
-AFTER the device's last sync AND the device wants to write different values,
+AFTER the version the device edited (`base`, else its last sync) AND the device wants to write different values,
 the change is NOT applied — it is recorded in sync_conflicts for manual
 resolution in Settings → Sync. Re-sending a change whose conflict is still
 unresolved returns the same conflict, also after the device cursor advanced.
@@ -202,6 +203,12 @@ def parse_since(since):
         return _norm_dt(datetime.fromisoformat(str(since).replace("Z", "+00:00")))
     except Exception:
         return None
+
+
+def earlier_cursor(client, issued):
+    """The client's cursor, but never later than the one the server issued."""
+    client, issued = parse_since(client), parse_since(issued)
+    return min(client, issued) if client and issued else issued or client
 
 
 def _serialize(obj) -> dict:
@@ -968,7 +975,8 @@ def _apply_update(user_id, table, record_id, clean, since):
 def apply_changes(user_id: int, changes: list, since=None) -> dict:
     """Apply a device's changes (validated, atomically, conflict-checked).
 
-    since = the device's server-recorded last_sync_at (datetime or ISO).
+    since = the device's server-recorded last_sync_at (datetime or ISO). A
+    change can carry an earlier ``base`` cursor.
     Returns {"applied": [...], "conflicts": [...], "failed": [...]}.
     """
     since = parse_since(since)
@@ -1006,7 +1014,8 @@ def apply_changes(user_id: int, changes: list, since=None) -> dict:
                 failed.append({"id": rid, "table": table,
                                "error": "dashboard is owned by another household member"})
                 continue
-            res = _apply_update(user_id, table, rid, clean, since)
+            res = _apply_update(user_id, table, rid, clean,
+                                earlier_cursor(ch.get("base"), since))
         except ValueError as exc:
             failed.append({"id": rid, "table": table, "error": str(exc)})
             continue

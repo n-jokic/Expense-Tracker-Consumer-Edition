@@ -30,6 +30,8 @@ export type ChangeInput = {
   table: string;
   id: string;
   fields: Record<string, unknown>;
+  /** Sync cursor the phone had stored when the user made this edit. */
+  base?: string;
 };
 
 export type SyncRequestJson = {

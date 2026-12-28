@@ -16,11 +16,15 @@ export class Outbox {
   private entries: DrainedChange[] = [];
   private nextGeneration = 0;
 
-  push(table: string, id: string, fields: Record<string, unknown>): void {
+  /** `base` is the stored sync cursor. The server compares an edit with the
+   *  version at that cursor, so an entry keeps the base of its first edit. */
+  push(table: string, id: string, fields: Record<string, unknown>, base?: string | null): void {
     if (!table || !id) throw new Error("outbox push needs table and id");
     const i = this.entries.findIndex((e) => e.table === table && e.id === id);
+    const entryBase = i >= 0 ? this.entries[i].base : base;
     const next = {
       table, id, fields: { ...this.entries[i]?.fields, ...fields }, generation: ++this.nextGeneration,
+      ...(entryBase ? { base: entryBase } : {}),
     };
     if (i >= 0) this.entries[i] = next;
     else this.entries.push(next);
@@ -38,8 +42,10 @@ export class Outbox {
 
   /** Remove entries that the server applied or recorded as a conflict; failed
    *  entries stay queued. Re-sending a conflicted edit after the conflict is
-   *  resolved would overwrite the newer server version. */
-  ack(applied: AppliedEntry[], drained: DrainedChange[] = [], remaps: IdRemap[] = []): void {
+   *  resolved would overwrite the newer server version. An entry edited during
+   *  the sync stays queued on top of the version the server just accepted, so
+   *  its base becomes the new `cursor`. */
+  ack(applied: AppliedEntry[], drained: DrainedChange[] = [], remaps: IdRemap[] = [], cursor?: string | null): void {
     const done = new Set(
       applied
         .filter((a) => a && typeof a.table === "string" && typeof a.id === "string")
@@ -53,7 +59,7 @@ export class Outbox {
       const generation = drainedGeneration.get(key);
       if (generation === undefined || generation === e.generation) return [];
       const nextId = remap.get(key);
-      return [nextId ? { ...e, id: nextId } : e];
+      return [{ ...e, ...(nextId ? { id: nextId } : {}), ...(cursor ? { base: cursor } : {}) }];
     });
   }
 
@@ -71,7 +77,9 @@ export class Outbox {
 
   /** Durability seam: serialize for storage, restore on app start. */
   toJSON(): ChangeInput[] {
-    return this.entries.map((e) => ({ table: e.table, id: e.id, fields: { ...e.fields } }));
+    return this.entries.map((e) => ({
+      table: e.table, id: e.id, fields: { ...e.fields }, ...(e.base ? { base: e.base } : {}),
+    }));
   }
 
   static fromJSON(raw: unknown): Outbox {
@@ -81,7 +89,8 @@ export class Outbox {
         const rec = (e ?? {}) as Record<string, unknown>;
         if (typeof rec.table === "string" && typeof rec.id === "string"
             && rec.fields && typeof rec.fields === "object") {
-          ob.push(rec.table, rec.id, rec.fields as Record<string, unknown>);
+          ob.push(rec.table, rec.id, rec.fields as Record<string, unknown>,
+            typeof rec.base === "string" ? rec.base : null);
         }
       }
     }

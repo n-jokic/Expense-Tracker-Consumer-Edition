@@ -36,3 +36,19 @@ Status: **normative** for the phone client and the desktop API.
    versions abort pairing with a clear error.
 4. Every request carries `schema_version`; a `426` response means the PC app
    must be updated (or the phone app, if `required < received`).
+5. The last page of each sync response carries a `cursor`. The phone stores it
+   only after it has stored the snapshot, and sends it as `since` in the next
+   request. After a lost response the phone still sends the older cursor, so
+   the PC sends the same rows again. A phone without a stored cursor (new
+   pairing) sends `1970-01-01T00:00:00` and receives everything.
+6. Each queued edit keeps `base`: the cursor the phone had stored when the
+   user made the edit. The PC records a conflict if the row changed after
+   `base` and the values differ, also when the edit is sent in a later batch
+   (more than 500 queued edits). `since` and `base` are never trusted beyond
+   the cursor the PC issued.
+7. `cursor`, `since` and `base` are additive in protocol 4. An older phone
+   sends no `base` and `since: null`: the PC uses the cursor it issued, as
+   before. An older PC ignores them and returns no `cursor`.
+8. If a response is lost and the user edits the same existing row again before
+   the next sync, the PC records a conflict. It cannot tell the phone's first
+   edit from a PC edit. Both versions are kept for the user to choose.
