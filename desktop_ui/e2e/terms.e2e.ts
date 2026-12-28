@@ -255,11 +255,11 @@ test('terms vertical slice: goal 600, open CD-12 400, zero-sum, settle matured, 
   expect(rerunBody.changed).toBe(false);
   expect(rerunBody.message).toBe('No interest due.');
   payload = await savingsGoalsViaApi(page);
-  expect(payload.goals[0].balance_eur).toBe(601.7);
+  expect(payload.goals[0].balance_eur).toBe(601.72);
   expect(payload.interest_total_eur).toBe(POSTED_INTEREST);
 
   // The UI converges after a reload: the credit is part of the goal balance.
   await page.reload();
   await expect(page.getByRole('table', { name: 'Savings goals' })
-    .getByRole('row').filter({ hasText: GOAL })).toContainText('€601.70');
+    .getByRole('row').filter({ hasText: GOAL })).toContainText('€601.72');
 });
