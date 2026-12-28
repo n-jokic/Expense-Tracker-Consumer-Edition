@@ -120,7 +120,7 @@ def test_get_goals_math_sorting_currency_and_scoping():
         assert [g["goal_name"] for g in body["goals"]] == ["Alpha", "Zebra"]
         alpha, zebra = body["goals"]
         assert set(alpha) == {"goal_name", "balance_eur", "target_eur",
-                              "interest_rate_pct", "progress", "currency"}
+                              "interest_rate_pct", "progress", "currency", "revision"}
         # balance = cumulative posted principal of the goal's chain
         assert alpha["balance_eur"] == 35.0
         assert alpha["target_eur"] == 400.0
