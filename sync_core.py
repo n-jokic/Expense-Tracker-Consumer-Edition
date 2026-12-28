@@ -849,7 +849,7 @@ def create_record(user_id, table, record_id, fields, extra=None):
         return False, None
     if table == "dashboards":
         record_id = canonical_dashboard_id(record_id)
-    if table == "expenses" and not _owned_trip_reference(user_id, fields):
+    if table == "expenses" and _foreign_reference(user_id, fields):
         return False, None
     if any(k not in fields for k in REQUIRED_FIELDS.get(table, ())):
         return False, None
@@ -903,14 +903,22 @@ def create_record(user_id, table, record_id, fields, extra=None):
     return True, final_id
 
 
-def _owned_trip_reference(user_id, fields):
-    """Reject expense links to another user's or a missing trip."""
-    if "trip_id" not in fields or fields["trip_id"] is None:
-        return True
+def _foreign_reference(user_id, fields):
+    """The first expense link that this user may not set, or None.
+
+    A trip must exist. A loan or template may be missing: the phone can send
+    the expense before the loan, or after its deletion."""
     with get_session() as s:
-        return s.query(Trip.id).filter(
-            Trip.id == str(fields["trip_id"]), Trip.user_id == user_id,
-            Trip.deleted_at.is_(None)).first() is not None
+        if fields.get("trip_id") is not None and s.query(Trip.id).filter(
+                Trip.id == str(fields["trip_id"]), Trip.user_id == user_id,
+                Trip.deleted_at.is_(None)).first() is None:
+            return "trip_id"
+        for field, model in (("loan_id", Loan), ("rec_template_id", Recurring)):
+            if fields.get(field) is not None and s.query(model.id).filter(
+                    model.id == str(fields[field]),
+                    model.user_id != user_id).first() is not None:
+                return field
+    return None
 
 
 def _normalize_dashboard_fields(session, user_id, fields, existing=None):
@@ -1109,9 +1117,10 @@ def apply_changes(user_id: int, changes: list, since=None) -> dict:
             failed.append({"id": rid, "table": table,
                            "error": "; ".join(errors)})
             continue
-        if table == "expenses" and not _owned_trip_reference(user_id, clean):
+        foreign = _foreign_reference(user_id, clean) if table == "expenses" else None
+        if foreign:
             failed.append({"id": rid, "table": table,
-                           "error": "trip_id does not belong to this user"})
+                           "error": f"{foreign} does not belong to this user"})
             continue
         try:
             if table == "dashboards" and _dashboard_owned_by_other_user(user_id, rid):

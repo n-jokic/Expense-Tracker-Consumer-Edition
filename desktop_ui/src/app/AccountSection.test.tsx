@@ -36,14 +36,18 @@ describe('AccountSection', () => {
     expect(screen.getByLabelText('Current password')).toHaveValue('');
   });
 
-  it('deletes the account only after DELETE is typed', async () => {
+  it('deletes the account only with the password and DELETE', async () => {
     const { client, onDeleted } = open();
     const button = screen.getByRole('button', { name: 'Delete account permanently', hidden: true });
+    fill('Your password', 'old-pass-1');
     fill('Type DELETE to confirm', 'delete');
     expect(button).toBeDisabled();
     fill('Type DELETE to confirm', 'DELETE');
+    fill('Your password', '');
+    expect(button).toBeDisabled();
+    fill('Your password', 'old-pass-1');
     fireEvent.click(button);
     await waitFor(() => expect(onDeleted).toHaveBeenCalled());
-    expect(client.deleteAccount).toHaveBeenCalledWith('csrf');
+    expect(client.deleteAccount).toHaveBeenCalledWith('old-pass-1', 'csrf');
   });
 });

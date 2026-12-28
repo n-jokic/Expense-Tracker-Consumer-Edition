@@ -66,6 +66,37 @@ app.add_exception_handler(StarletteHTTPException, _http_error)
 app.add_exception_handler(Exception, _unexpected_error)
 
 
+# Above any real sync: 500 changes with the largest allowed unknown fields
+# (8 KB each) and long texts stay below it.
+MAX_BODY_BYTES = 10 * 1024 * 1024
+
+
+class BodyLimit:
+    """Stop reading a request body at MAX_BODY_BYTES. FastAPI reads the body
+    before the token check, so anyone on the network can send one."""
+
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        size = 0
+
+        async def limited():
+            nonlocal size
+            message = await receive()
+            size += len(message.get("body", b""))
+            if size > MAX_BODY_BYTES:
+                raise HTTPException(status_code=413, detail={
+                    "code": "BODY_TOO_LARGE",
+                    "message": "The request is too large"})
+            return message
+
+        await self.app(scope, limited, send)
+
+
+app.add_middleware(BodyLimit)
+
+
 # ── Pairing rate limiting (in-memory, per client IP) ─────────────────────────
 _PAIR_WINDOW_S = 600          # 10 minutes
 _PAIR_MAX_ATTEMPTS = 5
@@ -139,7 +170,7 @@ def sync_api_url() -> str:
 
 class PairRequest(BaseModel):
     code: str = Field(max_length=20)
-    device_name: str = "Phone"
+    device_name: str = Field(default="Phone", max_length=80)
 
 
 class Change(BaseModel):
@@ -199,7 +230,7 @@ def _check_schema_version(req_schema_version: Optional[int], client_name: Option
                                 "supported_versions": [sync_core.PROTOCOL_VERSION]}})
 
 
-@app.post("/api/pair", responses=_error_responses(400, 422, 429))
+@app.post("/api/pair", responses=_error_responses(400, 413, 422, 429))
 def pair(req: PairRequest, request: Request):
     init_db()
     ip = request.client.host if request.client else "unknown"
@@ -240,7 +271,7 @@ def _bump_after_sync(user_id: int, result: dict) -> None:
                 }
             },
         },
-        **_error_responses(400, 401, 409, 422, 500),
+        **_error_responses(400, 401, 409, 413, 422, 500),
     },
 )
 def sync_v2(req: SyncRequest, authorization: Optional[str] = Header(default=None)):
@@ -344,10 +375,10 @@ def bootstrap(authorization: Optional[str] = Header(default=None)):
 class AskIn(BaseModel):
     """One Ask question from the phone. Deterministic surface only —
     see ai.orchestrator.try_deterministic."""
-    question: str
+    question: str = Field(max_length=2000)  # as on the desktop
 
 
-@app.post("/api/v2/ask", responses=_error_responses(401, 422, 500))
+@app.post("/api/v2/ask", responses=_error_responses(401, 413, 422, 500))
 def ask_question(req: AskIn,
                  authorization: Optional[str] = Header(default=None)):
     """Deterministic Ask over Sync v4: mutation proposals (A7, never
@@ -385,7 +416,7 @@ class ApplyProposalIn(BaseModel):
     confirmed: bool = False
 
 
-@app.post("/api/v2/ask/apply", responses=_error_responses(400, 401, 409, 422, 429, 500))
+@app.post("/api/v2/ask/apply", responses=_error_responses(400, 401, 409, 413, 422, 429, 500))
 def apply_proposal(req: ApplyProposalIn,
                    idempotency_key: Optional[str] = Header(
                        default=None, alias="Idempotency-Key"),
@@ -448,7 +479,7 @@ def list_conflicts(resolved: bool = False,
 
 
 @app.post("/api/v2/conflicts/{conflict_id}/resolve",
-          responses=_error_responses(401, 404, 409, 422, 500))
+          responses=_error_responses(401, 404, 409, 413, 422, 500))
 def resolve_conflict(conflict_id: Annotated[int, Path(ge=0, le=2**63 - 1)],
                      req: ResolveRequest,
                      authorization: Optional[str] = Header(default=None)):

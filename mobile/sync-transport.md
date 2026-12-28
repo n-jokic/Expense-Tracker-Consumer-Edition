@@ -22,7 +22,7 @@ Status: **normative** for the phone client and the desktop API.
   require DNS + renewal discipline on the PC side — deliberately out of scope
   for a consumer product whose sync is LAN-first.
 - The bearer token is SHA-256-hashed at rest server-side and expires after
-  90 days (refreshed by use); all payloads are capped (500 changes / call,
+  90 days (refreshed by use); all payloads are capped (500 changes and 10 MB / call,
   5 000 rows / table). See `tests/test_api.py` for enforced guarantees.
 
 ## Client behavior (normative)

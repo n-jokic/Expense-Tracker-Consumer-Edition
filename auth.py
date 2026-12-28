@@ -174,16 +174,29 @@ def login_user(username: str, password: str) -> tuple[bool, dict | None, str]:
     return True, user, "Welcome back!"
 
 
-def change_password(user_id: int, old_password: str, new_password: str) -> tuple[bool, str]:
+def check_password(user_id: int, password: str) -> tuple[str | None, str]:
+    """Check the password of a signed-in user again. Returns the stored hash,
+    or None and the reason. Wrong attempts count with those of the sign-in."""
     from db import get_session, User
-    old_password = old_password.strip()
-    new_password = new_password.strip()
     with get_session() as s:
-        u = s.query(User).filter(User.id == user_id).first()
-        if not u:
-            return False, "User not found."
-        if not verify_password(old_password, u.password_hash):
-            return False, "Current password is incorrect."
+        row = (s.query(User.username, User.password_hash)
+               .filter(User.id == int(user_id)).first())
+    if not row:
+        return None, "User not found."
+    throttle_key = f"{_client_key()}|{row.username}"
+    if _throttled(throttle_key):
+        return None, "Too many attempts. Please wait a minute and try again."
+    if not verify_password(password.strip(), row.password_hash):  # login strips it too
+        return None, "Current password is incorrect."
+    _attempts.pop(throttle_key, None)
+    return row.password_hash, ""
+
+
+def change_password(user_id: int, old_password: str, new_password: str) -> tuple[bool, str]:
+    new_password = new_password.strip()
+    stored, msg = check_password(user_id, old_password)
+    if stored is None:
+        return False, msg
 
     ok, msg = _valid_password(new_password)
     if not ok:

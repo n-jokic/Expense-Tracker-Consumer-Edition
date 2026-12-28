@@ -87,11 +87,9 @@ def change_password(user_id: int, current: str, new: str, *,
     current, new = current.strip(), new.strip()  # login strips them too
 
     def prepare():
-        with db_module.get_session() as session:
-            stored = (session.query(db_module.User.password_hash)
-                      .filter(db_module.User.id == int(user_id)).scalar())
-        if not stored or not auth.verify_password(current, stored):
-            raise rejected("Current password is incorrect.")
+        stored, message = auth.check_password(user_id, current)
+        if stored is None:
+            raise rejected(message)
         valid, message = auth._valid_password(new)
         if not valid:
             raise rejected(message)
@@ -114,11 +112,15 @@ def change_password(user_id: int, current: str, new: str, *,
         prepare=prepare, execute=execute)
 
 
-def delete_account(user_id: int) -> None:
+def delete_account(user_id: int, password: str) -> None:
     """Delete the user and all data in one transaction. This also deletes the
     user's idempotency records, so there is nothing to replay: a second call
     finds no user and changes nothing."""
+    import auth
     from db import delete_user_account
     from forecasting import clear_categorizers
+    stored, message = auth.check_password(user_id, password)
+    if stored is None:
+        raise rejected(message)
     clear_categorizers()
     delete_user_account(int(user_id))
