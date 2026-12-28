@@ -341,6 +341,11 @@ export function PlanPage({ client, live, csrfToken }: {
     }
   }
 
+  // As in "Savings progress": money locked in a term still counts for its goal.
+  const lockedIn = (goalName: string) => (terms?.terms ?? [])
+    .filter((term) => term.goal_name === goalName && term.status !== 'closed')
+    .reduce((sum, term) => sum + term.current_value_eur, 0);
+
   function openGoalForm(goal: SavingsGoalRow, action: 'deposit' | 'withdraw' | 'rename') {
     setActiveGoalForm({ goal: goal.goal_name, action });
     // The movement currency defaults to the goal's own currency; the date to
@@ -733,7 +738,7 @@ export function PlanPage({ client, live, csrfToken }: {
                         <td>{goal.goal_name}</td>
                         <td>{fromEur(goal.balance_eur)}</td>
                         <td>{goal.target_eur > 0 ? fromEur(goal.target_eur) : '—'}</td>
-                        <td>{`${Math.round(goal.progress * 100)}%`}</td>
+                        <td>{goal.target_eur > 0 ? `${Math.round(((goal.balance_eur + lockedIn(goal.goal_name)) / goal.target_eur) * 100)}%` : '—'}</td>
                         <td>{`${goal.interest_rate_pct}%`}</td>
                         <td>{goal.currency}</td>
                         <td>
@@ -913,17 +918,19 @@ export function PlanPage({ client, live, csrfToken }: {
                       <td>{term.maturity_date ?? '—'}</td>
                       <td>{term.status}</td>
                       <td>
-                        <button
-                          type="button"
-                          disabled={termBusyScope === `term-settle:${term.id}`}
-                          onClick={() => void settleTerm(term)}
-                          aria-label={`Settle ${term.name}`}
-                        >
-                          {termBusyScope === `term-settle:${term.id}` ? 'Settling…' : 'Settle'}
-                        </button>
                         {term.status === 'active' && (
-                          <button type="button" onClick={() => setEditingTerm(term.id)}
-                                  aria-label={`Edit ${term.name}`}>Edit</button>
+                          <>
+                            <button
+                              type="button"
+                              disabled={termBusyScope === `term-settle:${term.id}`}
+                              onClick={() => void settleTerm(term)}
+                              aria-label={`Settle ${term.name}`}
+                            >
+                              {termBusyScope === `term-settle:${term.id}` ? 'Settling…' : 'Settle'}
+                            </button>
+                            <button type="button" onClick={() => setEditingTerm(term.id)}
+                                    aria-label={`Edit ${term.name}`}>Edit</button>
+                          </>
                         )}
                         <button
                           type="button"

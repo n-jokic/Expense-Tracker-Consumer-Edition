@@ -134,7 +134,7 @@ export function LineChart({ series, xLabels, ariaLabel }: {
               className="chart-label"
               x={xFor(index, xLabels.length).toFixed(2)}
               y={height - 8}
-              textAnchor="middle"
+              textAnchor={xLabels.length === 1 ? 'middle' : index === 0 ? 'start' : index === xLabels.length - 1 ? 'end' : 'middle'}
             >
               {truncate(label)}
             </text>

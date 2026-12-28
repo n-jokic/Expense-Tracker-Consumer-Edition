@@ -93,7 +93,7 @@ def insight_cards(expenses_df: pd.DataFrame, income_df: pd.DataFrame,
                     f"**{goal}**: Balance is **{bal_str}** of {tgt_str} target. "
                     f"At your current deposit rate you'll reach it in ~**{proj['months_to_goal']} months** "
                     f"({proj_str})."))
-            elif proj["months_to_goal"] == 0:
+            elif proj["months_to_goal"] == 0 and proj["target"] > 0:
                 cards.append(("success", f"**{goal}** goal reached! "
                              f"Balance: {money(proj['current_balance'])} — "
                              f"congratulations!"))
