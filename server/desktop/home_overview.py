@@ -62,6 +62,17 @@ class Panel(_Model):
 
 
 class Preset(_Model):
+    # No limits: the legacy page can store values that the input refuses.
+    id: str
+    label: str
+    amount: float
+    currency: str
+    category: str
+    subcategory: str
+    description: str
+
+
+class PresetInput(_Model):
     id: str = Field(min_length=1, max_length=64)
     label: str = Field(min_length=1, max_length=60)
     amount: float = Field(ge=0, le=1_000_000)
@@ -110,7 +121,7 @@ class PresetsResponse(_Model):
 
 
 class PresetsInput(_Model):
-    presets: list[Preset] = Field(max_length=30)
+    presets: list[PresetInput] = Field(max_length=30)
 
 
 class PresetLogInput(_Model):
