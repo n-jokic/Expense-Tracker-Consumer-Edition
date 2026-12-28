@@ -140,7 +140,7 @@ restore routes, which need the key only.
 | Progress with locked money, interest earned, average entry, projection | yes. Interest is counted once per goal |
 | Charts: balance, interest rate, projections | yes |
 | Values in the display currency | no, EUR like the rest of the Plan page |
-| Excel export | not here; planned as part of the Settings export |
+| Excel export | on the Settings page |
 
 ## Accepted slices (pre-incident; work survives in the restored tree)
 

@@ -168,7 +168,7 @@ export type SettingsCategory = {
 // `revision` as If-Match.
 export type SyncConflict = {
   id: number; table_name: string; record_id: string; title: string; created_at: string | null;
-  record_exists: boolean; fields: Array<{ name: string; device: unknown; server: unknown }>;
+  record_exists: boolean; in_trash: boolean; fields: Array<{ name: string; device: unknown; server: unknown }>;
   revision: string;
 };
 export type SyncOverview = {
