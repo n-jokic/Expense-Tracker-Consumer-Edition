@@ -45,7 +45,8 @@ def _client(user_id: int) -> TestClient:
     # /insights shares _period() with the routes above; its period-overflow
     # regression lives here because tests/test_desktop_insights.py belongs to
     # another in-flight slice (backlog #50).
-    register_insights_routes(app, lambda: {"user_id": user_id})
+    register_insights_routes(app, lambda: {"user_id": user_id},
+                             lambda: {"user_id": user_id})
     return TestClient(app)
 
 

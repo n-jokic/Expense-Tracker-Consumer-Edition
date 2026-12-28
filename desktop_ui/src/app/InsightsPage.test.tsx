@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { InsightsPage } from './InsightsPage';
-import type { ApiClient, InsightsResponse } from '../api/client';
+import type { ApiClient, InsightsOverview, InsightsResponse } from '../api/client';
 
 afterEach(cleanup);
 
@@ -39,17 +39,28 @@ const data: InsightsResponse = {
   ],
 };
 
+const overview: InsightsOverview = {
+  cards: [
+    { severity: 'error', text: "You've already exceeded your monthly budget of **€50.00**! Time to slow down spending." },
+  ],
+  categories: [{ category: 'Clothes', current_eur: 30, previous_eur: 40, change_pct: -25, direction: 'down' }],
+};
+const rest = {
+  insightsOverview: () => Promise.resolve(overview),
+  aiSettings: () => Promise.resolve({ ai_provider: 'none' }),
+};
+
 describe('InsightsPage', () => {
   it('renders a native empty placeholder when live data is unavailable', () => {
-    const client = { insights: vi.fn() } as unknown as ApiClient;
-    render(<InsightsPage client={client} live={false} />);
+    const client = { ...rest, insights: vi.fn() } as unknown as ApiClient;
+    render(<InsightsPage client={client} live={false} csrfToken={null} />);
     expect(screen.getByRole('heading', { name: 'Insights' })).toBeInTheDocument();
     expect(screen.getByRole('status', { name: 'Insights are ready for the next feature slice.' })).toBeInTheDocument();
   });
 
   it('renders the service-backed trend and forecast', async () => {
-    const client = { insights: vi.fn().mockResolvedValue(data) } as unknown as ApiClient;
-    render(<InsightsPage client={client} live />);
+    const client = { ...rest, insights: vi.fn().mockResolvedValue(data) } as unknown as ApiClient;
+    render(<InsightsPage client={client} live csrfToken="csrf" />);
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Insights' })).toBeInTheDocument());
     expect(screen.getByText('Food')).toBeInTheDocument();
     expect(screen.getByText('€120.00')).toBeInTheDocument();
@@ -57,8 +68,8 @@ describe('InsightsPage', () => {
   });
 
   it('renders the salary-cycle forecast section with band and pacing', async () => {
-    const client = { insights: vi.fn().mockResolvedValue(data) } as unknown as ApiClient;
-    render(<InsightsPage client={client} live />);
+    const client = { ...rest, insights: vi.fn().mockResolvedValue(data) } as unknown as ApiClient;
+    render(<InsightsPage client={client} live csrfToken="csrf" />);
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Salary-cycle forecast' })).toBeInTheDocument());
     expect(screen.getByText('2026-03-10 → 2026-04-09')).toBeInTheDocument();
     expect(screen.getByText(/31 days · 11 in · 20 left/)).toBeInTheDocument();
@@ -76,16 +87,16 @@ describe('InsightsPage', () => {
     [{ budget_total_eur: 200, over_under_eur: 81.8, on_track: false, target_per_day_eur: 5 }, 'Overspend risk', '€81.80 over'],
   ])('says how far the projection is from the budget', async (change, verdict, amount) => {
     const client = {
-      insights: vi.fn().mockResolvedValue({ ...data, forecast_depth: { ...data.forecast_depth!, ...change } }),
+      ...rest, insights: vi.fn().mockResolvedValue({ ...data, forecast_depth: { ...data.forecast_depth!, ...change } }),
     } as unknown as ApiClient;
-    render(<InsightsPage client={client} live />);
+    render(<InsightsPage client={client} live csrfToken="csrf" />);
     expect(await screen.findByText(verdict)).toBeInTheDocument();
     expect(screen.getByText(amount)).toBeInTheDocument();
   });
 
   it('recomputes the savings scenario from the two sliders', async () => {
-    const client = { insights: vi.fn().mockResolvedValue(data) } as unknown as ApiClient;
-    render(<InsightsPage client={client} live />);
+    const client = { ...rest, insights: vi.fn().mockResolvedValue(data) } as unknown as ApiClient;
+    render(<InsightsPage client={client} live csrfToken="csrf" />);
     // 500 - 281.80 = 218.20, which is 44% of 500.
     expect(await screen.findByText('€218.20')).toBeInTheDocument();
     expect(screen.getByText('44%')).toBeInTheDocument();
@@ -99,30 +110,30 @@ describe('InsightsPage', () => {
 
   it('asks for a salary when the scenario has none', async () => {
     const client = {
-      insights: vi.fn().mockResolvedValue({ ...data, forecast_depth: { ...data.forecast_depth!, salary_eur: 0 } }),
+      ...rest, insights: vi.fn().mockResolvedValue({ ...data, forecast_depth: { ...data.forecast_depth!, salary_eur: 0 } }),
     } as unknown as ApiClient;
-    render(<InsightsPage client={client} live />);
+    render(<InsightsPage client={client} live csrfToken="csrf" />);
     expect(await screen.findByRole('status', { name: 'Set your salary on the Income page to model savings.' })).toBeInTheDocument();
     expect(screen.queryByLabelText(/Monthly income/)).not.toBeInTheDocument();
   });
 
   it('shows the backtest, or why there is none, and the category forecast', async () => {
-    const client = { insights: vi.fn().mockResolvedValue(data) } as unknown as ApiClient;
-    render(<InsightsPage client={client} live />);
+    const client = { ...rest, insights: vi.fn().mockResolvedValue(data) } as unknown as ApiClient;
+    render(<InsightsPage client={client} live csrfToken="csrf" />);
     expect(await screen.findByRole('table', { name: 'Model backtest' })).toHaveTextContent('mean 312.354.50-1.50');
     expect(screen.getByText(/3 rolling origins · validated/)).toBeInTheDocument();
     expect(screen.getByText('€64.20')).toBeInTheDocument();
     cleanup();
     const short = { ...data, forecast: { ...data.forecast, backtest_origins: 0, metrics: [], by_category: [] } };
-    render(<InsightsPage client={{ insights: vi.fn().mockResolvedValue(short) } as unknown as ApiClient} live />);
+    render(<InsightsPage client={{ ...rest, insights: vi.fn().mockResolvedValue(short) } as unknown as ApiClient} live csrfToken="csrf" />);
     expect(await screen.findByRole('status', { name: 'No backtest yet. The model needs at least 3 rolling origins of history.' })).toBeInTheDocument();
   });
 
   it('loads another method and says when the model has no history', async () => {
     const cycleForecast = vi.fn().mockImplementation((method: string) => Promise.resolve(
       method === 'recent' ? { ...data.forecast_depth, method, projected_total_eur: 400 } : data.forecast_depth));
-    const client = { insights: vi.fn().mockResolvedValue(data), cycleForecast } as unknown as ApiClient;
-    render(<InsightsPage client={client} live />);
+    const client = { ...rest, insights: vi.fn().mockResolvedValue(data), cycleForecast } as unknown as ApiClient;
+    render(<InsightsPage client={client} live csrfToken="csrf" />);
     fireEvent.change(await screen.findByLabelText('Forecast method'), { target: { value: 'recent' } });
     expect(await screen.findByText('€400.00')).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText('Forecast method'), { target: { value: 'model' } });
@@ -130,23 +141,51 @@ describe('InsightsPage', () => {
     expect(cycleForecast.mock.calls).toEqual([['recent'], ['model']]);
   });
 
-  it('renders the read-only subscription watch without an add action', async () => {
-    const client = { insights: vi.fn().mockResolvedValue(data) } as unknown as ApiClient;
-    render(<InsightsPage client={client} live />);
-    await waitFor(() => expect(screen.getByRole('heading', { name: 'Subscriptions' })).toBeInTheDocument());
-    expect(screen.getByText('Spotify Premium')).toBeInTheDocument();
+  it('adds a detected subscription to the recurring bills', async () => {
+    const createRecurring = vi.fn().mockResolvedValue({ message: 'Template saved.' });
+    const client = { ...rest, insights: vi.fn().mockResolvedValue(data), createRecurring } as unknown as ApiClient;
+    render(<InsightsPage client={client} live csrfToken="csrf" />);
+    expect(await screen.findByText('Spotify Premium')).toBeInTheDocument();
     expect(screen.getByText(/monthly · 4 months · every ~30 days/)).toBeInTheDocument();
-    expect(screen.getByText('€12.50')).toBeInTheDocument();
     expect(screen.getByText('Spotify Premium appears to have increased from €10.00 to €15.00.')).toBeInTheDocument();
-    // Read-only slice: the legacy "Add"-to-recurring action is deferred.
-    expect(screen.queryByRole('button', { name: /add/i })).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Add Spotify Premium to recurring bills' }));
+    expect(await screen.findByText('Template saved.')).toBeInTheDocument();
+    expect(createRecurring).toHaveBeenCalledWith(expect.objectContaining({
+      description: 'Spotify Premium', category: 'Fun', amount: 12.5, currency: 'EUR', active: true,
+    }), 'csrf', expect.any(String));
+  });
+
+  it('shows the cards with bold text and the category comparison', async () => {
+    const anomalies = [{ date: '2026-08-04', description: 'Boots', category: 'Clothes', amount_eur: 90, anomaly_score: 1, severity: 'high', reasons: ['3× your normal Clothes transaction', 'New merchant'] }];
+    const client = { ...rest, insights: vi.fn().mockResolvedValue({ ...data, anomalies }) } as unknown as ApiClient;
+    render(<InsightsPage client={client} live csrfToken="csrf" />);
+    expect(await screen.findByText(/2026-08-04 · high · 3× your normal Clothes transaction • New merchant/)).toBeInTheDocument();
+    expect((await screen.findByText('€50.00')).tagName).toBe('STRONG');
+    expect(screen.getByRole('img', { name: 'error' })).toBeInTheDocument();
+    expect(screen.getByRole('table', { name: 'Categories by month' })).toHaveTextContent('Clothes€30.00€40.00▼ 25%');
+    // No provider, so there is no AI summary.
+    expect(screen.queryByRole('button', { name: 'Write an AI summary' })).not.toBeInTheDocument();
+  });
+
+  it('says what the API provider gets and sends it only on request', async () => {
+    const insightsSummary = vi.fn().mockResolvedValue({ summary: 'You spent 25 EUR.', message: null });
+    const client = {
+      ...rest, insights: vi.fn().mockResolvedValue(data), insightsSummary,
+      aiSettings: () => Promise.resolve({ ai_provider: 'api', api_key_set: true }),
+    } as unknown as ApiClient;
+    render(<InsightsPage client={client} live csrfToken="csrf" />);
+    expect(await screen.findByText(/the external provider gets these figures/)).toBeInTheDocument();
+    expect(insightsSummary).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Write an AI summary' }));
+    expect(await screen.findByText('You spent 25 EUR.')).toBeInTheDocument();
+    expect(insightsSummary).toHaveBeenCalledWith('csrf');
   });
 
   it('renders the empty states for the new insights sections', async () => {
     const client = {
-      insights: vi.fn().mockResolvedValue({ ...data, forecast_depth: null, subscriptions: [] }),
+      ...rest, insights: vi.fn().mockResolvedValue({ ...data, forecast_depth: null, subscriptions: [] }),
     } as unknown as ApiClient;
-    render(<InsightsPage client={client} live />);
+    render(<InsightsPage client={client} live csrfToken="csrf" />);
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Salary-cycle forecast' })).toBeInTheDocument());
     expect(screen.getByRole('status', { name: 'Log expenses to see a forecast.' })).toBeInTheDocument();
     expect(screen.getByRole('status', { name: 'No recurring subscriptions detected.' })).toBeInTheDocument();
