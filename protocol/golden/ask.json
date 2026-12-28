@@ -108,6 +108,23 @@
       },
       "q": "how much may I spend on groceries",
       "tool": "aggregate_spending"
+    },
+    {
+      "ambiguous": false,
+      "args": {
+        "month": 12,
+        "year": 2024
+      },
+      "q": "how much did I spend in December",
+      "tool": "aggregate_spending"
+    },
+    {
+      "q": "how much did I spend yesterday",
+      "tool": null
+    },
+    {
+      "q": "how much did I spend in 2024",
+      "tool": null
     }
   ],
   "meta": {

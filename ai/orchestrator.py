@@ -32,7 +32,7 @@ from ai.router import (
     repair_missing_dates,
 )
 from ai.schemas import AdvisorToolCall, AdvisorResponse
-from ai.safety import sanitize_tool_result
+from ai.safety import sanitize_tool_result, sanitize_untrusted_text
 from ai import prompts as P
 
 log = logging.getLogger("ai.orchestrator")
@@ -183,6 +183,11 @@ def pop_mutation_offers(user_id: int) -> list:
     return out
 
 
+def _amount_list(amounts: dict) -> str:
+    return ", ".join(f"{name} €{value:.2f}" for name, value
+                     in sorted(amounts.items(), key=lambda item: -item[1]))
+
+
 def _deterministic_answer(tool: str, result: dict) -> str:
     """Fallback plain-text answer when LLM unavailable — no invented numbers."""
     prov = result.get("_provenance", {})
@@ -197,13 +202,58 @@ def _deterministic_answer(tool: str, result: dict) -> str:
             pct_s = f" ({pct:.1f}%)" if pct is not None else ""
             return f"Total €{total:.2f} vs €{prev:.2f} previously — difference €{diff:.2f}{pct_s}. Based on {prov.get('row_count', '?')} transactions [{calc}]."
         if total is not None:
-            return f"Total €{total:.2f} [{calc}]. Breakdown: {result.get('breakdown', result)}"
-    if tool == "budget_status" or "budgeted_eur" in str(result):
-        return f"Budget status: {json.dumps(result, default=str)[:600]} [{calc}]"
+            return f"Total €{total:.2f} [{calc}]. {_amount_list(result.get('breakdown') or {})}".strip()
+    if tool == "category_breakdown":
+        breakdown = result.get("breakdown") or {}
+        if not breakdown:
+            return f"No expenses in this month [{calc}]."
+        top = max(breakdown, key=breakdown.get)
+        return (f"Biggest category: {top}, €{breakdown[top]:.2f} [{calc}]. "
+                f"{_amount_list(breakdown)}")
+    if tool == "merchant_breakdown":
+        rows = {row["merchant"]: row["amount_eur"] for row in result.get("merchants") or []}
+        return f"{_amount_list(rows) or 'No expenses in this month.'} [{calc}]"
+    if tool == "search_transactions":
+        rows = result.get("expenses") or []
+        if not rows:
+            return f"No matching expenses found [{calc}]."
+        shown = "; ".join(f"{str(row.get('date'))[:10]} {row.get('description')} "
+                          f"€{float(row.get('amount_eur') or 0):.2f}" for row in rows)
+        total = sum(float(row.get("amount_eur") or 0) for row in rows)
+        newest = "The newest " if result.get("_truncated") else ""
+        return (f"{newest}{len(rows)} matching expense{'' if len(rows) == 1 else 's'} in all months, "
+                f"€{total:.2f} in total [{calc}]: {shown}.")
+    if tool == "cashflow_summary":
+        return (f"{result.get('requested_month')}: income €{result.get('income_eur', 0):.2f}, "
+                f"spent €{result.get('spent_eur', 0):.2f}, "
+                f"net €{result.get('net_eur', 0):.2f} [{calc}].")
+    if tool == "purchase_scenario":
+        fits = "fits" if result.get("affordable_from_monthly_cashflow") else "does not fit"
+        return (f"A purchase of €{result['purchase_eur']:.2f} {fits} into this month's income "
+                f"minus spending (€{result['projected_free_cash_before_purchase']:.2f}). "
+                f"Savings: €{result['savings_balance_eur']:.2f} [{calc}].")
+    if tool in ("anomalies", "subscription_changes") and not result.get("count"):
+        found = "unusual expenses" if tool == "anomalies" else "subscription price changes"
+        return f"No {found} found [{calc}]."
+    if tool == "fun_money_status" and result["allowance_eur"] <= 0:
+        return (f"No fun money allowance is set. You spent €{result['spent_eur']:.2f} "
+                f"on fun categories this month [{calc}].")
+    if tool == "fun_money_status":
+        return (f"Fun money this month: €{result['left_eur']:.2f} left "
+                f"(€{result['spent_eur']:.2f} of €{result['allowance_eur']:.2f} spent) [{calc}].")
+    if tool == "budget_status":
+        budgets = result.get("budgets") or {}
+        if not budgets:
+            return f"No category budgets for this month [{calc}]."
+        rows = "; ".join(f"{name} €{row['actual_eur']:.2f} of €{row['budgeted_eur']:.2f}"
+                         for name, row in budgets.items())
+        return (f"€{result['remaining_eur']:.2f} left of €{result['total_budgeted_eur']:.2f} "
+                f"in category budgets [{calc}]: {rows}.")
     if tool == "recurring_costs":
         return f"Recurring bills total €{result.get('monthly_total_eur', 0):.2f}/month [{calc}]."
     if tool == "savings_status":
-        return f"Savings: {json.dumps(result, default=str)[:600]} [{calc}]"
+        goals = {goal["goal_name"]: goal["balance_eur"] for goal in result.get("goals") or []}
+        return f"Savings: €{result.get('total_balance_eur', 0):.2f} [{calc}]. {_amount_list(goals)}".strip()
     if tool == "debt_summary":
         return f"Debt: €{result.get('total_debt_eur', 0):.2f} total, €{result.get('monthly_payments_eur', 0):.2f}/month [{calc}]"
     if tool == "forecast":
@@ -265,7 +315,9 @@ def _compose_answer(
         if tc.error:
             parts.append(f"[{tc.tool}] error: {tc.error}")
         elif tc.result:
-            parts.append(_deterministic_answer(tc.tool, tc.result))
+            # Names and descriptions are stored data: keep each answer on one line.
+            parts.append(sanitize_untrusted_text(
+                _deterministic_answer(tc.tool, tc.result), max_len=4000))
     return "\n".join(parts) if parts else None, "deterministic fallback"
 
 

@@ -859,7 +859,7 @@ def purchase_scenario(user_id: int, purchase_eur: float, year: int, month: int) 
     """Read-only affordability snapshot for a proposed purchase."""
     purchase = float(purchase_eur)
     if purchase <= 0:
-        raise ValueError("purchase_eur must be positive")
+        raise ValueError("Name a price above 0, for example: Can I afford €500?")
     cashflow = get_expense_summary(user_id, f"{int(year)}-{int(month):02d}")
     savings = get_savings_summary(user_id)
     free_cash = float(cashflow["net_eur"])

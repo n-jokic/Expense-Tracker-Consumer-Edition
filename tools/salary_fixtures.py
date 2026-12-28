@@ -30,6 +30,9 @@ CASES = [
     ("january_wrap", date(2026, 1, 5), 10, None),
     ("day31_feb", date(2026, 2, 28), 31, None),
     ("latest_anchor", date(2026, 6, 20), 10, date(2026, 6, 12)),
+    ("latest_ended", date(2027, 1, 2), 10, date(2026, 12, 1)),
+    ("latest_ended_clamped", date(2026, 3, 5), 10, date(2026, 1, 31)),
+    ("latest_months_ago", date(2026, 6, 20), 10, date(2026, 2, 25)),
     ("day30_apr", date(2026, 4, 15), 30, None),
 ]
 

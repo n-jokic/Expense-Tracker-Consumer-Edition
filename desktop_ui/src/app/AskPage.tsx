@@ -29,7 +29,7 @@ const SUGGESTIONS = [
   'What was my biggest expense category?',
   'How does this month compare to last month?',
   'How much fun money do I have left?',
-  'What did I spend at the grocery store?',
+  'What did I spend at Lidl?',
 ];
 const PANEL_STARTERS = [
   'Show my spending trend chart',
