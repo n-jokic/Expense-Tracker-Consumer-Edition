@@ -71,6 +71,8 @@ def test_release_121_installer_contract_and_packaged_diagnostics():
     ocr_smoke = build.index("ExpenseTracker.exe --ocr-smoke")
     installer_step = build.index("iscc installer.iss")
     assert smoke < installer_step and ocr_smoke < installer_step
+    # Inno Setup does not add itself to PATH, so the build adds its default folder.
+    assert build.index("%ProgramFiles(x86)%\\Inno Setup 6") < installer_step
 
 
 def _desktop_ui_tree(tmp_path, monkeypatch):
