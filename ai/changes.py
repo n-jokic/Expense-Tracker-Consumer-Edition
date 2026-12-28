@@ -11,7 +11,6 @@ validation, the Idempotency-Key and the revision check.
 from __future__ import annotations
 
 import json
-import math
 import re
 from datetime import date
 
@@ -106,6 +105,8 @@ def _checked_values(tool: str, args: dict, taxonomy: dict) -> dict:
     for name, limit in _TEXT_LIMITS.items():
         if name in values:
             values[name] = sanitize_untrusted_text(values[name], max_len=limit)
+            if not values[name]:
+                raise ValueError(f"{name} is empty")
     if "amount" in values:
         try:
             values["amount"] = validate_amount(round(float(values["amount"]), 2))
@@ -120,10 +121,9 @@ def _checked_values(tool: str, args: dict, taxonomy: dict) -> dict:
     if "date" in values:
         values["date"] = date.fromisoformat(str(values["date"])[:10]).isoformat()
     if "due_day" in values:
-        day = float(values["due_day"])
-        if not (math.isfinite(day) and day.is_integer() and 1 <= day <= 31):
+        if not re.fullmatch(r"[1-9]|[12]\d|3[01]", str(values["due_day"])):
             raise ValueError("due_day must be a whole number from 1 to 31")
-        values["due_day"] = int(day)
+        values["due_day"] = int(values["due_day"])
     if "category" in values:
         values["category"] = _pick("category", values["category"], taxonomy)
     return values

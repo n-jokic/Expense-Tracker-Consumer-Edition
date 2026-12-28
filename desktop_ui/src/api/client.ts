@@ -296,7 +296,10 @@ export type RecurringTemplate = RecurringInput & {
   state: 'due' | 'overdue' | 'logged' | 'upcoming' | 'inactive';
   revision: string;
 };
-export type RecurringResponse = { items: RecurringTemplate[]; order_revision: string };
+export type RecurringResponse = {
+  items: RecurringTemplate[]; order_revision: string;
+  collapsed_groups: string[]; layout_revision: string;
+};
 // Plan loans (NJO-13). `remaining` and `expected_payment` are in the loan currency.
 export type FeeType = 'fixed' | 'percent';
 export type LoanInput = {
@@ -337,6 +340,7 @@ export type PurchasesResponse = {
   items: PurchaseItem[]; goals: Array<{ ref: string; name: string }>;
   hourly_rate_eur: number; hourly_rate_source: 'income' | 'salary' | 'none';
   median_work_hours: number; median_usage_hours: number; order_revision: string;
+  collapsed_groups: string[]; layout_revision: string;
 };
 // Pinned contracts for the Plan budget-mutation endpoints (Wave 5C-2).
 export type BudgetRow = {
@@ -1090,6 +1094,9 @@ export function createApiClient(baseUrl = '') {
       post<MutationResponse>(`/api/web/v1/plan/recurring/${encodeURIComponent(id)}/log`, body, csrfToken, idempotencyKey, revision),
     reorderRecurring: (body: { category: string; ids: string[] }, csrfToken: string, revision: string, idempotencyKey?: string) =>
       post<MutationResponse>('/api/web/v1/plan/recurring/reorder', body, csrfToken, idempotencyKey, revision),
+    savePlanLayout: (area: 'recurring' | 'big_purchases', body: { group_order: string[]; collapsed_groups: string[] },
+                     csrfToken: string, revision: string, idempotencyKey?: string) =>
+      post<MutationResponse>(`/api/web/v1/plan/layout/${area}`, body, csrfToken, idempotencyKey, revision),
     loans: () => get<{ items: LoanItem[] }>('/api/web/v1/plan/loans'),
     createLoan: (body: LoanInput, csrfToken: string, idempotencyKey?: string) =>
       post<MutationResponse>('/api/web/v1/plan/loans', body, csrfToken, idempotencyKey),

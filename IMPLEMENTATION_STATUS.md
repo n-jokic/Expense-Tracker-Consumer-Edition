@@ -39,7 +39,6 @@ No legacy page is deletion-safe. These points are open:
 
 | Item | Ticket |
 |---|---|
-| Plan page: reorder and collapse the category groups, drag an item to another category | NJO-13, waits for the owner's decision |
 | Security and regression check of the final commit | NJO-15 |
 | Revision checks on budget and savings actions | NJO-55, waits for the owner's decision |
 | Transport of the phone sync on the home network | NJO-56, waits for the owner's decision |
@@ -122,9 +121,9 @@ an existing item needs its `revision` as If-Match.
 | Log now with the actual amount, once per month | yes |
 | Edit all fields, pause and resume | yes. The EUR value changes only when the amount or currency changes; legacy converts again on every save |
 | Remove (makes the template inactive) | yes. Removed templates stay in a list, so an edit can bring one back; legacy cannot |
-| Reorder inside a category, by mouse or keyboard | yes, with up and down buttons |
-| Drag a template to another category | through Edit |
-| Reorder and collapse the category groups | no, not yet approved as a deferral |
+| Reorder inside a category, by mouse or keyboard | yes, by dragging or with up and down buttons |
+| Drag a template to another category | yes, to any place in it. For the keyboard, through Edit |
+| Reorder and collapse the category groups | yes. The arrangement is shared with the legacy page |
 
 | Legacy action (`app_pages/loans.py`) | Desktop |
 |---|---|
@@ -143,9 +142,9 @@ an existing item needs its `revision` as If-Match.
 | Buy (expense and savings withdrawal together, at the current rates) | yes, after a confirmation |
 | Refund and restore | yes |
 | Delete | yes, after a confirmation. As in legacy, it is permanent and keeps the expense |
-| Reorder inside a category | yes, with up and down buttons |
-| Drag an item to another category | through Edit |
-| Reorder and collapse the category groups | no, not yet approved as a deferral |
+| Reorder inside a category | yes, by dragging or with up and down buttons |
+| Drag an item to another category | yes, to any place in it. For the keyboard, through Edit |
+| Reorder and collapse the category groups | yes, and it is saved. Legacy forgets it |
 | Work-hours per item, priority matrix | yes |
 
 ### NJO-14: account and categories
@@ -357,7 +356,7 @@ Evidence: `tests/test_desktop_ask.py`, `AskPage.test.tsx`, browser run
 | Save the chart | yes, the same three charts as before; it appears on Home |
 | Chat history, clear chat | yes. It lives until sign-out and is never stored. A model gets the last 4 messages, redacted first |
 | Sources with transactions and raw result, budget proposal | yes |
-| Let the model add an expense, income or recurring bill, and change or delete an expense or recurring bill | yes, approved by the owner on 2026-12-28. The model only offers the change (`ai/changes.py`). A card shows the values, and the Confirm button sends it to the endpoint of the normal form, with an Idempotency-Key and, for an edit or a delete, the revision. The old page saves an entry up to the threshold without a question; desktop always asks |
+| Let the model add an expense, income or recurring bill, and change or delete an expense or recurring bill | yes, approved by the owner on 2026-12-28. The model only offers the change (`ai/changes.py`). A card shows the values, and the Confirm button sends it to the endpoint of the normal form, with an Idempotency-Key and, for an edit or a delete, the revision. The old page saves an entry up to the threshold without a question; desktop always asks. If the model answers about a change without an offer, the answer starts with "No entry was changed." |
 | Undo | yes for expenses. Income and recurring bills can be changed on their own pages |
 | Let the model link a planned purchase to a goal | no. No tool shows the purchases to the model, so it could not name one on the old page either. The Plan page has this link |
 

@@ -79,14 +79,14 @@ function baseClient(overrides: Partial<Record<keyof ApiClient, unknown>> = {}) {
     planBudgets: vi.fn().mockResolvedValue(emptyBudgets()),
     savingsGoals: vi.fn().mockResolvedValue(savingsData),
     savingsTerms: vi.fn().mockResolvedValue(termsData),
-    recurring: vi.fn().mockResolvedValue({ items: [], order_revision: 'o1' }),
+    recurring: vi.fn().mockResolvedValue({ items: [], order_revision: 'o1', collapsed_groups: [], layout_revision: 'layout-1' }),
     loans: vi.fn().mockResolvedValue({ items: [] }),
     savingsRecords: vi.fn().mockResolvedValue({
       entries: [], trash: [], term_trash: [], goals: [], saved_this_year_eur: 0, interest_eur: 0,
     }),
     purchases: vi.fn().mockResolvedValue({
       items: [], goals: [], hourly_rate_eur: 0, hourly_rate_source: 'none',
-      median_work_hours: 20, median_usage_hours: 10, order_revision: 'o1',
+      median_work_hours: 20, median_usage_hours: 10, order_revision: 'o1', collapsed_groups: [], layout_revision: 'layout-1',
     }),
     ...overrides,
   } as unknown as ApiClient;
@@ -109,7 +109,7 @@ describe('PlanPage', () => {
 
   it('renders service-backed budgets, goals, and commitments', async () => {
     const client = baseClient({
-      recurring: vi.fn().mockResolvedValue({ items: [recurringTemplate], order_revision: 'o1' }),
+      recurring: vi.fn().mockResolvedValue({ items: [recurringTemplate], order_revision: 'o1', collapsed_groups: [], layout_revision: 'layout-1' }),
     });
     renderPlanPage(client);
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Budgets' })).toBeInTheDocument());

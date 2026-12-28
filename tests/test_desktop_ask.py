@@ -603,7 +603,7 @@ def test_one_users_key_and_revision_do_not_reach_another_user(tmp_path) -> None:
         assert _ticks(uid) == 1 and len(_budget_rows(uid)) == 1
 
 
-def _model(monkeypatch, uid: int, *replies: dict) -> list[str]:
+def _model(monkeypatch, uid: int, *replies: dict | str) -> list[str]:
     """A stubbed API provider that gives ``replies``; returns its prompts."""
     from types import SimpleNamespace
     from crypto import encrypt_str
@@ -611,7 +611,8 @@ def _model(monkeypatch, uid: int, *replies: dict) -> list[str]:
                         "ai_api_base": "https://stub.invalid/v1",
                         "ai_api_model": "stub-model",
                         "ai_api_key_enc": encrypt_str("sk-test-key-1234567890")})
-    queue, prompts = [json.dumps(reply) for reply in replies], []
+    queue = [reply if isinstance(reply, str) else json.dumps(reply) for reply in replies]
+    prompts: list[str] = []
 
     def _fake_post(_url, **kwargs):
         prompts.append(json.dumps(kwargs["json"]))
@@ -740,6 +741,9 @@ def test_income_and_recurring_offers_fit_their_endpoints(tmp_path, monkeypatch) 
     (_call("update_expense", ref="E1", amount="nan"), "finite"),
     (_call("update_expense", ref="E1", date="soon"), "soon"),
     (_call("delete_recurring_template", ref="E1"), "Unknown ref"),
+    (_call("add_expense", description=" ", amount=5), "description is empty"),
+    (_call("add_recurring_template", description="Gym", amount=5, category="Health",
+           due_day=[1]), "due_day must be"),
     (_call("add_expense", description="Lunch", amount=5, category="Nonsense"), "Unknown category"),
     # The arguments of the mutation tools that the old page runs.
     (_call("add_expense", description="Lunch", amount_eur=5), "Missing: ['amount']"),
@@ -753,9 +757,25 @@ def test_a_wrong_offer_goes_back_to_the_model(tmp_path, monkeypatch, call, reaso
     response = _ask(client, "Please correct my last entry", csrf)
     assert response.status_code == 200, response.text
     assert response.json()["change"] is None
+    assert response.json()["answer"] == "No entry was changed. Done."
     assert reason in response.json()["tool_calls"][1]["error"]
     assert "PRIOR TOOL RESULTS" in prompts[2] and "error" in prompts[2]
     assert list(get_expenses(uid)["amount_eur"]) == [12.0]
+
+
+@pytest.mark.parametrize("question, answer, notice", [
+    ("Delete my Lidl purchase", "Sure.", True),
+    ("Yes please", "I deleted it.", True),
+    ("Yes please", "Done.", True),
+    ("What mindset should I have about money?", "Be patient.", False),
+])
+def test_an_answer_cannot_claim_a_change(
+        tmp_path, monkeypatch, question, answer, notice) -> None:
+    client, csrf, uid = _web_session_user(tmp_path, "claim")
+    _model(monkeypatch, uid, _call("savings_status"), {"tool": "__answer__"}, answer)
+    body = _ask(client, question, csrf).json()
+    assert body["change"] is None
+    assert body["answer"] == ("No entry was changed. " if notice else "") + answer
 
 
 def test_a_repaired_call_cannot_write_either(tmp_path, monkeypatch) -> None:

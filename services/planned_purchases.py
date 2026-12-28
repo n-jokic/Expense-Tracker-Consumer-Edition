@@ -15,6 +15,7 @@ from services.plan_commands import (PlanCommandError, PlanOutcome,
                                     check_category, check_revision,
                                     converted_eur, rejected, row_revision,
                                     run_plan_command, user_rates)
+from services.plan_layout import category_rank, read_layout
 
 _FUNDING_FIELDS = ("funding_source", "funding_goal_ref", "new_goal_name",
                    "new_goal_target_eur")
@@ -44,11 +45,13 @@ def _order_revision(items: list) -> str:
 
 
 def list_purchases(user_id: int) -> dict:
-    """Open items in the order of the legacy page, then the bought ones."""
+    """Open items in the order of the legacy page, then the bought ones. The
+    arrangement of the category groups is saved, which legacy did not do."""
     import db as db_module
     settings = db_module.get_settings(int(user_id))
     rates = user_rates(user_id)
-    categories = db_module.effective_taxonomy(int(user_id))[0]
+    layout = read_layout(settings, "big_purchases")
+    rank = category_rank(layout, db_module.effective_taxonomy(int(user_id))[0])
     savings = db_module.get_savings(int(user_id)).to_dict("records")
     salary_eur = to_eur(float(settings.get("salary_amount") or 0.0),
                         settings.get("salary_currency") or "EUR", rates)
@@ -102,14 +105,15 @@ def list_purchases(user_id: int) -> dict:
     # The rows come in creation order and the sort is stable.
     items.sort(key=lambda item: (
         item["status"] == "bought",
-        categories.index(item["category"]) if item["category"] in categories
-        else len(categories), item["category"], item.pop("sort_order")))
+        rank(item["category"]), item.pop("sort_order")))
     return {"items": items,
             "goals": [{"ref": ref, "name": name} for name, ref in goals.items()],
             "hourly_rate_eur": round(hourly_rate, 2),
             "hourly_rate_source": rate_source,
             "median_work_hours": limits[0], "median_usage_hours": limits[1],
-            "order_revision": order_revision}
+            "order_revision": order_revision,
+            "collapsed_groups": layout["collapsed_groups"],
+            "layout_revision": layout["layout_revision"]}
 
 
 def _set_funding(session, user_id: int, row, funding: dict) -> None:
@@ -247,25 +251,34 @@ def refund_purchase(user_id: int, purchase_id: str, *, if_match: str | None,
 def reorder_purchases(user_id: int, *, category: str, ids: list[str],
                       if_match: str | None,
                       idempotency_key: str | None = None) -> PlanOutcome:
-    """Save the order of the open items of one category."""
+    """Save the order of the open items of one category. An item of another
+    category in ``ids`` moves to this one."""
     import db as db_module
 
-    def execute(session, _prepared):
+    def execute(session, taxonomy):
         items = _items(session, user_id)
         check_revision(if_match, _order_revision(items))
-        rows = {row.id: row for row in items
-                if row.status != "bought" and row.category == category}
-        if sorted(ids) != sorted(rows):
+        rows = {row.id: row for row in items if row.status != "bought"}
+        own = {row.id for row in rows.values() if row.category == category}
+        if len(set(ids)) != len(ids) or not own <= set(ids) <= set(rows):
             raise rejected("The order must list every open item of the "
                            "category once.")
+        if not set(ids) <= own:
+            check_category(taxonomy, category)
         for position, purchase_id in enumerate(ids):
-            if rows[purchase_id].sort_order != position:
-                rows[purchase_id].sort_order = position
+            row = rows[purchase_id]
+            changes = {}
+            if row.sort_order != position:
+                changes["sort_order"] = position
+            if row.category != category:
+                changes["category"] = category
+            for name, value in changes.items():
+                setattr(row, name, value)
+            if changes:
                 db_module.log_audit(session, int(user_id), "UPDATE",
-                                    "big_purchases", purchase_id,
-                                    {"sort_order": position})
+                                    "big_purchases", purchase_id, changes)
         return True, tuple(ids), "Order saved."
 
     return run_plan_command(
         user_id, "plan.purchase_reorder", {"category": category, "ids": ids},
-        idempotency_key, prepare=lambda: None, execute=execute)
+        idempotency_key, prepare=lambda: db_module.effective_taxonomy(int(user_id))[1], execute=execute)

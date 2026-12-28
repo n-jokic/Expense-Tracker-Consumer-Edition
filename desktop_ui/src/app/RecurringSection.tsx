@@ -1,5 +1,6 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import type { ApiClient, Bootstrap, RecurringResponse, RecurringTemplate } from '../api/client';
+import { CategoryRows, type CategoryLayout } from './CategoryRows';
 import { EmptyState, ErrorState } from '../components/States';
 import { todayIso, usePlanActions, withCurrent } from './planActions';
 import { fromRecord } from './money';
@@ -107,13 +108,17 @@ export function RecurringSection({ client, csrfToken, bootstrap, onChanged }: {
       client.removeRecurring(item.id, csrfToken, item.revision, key));
   }
 
-  function move(item: RecurringTemplate, step: -1 | 1) {
+  // The scope holds the new state, so another change never reuses its key.
+  function saveOrder(category: string, ids: string[]) {
     if (!csrfToken || !data) return;
-    const ids = listed.filter((row) => row.category === item.category).map((row) => row.id);
-    const from = ids.indexOf(item.id);
-    [ids[from], ids[from + step]] = [ids[from + step], ids[from]];
-    void run(`reorder:${item.category}`, (key) => client.reorderRecurring(
-      { category: item.category, ids }, csrfToken, data.order_revision, key));
+    void run(`reorder:${category}:${ids.join()}`, (key) => client.reorderRecurring(
+      { category, ids }, csrfToken, data.order_revision, key));
+  }
+
+  function saveLayout(layout: CategoryLayout) {
+    if (!csrfToken || !data) return;
+    void run(`layout:${JSON.stringify(layout)}`, (key) => client.savePlanLayout(
+      'recurring', layout, csrfToken, data.layout_revision, key));
   }
 
   return (
@@ -207,38 +212,39 @@ export function RecurringSection({ client, csrfToken, bootstrap, onChanged }: {
           <table aria-label="Recurring templates" className="import-table">
             <thead>
               <tr>
-                <th scope="col">Category</th><th scope="col">Description</th>
+                <th scope="col">Description</th>
                 <th scope="col">Amount</th><th scope="col">Due</th>
                 <th scope="col">State</th><th scope="col">Actions</th>
               </tr>
             </thead>
-            <tbody>
-              {listed.map((item, index) => (
-                <tr key={item.id}>
-                  <td>{item.category}{item.subcategory && ` · ${item.subcategory}`}</td>
-                  <td>{item.description}</td>
+            <CategoryRows items={listed} nameOf={(item) => item.description} columns={5}
+                          collapsed={data?.collapsed_groups ?? []} disabled={!csrfToken || busy}
+                          onOrder={saveOrder} onLayout={saveLayout}>
+              {(item, moveButtons) => (
+                <>
+                  <td>
+                    {item.description}
+                    {item.subcategory && <><br /><small className="muted">{item.subcategory}</small></>}
+                  </td>
                   <td>{fromRecord(item.amount_eur, item.amount, item.currency)}</td>
                   <td>{item.state === 'upcoming' ? `from ${item.start_month}` : item.due_date ?? '—'}</td>
                   <td>{STATE_LABELS[item.state]}</td>
                   <td>
-                    {(item.state === 'due' || item.state === 'overdue') && (
-                      <button type="button" disabled={busy} aria-label={`Log ${item.description}`}
-                              onClick={() => openLog(item)}>Log now</button>
-                    )}
-                    <button type="button" disabled={busy} aria-label={`Edit ${item.description}`}
-                            onClick={() => openEdit(item)}>Edit</button>
-                    <button type="button" disabled={busy} aria-label={`Remove ${item.description}`}
-                            onClick={() => remove(item)}>Remove</button>
-                    <button type="button" aria-label={`Move ${item.description} up`}
-                            disabled={busy || listed[index - 1]?.category !== item.category}
-                            onClick={() => move(item, -1)}>▲</button>
-                    <button type="button" aria-label={`Move ${item.description} down`}
-                            disabled={busy || listed[index + 1]?.category !== item.category}
-                            onClick={() => move(item, 1)}>▼</button>
+                    <div className="activity-actions">
+                      {(item.state === 'due' || item.state === 'overdue') && (
+                        <button type="button" disabled={busy} aria-label={`Log ${item.description}`}
+                                onClick={() => openLog(item)}>Log now</button>
+                      )}
+                      <button type="button" disabled={busy} aria-label={`Edit ${item.description}`}
+                              onClick={() => openEdit(item)}>Edit</button>
+                      <button type="button" disabled={busy} aria-label={`Remove ${item.description}`}
+                              onClick={() => remove(item)}>Remove</button>
+                      {moveButtons}
+                    </div>
                   </td>
-                </tr>
-              ))}
-            </tbody>
+                </>
+              )}
+            </CategoryRows>
           </table>
         </div>
       )}

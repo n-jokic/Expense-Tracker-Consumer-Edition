@@ -69,6 +69,7 @@ layer api.py calls. Apply delegates to services.budget_commands.
 
 from __future__ import annotations
 
+import re
 from typing import Any, Callable, Literal
 
 from fastapi import APIRouter, Depends, Header, HTTPException
@@ -92,6 +93,13 @@ _APPLY_ERROR_RESPONSES = _error_responses(
 # four deterministic paragraphs; 2000 chars keeps every legitimate shape
 # whole while bounding the wire).
 _MAX_OUTBOUND_TEXT_LEN = 2000
+
+# A question or a model answer about changing an entry. It is wide on purpose:
+# the notice is always true, and a missing one can hide that nothing happened.
+_ABOUT_A_CHANGE = re.compile(
+    r"\b(?:add|log|logg|record|book|enter|creat|delet|remov|cancel|edit|updat"
+    r"|renam|correct|chang|sav|mov|done|did it)(?:e|ed|es|ing|s)?\b", re.I)
+_NOTHING_CHANGED = "No entry was changed."
 
 
 class ChatMessage(BaseModel):
@@ -303,13 +311,21 @@ def _planner_turn(user_id: int, question: str,
                 f"{diagnostic or 'unknown runtime error'} — fix it in "
                 "Settings → AI assistant.")
     from ai.orchestrator import orchestrate
+    from ai.tool_registry import MUTATION_TOOLS
 
     # A model must not write, not even with confirm=true: it only offers.
     # An earlier answer can hold data that an external provider must not get.
-    return dict(orchestrate(
+    result = dict(orchestrate(
         user_id, question, settings, offer_changes=True,
         history=[{"role": message.role, "content": _outbound_text(message.content)}
                  for message in history]))
+    # The model writes the answer, so it can claim a change that never happened.
+    answer = result.get("answer")
+    if answer and not result.get("change") and (
+            _ABOUT_A_CHANGE.search(f"{question} {answer}")
+            or any(call["tool"] in MUTATION_TOOLS for call in result["tool_calls"])):
+        result["answer"] = f"{_NOTHING_CHANGED} {answer}"
+    return result
 
 
 def register_ask_routes(
