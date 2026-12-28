@@ -420,12 +420,17 @@ export type SavingsTermEditInput = {
   goal_name: string; name: string; amount: number; currency: string;
   annual_rate: number; start_date: string; maturity_date: string;
 };
+export type ForecastMethod = 'average' | 'recent' | 'model';
 export type InsightsResponse = {
   period: { start: string; end_exclusive: string };
   trend: { current_eur: number; previous_eur: number; change_pct: number; direction: string };
   top_categories: Array<{ category: string; amount_eur: number }>;
   unusual_expenses: Array<{ id: string; date: string; description: string; category: string; amount_eur: number }>;
-  forecast: { total_eur: number | null; lower_eur: number | null; upper_eur: number | null; fallback: boolean; history_months: number; selected_model: string; selection_reason: string };
+  forecast: { total_eur: number | null; lower_eur: number | null; upper_eur: number | null; fallback: boolean; history_months: number; selected_model: string; selection_reason: string;
+    backtest_origins: number;
+    metrics: Array<{ model: string; mae_eur: number | null; smape_pct: number | null; bias_eur: number | null }>;
+    by_category: Array<{ category: string; amount_eur: number }>;
+  };
   anomalies: Array<{ date: string | null; description: string; category: string; amount_eur: number; anomaly_score: number; severity: string; reasons: string[] }>;
   // Wave-8D additive sections. forecast_depth mirrors the legacy forecast
   // page's default "Period average" salary-cycle projection (burn rate +
@@ -436,7 +441,7 @@ export type InsightsResponse = {
     days_in_period: number; days_elapsed: number; days_remaining: number;
     spent_so_far_eur: number; daily_avg_eur: number;
     projected_total_eur: number; lower_eur: number; upper_eur: number;
-    band_basis: string;
+    band_basis: string; method: ForecastMethod; salary_eur: number;
     fixed_eur: number; discretionary_eur: number; under_fixed: boolean;
     budget_total_eur: number; on_track: boolean;
     over_under_eur: number; target_per_day_eur: number;
@@ -1157,6 +1162,8 @@ export function createApiClient(baseUrl = '') {
       post<PortfolioImportPreview>('/api/web/v1/portfolio/import/preview', body, csrfToken),
     importPortfolio: (body: PortfolioImportInput, csrfToken: string, idempotencyKey?: string) =>
       post<MutationResponse>('/api/web/v1/portfolio/import', body, csrfToken, idempotencyKey),
+    cycleForecast: (method: ForecastMethod) =>
+      get<InsightsResponse['forecast_depth']>('/api/web/v1/insights/cycle?method=' + method),
     wealth: (asOf?: string, limit = 50) => {
       const params = new URLSearchParams({ limit: String(limit) });
       if (asOf) params.set('as_of', asOf);
