@@ -87,7 +87,8 @@ export function SyncSection({ client, csrfToken }: { client: ApiClient; csrfToke
 
       {pairing ? (
         <div className="state-card" role="group" aria-label="Pairing code">
-          <p>Scan this with the phone app. The code <strong>{pairing.code}</strong> is valid for 10 minutes.</p>
+          <p>Scan this with the phone app. The code <strong>{pairing.code}</strong> is valid for 10 minutes.
+            The phone must be in the same network as this PC: use the same Wi-Fi, not mobile data.</p>
           <svg role="img" aria-label="Pairing QR code" width="220" height="220" shapeRendering="crispEdges"
                viewBox={`0 0 ${pairing.qr.length} ${pairing.qr.length}`}>
             <rect width="100%" height="100%" fill="#fff" />

@@ -54,7 +54,8 @@ export default function SyncSecurityScreen() {
       <View style={card}>
         <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]}>PC sync</Text>
         <Text style={{ color: colors.muted }}>
-          Sync over your private LAN or Tailscale connection. Scan the QR code: it also
+          The phone and the PC must be in the same network: use the same Wi-Fi, not mobile
+          data. Away from home, connect both with Tailscale. Scan the QR code: it also
           holds the certificate of your PC. Local logging works without a PC.
         </Text>
         <TextInput
@@ -91,8 +92,8 @@ export default function SyncSecurityScreen() {
           autoCapitalize="characters"
         />
         <Button
-          title={syncToken ? "Pair again" : "Pair"}
-          disabled={!syncUrl.trim() || syncCode.trim().length < 4}
+          title={syncBusy ? "Connecting…" : syncToken ? "Pair again" : "Pair"}
+          disabled={syncBusy || !syncUrl.trim() || syncCode.trim().length < 4}
           onPress={() => { void pair(); }}
         />
         {syncInfo && <Text style={{ color: colors.success }}>{syncInfo}</Text>}

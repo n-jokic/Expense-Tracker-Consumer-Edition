@@ -216,9 +216,12 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const pairAction = useCallback(async () => {
-    if (unlockStateRef.current !== "unlocked" || !syncUrl.trim() || !syncCode.trim()) return;
+    if (unlockStateRef.current !== "unlocked" || !syncUrl.trim() || !syncCode.trim() || syncBusyRef.current) return;
+    syncBusyRef.current = true;
+    setSyncBusy(true);
     try { setSyncError(null); const result = await pair(syncUrl, syncCode); const b = await getBootstrap(syncUrl, result.token); await rememberBootstrap(b); await syncStoreRef.current?.saveToken(syncUrl.trim(), result.token); cursorRef.current = null; if (unlockStateRef.current !== "unlocked") return; setSyncToken(result.token); setSyncInfo(`Paired as user ${b.user_id} - protocol v${b.protocol_version} - revision ${b.revision}`); }
     catch (e) { setSyncError(message(e)); }
+    finally { syncBusyRef.current = false; setSyncBusy(false); }
   }, [rememberBootstrap, syncCode, syncUrl]);
 
   const applySnapshot = useCallback(async (snapshot: Record<string, unknown>, newIdMap: Array<{ table: string; from: string; to: string }>, preserve: ChangeInput[] = []) => {
