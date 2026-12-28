@@ -93,6 +93,21 @@
     {
       "q": "what did I spend in january or february",
       "tool": null
+    },
+    {
+      "ambiguous": false,
+      "args": {},
+      "q": "May I compare my spending in March?",
+      "tool": "compare_periods"
+    },
+    {
+      "ambiguous": false,
+      "args": {
+        "month": 6,
+        "year": 2025
+      },
+      "q": "how much may I spend on groceries",
+      "tool": "aggregate_spending"
     }
   ],
   "meta": {
