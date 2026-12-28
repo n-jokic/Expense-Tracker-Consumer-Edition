@@ -5,6 +5,8 @@ import threading
 import types
 
 import pytest
+# Imported here because it needs the real Thread, which some tests replace.
+from fastapi.testclient import TestClient
 
 import launcher
 
@@ -607,7 +609,6 @@ def test_readiness_polling_never_transmits_or_consumes_the_startup_secret(monkey
 
     # Poll-then-exchange: the readiness loop never invalidated the secret, so the
     # legitimate UI exchange path still succeeds afterwards.
-    from fastapi.testclient import TestClient
     from server.desktop.app import create_app
 
     with TestClient(create_app(session_store=captured["store"])) as client:
