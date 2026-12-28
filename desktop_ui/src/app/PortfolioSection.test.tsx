@@ -86,7 +86,7 @@ describe('PortfolioSection', () => {
     click('Confirm sale');
     await waitFor(() => expect(client.sellHolding).toHaveBeenCalledWith('h2', {
       quantity: 2, price: 150, sell_date: todayIso(), withheld_tax_eur: 5,
-    }, 'csrf', 'rev-2', key));
+    }, 'csrf', 'rev-2', key, false));
     await waitFor(() => expect(screen.queryByRole('form', { name: 'Sell AAPL' })).toBeNull());
   });
 
@@ -98,6 +98,26 @@ describe('PortfolioSection', () => {
     click('Confirm sale');
     expect(await screen.findByText('stale price')).toBeInTheDocument();
     expect(screen.getByRole('form', { name: 'Sell VWCE' })).toBeInTheDocument();
+  });
+
+  it('asks before a sale far from the last price', async () => {
+    const far = Object.assign(new Error('The price is far away.'), { status: 422, code: 'CONFIRMATION_REQUIRED' });
+    const sellHolding = vi.fn().mockRejectedValueOnce(far).mockRejectedValueOnce(far).mockResolvedValue(ok);
+    await open({}, { sellHolding });
+    click('Sell VWCE');
+    fill(/Quantity to sell/, '1');
+    click('Confirm sale');
+    await screen.findByRole('alertdialog');
+    click('Do not change it');
+    await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull());
+    expect(sellHolding).toHaveBeenCalledTimes(1);
+    expect(screen.getByRole('form', { name: 'Sell VWCE' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Confirm sale' })).toBeEnabled());
+    click('Confirm sale');
+    await screen.findByRole('alertdialog');
+    click('Continue anyway');
+    await screen.findByText('Done.');
+    expect(sellHolding).toHaveBeenLastCalledWith('h1', expect.anything(), 'csrf', 'rev-1', key, true);
   });
 
   it('removes a holding only after a confirmation, and shows its lots', async () => {

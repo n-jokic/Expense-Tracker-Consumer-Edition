@@ -148,7 +148,7 @@ with c2:
     if not dfs.empty:
         rows = dfs[dfs["goal_name"].isin(["Vacation / Travel", "Vacation"])]
         if not rows.empty:
-            _bal = rows.sort_values("date").iloc[-1]["balance_eur"]
+            _bal = rows.sort_values("date", kind="stable", na_position="first").iloc[-1]["balance_eur"]
             bal = float(_bal) if pd.notna(_bal) else 0.0
             st.metric("Saved towards vacation", fmt(bal, DC, rates))
             st.caption("Deposit into the 'Vacation / Travel' savings goal to grow this.")
@@ -311,7 +311,7 @@ else:
                     rows_g = dfs_t[dfs_t["goal_name"].isin(
                         ["Vacation / Travel", "Vacation"])]
                     if not rows_g.empty:
-                        _bv = rows_g.sort_values("date").iloc[-1]["balance_eur"]
+                        _bv = rows_g.sort_values("date", kind="stable", na_position="first").iloc[-1]["balance_eur"]
                         bal_v = float(_bv) if pd.notna(_bv) else 0.0
                 gap = max(env - bal_v, 0.0)
                 until = (t_start - today).days

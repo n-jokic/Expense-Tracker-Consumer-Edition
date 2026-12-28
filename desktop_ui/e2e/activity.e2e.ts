@@ -127,3 +127,58 @@ test('activity vertical slice: boot, sign in, add, audit/revision, edit, delete,
   expect(stateAfterUndo.expenses.find((row) => row.id === expenseId)?.is_deleted).toBe(false);
   await expect(page.locator('.undo-bar')).toHaveCount(0);
 });
+
+test('activity: foreign amount, duplicate warning, filters, trash and restore', async ({ page }) => {
+  const name = `E2E museum ${Date.now()}`;
+  await page.goto(`/#startup_secret=${STARTUP_SECRET}`);
+  await page.locator('input[autocomplete="username"]').fill(USERNAME);
+  await page.locator('input[type="password"]').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
+  await page.getByRole('link', { name: 'Activity', exact: true }).click();
+
+  // An old date: the page showed only the current month before NJO-44.
+  const form = page.getByRole('form', { name: 'Add expense' });
+  const fill = async () => {
+    await form.getByLabel('Description').fill(name);
+    await form.getByLabel('Date').fill('2025-02-03');
+    await form.getByLabel('Currency').selectOption('USD');
+    await form.getByLabel('Amount (USD)').fill('20');
+    await form.getByLabel('Notes (optional)').fill('two tickets');
+    await form.getByRole('button', { name: 'Add expense' }).click();
+  };
+  await fill();
+  const list = page.getByLabel('Expense list');
+  await page.getByLabel('Search descriptions').fill(name);
+  await page.getByRole('button', { name: 'Search' }).click();
+  await expect(list.locator('article')).toHaveCount(1);
+  await expect(list).toContainText('(20.00 USD)');
+  await expect(list).toContainText('two tickets');
+
+  // The same entry again needs a confirmation.
+  await fill();
+  await form.getByRole('button', { name: 'Add it anyway' }).click();
+  await expect(list.locator('article')).toHaveCount(2);
+
+  await list.getByRole('button', { name: `Edit ${name}` }).first().click();
+  const edit = page.getByRole('form', { name: `Edit ${name}` });
+  await edit.getByLabel('Currency').selectOption('EUR');
+  await edit.getByLabel('Date').fill('2025-02-04');
+  await edit.getByRole('button', { name: 'Save' }).click();
+  await expect(list).toContainText('€20.00');
+  await expect(list).toContainText('2025-02-04');
+
+  await page.getByText('Currencies: all').click();
+  await page.getByRole('group', { name: 'Filter currencies' }).getByLabel('USD').check();
+  await expect(list.locator('article')).toHaveCount(1);
+  await page.getByRole('group', { name: 'Filter currencies' }).getByLabel('USD').uncheck();
+  await expect(list.locator('article')).toHaveCount(2);
+
+  await list.getByLabel(`Select ${name}`).first().check();
+  await list.getByLabel(`Select ${name}`).last().check();
+  await page.getByRole('button', { name: 'Move 2 selected to trash' }).click();
+  await expect(page.getByText('No expenses match these filters.')).toBeVisible();
+  await page.getByText(/^Recently deleted/).click();
+  await page.getByRole('button', { name: `Restore ${name}` }).first().click();
+  await expect(list.locator('article')).toHaveCount(1);
+});
