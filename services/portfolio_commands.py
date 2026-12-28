@@ -262,8 +262,8 @@ def sell_holding_units(user_id: int, holding_id: str, qty: float,
 
     qty = round(_finite_amount(qty, "Quantity"), 8)
     price = _finite_amount(price_per_unit, "Price")
-    if qty <= 0:
-        raise CommandError("quantity must be greater than 0")
+    if qty <= LOT_EPS:
+        raise CommandError("quantity must be greater than 0.000001")
     if price <= 0:
         raise CommandError("price must be greater than 0")
     day = sell_date or _date.today()

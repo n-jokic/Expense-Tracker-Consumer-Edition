@@ -40,10 +40,11 @@ const TERM_PAYOUT = 401.0;
 
 // Interest posting (asof 2026-10-02, explicit) over the settled goal:
 //   09-01 → 10-01 (30 days) at 200 @ 3.65% = 0.60
-//   10-01 → 10-02 (2 days, final segment includes asof) at 601 @ 3% = 0.0987945…
-//   total accrued 0.6987945 → €0.70 (ROUND_HALF_UP).
+//   10-01 → 10-02 (2 days, final segment includes asof) at 601 @ 3.65% = 0.1202
+//   (the payout keeps the rate of the goal, not the rate of the term)
+//   total accrued 0.7202 → €0.72 (ROUND_HALF_UP).
 const INTEREST_ASOF = '2026-10-02';
-const POSTED_INTEREST = 0.7;
+const POSTED_INTEREST = 0.72;
 
 type SavingsGoalRow = {
   goal_name: string; balance_eur: number; target_eur: number;
@@ -221,8 +222,8 @@ test('terms vertical slice: goal 600, open CD-12 400, zero-sum, settle matured, 
   // ── Post monthly interest (API-level: the page deliberately has no ────────
   // interest control in the pinned 5E contract). asof 2026-10-02 is explicit:
   //   30 days at 200 @ 3.65% (09-01→10-01) = 0.60
-  //   2 days at 601 @ 3% (10-01→10-02, final segment includes asof) = 0.0988
-  //   → posts €0.70.
+  //   2 days at 601 @ 3.65% (10-01→10-02, final segment includes asof) = 0.1202
+  //   → posts €0.72.
   const sessionResponse = await page.request.get('/api/web/v1/session');
   expect(sessionResponse.ok()).toBeTruthy();
   const { csrf_token: csrfToken } = await sessionResponse.json() as { csrf_token: string };
@@ -238,7 +239,7 @@ test('terms vertical slice: goal 600, open CD-12 400, zero-sum, settle matured, 
   expect(postedBody.message).toBe('Interest posted.');
 
   payload = await savingsGoalsViaApi(page);
-  expect(payload.goals[0].balance_eur, '601 posted + 0.70 posted interest').toBe(601.7);
+  expect(payload.goals[0].balance_eur, '601 posted + 0.72 posted interest').toBe(601.72);
   expect(payload.interest_total_eur,
     'interest_total counts the POSTED credit only — never pending accrual').toBe(POSTED_INTEREST);
   expect(payload.unallocated_eur,

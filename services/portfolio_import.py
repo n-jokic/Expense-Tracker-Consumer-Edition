@@ -9,7 +9,7 @@ import math
 from dataclasses import dataclass
 from datetime import date, datetime
 
-from domain.money import SUPPORTED_CURRENCIES
+from domain.money import MAX_SAVINGS_TARGET, SUPPORTED_CURRENCIES
 
 
 REQUIRED = ("trade_date", "side", "symbol", "quantity", "price", "currency")
@@ -409,6 +409,9 @@ def _validate(data, number, raw):
             value = float(data.get(key, 0) or 0)
             if not math.isfinite(value) or value < 0: raise ValueError(key + " must be nonnegative and finite")
             data[key] = value
+        total = data["quantity"] * data["price"] + data["fees"] + data["tax"]
+        if total / data["fx_rate"] > MAX_SAVINGS_TARGET:
+            raise ValueError(f"the trade is above {MAX_SAVINGS_TARGET:,.0f} EUR")
     except (TypeError, ValueError) as exc:
         return ImportRow(data, number, raw, str(exc))
     data["symbol"], data["currency"] = str(data["symbol"]).strip().upper(), str(data["currency"]).strip().upper()

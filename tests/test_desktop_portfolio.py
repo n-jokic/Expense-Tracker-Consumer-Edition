@@ -129,6 +129,8 @@ def test_a_small_fraction_can_be_sold_completely(portfolio):
 def test_rejected_sales_change_nothing(portfolio):
     portfolio.buy()
     holding = portfolio.holding()
+    assert code(portfolio.sell(holding, 0.0000005, 100)) == (
+        422, "MUTATION_REJECTED")
     assert code(portfolio.sell(holding, 11, 100)) == (422, "MUTATION_REJECTED")
     assert code(portfolio.sell(holding, 1, 150)) == (
         422, "CONFIRMATION_REQUIRED")
@@ -239,6 +241,8 @@ def test_import_previews_then_commits_all_or_nothing(portfolio):
     rejected = HEADER + "10,not-a-date,buy,NEW,,1,10,EUR,0,0,,,\n"
     assert portfolio.load("/import/preview", rejected).json()["rejected"] == [
         {"row": 2, "issue": "invalid trade_date"}]
+    huge = HEADER + "11,2026-01-02,buy,NEW,,1e300,1e300,EUR,0,0,,,\n"
+    assert len(portfolio.load("/import/preview", huge).json()["rejected"]) == 1
     assert code(portfolio.load("/import", rejected)) == (422, "MUTATION_REJECTED")
     assert code(portfolio.load("/import", HEADER)) == (422, "MUTATION_REJECTED")
     assert portfolio.read() == state
