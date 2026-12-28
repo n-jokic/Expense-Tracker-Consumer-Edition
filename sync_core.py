@@ -68,7 +68,7 @@ SYNC_MODELS = {"expenses": Expense, "income": Income, "savings": Savings,
                # PK is a server-owned INTEGER autoincrement, incompatible with
                # offline-first client-minted string ids (create_record would
                # reject every client id). Revisit if budgets ever migrate to
-               # uuid PKs. See tests/test_sync_v3.py::test_budgets_excluded.
+               # uuid PKs. The phone reads them from GET /api/v2/bootstrap. See tests/test_sync_v3.py::test_budgets_excluded.
                "recurring": Recurring, "trips": Trip,
                "dashboards": Dashboard}
 PROTECTED = ("id", "user_id", "created_at", "updated_at", "revision")

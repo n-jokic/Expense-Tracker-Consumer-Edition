@@ -396,8 +396,9 @@ starts with "Left to spend", the same number as "Budget remaining" on Plan. The
 "Quick actions" panel is gone, because the menu has its links. The
 other pages show each part in a panel; forms that are not used often are folded.
 The phone app has the same colors and names: Home, Activity, Plan, Wealth and
-Insights, and Settings under the gear. Its Home shows "Left to spend" only with
-an overall monthly budget, because category budgets do not sync. The new phone
+Insights, and Settings under the gear. Since NJO-77 the category budgets come to
+the phone with every sync, read-only, so its Home shows the same "Left to spend"
+as the PC, and its Plan lists the budgets of the month. The new phone
 screens were checked in a browser with invented data. Nikita installed the
 Android build on 2026-12-28 and reported that it works.
 
