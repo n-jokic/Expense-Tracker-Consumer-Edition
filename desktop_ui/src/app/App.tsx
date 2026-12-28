@@ -252,7 +252,11 @@ function DesktopShell({ client, csrfToken, live, onSignedOut = () => {} }: { cli
     try {
       await client.logout(csrfToken);
       onSignedOut();
-    } catch (reason) { setSignOutError(reason instanceof Error ? reason.message : 'Could not sign out'); }
+    } catch (reason) {
+      // The session has already ended, for example by its time limit.
+      if ((reason as { status?: number }).status === 401) onSignedOut();
+      else setSignOutError(reason instanceof Error ? reason.message : 'Could not sign out');
+    }
   }
 
   return (

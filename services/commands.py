@@ -453,9 +453,11 @@ def preview_opening_snapshot(payload: dict) -> dict:
             raise CommandError(f"{label} must be a valid YYYY-MM-DD date.")
 
     def _money(value, label, *, positive=False, signed=False):
-        amount = _q2(_finite_amount(value, label))
+        amount = _finite_amount(value, label)
+        # Before the rounding, which fails for very large numbers.
         if abs(amount) > MAX_SAVINGS_TARGET:
             raise CommandError(f"{label} exceeds the {MAX_SAVINGS_TARGET:,.0f} EUR limit.")
+        amount = _q2(amount)
         if positive and amount <= 0:
             raise CommandError(f"{label} must be greater than 0.")
         if not signed and amount < 0:
@@ -482,6 +484,8 @@ def preview_opening_snapshot(payload: dict) -> dict:
     if not re.fullmatch(r"[A-Za-z0-9_.:-]{1,64}", key):
         raise CommandError("Opening snapshot idempotency key is invalid.")
     as_of = _date_value(data.get("as_of") or _date.today(), "As-of date")
+    if as_of > _date.today():
+        raise CommandError("As-of date must not be in the future.")
     cash = _money(data.get("unallocated_cash_eur", 0), "Unallocated cash", signed=True)
 
     def _rows(key):
@@ -555,7 +559,7 @@ def preview_opening_snapshot(payload: dict) -> dict:
         if symbol in symbols:
             raise CommandError(f"Duplicate holding symbol {symbol!r}.")
         symbols.add(symbol)
-        quantity = _finite_amount(raw.get("quantity"), f"{symbol} quantity")
+        quantity = round(_finite_amount(raw.get("quantity"), f"{symbol} quantity"), 8)
         if quantity <= 0 or quantity > 1_000_000_000:
             raise CommandError(f"{symbol} quantity must be within (0, 1000000000].")
         current = raw.get("current_value_eur", 0)
@@ -563,7 +567,7 @@ def preview_opening_snapshot(payload: dict) -> dict:
             current = 0
         holdings.append({
             "symbol": symbol, "name": str(raw.get("name") or "").strip()[:120],
-            "quantity": round(quantity, 8),
+            "quantity": quantity,
             "cost_eur": _money(raw.get("cost_eur", 0), f"{symbol} cost basis"),
             "current_value_eur": _money(current, f"{symbol} current value"),
         })

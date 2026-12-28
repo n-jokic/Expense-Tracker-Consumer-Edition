@@ -189,7 +189,7 @@ export function SetupPage({ client, csrfToken, displayName, onFinished, onLater 
         <form aria-label="Opening position" onSubmit={previewOpening}>
           <div className="state-card activity-form">
             <label htmlFor="setup-as-of">As of</label>
-            <input id="setup-as-of" type="date" required value={asOf} onChange={(event) => { setAsOf(event.target.value); setPreview(null); }} />
+            <input id="setup-as-of" type="date" required max={todayIso()} value={asOf} onChange={(event) => { setAsOf(event.target.value); setPreview(null); }} />
             <label htmlFor="setup-cash">Unallocated cash (€)</label>
             <input id="setup-cash" type="number" step="any" aria-describedby="setup-cash-help" value={cash} onChange={(event) => { setCash(event.target.value); setPreview(null); }} />
             <small id="setup-cash-help" className="muted">Cash not assigned to savings, term deposits, holdings, or another purpose. It may be negative.</small>

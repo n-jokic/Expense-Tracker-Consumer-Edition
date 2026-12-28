@@ -78,6 +78,22 @@ describe('HomePage', () => {
     expect(client.home.mock.calls.length).toBe(calls);
   });
 
+  it('sends no custom period while a year is typed, or over 50 years', async () => {
+    const client = setup();
+    await screen.findByText('Upcoming bills');
+    fireEvent.change(screen.getByLabelText('Period type'), { target: { value: 'custom' } });
+    const calls = client.home.mock.calls.length;
+    for (const typed of ['0002-01-05', '0020-01-05', '0202-01-05']) {
+      fireEvent.change(screen.getByLabelText('From'), { target: { value: typed } });
+      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    }
+    fireEvent.change(screen.getByLabelText('From'), { target: { value: '1950-01-05' } });
+    expect(screen.getByText('A period can last at most 50 years.')).toBeInTheDocument();
+    expect(client.home.mock.calls.length).toBe(calls);
+    fireEvent.change(screen.getByLabelText('From'), { target: { value: '2025-01-05' } });
+    await waitFor(() => expect(client.home).toHaveBeenLastCalledWith(`2025-01-05..${todayIso()}`));
+  });
+
   it('switches to the household and back', async () => {
     const homeHousehold = vi.fn().mockResolvedValue({
       period, spending_eur: 75, member_count: 2,
