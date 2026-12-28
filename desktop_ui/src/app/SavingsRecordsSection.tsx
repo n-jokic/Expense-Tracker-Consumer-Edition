@@ -320,7 +320,7 @@ export function SavingsRecordsSection({ client, csrfToken, bootstrap, goals, ter
               <span>{row.goal_name}<small className="muted">{` · ${row.date ?? 'no date'} · ${fromEur(row.amount_eur)}`}</small></span>
               {row.owner === null && (
                 <button type="button" disabled={busy} aria-label={`Restore ${row.goal_name} entry of ${row.date ?? 'no date'}`}
-                        onClick={() => act(`restore:${row.id}`, (csrf, key, confirmed) => client.restoreSavingsRow(row.id, csrf, key, confirmed))}>Restore</button>
+                        onClick={() => act(`restore:${row.id}`, (csrf, key, confirmed) => client.restoreSavingsRow(row.id, csrf, row.revision, key, confirmed))}>Restore</button>
               )}
             </article>
           ))}
@@ -328,7 +328,7 @@ export function SavingsRecordsSection({ client, csrfToken, bootstrap, goals, ter
             <article className="activity-row" key={row.id}>
               <span>{row.name}<small className="muted">{` · term deposit of ${row.goal_name} · ${fromEur(row.amount_eur)}`}</small></span>
               <button type="button" disabled={busy} aria-label={`Restore term deposit ${row.name}`}
-                      onClick={() => act(`restore-term:${row.id}`, (csrf, key) => client.restoreSavingsTerm(row.id, csrf, key))}>Restore</button>
+                      onClick={() => act(`restore-term:${row.id}`, (csrf, key) => client.restoreSavingsTerm(row.id, csrf, row.revision, key))}>Restore</button>
             </article>
           ))}
         </details>

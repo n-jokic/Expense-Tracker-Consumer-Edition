@@ -25,6 +25,7 @@ from streamlit.testing.v1 import AppTest
 import db
 from auth import hash_password
 from domain.errors import validation_error as _validation_error
+from tests.desktop_client import FreshPageClient
 
 _ROOT = Path(__file__).resolve().parents[1]
 
@@ -55,7 +56,7 @@ def _client(user_id: int) -> TestClient:
 
     from server.desktop.plan import register_plan_routes
     register_plan_routes(app, web_current_user, require_csrf)
-    return TestClient(app)
+    return FreshPageClient(app, user_id)
 
 
 def _upsert(client: TestClient, **payload) -> object:
@@ -696,7 +697,8 @@ def test_get_budget_rows_scope_filter_sort_and_rounding():
         assert [r["budgeted_eur"] for r in rows] == [90.0, 10.12, 300.0]
         for row in rows:
             assert set(row) == {"id", "year", "month", "category",
-                                "subcategory", "budgeted_eur", "spent_eur"}
+                                "subcategory", "budgeted_eur", "spent_eur",
+                                "revision"}
             assert (row["year"], row["month"]) == (2026, 8)
         assert empty.status_code == 200
         assert empty.json()["rows"] == []
@@ -942,13 +944,13 @@ def test_delete_budget_not_found_releases_claim_at_service_level():
     user_id = _user("pc-delsvc")
     try:
         with pytest.raises(bc.BudgetNotFound) as first:
-            bc.delete_budget_checked(int(user_id), 999_999,
+            bc.delete_budget_checked(int(user_id), 999_999, if_match="gone",
                                      idempotency_key="pc-delsvc-1")
         assert first.value.status == 404
         assert _claim_row(user_id, bc.DELETE_OPERATION,
                           "pc-delsvc-1") is None      # released
         with pytest.raises(bc.BudgetNotFound) as retry:
-            bc.delete_budget_checked(int(user_id), 999_999,
+            bc.delete_budget_checked(int(user_id), 999_999, if_match="gone",
                                      idempotency_key="pc-delsvc-1")
         assert retry.value.status == 404              # same key, same 404
     finally:

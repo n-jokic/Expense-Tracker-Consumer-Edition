@@ -2,6 +2,7 @@
 
 from contextlib import contextmanager
 from datetime import date
+from urllib.parse import unquote
 
 from fastapi.testclient import TestClient
 
@@ -9,6 +10,10 @@ import db
 from auth import hash_password
 from server.desktop.app import create_app
 from server.desktop.sessions import DesktopSessionStore
+from services.budget_commands import (NEW_BUDGET, budget_revision,
+                                      overall_budget_revision)
+from services.plan_commands import row_revision
+from services.savings_edit_commands import _live_rows, goal_revision
 
 API = "/api/web/v1"
 
@@ -38,6 +43,58 @@ class Desktop:
             "date": date(2026, 1, 5), "category": category, "subcategory": "",
             "description": "Shop", "amount": 5.0, "currency": "EUR",
             "amount_eur": 5.0, **fields})
+
+
+class FreshPageClient(TestClient):
+    """Sends the current revision with the nine budget and savings actions,
+    like a page that was just loaded. For tests of the action itself; the
+    check has its own tests in test_plan_revision_check.py."""
+
+    def __init__(self, app, user_id: int):
+        super().__init__(app)
+        self.user_id = user_id
+
+    def request(self, method, url, **kwargs):
+        revision = self._revision(method, str(url), kwargs.get("json") or {})
+        if revision is not None:
+            kwargs["headers"] = {"If-Match": revision,
+                                 **(kwargs.get("headers") or {})}
+        return super().request(method, url, **kwargs)
+
+    def _revision(self, method, url, body):
+        path = url.removeprefix(f"{API}/plan/").split("?")[0].split("/")
+        row_id = unquote(path[-2]) if len(path) > 2 else None
+        with db.get_session() as session:
+            def find(model, **where):
+                return session.query(model).filter_by(
+                    user_id=self.user_id, **where).first()
+
+            match method, *path:
+                case "POST", "budgets":
+                    row = find(db.Budget, **{
+                        name: body.get(name) or ""
+                        for name in ("year", "month", "category", "subcategory")})
+                    return (budget_revision(row.id, row.budgeted_eur) if row
+                            else NEW_BUDGET)
+                case "POST", "budgets", "overall":
+                    return overall_budget_revision(
+                        db.get_settings(self.user_id)["monthly_budget"])
+                case "DELETE", "budgets", budget_id:
+                    row = find(db.Budget, id=budget_id)
+                    return (budget_revision(row.id, row.budgeted_eur) if row
+                            else "gone")
+                case "POST", "savings", "goals", ("rename" | "archive"):
+                    return goal_revision(_live_rows(
+                        session, self.user_id,
+                        body.get("old_name") or body.get("goal_name")))
+                case "POST", "savings", "rows", _, "restore":
+                    row = find(db.Savings, id=row_id)
+                case ("POST", "savings", "terms", _,
+                      ("settle" | "archive" | "restore")):
+                    row = find(db.SavingsAccount, id=row_id)
+                case _:
+                    return None
+            return row_revision(row) if row else "gone"
 
 
 def code(response):

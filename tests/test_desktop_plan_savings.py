@@ -26,6 +26,7 @@ import services.purchase_commands as pc
 from auth import hash_password
 from domain.errors import validation_error as _validation_error
 from services.idempotency import IdempotencyEngine
+from tests.desktop_client import FreshPageClient
 
 JAN1 = date(2026, 1, 1)
 
@@ -56,7 +57,7 @@ def _client(user_id: int) -> TestClient:
 
     from server.desktop.plan import register_plan_routes
     register_plan_routes(app, web_current_user, require_csrf)
-    return TestClient(app)
+    return FreshPageClient(app, user_id)
 
 
 def _income(user_id, amount, d=JAN1, source="Salary"):

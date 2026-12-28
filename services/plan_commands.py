@@ -121,16 +121,38 @@ def row_revision(row, related=None) -> str:
     return canonical_request_hash({"row": fields, "related": related})
 
 
-def check_revision(if_match: str | None, current: str,
-                   area: str = "PLAN") -> None:
+def require_revision(if_match: str | None, area: str = "PLAN") -> None:
     if if_match is None:
         raise PlanCommandError(428, f"{area}_REVISION_REQUIRED",
                                "If-Match revision is required")
+
+
+def check_revision(if_match: str | None, current: str,
+                   area: str = "PLAN") -> None:
+    require_revision(if_match, area)
     if if_match.strip().strip('"') != current:
         raise PlanCommandError(
             409, f"{area}_REVISION_CONFLICT",
             "This was changed elsewhere, so nothing was saved. Check the "
             "current values and try again.")
+
+
+def revision_guard(if_match: str | None,
+                   current: Callable[[object], str | None]
+                   ) -> Callable[[object], None]:
+    """A ``check(session)`` for commands that own their transaction. Call it
+    first in the transaction: it takes the write lock, so nobody can change
+    the data between the check and the write. ``current(session)`` returns
+    None when the data does not exist; the command itself answers that."""
+    def check(session) -> None:
+        connection = session.connection()
+        if (connection.dialect.name == "sqlite"
+                and not connection.connection.driver_connection.in_transaction):
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+        revision = current(session)
+        if revision is not None:
+            check_revision(if_match, revision)
+    return check
 
 
 def user_rates(user_id: int) -> dict:

@@ -122,7 +122,8 @@ def test_term_amount_edit_moves_the_difference(savings, amount, balance, words):
     goal = savings.goals()["Trip"]
     assert (goal["target_eur"], goal["interest_rate_pct"]) == (2000, 2)
     # Settling pays the new amount back, so nothing is lost or created.
-    assert savings.send("POST", f"/terms/{term['id']}/settle", {}).json()["changed"]
+    assert savings.send("POST", f"/terms/{term['id']}/settle", {},
+                        rev=savings.terms()[0]["revision"]).json()["changed"]
     assert savings.money() == ({"Trip": 600.0}, 0, 400.0)
 
 
@@ -141,7 +142,8 @@ def test_term_edit_rejections_change_nothing(savings):
     assert code(savings.edit_term(term, amount=450)) == (
         409, "PLAN_REVISION_CONFLICT")
     assert savings.money() == ({"Trip": 100.0}, 500, before[2])
-    savings.send("POST", f"/terms/{term['id']}/settle", {})
+    savings.send("POST", f"/terms/{term['id']}/settle", {},
+                 rev=savings.terms()[0]["revision"])
     assert code(savings.edit_term(savings.terms()[0], amount=10)) == (
         422, "MUTATION_REJECTED")
 
@@ -153,7 +155,8 @@ def test_term_can_move_to_another_goal(savings):
     assert savings.edit_term(term, goal_name="House", amount=500).status_code == 200
     # The extra 100 comes from the goal that now owns the term.
     assert savings.money() == ({"Trip": 200.0, "House": 200.0}, 500, 100.0)
-    savings.send("POST", f"/terms/{term['id']}/settle", {})
+    savings.send("POST", f"/terms/{term['id']}/settle", {},
+                 rev=savings.terms()[0]["revision"])
     assert savings.money() == ({"Trip": 200.0, "House": 700.0}, 0, 100.0)
 
 
@@ -200,7 +203,8 @@ def test_entry_edit_trash_and_restore(savings):
     assert code(savings.edit_entry(entry)) == (404, "SAVINGS_ENTRY_NOT_FOUND")
     data = savings.records()
     assert (data["entries"], len(data["trash"])) == ([], 1)
-    assert savings.send("POST", f"/rows/{entry['id']}/restore").json()["changed"]
+    assert savings.send("POST", f"/rows/{entry['id']}/restore",
+                        rev=data["trash"][0]["revision"]).json()["changed"]
     assert savings.money() == ({"Trip": 250.0}, 0, 750.0)
 
 
@@ -222,10 +226,14 @@ def test_entry_currency_edit_converts_once(savings):
 def test_trashed_term_is_listed_and_restorable(savings):
     savings.goal()
     term = savings.term()
-    savings.send("POST", f"/terms/{term['id']}/settle", {})
-    savings.send("POST", f"/terms/{term['id']}/archive", {})
-    assert [t["name"] for t in savings.records()["term_trash"]] == ["CD"]
-    assert savings.send("POST", f"/terms/{term['id']}/restore", {}).json()["changed"]
+    savings.send("POST", f"/terms/{term['id']}/settle", {},
+                 rev=savings.terms()[0]["revision"])
+    savings.send("POST", f"/terms/{term['id']}/archive", {},
+                 rev=savings.terms()[0]["revision"])
+    [trashed] = savings.records()["term_trash"]
+    assert trashed["name"] == "CD"
+    assert savings.send("POST", f"/terms/{term['id']}/restore", {},
+                        rev=trashed["revision"]).json()["changed"]
     assert savings.records()["term_trash"] == []
 
 
@@ -276,11 +284,13 @@ def test_restore_above_the_unallocated_cash_needs_a_confirmation(savings):
     savings.send("POST", "/deposit", {
         "goal_name": "Trip", "amount": savings.money()[2]})
     path = f"/rows/{entry['id']}/restore"
-    refused = savings.send("POST", path)
+    revision = savings.records()["trash"][0]["revision"]
+    refused = savings.send("POST", path, rev=revision)
     assert refused.json()["error"] | {"details": None} == {
         "code": "CONFIRMATION_REQUIRED", "details": None,
         "message": "After this change, the unallocated cash would be -100.00 €."}
-    assert savings.send("POST", path + "?confirmed=true").status_code == 200
+    assert savings.send("POST", path + "?confirmed=true",
+                        rev=revision).status_code == 200
     assert savings.money()[2] == -100
 
 

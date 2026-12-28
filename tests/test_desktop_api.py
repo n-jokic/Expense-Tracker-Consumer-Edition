@@ -400,17 +400,21 @@ def test_plan_budget_mutations_require_csrf(tmp_path) -> None:
         assert delete_response.json() == _CSRF_INVALID
 
         headers = {"X-CSRF-Token": csrf_token}
-        upsert = client.post("/api/web/v1/plan/budgets", headers=headers,
+        path = "/api/web/v1/plan/budgets"
+        upsert = client.post(path, headers={**headers, "If-Match": "new"},
                              json={"year": 2026, "month": 8,
                                    "category": "Groceries",
                                    "subcategory": "", "amount": 250.0})
         assert upsert.status_code == 200, upsert.json()
         assert upsert.json()["message"] == "Budget saved."
         budget_id = upsert.json()["affected_ids"][0]
-        overall = client.post("/api/web/v1/plan/budgets/overall",
-                              headers=headers, json={"amount": 1500.0})
+        shown = client.get(f"{path}?all_months=true").json()
+        overall = client.post(
+            f"{path}/overall", json={"amount": 1500.0},
+            headers={**headers, "If-Match": shown["overall_budget_revision"]})
         assert overall.status_code == 200
         assert overall.json()["message"] == "Overall monthly budget saved."
+        headers["If-Match"] = shown["rows"][0]["revision"]
         deleted = client.delete(f"/api/web/v1/plan/budgets/{budget_id}",
                                 headers=headers)
         assert deleted.status_code == 200
