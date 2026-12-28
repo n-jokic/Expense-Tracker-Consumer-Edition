@@ -16,7 +16,7 @@ from services.plan_commands import (PlanCommandError, PlanOutcome, rejected,
 _DIGEST_KEY = secrets.token_bytes(32)
 
 
-def _digest(password: str) -> str:
+def secret_digest(password: str) -> str:
     return hmac.new(_DIGEST_KEY, password.encode(), hashlib.sha256).hexdigest()
 
 
@@ -52,7 +52,7 @@ def change_password(user_id: int, current: str, new: str, *,
 
     return run_plan_command(
         user_id, "account.password",
-        {"current": _digest(current), "new": _digest(new)}, idempotency_key,
+        {"current": secret_digest(current), "new": secret_digest(new)}, idempotency_key,
         prepare=prepare, execute=execute)
 
 

@@ -168,7 +168,7 @@ export type SettingsCategory = {
 // `revision` as If-Match.
 export type SyncConflict = {
   id: number; table_name: string; record_id: string; title: string; created_at: string | null;
-  record_exists: boolean; fields: Array<{ name: string; device: unknown; server: unknown }>;
+  record_exists: boolean; in_trash: boolean; fields: Array<{ name: string; device: unknown; server: unknown }>;
   revision: string;
 };
 export type SyncOverview = {
@@ -176,6 +176,17 @@ export type SyncOverview = {
   conflicts: SyncConflict[]; conflict_count: number;
 };
 export type PairingCode = { code: string; payload: string; qr: string[] };
+// Export, backup and inbox (NJO-14). Each form sends its own `revision` as
+// If-Match. A blank token or password keeps the stored one.
+export type DataSettings = {
+  exports: Array<{ name: string; rows: number }>;
+  last_backup: string | null;
+  github: {
+    enabled: boolean; repo: string; retention_days: number; token_set: boolean; running: boolean;
+    last_at: string | null; last_status: string | null; last_error: string | null; revision: string;
+  };
+  inbox: { host: string; user: string; password_set: boolean; revision: string };
+};
 export type SettingsCategories = { categories: SettingsCategory[]; revision: string };
 // Plan recurring templates (NJO-13). Changes send `revision` as If-Match.
 export type RecurringInput = {
@@ -807,6 +818,21 @@ export function createApiClient(baseUrl = '') {
     return response.json() as Promise<T>;
   }
 
+  // Fetched first, so that a failure is an error message and not a broken file.
+  async function download(path: string, filename: string): Promise<void> {
+    const response = await fetch(`${baseUrl}${path}`, { credentials: 'include' });
+    if (!response.ok) throw await requestError(response);
+    const url = URL.createObjectURL(await response.blob());
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.append(link);
+    link.click();
+    link.remove();
+    // The browser reads the URL after the click returns.
+    window.setTimeout(() => URL.revokeObjectURL(url), 60_000);
+  }
+
   async function requestError(response: Response): Promise<ApiError> {
     const error = new Error(`Request failed: ${response.status}`) as ApiError;
     error.status = response.status;
@@ -1025,6 +1051,18 @@ export function createApiClient(baseUrl = '') {
       post<MutationResponse>(`/api/web/v1/sync/devices/${encodeURIComponent(id)}/revoke`, {}, csrfToken, idempotencyKey),
     resolveConflict: (id: number, choice: 'device' | 'server', csrfToken: string, revision: string, idempotencyKey?: string) =>
       post<MutationResponse>(`/api/web/v1/sync/conflicts/${id}/resolve`, { choice }, csrfToken, idempotencyKey, revision),
+    dataSettings: () => get<DataSettings>('/api/web/v1/data'),
+    downloadExport: (name: string | null) => download(
+      name === null ? '/api/web/v1/data/export.zip' : `/api/web/v1/data/exports/${encodeURIComponent(name)}`,
+      name === null ? 'expense_tracker_export.zip' : `${name}_export.xlsx`),
+    backupNow: (csrfToken: string, idempotencyKey?: string) =>
+      post<MutationResponse>('/api/web/v1/data/backup', {}, csrfToken, idempotencyKey),
+    saveGithubBackup: (body: { enabled: boolean; repo: string; retention_days: number; token: string | null }, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      post<MutationResponse>('/api/web/v1/data/github', body, csrfToken, idempotencyKey, revision),
+    githubBackupNow: (csrfToken: string, idempotencyKey?: string) =>
+      post<MutationResponse>('/api/web/v1/data/github/run', {}, csrfToken, idempotencyKey),
+    saveInbox: (body: { host: string; user: string; password: string | null }, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      post<MutationResponse>('/api/web/v1/data/inbox', body, csrfToken, idempotencyKey, revision),
     categories: () => get<SettingsCategories>('/api/web/v1/settings/categories'),
     addCategory: (body: { name: string; subcategories: string[] }, csrfToken: string, revision: string, idempotencyKey?: string) =>
       post<MutationResponse>('/api/web/v1/settings/categories', body, csrfToken, idempotencyKey, revision),
