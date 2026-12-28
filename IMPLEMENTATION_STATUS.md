@@ -387,8 +387,14 @@ run `desktop_ui/e2e/home.e2e.ts`.
 | Saved charts: show, move, remove | yes. They follow the period |
 | Handoff to Ask | yes, the question is filled in but not sent |
 | Income split rules | on the Income page (NJO-12) |
-| Collapse a panel | yes. Both apps share the folded state. The two charts that legacy folds at each start are always open here |
+| Collapse a panel | yes. Both apps share the folded state. The secondary charts are under "More charts", closed at each start |
 | Card with the AI and model status | yes, the same text on both apps |
+
+Redesign, first part (2026-12-28): the menu has Home, Activity, Plan, Wealth
+and Insights, and Settings at the right; the other pages are inside these. Home
+starts with "Left to spend", the same number as "Budget remaining" on Plan. The
+"Quick actions" panel is gone, because the menu has its links. The
+other pages have only the new colors so far; the phone app is not changed yet.
 
 ### NJO-14: action coverage of the savings page
 

@@ -197,7 +197,7 @@ export function PlanPage({ client, live, csrfToken }: {
     return () => { active = false; };
   }, [client, live]);
 
-  if (!live) return <main className="page" id="main-content"><p className="eyebrow">Expense Tracker 2.0</p><h1>Plan</h1><EmptyState message="Plan is ready for the next feature slice." /></main>;
+  if (!live) return <main className="page" id="main-content"><h1>Plan</h1><EmptyState message="Plan is ready for the next feature slice." /></main>;
   if (error && !plan) return <main className="page" id="main-content"><ErrorState message={error} /></main>;
   if (!plan) return <main className="page" id="main-content"><LoadingState message="Loading your plan…" /></main>;
 
@@ -549,7 +549,6 @@ export function PlanPage({ client, live, csrfToken }: {
 
   return (
     <main className="page" id="main-content">
-      <p className="eyebrow">Expense Tracker 2.0</p>
       <h1>Plan</h1>
       <p className="muted">{plan.period.start} – {plan.period.end_exclusive} · planned money and commitments</p>
       <div className="kpi-grid">

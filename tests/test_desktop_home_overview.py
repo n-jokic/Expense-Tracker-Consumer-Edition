@@ -104,6 +104,21 @@ def test_overview_follows_the_period(desktop):
     assert not both["in_household"] and both["debt_free_date"] is None
 
 
+def test_left_to_spend_uses_the_same_budget_as_plan(desktop):
+    today = date.today()
+    db.add_budget(desktop.user_id, {"year": today.year, "month": today.month,
+                                    "category": "Groceries", "subcategory": "", "budgeted_eur": 100.0})
+    desktop.expense("Groceries", date=today, amount_eur=30.0)
+    desktop.expense("Transport", date=today, amount_eur=20.0)
+    # Without an overall budget only the budgeted categories count.
+    for overall, budget, spent in ((0.0, 100, 30), (500.0, 500, 50)):
+        db.save_settings(desktop.user_id, {"monthly_budget": overall})
+        month = desktop.get("/home/overview?period=2020-01")["month_plan"]
+        plan = desktop.get("/plan?period=current")
+        assert (month["budgets_eur"], month["spent_eur"]) == (budget, spent)
+        assert plan["budget_remaining_eur"] == budget - spent
+
+
 def test_attention_warns_before_the_budget_is_used_up(desktop):
     for category, limit in (("Groceries", 100.0), ("Transport", 10.0)):
         db.add_budget(desktop.user_id, {"year": 2026, "month": 3, "category": category,

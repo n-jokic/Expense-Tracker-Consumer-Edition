@@ -51,9 +51,9 @@ describe('HomePage', () => {
     setup();
     expect(await screen.findByText('+100% vs previous period')).toBeInTheDocument();
     expect(screen.getByText('-50% vs previous period')).toBeInTheDocument();
-    for (const text of ['25.0%', '€1,200.00', 'Debt-free by 2028-03', '-€300.00', 'Rent',
+    for (const text of ['25.0% of income', '€1,200.00', 'Debt-free by 2028-03', '-€300.00', 'Rent',
       'Received €100.00 − spent €60.00 − allocated €30.00 = unallocated €10.00',
-      'Budgets €80.00, €40.00 spent · bills still to pay €100.00 (1)',
+      '€40.00 of €80.00 spent · bills still to pay €100.00 (1)',
       'Fun money €5.00 of €25.00 · incl. +€5.00 milestone bonus']) {
       expect(screen.getByText(text)).toBeInTheDocument();
     }
@@ -86,7 +86,7 @@ describe('HomePage', () => {
     const calls = client.home.mock.calls.length;
     for (const typed of ['0002-01-05', '0020-01-05', '0202-01-05']) {
       fireEvent.change(screen.getByLabelText('From'), { target: { value: typed } });
-      expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+      expect(screen.queryByText(/A period/)).not.toBeInTheDocument();
     }
     fireEvent.change(screen.getByLabelText('From'), { target: { value: '1950-01-05' } });
     expect(screen.getByText('A period can last at most 50 years.')).toBeInTheDocument();

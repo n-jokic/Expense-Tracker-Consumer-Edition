@@ -31,7 +31,6 @@ export function CreateAccountPage({ client, onLogin, onSignIn }: {
 
   return (
     <main className="page" id="main-content">
-      <p className="eyebrow">Expense Tracker 2.0</p>
       <h1>Create account</h1>
       <p className="muted">Your data is stored on the computer running this app.</p>
       {created ? <p className="state-card" role="status">Your account is ready. Sign in to continue.</p> : (

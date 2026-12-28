@@ -65,8 +65,8 @@ describe('HomeCharts', () => {
     expect(screen.getByRole('img', { name: 'Spending by category: Groceries €25.00; Other €75.00' })).toBeInTheDocument();
     expect(screen.getByText('Groceries €25.00')).toBeInTheDocument();
 
-    // Budget vs actual ghost/actual pair with status tone.
-    expect(screen.getByRole('img', { name: 'Budget vs actual: Groceries budget €100.00, actual €120.00 (over)' })).toBeInTheDocument();
+    // Budget bar row with status tone.
+    expect(screen.getByText('€120.00 of €100.00').closest('li')).toHaveAttribute('data-status', 'over');
 
     // Monthly trend + client-derived cumulative net cash flow.
     expect(screen.getByRole('img', { name: 'Monthly trend: income, expenses and savings across 3 months' })).toBeInTheDocument();

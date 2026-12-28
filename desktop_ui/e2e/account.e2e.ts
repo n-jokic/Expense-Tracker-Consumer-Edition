@@ -62,6 +62,7 @@ test('account: categories, export, phones, password, sign out and account deleti
   await password.getByRole('button', { name: 'Change password' }).click();
   await expect(password.getByRole('status')).toHaveText('Password changed successfully.');
 
+  await page.getByRole('link', { name: 'Settings', exact: true }).click();
   await page.getByRole('button', { name: 'Sign out' }).click();
   await signIn(page, PASSWORD);
   await expect(page.getByRole('alert')).toBeVisible();

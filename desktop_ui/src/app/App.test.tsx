@@ -19,6 +19,7 @@ describe('App', () => {
 
   it('exposes the planned areas through keyboard-friendly navigation', () => {
     render(<App />);
+    fireEvent.click(screen.getByRole('link', { name: 'Insights' }));
     fireEvent.click(screen.getByRole('link', { name: 'Dashboards' }));
     expect(screen.getByRole('heading', { name: 'Dashboards' })).toBeInTheDocument();
     expect(screen.getByRole('region', { name: 'Create dashboard' })).toBeInTheDocument();
@@ -27,7 +28,7 @@ describe('App', () => {
 
   it('offers the Import area and renders its placeholder outside a live session', () => {
     render(<App />);
-    expect(screen.getByRole('link', { name: 'Import' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('link', { name: 'Activity' }));
     fireEvent.click(screen.getByRole('link', { name: 'Import' }));
     expect(screen.getByRole('heading', { name: 'Import' })).toBeInTheDocument();
     expect(screen.getByRole('status', { name: 'Import is ready for the next feature slice.' })).toBeInTheDocument();
@@ -37,6 +38,7 @@ describe('App', () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
     render(<App />);
+    fireEvent.click(screen.getByRole('link', { name: 'Insights' }));
     fireEvent.click(screen.getByRole('link', { name: 'Dashboards' }));
     expect(fetchMock).not.toHaveBeenCalled();
     expect(screen.getByRole('button', { name: 'Create' })).toBeDisabled();
@@ -107,7 +109,8 @@ describe('App', () => {
     fireEvent.change(screen.getByLabelText('Username'), { target: { value: 'user' } });
     fireEvent.change(screen.getByLabelText('Password'), { target: { value: 'password' } });
     fireEvent.click(screen.getByRole('button', { name: 'Sign in' }));
-    fireEvent.click(await screen.findByRole('link', { name: 'Dashboards' }));
+    fireEvent.click(await screen.findByRole('link', { name: 'Insights' }));
+    fireEvent.click(screen.getByRole('link', { name: 'Dashboards' }));
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Monthly board' })).toBeInTheDocument());
 
     fireEvent.click(screen.getByRole('button', { name: 'Add spending panel' }));
@@ -133,7 +136,8 @@ describe('App', () => {
           ? new Response(JSON.stringify({ authenticated: true, user: { id: 1 }, csrf_token: 'csrf', setup_complete: true }), { status: 200 })
           : new Response('{}', { status: 500 }))));
     render(<App />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Sign out' }));
+    fireEvent.click(await screen.findByRole('link', { name: 'Settings' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
     expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument();
   });
 

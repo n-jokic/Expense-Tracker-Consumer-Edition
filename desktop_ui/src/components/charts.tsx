@@ -8,16 +8,17 @@ import { fromEur } from '../app/money';
 
 /** Deterministic categorical palette; charts pick by index, never at random. */
 export const CHART_PALETTE = [
-  '#0f5c5c', '#175cd3', '#b54708', '#6941c6', '#067647', '#b42318', '#dd2590',
+  'var(--chart-1)', 'var(--chart-2)', 'var(--chart-3)', 'var(--chart-4)', 'var(--chart-5)', 'var(--chart-6)', 'var(--chart-7)',
+  'var(--chart-8)',
 ] as const;
 
 export type ChartTone = 'positive' | 'negative' | 'warn' | 'neutral';
 
 export const CHART_TONE_COLORS: Record<ChartTone, string> = {
-  positive: '#067647',
-  negative: '#b42318',
-  warn: '#b54708',
-  neutral: '#0f5c5c',
+  positive: 'var(--good)',
+  negative: 'var(--danger)',
+  warn: 'var(--warn)',
+  neutral: 'var(--accent)',
 };
 
 /** Scale helper: maps a value onto the padded pixel box, keeping 0 in view. */
@@ -26,14 +27,12 @@ function makeScaler(min: number, max: number, from: number, to: number) {
   return (value: number) => to - ((value - min) / span) * (to - from);
 }
 
-function Legend({ items }: { items: Array<{ label: string; color?: string; swatch?: 'outline' }> }) {
+function Legend({ items }: { items: Array<{ label: string; color?: string }> }) {
   return (
     <figcaption className="chart-caption">
       {items.map((item) => (
         <span key={item.label}>
-          {item.swatch === 'outline'
-            ? <i className="chart-swatch chart-swatch-outline" aria-hidden="true" />
-            : <i className="chart-swatch" style={{ background: item.color }} aria-hidden="true" />}
+          <i className="chart-swatch" style={{ background: item.color }} aria-hidden="true" />
           {item.label}
         </span>
       ))}
@@ -294,74 +293,6 @@ export function DonutChart({ slices, ariaLabel }: {
         </g>
       </svg>
       <Legend items={slices.map((slice, index) => ({ label: `${slice.label} ${fromEur(slice.value)}`, color: CHART_PALETTE[index % CHART_PALETTE.length] }))} />
-    </figure>
-  );
-}
-
-export function GroupedBarsChart({ groups, ariaLabel }: {
-  groups: Array<{ label: string; bars: Array<{ value: number; tone?: ChartTone; ghost?: boolean }> }>;
-  ariaLabel: string;
-}) {
-  if (groups.length === 0) return null;
-  const width = 320;
-  const height = 150;
-  const padL = 8;
-  const padR = 8;
-  const padT = 8;
-  const padB = 22;
-  const max = Math.max(...groups.flatMap((group) => group.bars.map((bar) => bar.value)), 0);
-  const yFor = makeScaler(0, max, padT, height - padB);
-  const slot = (width - padL - padR) / groups.length;
-  const barWidth = Math.min((slot * 0.7) / Math.max(groups[0].bars.length, 1), 28);
-  return (
-    <figure className="chart-figure">
-      <svg role="img" aria-label={ariaLabel} viewBox={`0 0 ${width} ${height}`} focusable="false">
-        <line className="chart-axis" x1={padL} y1={height - padB} x2={width - padR} y2={height - padB} />
-        {groups.map((group, groupIndex) => {
-          const groupX = padL + groupIndex * slot;
-          const innerSlot = slot / Math.max(group.bars.length, 1);
-          return (
-            <g key={group.label}>
-              {group.bars.map((bar, barIndex) => {
-                const barHeight = Math.max(yFor(0) - yFor(bar.value), 0);
-                const x = groupX + barIndex * innerSlot + (innerSlot - barWidth) / 2;
-                return bar.ghost ? (
-                  <rect
-                    key={`${group.label}-ghost-${barIndex}`}
-                    x={x.toFixed(2)}
-                    y={(height - padB - barHeight).toFixed(2)}
-                    width={barWidth.toFixed(2)}
-                    height={barHeight.toFixed(2)}
-                    rx={2}
-                    fill="none"
-                    stroke={CHART_TONE_COLORS.neutral}
-                    strokeDasharray="3 3"
-                  >
-                    <title>{`${group.label} budget: ${fromEur(bar.value)}`}</title>
-                  </rect>
-                ) : (
-                  <rect
-                    key={`${group.label}-actual-${barIndex}`}
-                    x={x.toFixed(2)}
-                    y={(height - padB - barHeight).toFixed(2)}
-                    width={barWidth.toFixed(2)}
-                    height={barHeight.toFixed(2)}
-                    rx={2}
-                    fill={CHART_TONE_COLORS[bar.tone ?? 'neutral']}
-                  >
-                    <title>{`${group.label}: ${fromEur(bar.value)}`}</title>
-                  </rect>
-                );
-              })}
-              <text className="chart-label" x={(groupX + slot / 2).toFixed(2)} y={height - 8} textAnchor="middle">{truncate(group.label)}</text>
-            </g>
-          );
-        })}
-      </svg>
-      <Legend items={[
-        { label: 'Budget (outline)', swatch: 'outline' as const },
-        { label: 'Actual' },
-      ]} />
     </figure>
   );
 }

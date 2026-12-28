@@ -27,13 +27,12 @@ export function WealthPage({ client, live, csrfToken = null }: { client: ApiClie
     });
   }, [client, live]);
 
-  if (!live) return <main className="page" id="main-content"><p className="eyebrow">Expense Tracker 2.0</p><h1>Wealth</h1><EmptyState message="Wealth is ready for the next feature slice." /></main>;
+  if (!live) return <main className="page" id="main-content"><h1>Wealth</h1><EmptyState message="Wealth is ready for the next feature slice." /></main>;
   if (error) return <main className="page" id="main-content"><ErrorState message={error} /></main>;
   if (!wealth) return <main className="page" id="main-content"><LoadingState message="Loading your net worth…" /></main>;
 
   return (
     <main className="page" id="main-content">
-      <p className="eyebrow">Expense Tracker 2.0</p>
       <h1>Wealth</h1>
       <p className="muted">{wealth.as_of} · your private balance sheet</p>
       <div className="kpi-grid">

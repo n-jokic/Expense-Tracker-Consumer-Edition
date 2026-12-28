@@ -95,7 +95,6 @@ export function IncomePage({ client, live, csrfToken }: {
   if (!live) {
     return (
       <main className="page" id="main-content">
-        <p className="eyebrow">Expense Tracker 2.0</p>
         <h1>Income</h1>
         <EmptyState message="Income is ready for the native session." />
       </main>
@@ -194,7 +193,6 @@ export function IncomePage({ client, live, csrfToken }: {
 
   return (
     <main className="page" id="main-content">
-      <p className="eyebrow">Expense Tracker 2.0</p>
       <h1>Income</h1>
       <div className="kpi-grid">
         <section className="state-card"><p className="muted">income in this month</p><strong className="kpi-value">{fromEur(income.total_eur)}</strong></section>
