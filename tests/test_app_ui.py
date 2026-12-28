@@ -5,7 +5,7 @@ hub, persisted household invite code, and expense-history pagination.
 
 import os
 import sys
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta, timezone
 
 import pytest
 from streamlit.testing.v1 import AppTest
@@ -171,7 +171,9 @@ def test_logged_salary_is_a_raise_only_when_it_is_worth_more(
     """NJO-32: 1100 USD is not a raise over 1000 EUR."""
     save_settings(ui_user, {
         "salary_active": True, "salary_amount": 1000.0, "salary_currency": "EUR",
-        "currency_rates": {"USD": 1.25}})
+        "currency_rates": {"USD": 1.25},
+        # The page would otherwise fetch live rates and replace this one.
+        "rates_updated_at": datetime.now(timezone.utc)})
     at = _authenticated(ui_user)
     at.switch_page(os.path.join(APP_DIR, "app_pages", "log_income.py"))
     at.run()
