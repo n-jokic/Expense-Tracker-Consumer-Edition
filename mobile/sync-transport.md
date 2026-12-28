@@ -70,7 +70,11 @@ Status: **normative** for the phone client and the desktop API.
    edit from a PC edit. Both versions are kept for the user to choose.
 9. The category of an expense comes from the PC's list
    (`bootstrap.taxonomy.categories`). It is free text only before the first pairing.
-10. An entry that the PC rejects stays queued. The app shows it with the reason
+10. The category budgets come with every sync in `bootstrap.budgets`, as the
+   PC's full list. The phone only reads them; they change on the PC. An older PC
+   sends no list, and the phone then behaves as if no category budget exists. An
+   older phone ignores the list.
+11. An entry that the PC rejects stays queued. The app shows it with the reason
    until the user corrects it.
 
 ## Unknown fields

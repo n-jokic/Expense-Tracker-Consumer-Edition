@@ -32,7 +32,7 @@ from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from db import (init_db, complete_pairing, device_by_token, touch_device_sync,
-                new_sync_cursor, bump_data_revision, get_settings, effective_taxonomy,
+                new_sync_cursor, bump_data_revision, get_settings, get_budgets, effective_taxonomy,
                 get_data_revision, get_household_by_member,
                 get_sync_conflicts, resolve_sync_conflict_atomic)
 from utils import get_rates
@@ -369,7 +369,8 @@ def bootstrap(request: Request, authorization: Optional[str] = Header(default=No
     Returns everything a client needs before its first delta sync: an
     explicit non-secret settings subset, the CANONICAL rates
     JSON (same engine as desktop money math), the effective per-user
-    taxonomy (honoring renames/deletes), and the current data revision so
+    taxonomy (honoring renames/deletes), the category budgets (read-only on
+    the phone: their integer ids cannot sync), and the current data revision so
     the client can detect divergence. Read-only; requires a valid token.
     """
     init_db()
@@ -378,6 +379,9 @@ def bootstrap(request: Request, authorization: Optional[str] = Header(default=No
     settings = get_settings(uid)
     mobile_settings = {key: settings.get(key) for key in _MOBILE_SETTINGS_KEYS}
     cats, cats_dict = effective_taxonomy(uid)
+    # Old rows can hold NULLs. Without a month or category a budget counts nowhere.
+    budgets = get_budgets(uid).dropna(subset=["year", "month", "category"]).fillna(
+        {"subcategory": "", "budgeted_eur": 0.0})
     household = get_household_by_member(uid)
     membership_key = (f"{household['id']}:{household.get('membership_revision', 0)}"
                       if household else "")
@@ -390,6 +394,10 @@ def bootstrap(request: Request, authorization: Optional[str] = Header(default=No
         "settings": mobile_settings,
         "rates": get_rates(settings),
         "taxonomy": {"categories": cats, "subcategories": cats_dict},
+        "budgets": [{"year": int(b["year"]), "month": int(b["month"]),
+                     "category": b["category"], "subcategory": b["subcategory"],
+                     "budgeted_eur": float(b["budgeted_eur"])}
+                    for b in budgets.to_dict("records")],
         "server_time": datetime.now(timezone.utc).isoformat(),
     }
 

@@ -17,7 +17,7 @@ export default function HomeScreen() {
   const summary = expenseSummary({
     expenses: expenses.map((row) => ({ date: row.createdAt.slice(0, 10), amount_eur: row.amountEur, category: row.category })),
     income: incomes.map((row) => ({ date: row.createdAt.slice(0, 10), actual_eur: row.amountEur })),
-    budgets: [],
+    budgets: bootstrap?.budgets ?? [],
     settings: {
       fun_money: numberSetting(settings.fun_money),
       monthly_budget: numberSetting(settings.monthly_budget),
@@ -31,7 +31,6 @@ export default function HomeScreen() {
     loans: loans.map((row) => ({ principal_eur: row.principalEur })),
     holdings: holdings.map((row) => ({ cost_eur: row.costEur })),
   });
-  // Category budgets do not come to the phone, so only an overall budget gives "left to spend".
   const hasBudget = summary.budget_total_eur > 0;
   const left = summary.budget_remaining_eur;
   const now = new Date();
@@ -58,7 +57,7 @@ export default function HomeScreen() {
               </Text>
             </>
           ) : (
-            <Text style={{ color: colors.muted }}>Set an overall monthly budget on the PC and sync to see what is left to spend.</Text>
+            <Text style={{ color: colors.muted }}>Set a budget on the PC and sync to see what is left to spend.</Text>
           )}
         </Panel>
         <View style={styles.numbers}>

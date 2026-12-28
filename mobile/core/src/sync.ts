@@ -12,6 +12,8 @@
  *    fields exactly as the ORM serializes them.
  */
 
+export type BudgetJson = { year: number; month: number; category: string; subcategory: string; budgeted_eur: number };
+
 export type BootstrapJson = {
   user_id: number;
   household_id?: number | null;
@@ -21,6 +23,8 @@ export type BootstrapJson = {
   settings: Record<string, unknown>;
   rates: Record<string, number>;
   taxonomy: { categories: string[]; subcategories: Record<string, string[]> };
+  /** Category budgets of all months, read-only on the phone. An older PC does not send them. */
+  budgets?: BudgetJson[];
   server_time: string;
 };
 
@@ -71,6 +75,7 @@ export function parseBootstrap(raw: unknown): BootstrapJson {
     server_time: String(b.server_time),
   };
   if ("household_id" in b) parsed.household_id = householdId;
+  if (Array.isArray(b.budgets)) parsed.budgets = b.budgets as BudgetJson[];
   if (typeof b.household_membership === "string") {
     parsed.household_membership = b.household_membership;
   }
