@@ -118,13 +118,14 @@ def row_revision(row, related=None) -> str:
     return canonical_request_hash({"row": fields, "related": related})
 
 
-def check_revision(if_match: str | None, current: str) -> None:
+def check_revision(if_match: str | None, current: str,
+                   area: str = "PLAN") -> None:
     if if_match is None:
-        raise PlanCommandError(428, "PLAN_REVISION_REQUIRED",
+        raise PlanCommandError(428, f"{area}_REVISION_REQUIRED",
                                "If-Match revision is required")
     if if_match.strip().strip('"') != current:
         raise PlanCommandError(
-            409, "PLAN_REVISION_CONFLICT",
+            409, f"{area}_REVISION_CONFLICT",
             "This was changed elsewhere, so nothing was saved. Check the "
             "current values and try again.")
 

@@ -102,6 +102,7 @@ function baseClient(overrides: Partial<Record<keyof ApiClient, unknown>> = {}) {
       mutationResult('Model deactivated — nothing was deleted.')),
     discardMlModel: vi.fn().mockResolvedValue(mutationResult('Candidate discarded.')),
     aiSettings: vi.fn().mockResolvedValue(aiData),
+    categories: vi.fn().mockResolvedValue({ categories: [], revision: 'c1' }),
     updateAiSettings: vi.fn().mockResolvedValue(mutationResult('AI settings saved.')),
     testAiSummary: vi.fn().mockResolvedValue(
       { ok: true, summary: 'You spent 123 EUR.', message: null }),
