@@ -144,6 +144,12 @@ export type HistoryExpense = {
   id: string; date: string | null; category: string; subcategory: string; description: string;
   amount: number; currency: string; amount_eur: number; notes: string; revision: string;
 };
+// Order email candidates. `uid` names the unread email of a fetched one.
+export type EmailCandidate = {
+  description: string; amount: number; category: string; subcategory: string; date: string | null;
+  confidence: number; source_email: string | null; uid: string | null;
+};
+export type FetchedEmails = { candidates: EmailCandidate[]; checked: number; uids_without_candidates: string[] };
 export type ExpenseHistory = { total: number; offset: number; items: HistoryExpense[] };
 export type ExpenseHistoryQuery = {
   search?: string; categories?: string[]; currencies?: string[];
@@ -636,6 +642,9 @@ export type AuditLogParams = { limit?: number; action?: string; agentOnly?: bool
 // EUR as stored (amount_eur columns; settings fun money/bonuses are EUR).
 export type FunMoneyBlock = {
   spent_eur: number; allowance_eur: number; bonus_eur: number; progress_ratio: number;
+  // The edit form (NJO-14): `base_eur` is the allowance without a bonus.
+  base_eur: number; categories: string[]; category_options: string[];
+  queued_bonuses: Array<{ month: string; amount_eur: number }>; revision: string;
 };
 export type EarnedMilestoneRef = { id: string; earned_at: string | null };
 export type MilestonesBlock = {
@@ -650,7 +659,7 @@ export type UnlockItem = { id: string; title: string; icon: string; earned_at: s
 export type CustomMilestoneItem = {
   id: string; title: string; metric: string; metric_label: string;
   target: number; reward_eur: number; value: number; progress: number;
-  achieved: boolean; achieved_at: string | null;
+  achieved: boolean; achieved_at: string | null; revision: string;
 };
 export type RewardsResponse = {
   as_of: string;
@@ -660,6 +669,7 @@ export type RewardsResponse = {
   badges: BadgeCard[];
   recent_unlocks: UnlockItem[];
   custom_milestones: CustomMilestoneItem[];
+  metrics: Array<{ id: string; label: string }>;
 };
 export type ImportSuggestion = {
   source: string; category: string; subcategory: string;
@@ -941,6 +951,16 @@ export function createApiClient(baseUrl = '') {
       currencies.forEach((currency) => params.append('currency', currency));
       return get<ExpenseHistory>(`/api/web/v1/activity/history?${params.toString()}`);
     },
+    parseEmail: (text: string, csrfToken: string) => post<{ candidates: EmailCandidate[] }>('/api/web/v1/activity/email/parse', { text }, csrfToken),
+    fetchEmails: (csrfToken: string) => post<FetchedEmails>('/api/web/v1/activity/email/fetch', {}, csrfToken),
+    markEmailsSeen: async (uids: string[], csrfToken: string) => {
+      const response = await fetch(`${baseUrl}/api/web/v1/activity/email/seen`, {
+        method: 'POST', credentials: 'include',
+        headers: { 'Content-Type': 'application/json', 'X-CSRF-Token': csrfToken },
+        body: JSON.stringify({ uids }),
+      });
+      if (!response.ok) throw await requestError(response);
+    },
     updateExpense: (id: string, body: ExpensePatchInput, csrfToken: string, revision: string, idempotencyKey?: string) => patch<MutationResponse>(`/api/web/v1/activity/expenses/${encodeURIComponent(id)}`, body, csrfToken, revision, idempotencyKey),
     deleteExpense: (id: string, csrfToken: string, revision: string, idempotencyKey?: string) => remove<MutationResponse>(`/api/web/v1/activity/expenses/${encodeURIComponent(id)}`, csrfToken, revision, idempotencyKey),
     trashExpenses: (items: Array<{ id: string; revision: string }>, csrfToken: string, idempotencyKey?: string) => post<MutationResponse>('/api/web/v1/activity/expenses/trash', { items }, csrfToken, idempotencyKey),
@@ -1193,6 +1213,14 @@ export function createApiClient(baseUrl = '') {
       return get<AuditLogResponse>(`/api/web/v1/audit-log${suffix ? `?${suffix}` : ''}`);
     },
     rewards: () => get<RewardsResponse>('/api/web/v1/rewards'),
+    checkRewards: (csrfToken: string) =>
+      post<{ awarded: Array<{ title: string; icon: string; reward_eur: number }> }>('/api/web/v1/rewards/check', {}, csrfToken),
+    saveFunMoney: (body: { amount_eur: number; categories: string[] }, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      post<MutationResponse>('/api/web/v1/rewards/fun-money', body, csrfToken, idempotencyKey, revision),
+    addMilestone: (body: { title: string; metric: string; target: number; reward_eur: number }, csrfToken: string, idempotencyKey?: string) =>
+      post<MutationResponse>('/api/web/v1/rewards/milestones', body, csrfToken, idempotencyKey),
+    deleteMilestone: (id: string, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      remove<MutationResponse>(`/api/web/v1/rewards/milestones/${encodeURIComponent(id)}`, csrfToken, revision, idempotencyKey),
     dashboardCatalog: () => get<DashboardCatalog>('/api/web/v1/dashboard-catalog'),
     dashboards: () => get<Dashboard[]>('/api/web/v1/dashboards'),
     dashboard: (id: string) => get<Dashboard>(`/api/web/v1/dashboards/${encodeURIComponent(id)}`),

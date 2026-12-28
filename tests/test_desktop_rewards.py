@@ -31,15 +31,18 @@ TODAY = date.today()
 _MONTH_KEY = f"{TODAY.year:04d}-{TODAY.month:02d}"
 
 _TOP_FIELDS = {"as_of", "fun_money", "streak", "best_streak", "milestones",
-               "badges", "recent_unlocks", "custom_milestones"}
-_FUN_FIELDS = {"spent_eur", "allowance_eur", "bonus_eur", "progress_ratio"}
+               "badges", "recent_unlocks", "custom_milestones", "metrics"}
+_FUN_FIELDS = {"spent_eur", "allowance_eur", "bonus_eur", "progress_ratio",
+               "base_eur", "categories", "category_options", "queued_bonuses",
+               "revision"}
 _MILESTONES_FIELDS = {"catalog_total", "earned_count", "earned", "next_hint"}
 _EARNED_FIELDS = {"id", "earned_at"}
 _BADGE_FIELDS = {"id", "title", "icon", "desc", "reward_eur", "earned",
                  "earned_at", "progress_hint"}
 _UNLOCK_FIELDS = {"id", "title", "icon", "earned_at"}
 _CUSTOM_FIELDS = {"id", "title", "metric", "metric_label", "target",
-                  "reward_eur", "value", "progress", "achieved", "achieved_at"}
+                  "reward_eur", "value", "progress", "achieved", "achieved_at",
+                  "revision"}
 
 
 def _user(suffix: str) -> int:
@@ -58,7 +61,7 @@ def _client(user_id: int) -> TestClient:
         return {"user_id": user_id}
 
     from server.desktop.rewards import register_rewards_routes
-    register_rewards_routes(app, web_current_user)
+    register_rewards_routes(app, web_current_user, web_current_user)
     return TestClient(app)
 
 
