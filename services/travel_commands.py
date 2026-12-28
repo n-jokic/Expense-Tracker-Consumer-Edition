@@ -122,6 +122,22 @@ class TravelIdempotencyUnknownOutcome(TravelCommandError):
     status = 409
 
 
+class TravelRevisionRequired(TravelCommandError):
+    status = 428
+
+
+class TravelRevisionConflict(TravelCommandError):
+    status = 409
+
+
+def _expected_revision(if_match: str | None) -> str:
+    if if_match is None:
+        raise TravelRevisionRequired({
+            "code": "TRIP_REVISION_REQUIRED",
+            "message": "If-Match revision is required"})
+    return if_match.strip().strip('"')
+
+
 _ENGINE_ERRORS = ErrorMap(
     on_conflict=lambda exc: TravelIdempotencyConflict(dict(_CONFLICT_DETAIL)),
     on_invalid=lambda exc: TravelIdempotencyInvalid(
@@ -208,6 +224,12 @@ def _map_delegate_error(exc: Exception) -> Exception | None:
     still applies)."""
     if isinstance(exc, TravelCommandError):
         return exc
+    from db import StaleTripError
+    if isinstance(exc, StaleTripError):
+        return TravelRevisionConflict({
+            "code": "TRIP_REVISION_CONFLICT",
+            "message": "This trip was changed elsewhere, so nothing was "
+                       "saved. Check the current values and try again."})
     if isinstance(exc, ValueError):
         return TravelRejected({
             "code": "MUTATION_REJECTED", "message": str(exc)})
@@ -374,6 +396,7 @@ def create_trip(user_id: int, *, name: str, destination: str = "",
 def update_trip(user_id: int, trip_id: str, *, checklist=None,
                 destination=None, participants=None,
                 latitude: float | None = None, longitude: float | None = None,
+                if_match: str | None = None,
                 idempotency_key: str | None = None) -> TravelOutcome:
     """The ONLY legacy-sent update keys: checklist_json (packing checklist
     add/toggle) and destination + participants_json (the destination pick).
@@ -387,6 +410,7 @@ def update_trip(user_id: int, trip_id: str, *, checklist=None,
     guard — so the claim releases and a same-key retry rejects again)."""
     payload = {"trip_id": str(trip_id), "checklist": checklist,
                "destination": destination, "participants": participants}
+    expected = _expected_revision(if_match)
     if latitude is not None or longitude is not None:
         payload |= {"latitude": latitude, "longitude": longitude}
 
@@ -423,7 +447,8 @@ def update_trip(user_id: int, trip_id: str, *, checklist=None,
 
     def _execute(updates: dict) -> TravelOutcome:
         import db as db_module
-        if not db_module.update_trip(int(user_id), str(trip_id), updates):
+        if not db_module.update_trip(int(user_id), str(trip_id), updates,
+                                     expected):
             raise TravelNotFound({
                 "code": "TRIP_NOT_FOUND", "message": "Trip not found."})
         revision = db_module.bump_data_revision(int(user_id))
@@ -440,6 +465,7 @@ def update_trip(user_id: int, trip_id: str, *, checklist=None,
 
 
 def delete_trip(user_id: int, trip_id: str, *,
+                if_match: str | None = None,
                 idempotency_key: str | None = None) -> TravelOutcome:
     """Soft-delete a trip and unlink its expenses (db.delete_trip: deleted_at
     stamp, revision+1, the user's Expense rows dereferenced — all in the
@@ -448,10 +474,11 @@ def delete_trip(user_id: int, trip_id: str, *,
     owner's trip) is the typed 404 TRIP_NOT_FOUND; a keyed SUCCESS replays
     byte-identically while a keyless delete-again reports the 404."""
     payload = {"trip_id": str(trip_id)}
+    expected = _expected_revision(if_match)
 
     def _execute(_validated) -> TravelOutcome:
         import db as db_module
-        if not db_module.delete_trip(int(user_id), str(trip_id)):
+        if not db_module.delete_trip(int(user_id), str(trip_id), expected):
             raise TravelNotFound({
                 "code": "TRIP_NOT_FOUND", "message": "Trip not found."})
         revision = db_module.bump_data_revision(int(user_id))

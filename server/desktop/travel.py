@@ -38,7 +38,7 @@ _ERROR_RESPONSES = {status: {"model": ErrorResponse}
 # Travel mutations add 400 (IDEMPOTENCY_KEY_INVALID) and 409 (key reuse /
 # unknown outcome) to the read set — household precedent.
 _TRAVEL_MUTATION_ERROR_RESPONSES = _error_responses(
-    400, 401, 403, 404, 405, 409, 422, 500)
+    400, 401, 403, 404, 405, 409, 422, 428, 500)
 
 # MutationResponse.affected_ids caps the WIRE list at 10; travel commands
 # touch at most one id, but the cap stays deterministic for safety.
@@ -382,6 +382,7 @@ def register_travel_routes(
     def update_trip(
         trip_id: _TRIP_ID,
         body: TravelUpdateRequest,
+        if_match: str | None = Header(default=None, alias="If-Match"),
         idempotency_key: str | None = Header(
             default=None, alias="Idempotency-Key"),
         user: dict[str, Any] = Depends(csrf_guard),
@@ -392,7 +393,7 @@ def register_travel_routes(
                 destination=body.destination,
                 participants=body.participants,
                 latitude=body.latitude, longitude=body.longitude,
-                idempotency_key=idempotency_key)
+                if_match=if_match, idempotency_key=idempotency_key)
         except travel_commands.TravelCommandError as exc:
             raise HTTPException(status_code=exc.status,
                                 detail=exc.detail) from exc
@@ -407,13 +408,14 @@ def register_travel_routes(
     def delete_trip(
         trip_id: _TRIP_ID,
         body: TravelActionRequest,
+        if_match: str | None = Header(default=None, alias="If-Match"),
         idempotency_key: str | None = Header(
             default=None, alias="Idempotency-Key"),
         user: dict[str, Any] = Depends(csrf_guard),
     ) -> TravelMutationResponse:
         try:
             outcome = travel_commands.delete_trip(
-                int(user["user_id"]), trip_id,
+                int(user["user_id"]), trip_id, if_match=if_match,
                 idempotency_key=idempotency_key)
         except travel_commands.TravelCommandError as exc:
             raise HTTPException(status_code=exc.status,

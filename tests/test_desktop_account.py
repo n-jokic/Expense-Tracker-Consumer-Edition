@@ -1,10 +1,12 @@
 """NJO-14 — account and category settings on the desktop."""
 
+from collections import defaultdict, deque
 from datetime import date
 
 import pytest
 from fastapi.testclient import TestClient
 
+import auth
 import db
 from auth import hash_password, login_user
 from desktop_client import API, code as _code
@@ -95,18 +97,41 @@ def test_sign_out_allows_a_new_sign_in(desktop):
 
 def test_delete_account_needs_the_word_and_ends_every_session(desktop):
     desktop.expense()
-    assert _code(desktop.post("/account/delete", {"confirm": "delete"})) == (
-        422, "VALIDATION_ERROR")
+    for body in ({"confirm": "delete", "current_password": "test1234"},
+                 {"confirm": "DELETE"}):
+        assert _code(desktop.post("/account/delete", body)) == (
+            422, "VALIDATION_ERROR")
+    wrong = desktop.post("/account/delete", {
+        "confirm": "DELETE", "current_password": "wrong"})
+    assert _code(wrong) == (422, "MUTATION_REJECTED")
     assert db.username_exists("desktop_account")
-    assert desktop.post("/account/delete", {"confirm": "DELETE"}).status_code == 200
+    assert desktop.post("/account/delete", {
+        "confirm": "DELETE", "current_password": "test1234"}).status_code == 200
     assert not db.username_exists("desktop_account")
     assert db.get_expenses(desktop.user_id).empty
     assert desktop.client.get(f"{API}/session").json()["authenticated"] is False
 
 
 @pytest.mark.parametrize("path, body", [
-    ("/account/password", {"current_password": "test1234", "new_password": "better5678"}),
+    ("/account/password", {"new_password": "better5678"}),
     ("/account/delete", {"confirm": "DELETE"}),
+])
+def test_wrong_passwords_are_limited_like_the_sign_in(
+        desktop, monkeypatch, path, body):
+    monkeypatch.setattr(auth, "_attempts", defaultdict(deque))
+    for _ in range(auth.MAX_ATTEMPTS):
+        response = desktop.post(path, {**body, "current_password": "wrong"})
+        assert "incorrect" in response.json()["error"]["message"]
+    response = desktop.post(path, {**body, "current_password": "test1234"})
+    assert response.status_code == 422
+    assert "Too many attempts" in response.json()["error"]["message"]
+    assert not login_user("desktop_account", "test1234")[0]
+    assert db.username_exists("desktop_account")
+
+
+@pytest.mark.parametrize("path, body", [
+    ("/account/password", {"current_password": "test1234", "new_password": "better5678"}),
+    ("/account/delete", {"confirm": "DELETE", "current_password": "test1234"}),
     (CATEGORIES, {"name": "Coffee"}),
 ])
 def test_writes_need_the_csrf_token(desktop, path, body):

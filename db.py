@@ -2640,12 +2640,22 @@ def add_trip(user_id, row):
     return trip_id
 
 
-def update_trip(user_id, trip_id, updates):
+class StaleTripError(Exception):
+    """The trip changed after the caller read it."""
+
+
+def _check_trip_revision(trip, expected):
+    if expected is not None and str(int(trip.revision or 0)) != expected:
+        raise StaleTripError()
+
+
+def update_trip(user_id, trip_id, updates, expected_revision=None):
     with get_session() as s:
         obj = (s.query(Trip).filter(Trip.id == str(trip_id),
                                     Trip.user_id == user_id).first())
         if not obj:
             return False
+        _check_trip_revision(obj, expected_revision)
         for k, v in updates.items():
             if hasattr(obj, k) and k not in ("id", "user_id", "revision",
                                              "created_at", "updated_at",
@@ -2657,11 +2667,12 @@ def update_trip(user_id, trip_id, updates):
     return True
 
 
-def delete_trip(user_id, trip_id):
+def delete_trip(user_id, trip_id, expected_revision=None):
     with get_session() as s:
         obj = s.query(Trip).filter(Trip.id == str(trip_id),
                                    Trip.user_id == user_id).first()
         if obj and obj.deleted_at is None:
+            _check_trip_revision(obj, expected_revision)
             now = _utcnow()
             obj.deleted_at = now
             obj.updated_at = now
@@ -3998,8 +4009,16 @@ def _random_invite_code(length=8):
     return "".join(secrets.choice(alphabet) for _ in range(length))
 
 
+def _lock_membership(session, user_id):
+    """Take the write lock before the membership is read, so that requests at
+    the same moment run one after the other (NJO-58)."""
+    session.query(User).filter(User.id == user_id).update(
+        {User.household_id: User.household_id}, synchronize_session=False)
+
+
 def create_household(user_id, name):
     with get_session() as s:
+        _lock_membership(s, user_id)
         user = s.query(User).filter(User.id == user_id).first()
         if user is None:
             raise ValueError("User not found.")
@@ -4181,6 +4200,7 @@ def regenerate_invite_code(user_id):
     """Rotate the household's invite code (revokes the old one). Returns the
     new code or None when the user has no household."""
     with get_session() as s:
+        _lock_membership(s, user_id)
         u = s.query(User).filter(User.id == user_id).first()
         if not u or not u.household_id:
             return None
@@ -4210,6 +4230,7 @@ def regenerate_invite_code(user_id):
 
 def join_household(user_id, invite_code):
     with get_session() as s:
+        _lock_membership(s, user_id)
         hh = s.query(Household).filter(Household.invite_code == invite_code.strip().upper()).first()
         if not hh:
             return False
@@ -4270,6 +4291,7 @@ def get_household_members(household_id):
 
 def leave_household(user_id):
     with get_session() as s:
+        _lock_membership(s, user_id)
         u = s.query(User).filter(User.id == user_id).first()
         if not u:
             return False

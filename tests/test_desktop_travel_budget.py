@@ -201,7 +201,8 @@ def test_a_stored_trip_from_long_ago_still_loads_and_can_be_deleted(travel, star
         "envelope_eur": 100.0})
     trip = _trips(travel)["Old"]
     assert (trip["pace_series"], trip["spent_eur"]) == ([], 20.0)
-    assert travel.send("POST", f"/trips/{trip_id}/delete", {}).status_code == 200
+    assert travel.send("POST", f"/trips/{trip_id}/delete", {},
+                       rev=str(trip["revision"])).status_code == 200
     assert _trips(travel) == {}
 
 
@@ -247,10 +248,10 @@ def test_place_and_weather_send_only_the_search_and_the_trip_window(
 
     update = f"/trips/{trip}/update"
     assert travel.send("POST", update, {
-        "latitude": 38.7, "longitude": -9.1}).status_code == 422
+        "latitude": 38.7, "longitude": -9.1}, rev="1").status_code == 422
     assert travel.send("POST", update, {
         "destination": "Lisbon, Portugal", "latitude": 38.7,
-        "longitude": -9.1}).status_code == 200
+        "longitude": -9.1}, rev="1").status_code == 200
     saved = _trips(travel)["Secret name"]
     assert (saved["destination"], saved["latitude"], saved["longitude"]) == (
         "Lisbon, Portugal", 38.7, -9.1)
@@ -267,7 +268,7 @@ def test_place_and_weather_send_only_the_search_and_the_trip_window(
         404, "TRIP_NOT_FOUND")
 
     # Another destination without coordinates: the old weather must go.
-    travel.send("POST", update, {"destination": "Porto"})
+    travel.send("POST", update, {"destination": "Porto"}, rev="2")
     assert _trips(travel)["Secret name"]["latitude"] is None
 
 

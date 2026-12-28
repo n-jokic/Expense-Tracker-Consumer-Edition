@@ -89,6 +89,8 @@ export function TravelPage({ client, live, csrfToken }: {
     } catch (reason) {
       // Server guard messages surface verbatim (exact legacy wording).
       setFormError(reason instanceof Error ? reason.message : 'The operation failed.');
+      // The trip changed elsewhere: show its current state.
+      if ((reason as { code?: string }).code === 'TRIP_REVISION_CONFLICT') await refresh();
     } finally {
       setBusyScope(null);
     }
@@ -123,7 +125,7 @@ export function TravelPage({ client, live, csrfToken }: {
     if (!csrfToken || busy(`travel-delete:${trip.id}`)) return;
     await runMutation(`travel-delete:${trip.id}`, async () => {
       const result = await client.deleteTrip(
-        trip.id, csrfToken as string, operationKey(`travel-delete:${trip.id}`));
+        trip.id, trip.revision, csrfToken as string, operationKey(`travel-delete:${trip.id}`));
       setSavedMessage(result.message || 'Trip deleted.');
       setConfirmDeleteId(null);
       await refresh();
@@ -136,7 +138,7 @@ export function TravelPage({ client, live, csrfToken }: {
     await runMutation(`travel-checklist:${trip.id}`, async () => {
       await client.updateTrip(trip.id, {
         checklist: [...trip.checklist, { text, done: false }],
-      }, csrfToken as string, operationKey(`travel-checklist:${trip.id}`));
+      }, trip.revision, csrfToken as string, operationKey(`travel-checklist:${trip.id}`));
       setChecklistItem('');
       await refresh();
     });
@@ -148,7 +150,7 @@ export function TravelPage({ client, live, csrfToken }: {
       ? { text: item.text, done: !item.done } : item);
     await runMutation(`travel-checklist:${trip.id}`, async () => {
       await client.updateTrip(trip.id, { checklist: next },
-        csrfToken as string, operationKey(`travel-checklist:${trip.id}`));
+        trip.revision, csrfToken as string, operationKey(`travel-checklist:${trip.id}`));
       await refresh();
     });
   }

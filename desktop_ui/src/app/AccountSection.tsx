@@ -11,6 +11,7 @@ export function AccountSection({ client, csrfToken, onDeleted }: {
   const [current, setCurrent] = useState('');
   const [next, setNext] = useState('');
   const [repeat, setRepeat] = useState('');
+  const [password, setPassword] = useState('');
   const [confirm, setConfirm] = useState('');
   const [deleteError, setDeleteError] = useState<string | null>(null);
   const { busy, error, message, run } = usePlanActions('account', async () => {});
@@ -30,10 +31,10 @@ export function AccountSection({ client, csrfToken, onDeleted }: {
 
   async function deleteAccount(event: FormEvent) {
     event.preventDefault();
-    if (!csrfToken || confirm !== 'DELETE') return;
+    if (!csrfToken || !password || confirm !== 'DELETE') return;
     setDeleteError(null);
     try {
-      await client.deleteAccount(csrfToken);
+      await client.deleteAccount(password, csrfToken);
       onDeleted();
     } catch (reason) {
       setDeleteError(reason instanceof Error ? reason.message : 'Could not delete the account.');
@@ -65,11 +66,14 @@ export function AccountSection({ client, csrfToken, onDeleted }: {
         <summary>Delete my account</summary>
         <form className="state-card activity-form" aria-label="Delete account" onSubmit={deleteAccount}>
           <p className="form-error">This permanently deletes all your data. It cannot be undone.</p>
+          <label htmlFor="account-delete-password">Your password</label>
+          <input id="account-delete-password" type="password" autoComplete="current-password"
+                 value={password} onChange={(event) => setPassword(event.target.value)} />
           <label htmlFor="account-delete">Type DELETE to confirm</label>
           <input id="account-delete" value={confirm} autoComplete="off"
                  onChange={(event) => setConfirm(event.target.value)} />
           {deleteError && <p className="form-error" role="alert">{deleteError}</p>}
-          <button type="submit" disabled={!csrfToken || confirm !== 'DELETE'}>Delete account permanently</button>
+          <button type="submit" disabled={!csrfToken || !password || confirm !== 'DELETE'}>Delete account permanently</button>
         </form>
       </details>
     </section>

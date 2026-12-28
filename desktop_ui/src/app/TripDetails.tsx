@@ -49,7 +49,7 @@ export function TripDetails({ trip, client, csrfToken, onChanged }: {
     if (!csrfToken) return;
     const result = await run('place', (key) => client.updateTrip(trip.id, {
       destination: place.name, latitude: place.latitude, longitude: place.longitude,
-    }, csrfToken, key));
+    }, trip.revision, csrfToken, key));
     if (result !== 'saved') return;
     setPlaces(null);
     setWeather(null);
