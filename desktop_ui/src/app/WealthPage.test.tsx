@@ -97,7 +97,7 @@ describe('WealthPage', () => {
     });
     render(<WealthPage client={client} live />);
     expect(await screen.findByRole('alert')).toHaveTextContent('terms offline');
-    expect(screen.getByRole('heading', { name: 'Portfolio' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Portfolio' })).toBeInTheDocument();
     expect(screen.queryByRole('table', { name: 'Term deposits' })).not.toBeInTheDocument();
   });
 
