@@ -35,7 +35,7 @@ claims below reflect pre-incident review state.
 
 | Legacy capability | New equivalent | Status (pre-incident reviews) |
 |---|---|---|
-| Dashboard (KPIs, attention, recent, charts) | Home route `/` | partial — KPIs/attention/recent + charts (5B); blockers: legacy writes, AI entries, custom panels, household view |
+| Dashboard (KPIs, attention, recent, charts) | Home route `/` | KPIs/attention/recent + charts (5B); periods, household view, one-tap logging and saved charts @NJO-14 |
 | Log expense | Activity route `/activity` | near-full (5A) |
 | Bank import view | Import route `/import` (5A e2e-proven) | partial |
 | Budgets | Plan route `/plan` (5C mutations) | partial |
@@ -141,6 +141,24 @@ Evidence: `tests/test_desktop_rewards_actions.py`, `RewardsPage.test.tsx`.
 Evidence: `tests/test_desktop_household.py`, `HouseholdPage.test.tsx`. Combined
 spending by category and by member is on the desktop page. Two members with the
 same name are shown apart; the legacy page adds them together.
+
+### NJO-14: dashboard
+
+Evidence: `tests/test_desktop_home_overview.py`, `HomePage.test.tsx`, browser
+run `desktop_ui/e2e/home.e2e.ts`.
+
+| Legacy action (`app_pages/dashboard.py`) | Desktop Home |
+|---|---|
+| Month, quarter, year or custom period | yes, for all numbers and charts |
+| Household view | yes. Totals, categories and the largest expenses; personal numbers stay hidden |
+| Income, expenses with the change, saved, after goal funding, savings rate, fixed costs, debt, net worth | yes. Net worth also counts locked term deposits, as on the Wealth page; the legacy dashboard leaves them out |
+| Budget alerts and progress | yes, over or close to the budget, and the budget chart |
+| Upcoming bills, allocation, plan of this month, fun money | yes |
+| One-tap logging, change the amount once, edit the buttons | yes. Changed: the legacy page allows one entry a day with the same text and amount. Here a second tap logs a second entry, and a lost reply never logs twice |
+| Saved charts: show, move, remove | yes. They follow the period |
+| Handoff to Ask | yes, the question is filled in but not sent |
+| Income split rules | on the Income page (NJO-12) |
+| Collapse a panel, card with the AI and model status | not ported. The status is on the Settings page |
 
 ## Accepted slices (pre-incident; work survives in the restored tree)
 

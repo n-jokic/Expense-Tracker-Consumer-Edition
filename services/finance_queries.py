@@ -34,6 +34,7 @@ import finance as fin
 from domain.money import NEAR_LIMIT_THRESHOLD, SAVINGS_GOAL_PCT, SAVINGS_TARGET_PCT
 from domain.periods import (
     Period,
+    custom_period,
     month_bounds,
     month_period,
     month_weights,
@@ -862,13 +863,15 @@ def compare_spending_periods(
 # against HomeChartsResponse.
 
 _CHART_PERIOD_MESSAGE = ("period must be 'current', 'last', 'YYYY-MM', "
-                         "'YYYY-Q1'..'YYYY-Q4', or 'YYYY'")
+                         "'YYYY-Q1'..'YYYY-Q4', 'YYYY', or "
+                         "'YYYY-MM-DD..YYYY-MM-DD'")
 _QUARTER_PATTERN = re.compile(r"^(\d{4})-q([1-4])$")  # spec is lowercased first
 _YEAR_PATTERN = re.compile(r"^(\d{4})$")
 
 
 def parse_chart_period(spec: str | None) -> Period:
-    """Home-chart period grammar: 'current' | 'last' | 'YYYY-MM' | 'YYYY-Q[1-4]' | 'YYYY'.
+    """Home-chart period grammar: 'current' | 'last' | 'YYYY-MM' | 'YYYY-Q[1-4]' | 'YYYY'
+    | 'YYYY-MM-DD..YYYY-MM-DD' (both days included).
 
     Month forms delegate to month_period (domain/periods.py:49-62); quarters
     and years use quarter_period / year_period (domain/periods.py:37-46).
@@ -876,6 +879,12 @@ def parse_chart_period(spec: str | None) -> Period:
     PERIOD_INVALID, mirroring _period() in server/desktop/home_activity.py).
     """
     text = (spec or "current").strip().lower()
+    if ".." in text:  # first and last day, both included
+        try:
+            first, last = (date.fromisoformat(part) for part in text.split(".."))
+            return custom_period(first, last + timedelta(days=1))
+        except (ValueError, OverflowError) as exc:
+            raise ValueError(_CHART_PERIOD_MESSAGE) from exc
     quarter = _QUARTER_PATTERN.match(text)
     if quarter:
         return quarter_period(int(quarter.group(1)), int(quarter.group(2)))
