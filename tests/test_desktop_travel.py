@@ -13,8 +13,8 @@ here are the ones the real desktop app emits.
 The route module (server/desktop/travel.py) started as a thin read-only
 reader over db.get_trips + db.get_expenses: trips are the #14 vacation
 entities (legacy parity reference app_pages/travel.py), and per-trip spend
-is the sum of amount_eur over that user's non-deleted expenses whose trip_id
-points at the trip. Seeding goes through the owning delegates (db.add_trip /
+is the sum of amount_eur over that user's non-deleted expenses that belong
+to the trip. Seeding goes through the owning delegates (db.add_trip /
 db.add_expense with trip_id), exactly as tests/test_sync_v4.py seeds. Wave-7
 adds the LEGACY trip mutations on the same module (create / checklist +
 destination + participants update / soft delete with expense unlink) via
@@ -24,7 +24,9 @@ tests pin:
 
 - empty state = zeroed totals + [] trips, closed key sets on both levels;
 - oldest-start-first ordering with undated (NULL start_date) trips LAST;
-- spend aggregation counts ONLY trip-linked, non-deleted expenses;
+- spend counts trip-linked expenses plus, as the legacy page does, expenses
+  in a travel category inside the trip dates (NJO-45; more cases in
+  tests/test_desktop_travel_budget.py);
 - remaining_eur = round(envelope - spent, 2) (can go negative);
 - totals are HEADLINE numbers over ALL of the user's trips regardless of
   limit (legacy parity: app_pages/travel.py renders every trip —
@@ -88,7 +90,10 @@ _TRIP_KEYS = {"id", "name", "destination", "start_date", "end_date",
               "envelope_eur", "envelope_amount", "envelope_currency",
               "dest_currency", "spent_eur", "remaining_eur", "status",
               "revision", "latitude", "longitude", "geocoded_at",
-              "checklist_done", "checklist_total", "checklist"}
+              "checklist_done", "checklist_total", "checklist",
+              "participants", "days", "elapsed_days", "per_day_eur",
+              "planned_to_date_eur", "pace", "pace_series",
+              "savings_gap_eur", "savings_per_month_eur"}
 
 
 @pytest.fixture()

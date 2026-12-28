@@ -31,7 +31,8 @@ test('portfolio: buy, sell, import a broker file and remove a holding', async ({
   await sale.getByLabel(/Quantity to sell/).fill('4');
   await sale.getByLabel(/Price per unit/).fill('150');
   await sale.getByRole('button', { name: 'Confirm sale' }).click();
-  await expect(page.getByRole('alert')).toContainText('stale price');
+  await expect(page.getByRole('alertdialog')).toContainText('more than 10% away from the last known price 100.0000');
+  await page.getByRole('button', { name: 'Do not change it' }).click();
   await sale.getByLabel(/Price per unit/).fill('105');
   await sale.getByLabel(/Tax withheld/).fill('5');
   await sale.getByRole('button', { name: 'Confirm sale' }).click();

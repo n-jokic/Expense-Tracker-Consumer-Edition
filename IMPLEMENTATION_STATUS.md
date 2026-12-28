@@ -36,12 +36,13 @@ claims below reflect pre-incident review state.
 | Legacy capability | New equivalent | Status (pre-incident reviews) |
 |---|---|---|
 | Dashboard (KPIs, attention, recent, charts) | Home route `/` | partial — KPIs/attention/recent + charts (5B); blockers: legacy writes, AI entries, custom panels, household view |
-| Log expense | Activity route `/activity` | near-full (5A) |
+| Log expense | Activity route `/activity` | near-full (5A, NJO-44: coverage table below) |
 | Bank import view | Import route `/import` (5A e2e-proven) | partial |
 | Budgets | Plan route `/plan` (5C mutations) | partial |
 | Savings | Plan route savings section (5D complete incl. verified rework) + terms & interest (5E complete: open/settle/archive/restore + monthly interest post; PlanPage term section; terms e2e) | goal, entry and term edits, trash, projections and charts @NJO-14 (coverage table below) |
 | Recurring/loans/big purchases | Plan route | all actions @NJO-13 (coverage tables below) |
-| Travel / Portfolio+terms / Insights+forecast / Household / Settings+AI | respective routes | Portfolio+terms = wealth @G1 (Option A), portfolio actions @NJO-14 (coverage table below); Insights @G6; Household = full mutations @G2 (share prefs owner-only household-level, join-switch pinned; CAS waived decision 9); Settings = minimal @G3 (currency/rates/display-name; secrets-safe allowlist; CAS waived decision 10); travel/dashboard datasets → waves 6/7 |
+| Travel | `/travel` | all actions @NJO-45 (coverage table below) |
+| Portfolio+terms / Insights+forecast / Household / Settings+AI | respective routes | Portfolio+terms = wealth @G1 (Option A), portfolio actions @NJO-14 (coverage table below); Insights @G6; Household = full mutations @G2 (share prefs owner-only household-level, join-switch pinned; CAS waived decision 9); Settings = minimal @G3 (currency/rates/display-name; secrets-safe allowlist; CAS waived decision 10); travel/dashboard datasets → waves 6/7 |
 | ask, audit_log, rewards, log_income | ask @NJO-11 (`/ask`: read-only answers, budget proposals with idempotent, revision-checked apply; no chat history, charts or agent add/edit/undo cards); audit_log @G4 (GET /audit-log + AuditLogPage); rewards @G5 (GET /rewards + RewardsPage; writes @NJO-14); log_income @NJO-12 (`/income`: log, edit, delete, undo, fixed salary, raises, income cards, auto-allocation rules; idempotent and revision-checked; totals compared with the legacy page in `tests/test_desktop_income.py`; no xlsx export or type filter; phone sync of income rows checked through the sync API, not on a physical phone) | audit_log ✅ (Optionals #52); rewards ✅ (Optionals #55); ask partial; log_income near-full |
 | Dashboards (new 2.0 capability) | `/dashboards` full CRUD | never a deletion basis |
 
@@ -96,6 +97,28 @@ Evidence: `tests/test_desktop_account.py`, `AccountSection.test.tsx`,
 | Add, rename and reorder categories, edit subcategories | yes, one revision covers the whole list |
 | Delete a category and move its entries | yes. A move is refused if both categories have a budget in the same month |
 | Register and first-run setup | no, legacy only |
+
+### NJO-45: action coverage of the travel page
+
+Evidence: `tests/test_desktop_travel.py`, `tests/test_desktop_travel_budget.py`
+(it compares the numbers with the running legacy page), `TravelPage.test.tsx`,
+browser run `desktop_ui/e2e/travel.e2e.ts`. Place search and weather were
+tested with recorded answers, not against the real services.
+
+| Legacy action (`app_pages/travel.py`) | Desktop |
+|---|---|
+| Spending for a month, quarter, year or custom period, per month | yes |
+| Budget share of the period, balance, percent used | yes, in EUR |
+| Vacation savings goal | yes |
+| Yearly budget and the categories that count as travel | yes, revision-checked |
+| New trip with local currency and participants, delete, packing checklist | yes |
+| Pacing: day x of n, amount per day, spending against the even plan | yes |
+| Savings gap and amount per month for an upcoming trip | yes |
+| Destination search (Nominatim) | yes. The chosen place is stored with the trip |
+| Weather for the trip dates (Open-Meteo) | yes, after a click |
+
+Trip spending follows the legacy rule: travel categories inside the trip dates.
+Expenses that are linked to a trip count for that trip only.
 
 ### NJO-14: phones and sync conflicts
 
@@ -166,7 +189,7 @@ restore routes, which need the key only.
 | Deposit, withdraw, create a goal, open, settle, archive and restore a term | yes (5D and 5E) |
 | Edit the target and rate of a goal | yes. The name is changed with Rename |
 | Edit an entry | yes. The EUR value changes only when the amount or currency changes. Date, amount, currency, rate and notes of an entry that a term or a purchase owns are fixed |
-| Move an entry to the trash, restore entries and terms | yes. As in legacy, these actions and an entry edit do not check that the goal or the unallocated cash stays above 0 |
+| Move an entry to the trash, restore entries and terms | yes. If this, or an entry edit, makes the goal or the unallocated cash negative, both apps ask first (NJO-41) |
 | Edit a term deposit | yes, active terms only. **Different on purpose:** a changed amount also debits or credits the goal, so the total stays the same; legacy changes only the term |
 | Progress with locked money, interest earned, average entry, projection | yes. Interest is counted once per goal |
 | Charts: balance, interest rate, projections | yes |
@@ -182,13 +205,35 @@ If-Match.
 | Legacy action (`app_pages/portfolio.py`) | Desktop |
 |---|---|
 | Record a buy with the total paid | yes |
-| Sell units, oldest first, with withheld tax | yes. Two equal sales on one day both count; legacy ignores the second. As in legacy, a price more than 10 % away from the last quote is refused, and the average exchange rate of the buys converts the proceeds |
+| Sell units, oldest first, with withheld tax | yes. Two equal sales on one day both count; legacy ignores the second. Both apps ask before a sale at a price more than 10 % away from the last quote (NJO-43). As in legacy, the average exchange rate of the buys converts the proceeds |
 | Remove a holding | yes, after a confirmation |
 | Import a generic or IBKR file: preview, template, all or nothing | yes. The template download in the packaged app is not checked yet |
 | Refresh prices | yes, on request and once a day at sign-in. A refresh on request saves the quotes together and names the symbols without a quote. Tests use fake quotes; the live price services were not reached |
 | Totals, gain in EUR and %, open lots, trade list | yes |
 | Charts: allocation, value over time | yes. A symbol that is removed and bought again starts a new history |
 | Values in the display currency | no, EUR like the rest of the page |
+
+### NJO-44: action coverage of the log expense page
+
+Evidence: `tests/test_desktop_activity_history.py`,
+`tests/test_desktop_activity_mutations.py`, `LiveActivityPage.test.tsx`,
+browser run `desktop_ui/e2e/activity.e2e.ts`. Every change takes an
+Idempotency-Key, and a change to an existing expense needs its `revision` as
+If-Match (428 without it, 409 when stale).
+
+| Legacy action (`app_pages/log_expense.py`) | Desktop |
+|---|---|
+| Add with date, currency, notes, category and subcategory | yes, the server converts to EUR |
+| Suggest a category and learn from the user's choice | yes |
+| Also save as a recurring template | yes, in the same transaction. An equal active template is reused; undo removes only the expense |
+| Prevent a duplicate (same day, description and EUR amount) | yes, with "Add it anyway"; legacy cannot add it |
+| Search descriptions, filter by category and currency, 25/50/100 rows, newer and older | yes, over all months. The search text is plain text; legacy reads it as a regular expression |
+| Edit all fields | yes, one row at a time; legacy saves several rows together. The EUR value changes only when the amount or currency changes |
+| Move several rows to the trash | yes, all or none |
+| Restore a trashed expense | yes, newest deletion first |
+| Scan a receipt | yes (5A) |
+| Download expenses.xlsx | not on this page yet |
+| Paste an order email, fetch unseen emails | not yet |
 
 ## Accepted slices (pre-incident; work survives in the restored tree)
 
