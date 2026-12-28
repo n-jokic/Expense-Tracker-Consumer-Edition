@@ -268,7 +268,7 @@
 
 ## ADR-032 — Receipts are not uploaded to cloud OCR
 
-**Decision:** The app has no cloud OCR and no setting that suggests it. Both settings pages lost the "Allow cloud OCR fallback" checkbox, and the desktop API rejects the field. This is the safe default of NJO-10, not a final product choice: the owner has not yet decided if receipts may ever be uploaded.
+**Decision:** The app has no cloud OCR and no setting that suggests it. Both settings pages lost the "Allow cloud OCR fallback" checkbox, and the desktop API rejects the field. The owner confirmed this on 2026-12-28 for now; uploads may return later as a new feature.
 
 **Alternatives considered:** Keep the checkbox but disable it; store the opt-in now and build the upload later.
 
