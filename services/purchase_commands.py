@@ -3,7 +3,8 @@ services/purchase_commands.py — FIN-06/FIN-07 purchase-domain commands.
 
 Same unit-of-work discipline as services/commands.py: one logical user
 command = one transaction = one audit group = one revision bump. Pages see
-only CommandResult / CommandError — never SQLAlchemy.
+only CommandResult / CommandError — never SQLAlchemy. A command that gets a
+``session`` leaves the commit and the revision bump to its caller.
 
 Locked financial-model decisions implemented here:
 
@@ -112,7 +113,8 @@ def goal_anchor_ref(s, user_id: int, goal_name: str) -> str | None:
 
 def create_wishlist_target(user_id: int, goal_name: str, *,
                            target_eur: float = 0.0,
-                           interest_rate: float = 0.0) -> CommandResult:
+                           interest_rate: float = 0.0,
+                           session=None) -> CommandResult:
     """Create an empty savings target ('create a target' wishlist choice).
 
     Writes ONE zero-deposit anchor Savings row carrying the target amount —
@@ -128,7 +130,7 @@ def create_wishlist_target(user_id: int, goal_name: str, *,
     rate = _finite_amount(interest_rate or 0.0, "Interest rate")
     if rate < 0 or rate > 100:
         raise CommandError("Interest rate must be between 0 and 100.")
-    s = _session()
+    s = session or _session()
     try:
         clash = s.query(Savings).filter(
             Savings.user_id == user_id,
@@ -146,13 +148,15 @@ def create_wishlist_target(user_id: int, goal_name: str, *,
         rid = str(row.id)
         log_audit(s, user_id, "CREATE", "savings", rid,
                   {"goal": name, "target_eur": tgt, "wishlist_target": True})
-        s.commit()
+        if session is None:
+            s.commit()
     except Exception:
         s.rollback()
         raise
     finally:
-        s.close()
-    return CommandResult(changed=True, revision=_bump(user_id), affected_ids=(rid,))
+        if session is None:
+            s.close()
+    return CommandResult(changed=True, revision=None if session else _bump(user_id), affected_ids=(rid,))
 
 
 def create_target_and_fund_purchase(user_id: int, purchase_fields: Mapping,
@@ -225,7 +229,8 @@ def create_target_and_fund_purchase(user_id: int, purchase_fields: Mapping,
 
 
 def set_purchase_funding(user_id: int, purchase_id: str, *, source: str | None,
-                         goal_ref: str | None = None) -> CommandResult:
+                         goal_ref: str | None = None,
+                         session=None) -> CommandResult:
     """Attach / change / clear a wishlist item's funding target (FIN-06).
 
     source=None clears the link; 'unallocated' stores the explicit choice;
@@ -235,7 +240,7 @@ def set_purchase_funding(user_id: int, purchase_id: str, *, source: str | None,
     src = str(source).strip() if source else ""
     if src and src not in _FUNDING_SOURCES:
         raise CommandError(f"Unknown funding source '{src}'.")
-    s = _session()
+    s = session or _session()
     try:
         item = s.query(BigPurchase).filter(
             BigPurchase.id == str(purchase_id),
@@ -261,13 +266,15 @@ def set_purchase_funding(user_id: int, purchase_id: str, *, source: str | None,
             setattr(item, k, v)
         log_audit(s, user_id, "UPDATE", "big_purchases", str(purchase_id),
                   {"funding": updates})
-        s.commit()
+        if session is None:
+            s.commit()
     except Exception:
         s.rollback()
         raise
     finally:
-        s.close()
-    return CommandResult(changed=True, revision=_bump(user_id),
+        if session is None:
+            s.close()
+    return CommandResult(changed=True, revision=None if session else _bump(user_id),
                          affected_ids=(str(purchase_id),))
 
 
@@ -409,7 +416,8 @@ def _autorestore_goal_if_archived(s, user_id: int, goal_name: str | None,
 def buy_wishlist_item(user_id: int, purchase_id: str, *,
                       entry_date=None, amount_eur: float | None = None,
                       category: str | None = None,
-                      notes: str | None = None) -> CommandResult:
+                      notes: str | None = None,
+                      session=None) -> CommandResult:
     """Buy a wishlist item — ONE transaction, every leg together.
 
     Legs: validate funds against the canonical pool / posted goal principal
@@ -423,7 +431,7 @@ def buy_wishlist_item(user_id: int, purchase_id: str, *,
     Rejections raise CommandError/InsufficientFunds before any write."""
     from datetime import date as _date
     from db import BigPurchase, Expense, Savings, log_audit
-    s = _session()
+    s = session or _session()
     try:
         item = s.query(BigPurchase).filter(
             BigPurchase.id == str(purchase_id),
@@ -530,17 +538,20 @@ def buy_wishlist_item(user_id: int, purchase_id: str, *,
                    "funding_source": src, "goal": goal_name,
                    "debit_row": debit_row_id, "pre_buy_status": pre_status,
                    "goal_auto_archived": goal_auto_archived})
-        s.commit()
+        if session is None:
+            s.commit()
     except Exception:
         s.rollback()
         raise
     finally:
-        s.close()
-    return CommandResult(changed=True, revision=_bump(user_id),
+        if session is None:
+            s.close()
+    return CommandResult(changed=True, revision=None if session else _bump(user_id),
                          affected_ids=(str(purchase_id), str(exp.id)))
 
 
-def refund_wishlist_item(user_id: int, purchase_id: str) -> CommandResult:
+def refund_wishlist_item(user_id: int, purchase_id: str,
+                         session=None) -> CommandResult:
     """Reverse a purchase exactly — ONE compensating transaction.
 
     Soft-deletes the linked expense and the goal debit row (both preserved
@@ -552,7 +563,7 @@ def refund_wishlist_item(user_id: int, purchase_id: str) -> CommandResult:
     Legacy items bought without links restore status only."""
     from datetime import datetime, timezone
     from db import BIG_STATUSES, BigPurchase, Expense, Savings, log_audit
-    s = _session()
+    s = session or _session()
     try:
         item = s.query(BigPurchase).filter(
             BigPurchase.id == str(purchase_id),
@@ -614,11 +625,13 @@ def refund_wishlist_item(user_id: int, purchase_id: str) -> CommandResult:
         log_audit(s, user_id, "REFUND", "big_purchases", str(purchase_id),
                   {"restored_status": restore, "reversed": touched,
                    "goal_auto_restored": goal_auto_restored})
-        s.commit()
+        if session is None:
+            s.commit()
     except Exception:
         s.rollback()
         raise
     finally:
-        s.close()
-    return CommandResult(changed=True, revision=_bump(user_id),
+        if session is None:
+            s.close()
+    return CommandResult(changed=True, revision=None if session else _bump(user_id),
                          affected_ids=(str(purchase_id),))

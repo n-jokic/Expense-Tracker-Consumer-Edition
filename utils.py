@@ -150,17 +150,7 @@ def travel_spent_in_range(expenses_df, pairs, start, end) -> float:
 QUADRANT_COLORS = _ui_styles.QUADRANT_COLORS  # keep canonical palette
 CHART_COLORS = _ui_styles.CHART_COLORS
 
-def classify_quadrant(work_hours: float, usage_hours: float,
-                      median_work: float, median_usage: float) -> str:
-    high_usage = usage_hours > median_usage
-    high_work  = work_hours > median_work
-    if high_usage and not high_work:
-        return "Quick wins"
-    if high_usage and high_work:
-        return "Plan & save"
-    if not high_usage and not high_work:
-        return "Maybe later"
-    return "Reconsider"
+from finance import classify_quadrant  # noqa: E402,F401  (moved)
 
 def validate_grouped_order(order: dict, expected: dict):
     if not isinstance(order, dict) or set(order) != set(expected):

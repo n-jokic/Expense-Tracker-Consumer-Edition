@@ -38,6 +38,12 @@ class _Model(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
 
+class MadeAllocation(_Model):
+    type: Literal["goal", "loan"]
+    name: str
+    amount_eur: float
+
+
 class IncomeEntry(_Model):
     id: str
     date: Date | None
@@ -53,6 +59,9 @@ class IncomeEntry(_Model):
     notes: str
     read_only: bool
     revision: str
+    # Active automatic deposits and loan payments made from this income.
+    # Always empty in the deleted list.
+    allocations: list[MadeAllocation] = Field(default_factory=list)
 
 
 class IncomeResponse(_Model):
@@ -250,12 +259,13 @@ def register_income_routes(api, current_user: Callable[..., dict[str, Any]],
 
     @router.delete("/entries/{income_id}", response_model=IncomeMutationResponse,
                    responses=_EDIT_ERRORS)
-    def delete_income(income_id: str, if_match: _IfMatch = None,
+    def delete_income(income_id: str, undo_allocations: bool = False,
+                      if_match: _IfMatch = None,
                       idempotency_key: _Key = None,
                       user: dict[str, Any] = Depends(require_csrf)
                       ) -> IncomeMutationResponse:
         return run(income_commands.delete_income, user, income_id,
-                   if_match=if_match, idempotency_key=idempotency_key)
+                   undo_allocations=undo_allocations, if_match=if_match, idempotency_key=idempotency_key)
 
     @router.post("/entries/{income_id}/restore",
                  response_model=IncomeMutationResponse, responses=_EDIT_ERRORS)

@@ -76,6 +76,8 @@ def _view(session, user_id: int, conflict) -> dict:
                      or current.get("source") or ""),
         "created_at": conflict.created_at,
         "record_exists": record is not None,
+        "in_trash": bool(getattr(record, "is_deleted", False)
+                         or getattr(record, "deleted_at", None)),
         "fields": [{"name": name, "device": value, "server": current.get(name)}
                    for name, value in device.items()
                    if name not in _PROTECTED and value != current.get(name)],

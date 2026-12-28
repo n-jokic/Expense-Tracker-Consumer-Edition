@@ -28,12 +28,14 @@ const termsData: PlanSavingsTermsResponse = {
     current_value_eur: 2035.5, maturity_value_eur: 2063.21,
     days_left: 89, matured: false, status: 'active',
     start_date: '2026-01-01', maturity_date: '2027-01-01',
+    amount: 2000, early_annual_rate: null, revision: 'rev-t',
   }, {
     id: 't-2', goal_name: 'Emergency', name: 'Altgeld',
     amount_eur: 500, currency: 'EUR', annual_rate: 2.0,
     current_value_eur: 508.3, maturity_value_eur: 510.0,
     days_left: -12, matured: true, status: 'active',
     start_date: '2025-01-01', maturity_date: '2026-01-01',
+    amount: 500, early_annual_rate: null, revision: 'rev-t',
   }],
   locked_eur: 2543.8, count: 2,
 };

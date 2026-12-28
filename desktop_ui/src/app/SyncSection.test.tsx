@@ -12,7 +12,7 @@ async function open(conflict = {}) {
       devices: [{ id: 'd1', name: 'My phone', last_sync_at: null, expires_at: null }],
       conflicts: [{
         id: 5, table_name: 'expenses', record_id: 'e1', title: 'Shop', created_at: '2026-01-05T10:00:00',
-        record_exists: true, fields: [{ name: 'amount', device: 7, server: null }], revision: 'rev-5', ...conflict,
+        record_exists: true, in_trash: false, fields: [{ name: 'amount', device: 7, server: null }], revision: 'rev-5', ...conflict,
       }],
       conflict_count: 1,
     }),
@@ -50,6 +50,11 @@ it('sends the revision of the conflict on screen', async () => {
   click('Keep the phone version');
   await waitFor(() => expect(client.resolveConflict)
     .toHaveBeenCalledWith(5, 'device', 'csrf', 'rev-5', expect.any(String)));
+});
+
+it('says that a record is in the trash', async () => {
+  await open({ in_trash: true });
+  expect(screen.getByText('This record is in the trash on this PC. Neither choice restores it.')).toBeTruthy();
 });
 
 it('offers only the PC version when the record is gone', async () => {

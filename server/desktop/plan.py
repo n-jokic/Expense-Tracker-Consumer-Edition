@@ -79,6 +79,7 @@ class SavingsGoalItem(BaseModel):
     progress: float
     interest_rate_pct: float
     currency: str = Field(max_length=12)
+    revision: str
 
 
 class SavingsGoalsResponse(BaseModel):
@@ -103,9 +104,11 @@ class TermItem(BaseModel):
     id: str = Field(min_length=1, max_length=64)
     goal_name: str = Field(max_length=120)
     name: str = Field(max_length=120)
+    amount: float
     amount_eur: float
     currency: str = Field(max_length=12)
     annual_rate: float
+    early_annual_rate: float | None = None
     current_value_eur: float
     maturity_value_eur: float
     days_left: int | None = None
@@ -113,6 +116,7 @@ class TermItem(BaseModel):
     status: str = Field(max_length=24)
     start_date: date | None = None
     maturity_date: date | None = None
+    revision: str
 
 
 class TermsResponse(BaseModel):
@@ -278,7 +282,7 @@ class SavingsArchiveRequest(BaseModel):
 # without the user's rates live here, everything else is SERVICE-level with
 # the delegate's exact messages. Decision (b): NO early_annual_rate field —
 # legacy leaves it NULL (extra="forbid" makes any attempt a VALIDATION_ERROR).
-# Decision (c): there is NO term-edit endpoint at all.
+# A term edit is in savings_edits.py: it also moves the money of the goal.
 
 class TermOpenRequest(BaseModel):
     model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
