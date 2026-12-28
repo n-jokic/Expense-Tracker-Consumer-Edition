@@ -324,8 +324,8 @@ display currency, only the typed amount is shown, as in legacy `fmt_row`.
 
 These stay in EUR and say so: input fields for EUR values, the "In EUR" column
 of the import preview, the budget proposal on Ask, setup, error messages of the
-services, AI texts, the note on a recurring price change and the funding line of a
-purchase. Legacy also shows the last four in EUR. **Different on purpose:** a
+services, AI texts, badge texts, the note on a recurring price change and the
+funding line of a purchase. Legacy also shows the last three in EUR. **Different on purpose:** a
 negative amount reads `-€5.00`; legacy prints `€-5.00`.
 
 ### NJO-44: action coverage of the log expense page
