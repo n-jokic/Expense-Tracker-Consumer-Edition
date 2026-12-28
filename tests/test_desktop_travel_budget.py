@@ -4,7 +4,6 @@ import os
 from datetime import date, timedelta
 
 import pytest
-from streamlit.testing.v1 import AppTest
 
 import db
 import services.travel_apis as travel_apis
@@ -272,32 +271,14 @@ def test_place_and_weather_send_only_the_search_and_the_trip_window(
     assert _trips(travel)["Secret name"]["latitude"] is None
 
 
-def test_the_numbers_match_the_legacy_page(travel):
+def test_spending_pace_and_vacation_savings(travel):
     uid = travel.user_id
     db.save_settings(uid, {"travel_budget": 3650.0})
     _trip(uid, "Now", -2, 4)
     _spend(uid, TODAY, 450)
     _save_goal(uid, 400.0)
-
-    page = AppTest.from_file(os.path.join(ROOT, "app.py"), default_timeout=60)
-    for key, value in {
-            "authenticated": True, "user_id": uid, "username": "travel_budget",
-            "display_name": "T", "household_id": None,
-            "onboarding_complete": True, "onboarding_step": 0}.items():
-        page.session_state[key] = value
-    page.run()
-    page.switch_page(os.path.join(ROOT, "app_pages", "travel.py"))
-    page.run()
-    assert not page.exception
-    metrics = {metric.label: metric for metric in page.metric}
-
     now = _trips(travel)["Now"]
     overview = _get(travel, "/overview", **YEAR)
-    assert metrics["Spent to date"].value == f"€{now['spent_eur']:,.2f}"
-    assert metrics["Pacing"].value == "Spending faster than plan"
-    assert now["pace"] == "fast"
-    assert metrics["Saved towards vacation"].value == (
-        f"€{overview['vacation_saved_eur']:,.2f}")
-    share = overview["spent_eur"] / overview["budget_eur"] * 100
-    assert any(f"**{share:.0f}%** of the prorated" in item.value
-               for item in page.markdown)
+    assert (now["spent_eur"], now["pace"]) == (450.0, "fast")
+    assert overview["vacation_saved_eur"] == 400.0
+    assert overview["spent_eur"] == 450.0

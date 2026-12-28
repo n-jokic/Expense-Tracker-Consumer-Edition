@@ -38,8 +38,7 @@ _ENCRYPT = env EXPENSE_TRACKER_NO_ENCRYPT not in ("1","true","yes","on")
 |---|---|---|---|
 | 1 | `EXPENSE_TRACKER_DB_KEY` env var | 64-hex / Fernet b64 / passphrase | 32 bytes (decoded or SHA-256) |
 | 2 | `data/.secret_key` file (via `state_dir()`) | Fernet key bytes | raw file bytes |
-| 3 | `st.secrets["encryption_key"]` | hosted string | SHA-256 digest |
-| 4 | *(none found)* | — | auto-generate Fernet key, write `data/.secret_key` |
+| 3 | *(none found)* | — | auto-generate Fernet key, write `data/.secret_key` |
 
 See `crypto.py:103` (`get_master_bytes`) and `crypto.py:34/64/74`.
 
@@ -62,24 +61,15 @@ See `crypto.py:103` (`get_master_bytes`) and `crypto.py:34/64/74`.
 - If the file exists, `f.read().strip()` non-empty → return **raw bytes**.
 - **Auto-generation:** `_generate_and_store_file_key()` → `Fernet.generate_key()`, `os.open(...,0o600)` + `fdopen`, fallback to plain `open` on Windows. Logs `generated new master key at …`.
 
-## 7. Source 3 — Streamlit Secrets
+## 7. Removed source
 
-`_streamlit_secret() -> bytes | None` — `crypto.py:74`:
-
-```python
-try: secret = st.secrets.get("encryption_key")
-except Exception: return None
-if secret: return hashlib.sha256(str(secret).encode()).digest()
-```
-
-- Docker/hosted deployments that set `.streamlit/secrets.toml: encryption_key = "…"`.
-- Always a **SHA-256 digest** — matches the app's original SMTP-encryption behavior.
+The Streamlit secret `encryption_key` was a third source for hosted servers. It was removed with the Streamlit app (ADR-035). A database that was encrypted with it opens when `EXPENSE_TRACKER_DB_KEY` holds the same text, because both use the SHA-256 digest of a passphrase (not when the text is itself a 64-digit hex or a 32-byte base64 key).
 
 ## 8. get_master_bytes() vs get_fernet_key() — Critical Divergence
 
 - `get_master_bytes()` (DB key) feeds `sqlcipher_key_pragma()` as `sha256(master).hexdigest()`. For the **file case it uses raw file bytes** — the live DB was historically encrypted with that derivation; changing it would brick the DB.
 - `get_fernet_key()` (field key) for the **file case returns the file content verbatim** — it *is* already a Fernet key; re-base64-encoding it would double-encode and break every stored SMTP/GitHub token. Regression pinned in `tests/test_crypto.py:test_fernet_key_file_path_is_used_verbatim`.
-- Env/`st.secrets` paths: `get_fernet_key() = base64.urlsafe_b64encode(secret_bytes)` (32 bytes → valid Fernet key).
+- Env path: `get_fernet_key() = base64.urlsafe_b64encode(secret_bytes)` (32 bytes → valid Fernet key).
 - `tests/test_crypto.py:test_fernet_roundtrip_and_tamper` and `test_notifications_use_the_same_secret` enforce round-trip and cross-module (`notifications._decrypt`) compatibility.
 
 ## 9. SQLCipher Key Pragma

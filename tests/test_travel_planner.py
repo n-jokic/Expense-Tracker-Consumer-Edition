@@ -82,10 +82,10 @@ def test_delete_user_account_cleans_trips(user):
 
 def test_geocode_monkeypatched(user):
     tapi.geocode_destination.clear()
-    calls = {}
+    calls = []
 
     def fake_fetch(url):
-        calls["url"] = url
+        calls.append(url)
         return [{"display_name": "Lisbon, Portugal", "lat": "38.7",
                  "lon": "-9.1"}]
 
@@ -93,10 +93,12 @@ def test_geocode_monkeypatched(user):
     tapi._fetch_json = fake_fetch
     try:
         hits = tapi.geocode_destination("lisbon")
+        assert tapi.geocode_destination("lisbon") == hits
     finally:
         tapi._fetch_json = orig
     assert hits and hits[0]["lat"] == pytest.approx(38.7)
-    assert "nominatim" in calls["url"]
+    (url,) = calls  # the answer is kept for the second call
+    assert "nominatim" in url
     # empty query short-circuits without network
     assert tapi.geocode_destination("") == []
 

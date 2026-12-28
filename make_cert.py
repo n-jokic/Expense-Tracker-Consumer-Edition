@@ -17,7 +17,7 @@ self-signed, a browser shows a one-time certificate warning that must be
 accepted. The phone app does not use the SAN: it compares the fingerprint of
 the certificate with the one in the pairing QR code.
 
-Standalone on purpose: it imports neither streamlit nor utils, so it can run
+Standalone on purpose: it does not import utils, so it can run
 before the app's dependencies are fully checked out. The `cryptography`
 import is deferred into the generation function and only needed when a new
 certificate is actually created (the system Python 3.12.10 ships it, and the

@@ -138,9 +138,6 @@ def register_travel_overview_routes(
                user: dict[str, Any] = Depends(current_user)):
         from services import travel_apis
         hits = travel_apis.geocode_destination(q.strip())
-        if not hits:
-            # Do not remember a failed request for the next 30 minutes.
-            travel_apis.geocode_destination.clear(q.strip())
         return [TravelPlace(name=hit["name"], latitude=hit["lat"],
                             longitude=hit["lon"]) for hit in hits]
 
@@ -167,7 +164,6 @@ def register_travel_overview_routes(
                      str(pd.Timestamp(needed["end_date"]).date()))
         forecast = travel_apis.destination_forecast(*arguments)
         if not forecast:
-            travel_apis.destination_forecast.clear(*arguments)
             return []
         return [TravelWeatherDay(date=day["date"], t_max=day["t_max"],
                                  t_min=day["t_min"], precip_mm=day["precip_mm"])

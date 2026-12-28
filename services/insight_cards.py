@@ -32,7 +32,7 @@ def insight_cards(expenses_df: pd.DataFrame, income_df: pd.DataFrame,
     """(severity, text) of each card for the current month. ``flagged`` is the
     result of forecasting.detect_anomalies, ``money`` formats an EUR amount,
     and ``**`` marks bold text."""
-    from utils import fun_spent  # utils imports Streamlit
+    from utils import fun_spent
 
     today = date.today()
     year, month = today.year, today.month

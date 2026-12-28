@@ -231,9 +231,10 @@ def test_buttons_beyond_the_desktop_limits_can_be_read_and_repaired(desktop):
     assert desktop.post("/home/presets/p1/log", {}).status_code == 200
 
 
-def test_a_folded_part_stays_folded_in_both_apps(desktop):
-    from ui.layout_state import is_collapsed, toggle_collapsed
-    toggle_collapsed(desktop.user_id, "dash_auto_alloc")  # only on the legacy page
+def test_a_folded_part_stays_folded(desktop):
+    # A part of the old app stays in the list.
+    db.save_settings(desktop.user_id, {"ui_layout": {
+        "dashboard": {"collapsed": ["dash_auto_alloc"]}}})
     chart = desktop.post("/home/panels", CHART).json()["affected_ids"][0]
     before = desktop.get("/home/layout")
     body = {"part": f"custom_{chart}", "folded": True}
@@ -243,14 +244,14 @@ def test_a_folded_part_stays_folded_in_both_apps(desktop):
     assert desktop.post("/home/layout", body, key="f", rev=before["revision"]).json()["changed"]
     after = desktop.get("/home/layout")
     assert after["folded"] == ["dash_auto_alloc", f"custom_{chart}"]
-    assert is_collapsed(desktop.user_id, f"custom_{chart}")
     assert [p["id"] for p in desktop.get("/home/overview")["panels"]] == [chart]
 
     assert code(desktop.post("/home/layout", {**body, "folded": False},
                              rev=before["revision"])) == (409, "LAYOUT_REVISION_CONFLICT")
     assert code(desktop.post("/home/layout", {"part": "other", "folded": True},
                              rev=after["revision"])) == (404, "PANEL_NOT_FOUND")
-    toggle_collapsed(desktop.user_id, f"custom_{chart}")
+    assert desktop.post("/home/layout", {**body, "folded": False},
+                        rev=after["revision"]).status_code == 200
     assert desktop.get("/home/layout")["folded"] == ["dash_auto_alloc"]
 
 

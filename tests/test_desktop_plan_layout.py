@@ -114,10 +114,10 @@ def test_the_layout_is_saved_and_a_stale_window_cannot_replace_it(
     assert plan.page(path) == page
 
 
-def test_the_layout_is_shared_with_the_legacy_page_and_keeps_other_areas(plan):
-    from ui.layout_state import load_layout, set_area_ids
-    db.save_settings(plan.user_id, {"ui_layout": {"custom_panels": [{"id": "p"}]}})
-    set_area_ids(plan.user_id, "recurring", "group_order", ["Shopping", "Groceries"])
+def test_a_stored_layout_is_used_and_other_areas_are_kept(plan):
+    db.save_settings(plan.user_id, {"ui_layout": {
+        "custom_panels": [{"id": "p"}],
+        "recurring": {"group_order": ["Shopping", "Groceries"]}}})
     plan.add("/recurring", "description", "A", "Groceries")
     plan.add("/recurring", "description", "B", "Shopping")
     page = plan.page("/recurring")
@@ -126,7 +126,7 @@ def test_the_layout_is_shared_with_the_legacy_page_and_keeps_other_areas(plan):
                 rev=page["layout_revision"])
     plan.layout("big_purchases", ["Shopping"],
                 rev=plan.page("/purchases")["layout_revision"])
-    stored = load_layout(plan.user_id)
+    stored = db.get_settings(plan.user_id)["ui_layout"]
     assert stored["recurring"] == {"group_order": ["Groceries", "Shopping"],
                                    "collapsed_groups": ["Shopping"]}
     assert stored["custom_panels"] == [{"id": "p"}]

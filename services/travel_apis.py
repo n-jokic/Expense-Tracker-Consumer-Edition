@@ -1,16 +1,33 @@
 """#14 travel adapters: destination search (Nominatim) + forecast
-(Open-Meteo). Free/no-key endpoints, cached per session, and every failure
+(Open-Meteo). Free/no-key endpoints, answers kept for 30 minutes, and every failure
 degrades to None so the trip planner stays fully usable offline. Tests
 monkeypatch _fetch_json."""
 from __future__ import annotations
 
+import functools
 import json
+import time
 import urllib.parse
-
-import streamlit as st
 
 _UA = "expense-tracker-consumer-edition/1.0 (local personal finance app)"
 _TIMEOUT = 8
+_KEEP_SECONDS = 1800
+
+
+def _kept(fetch):
+    """Reuse an answer for 30 minutes. A failed or empty request is not kept."""
+    answers = {}
+
+    @functools.wraps(fetch)
+    def lookup(*args):
+        fetched_at, answer = answers.get(args, (0.0, None))
+        if not answer or time.monotonic() - fetched_at > _KEEP_SECONDS:
+            answer = fetch(*args)
+            answers[args] = (time.monotonic(), answer)
+        return answer
+
+    lookup.clear = answers.clear
+    return lookup
 
 
 def _fetch_json(url: str):
@@ -26,7 +43,7 @@ def _fetch_json(url: str):
         return None
 
 
-@st.cache_data(ttl=1800, show_spinner=False)
+@_kept
 def geocode_destination(query: str):
     """Nominatim search -> list of {name, lat, lon} (max 5); [] on failure."""
     q = (query or "").strip()
@@ -45,7 +62,7 @@ def geocode_destination(query: str):
     return out
 
 
-@st.cache_data(ttl=1800, show_spinner=False)
+@_kept
 def destination_forecast(lat: float, lon: float, start_date: str,
                          end_date: str):
     """Open-Meteo daily forecast for the trip window.

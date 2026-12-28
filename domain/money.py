@@ -9,7 +9,6 @@ related constants. R6 will keep utils.py as a thin shim re-exporting from here.
 from __future__ import annotations
 
 import math
-import os
 
 SUPPORTED_CURRENCIES: dict[str, str] = {
     "EUR": "\u20ac",  "RSD": "din", "USD": "$",   "GBP": "\u00a3",
@@ -27,8 +26,6 @@ NEAR_LIMIT_THRESHOLD  = 0.85
 SAVINGS_TARGET_PCT    = 15
 SAVINGS_GOAL_PCT      = 20
 BACKUP_RETENTION_DAYS = 30
-APP_PORT              = 8501
-TLS_ENABLED           = os.environ.get("EXPENSE_TRACKER_TLS") == "1"
 MAX_AMOUNT            = 1_000_000.0
 MAX_SAVINGS_TARGET    = 10_000_000.0
 DEFAULT_FUN_CATEGORIES    = ["Entertainment","Dining Out"]

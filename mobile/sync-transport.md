@@ -28,8 +28,7 @@ Status: **normative** for the phone client and the desktop API.
   HTTPS the PC refuses that token with 401, and the user must pair again. A
   phone paired before this rule existed counts as such a phone.
 - The module exists only for Android. Another build refuses HTTPS addresses.
-- `EXPENSE_TRACKER_TLS=1` also serves the Streamlit app over HTTPS;
-  `EXPENSE_TRACKER_TLS=0` turns HTTPS off for both.
+- `EXPENSE_TRACKER_TLS=0` turns HTTPS off.
 - CA-signed certificates (e.g. via a public hostname) remove pinning work but
   require DNS + renewal discipline on the PC side — deliberately out of scope
   for a consumer product whose sync is LAN-first.

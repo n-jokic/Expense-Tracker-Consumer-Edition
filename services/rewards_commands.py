@@ -1,5 +1,5 @@
 """services/rewards_commands.py — fun money, own milestones and the award of
-reached milestones for the desktop (legacy app_pages/rewards.py and app.py)."""
+reached milestones for the desktop."""
 
 from __future__ import annotations
 
@@ -14,7 +14,7 @@ MAX_CUSTOM_MILESTONES = 100  # the read model returns at most this many
 def award_due(user_id: int) -> list[dict]:
     """Award every newly reached milestone. Each one is won once in the
     database, so this is safe to repeat. The bonus goes to next month's fun
-    money. The legacy app does this on every page run."""
+    money."""
     import db
     from gamification import (award_custom_milestones, award_new_milestones,
                               get_earned_milestones)

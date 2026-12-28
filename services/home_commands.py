@@ -8,8 +8,8 @@ from services.plan_commands import (PlanCommandError, PlanOutcome,
                                     check_revision, rejected, run_plan_command)
 
 _PANELS = "custom_panels"  # key inside user_settings.ui_layout
-# Parts of Home that can be folded, with the ids of the legacy dashboard, so
-# both apps share the state. A saved chart has the id "custom_<id>".
+# Parts of Home that can be folded, with the ids of the old dashboard, so what
+# was folded there stays folded. A saved chart has the id "custom_<id>".
 FOLDABLE = ("dash_quick_actions", "dash_upcoming_bills", "dash_allocation",
             "dash_one_tap", "dash_recent")
 
@@ -24,7 +24,7 @@ def panels_revision(settings: dict) -> str:
 
 
 def folded_parts(settings: dict) -> list[str]:
-    """Ids of the folded parts, also of parts that only the legacy app has."""
+    """Ids of the folded parts, also of parts that only the old dashboard had."""
     dashboard = (settings.get("ui_layout") or {}).get("dashboard")
     stored = dashboard.get("collapsed") if isinstance(dashboard, dict) else None
     return [part for part in stored if isinstance(part, str)] if isinstance(stored, list) else []

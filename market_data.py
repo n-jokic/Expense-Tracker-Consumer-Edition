@@ -4,8 +4,7 @@ market_data.py — Free key-less market price fetching for portfolio holdings.
 Yahoo Finance's chart endpoint is primary; Stooq's CSV endpoint is the
 fallback. Last known prices persist in the DB (holdings.last_price +
 last_price_date), so any network failure keeps the previous value. Refresh
-happens on login when prices are older than PRICES_MAX_AGE_DAYS (default 1),
-and failures are cached for 30 min per process.
+happens on login when prices are older than PRICES_MAX_AGE_DAYS (default 1).
 """
 
 import csv
@@ -17,7 +16,6 @@ import urllib.request
 from datetime import datetime, timezone
 
 import pandas as pd
-import streamlit as st
 
 from db import get_holdings, update_holding, add_holding_price
 
@@ -77,12 +75,6 @@ def fetch_price(symbol: str, timeout: int = 4) -> float | None:
     return price
 
 
-@st.cache_data(ttl=1800, show_spinner=False)
-def _fetch_cached(symbol: str):
-    """Per-symbol cache including failures (None) for 30 min."""
-    return fetch_price(symbol)
-
-
 def prices_are_stale(holdings_df: pd.DataFrame) -> bool:
     """True when any holding's price is missing or older than the max age.
 
@@ -108,22 +100,18 @@ def prices_are_stale(holdings_df: pd.DataFrame) -> bool:
     return False
 
 
-def refresh_prices_if_due(user_id: int, force: bool = False,
-                          cached: bool = True) -> tuple[int, bool]:
-    """Refresh all holdings' prices when stale (or forced).
+def refresh_prices_if_due(user_id: int) -> tuple[int, bool]:
+    """Refresh all holdings' prices when stale.
 
     Updates holdings.last_price/last_price_date and appends a daily
     holding_prices snapshot. Returns (updated_count, success).
-    Handles cached=False bypass correctly and respects include_household
-    semantics via explicit bump (see maybe_refresh_in_background).
     """
     holdings = get_holdings(user_id)
     if holdings.empty:
         return 0, False
-    if not (force or prices_are_stale(holdings)):
+    if not prices_are_stale(holdings):
         return 0, False
 
-    get = _fetch_cached if cached else (lambda sym: fetch_price(sym))
     from db import get_settings as _db_get_settings
     from utils import get_rates
     settings = _db_get_settings(user_id) or {}
@@ -131,7 +119,7 @@ def refresh_prices_if_due(user_id: int, force: bool = False,
     updated = 0
     for _, h in holdings.iterrows():
         symbol = str(h["symbol"])
-        price = get(symbol)
+        price = fetch_price(symbol)
         if price is None:
             continue
         update_holding(user_id, str(h["id"]), {
@@ -164,10 +152,10 @@ def maybe_refresh_in_background(user_id: int):
 
     def _worker():
         try:
-            _updated, changed = refresh_prices_if_due(user_id, force=False, cached=False)
+            _updated, changed = refresh_prices_if_due(user_id)
             if changed:
-                # The web app's cached holdings/price readers share the DB
-                # revision — bump so the new prices show up immediately.
+                # Readers compare the data revision, so bump it to show the
+                # new prices immediately.
                 from db import bump_data_revision
                 bump_data_revision(user_id, include_household=False)
         except Exception as e:

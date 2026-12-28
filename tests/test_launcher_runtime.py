@@ -17,7 +17,7 @@ def record(monkeypatch, tmp_path, version="1.2.1", ports=None):
     monkeypatch.setattr(launcher, "_state_dir", lambda: str(tmp_path))
     (tmp_path / launcher.INSTANCE_METADATA).write_text(json.dumps({
         "pid": 1234, "version": version,
-        "ports": ports or {"streamlit": 8501, "api": 8502},
+        "ports": ports or {"desktop": 8501, "api": 8502},
     }), encoding="utf-8")
 
 
@@ -26,12 +26,12 @@ def test_mutex_is_held_until_release(monkeypatch, tmp_path):
     handle = object()
     handles = [(handle, False)]
     monkeypatch.setattr(launcher, "_create_mutex", lambda name: handles.pop())
-    monkeypatch.setattr(launcher, "_server_healthy", lambda port: False)
+    monkeypatch.setattr(launcher, "_desktop_healthy", lambda port: False)
     monkeypatch.setattr(launcher, "_api_healthy", lambda port: False)
     monkeypatch.setattr(launcher, "_port_available", lambda port: True)
     closed = []
     monkeypatch.setattr(launcher, "_release_mutex", lambda handle, owned=False: closed.append((handle, owned)))
-    assert launcher._acquire_instance_guard({"streamlit": 8501, "api": 8502})
+    assert launcher._acquire_instance_guard({"desktop": 8501, "api": 8502})
     assert not closed
     launcher._release_instance_guard()
     assert closed == [(handle, True)]
@@ -99,41 +99,29 @@ def test_same_version_reuses_only_healthy_recorded_services(monkeypatch, tmp_pat
     record(monkeypatch, tmp_path)
     monkeypatch.setattr(launcher, "_create_mutex", lambda name: (object(), True))
     monkeypatch.setattr(launcher, "_release_mutex", lambda handle, owned=False: None)
-    monkeypatch.setattr(launcher, "_server_healthy", lambda port: port == 8501)
+    monkeypatch.setattr(launcher, "_desktop_healthy", lambda port: port == 8501)
     monkeypatch.setattr(launcher, "_api_healthy", lambda port: port == 8502)
     opened = []
-    monkeypatch.setattr(launcher.webbrowser, "open", opened.append)
-    assert not launcher._acquire_instance_guard({"streamlit": 8501, "api": 8502})
-    assert opened == ["http://localhost:8501"]
+    monkeypatch.setattr(launcher, "_foreground_existing_window",
+                        lambda running: opened.append(running["ports"]["desktop"]))
+    assert not launcher._acquire_instance_guard({"desktop": 8501, "api": 8502})
+    assert opened == [8501]
 
 
 def test_reuse_requires_exact_recorded_ports(monkeypatch, tmp_path):
-    record(monkeypatch, tmp_path, ports={"streamlit": 8501, "api": 8502})
+    record(monkeypatch, tmp_path, ports={"desktop": 8501, "api": 8502})
     monkeypatch.setattr(launcher, "_create_mutex", lambda name: (object(), True))
     monkeypatch.setattr(launcher, "_release_mutex", lambda handle, owned=False: None)
     with pytest.raises(RuntimeError, match="services do not match"):
-        launcher._acquire_instance_guard({"streamlit": 8501, "api": 9902})
-
-
-def test_tls_reuses_and_opens_https_streamlit_url(monkeypatch, tmp_path):
-    record(monkeypatch, tmp_path)
-    monkeypatch.setenv("EXPENSE_TRACKER_TLS", "1")
-    monkeypatch.setattr(launcher, "_create_mutex", lambda name: (object(), True))
-    monkeypatch.setattr(launcher, "_release_mutex", lambda handle, owned=False: None)
-    monkeypatch.setattr(launcher, "_server_healthy", lambda port: True)
-    monkeypatch.setattr(launcher, "_api_healthy", lambda port: True)
-    opened = []
-    monkeypatch.setattr(launcher.webbrowser, "open", opened.append)
-    assert not launcher._acquire_instance_guard({"streamlit": 8501, "api": 8502})
-    assert opened == ["https://localhost:8501"]
+        launcher._acquire_instance_guard({"desktop": 8501, "api": 9902})
 
 
 def test_reuse_rejects_recorded_service_set_mismatch(monkeypatch, tmp_path):
-    record(monkeypatch, tmp_path, ports={"streamlit": 8501})
+    record(monkeypatch, tmp_path, ports={"desktop": 8501})
     monkeypatch.setattr(launcher, "_create_mutex", lambda name: (object(), True))
     monkeypatch.setattr(launcher, "_release_mutex", lambda handle, owned=False: None)
     with pytest.raises(RuntimeError, match="services do not match"):
-        launcher._acquire_instance_guard({"streamlit": 8501, "api": 8502})
+        launcher._acquire_instance_guard({"desktop": 8501, "api": 8502})
 
 
 def test_incompatible_active_version_is_rejected_without_termination(monkeypatch, tmp_path):
@@ -141,7 +129,7 @@ def test_incompatible_active_version_is_rejected_without_termination(monkeypatch
     monkeypatch.setattr(launcher, "_create_mutex", lambda name: (object(), True))
     monkeypatch.setattr(launcher, "_release_mutex", lambda handle, owned=False: None)
     with pytest.raises(RuntimeError, match="already active"):
-        launcher._acquire_instance_guard({"streamlit": 8501, "api": 8502})
+        launcher._acquire_instance_guard({"desktop": 8501, "api": 8502})
 
 
 def test_same_version_startup_waits_for_missing_metadata_then_foregrounds(monkeypatch, tmp_path):
@@ -151,37 +139,41 @@ def test_same_version_startup_waits_for_missing_metadata_then_foregrounds(monkey
     record_value = {
         "pid": 1234,
         "version": launcher.LAUNCHER_VERSION,
-        "ports": {"streamlit": 8501},
+        "ports": {"desktop": 8501, "api": 8502},
     }
     reads = iter((None, record_value))
     sleeps = []
     monkeypatch.setattr(launcher, "_read_instance_metadata", lambda: next(reads))
-    monkeypatch.setattr(launcher, "_server_healthy", lambda port: True)
+    monkeypatch.setattr(launcher, "_desktop_healthy", lambda port: True)
+    monkeypatch.setattr(launcher, "_api_healthy", lambda port: True)
     monkeypatch.setattr(launcher.time, "sleep", sleeps.append)
     opened = []
-    monkeypatch.setattr(launcher.webbrowser, "open", opened.append)
+    monkeypatch.setattr(launcher, "_foreground_existing_window",
+                        lambda running: opened.append(running["ports"]["desktop"]))
 
-    assert not launcher._acquire_instance_guard({"streamlit": 8501})
+    assert not launcher._acquire_instance_guard({"desktop": 8501, "api": 8502})
 
     assert sleeps == [0.1]
-    assert opened == ["http://localhost:8501"]
+    assert opened == [8501]
 
 
 def test_same_version_startup_waits_for_unhealthy_metadata_then_foregrounds(monkeypatch, tmp_path):
-    record(monkeypatch, tmp_path, ports={"streamlit": 8501})
+    record(monkeypatch, tmp_path, ports={"desktop": 8501, "api": 8502})
     monkeypatch.setattr(launcher, "_create_mutex", lambda name: (object(), True))
     monkeypatch.setattr(launcher, "_release_mutex", lambda handle, owned=False: None)
     healthy = iter((False, True))
-    monkeypatch.setattr(launcher, "_server_healthy", lambda port: next(healthy))
+    monkeypatch.setattr(launcher, "_desktop_healthy", lambda port: next(healthy))
+    monkeypatch.setattr(launcher, "_api_healthy", lambda port: True)
     sleeps = []
     monkeypatch.setattr(launcher.time, "sleep", sleeps.append)
     opened = []
-    monkeypatch.setattr(launcher.webbrowser, "open", opened.append)
+    monkeypatch.setattr(launcher, "_foreground_existing_window",
+                        lambda running: opened.append(running["ports"]["desktop"]))
 
-    assert not launcher._acquire_instance_guard({"streamlit": 8501})
+    assert not launcher._acquire_instance_guard({"desktop": 8501, "api": 8502})
 
     assert sleeps == [0.1]
-    assert opened == ["http://localhost:8501"]
+    assert opened == [8501]
 
 
 def test_concurrent_same_version_startup_waits_for_first_owner_then_foregrounds(monkeypatch, tmp_path):
@@ -208,10 +200,12 @@ def test_concurrent_same_version_startup_waits_for_first_owner_then_foregrounds(
             second_waiting.set()
         return services_ready.is_set()
 
-    monkeypatch.setattr(launcher, "_server_healthy", healthy)
+    monkeypatch.setattr(launcher, "_desktop_healthy", healthy)
+    monkeypatch.setattr(launcher, "_api_healthy", healthy)
     opened = []
-    monkeypatch.setattr(launcher.webbrowser, "open", opened.append)
-    ports = {"streamlit": 8501}
+    monkeypatch.setattr(launcher, "_foreground_existing_window",
+                        lambda running: opened.append(running["ports"]["desktop"]))
+    ports = {"desktop": 8501, "api": 8502}
 
     def first_start():
         assert launcher._acquire_instance_guard(ports)
@@ -241,7 +235,7 @@ def test_same_version_startup_wait_is_bounded(monkeypatch, tmp_path):
                         iter((0, launcher.HEALTH_TIMEOUT + 1)).__next__)
 
     with pytest.raises(TimeoutError, match="did not become ready"):
-        launcher._acquire_instance_guard({"streamlit": 8501})
+        launcher._acquire_instance_guard({"desktop": 8501, "api": 8502})
 
 
 def test_free_mutex_rejects_healthy_endpoint_without_metadata(monkeypatch, tmp_path):
@@ -249,42 +243,10 @@ def test_free_mutex_rejects_healthy_endpoint_without_metadata(monkeypatch, tmp_p
 
     monkeypatch.setattr(launcher, "_create_mutex", lambda name: (object(), False))
     monkeypatch.setattr(launcher, "_release_mutex", lambda handle, owned=False: None)
-    monkeypatch.setattr(launcher, "_server_healthy", lambda port: True)
+    monkeypatch.setattr(launcher, "_desktop_healthy", lambda port: True)
     monkeypatch.setattr(launcher, "_port_available", lambda port: True)
     with pytest.raises(RuntimeError, match="healthy"):
-        launcher._acquire_instance_guard({"streamlit": 8501})
-    assert not (tmp_path / launcher.INSTANCE_METADATA).exists()
-
-
-def test_normal_startup_failure_cleans_owned_metadata_and_mutex(monkeypatch, tmp_path):
-    (tmp_path / "app.py").write_text("", encoding="utf-8")
-    handle = object()
-    released = []
-    failures = []
-    monkeypatch.setattr(launcher.sys, "argv", ["launcher.py", "--browser"])
-    monkeypatch.setattr(launcher, "_project_dir", lambda: str(tmp_path))
-    monkeypatch.setattr(launcher, "_state_dir", lambda: str(tmp_path))
-    monkeypatch.setattr(launcher, "_configured_ports",
-                        lambda: {"streamlit": 8501, "api": 8502})
-
-    def acquire(*args, **kwargs):
-        launcher._mutex_handle = handle
-        (tmp_path / launcher.INSTANCE_METADATA).write_text("metadata", encoding="utf-8")
-        return True
-
-    monkeypatch.setattr(launcher, "_acquire_instance_guard", acquire)
-    def fail_start(*args, **kwargs):
-        raise RuntimeError("startup failed")
-
-    monkeypatch.setattr(launcher, "_start_services", fail_start)
-    monkeypatch.setattr(launcher, "_release_mutex",
-                        lambda value, owned=False: released.append((value, owned)))
-    monkeypatch.setattr(launcher, "_fail", failures.append)
-
-    launcher.main(supervise=False)
-
-    assert failures == ["startup failed"]
-    assert released == [(handle, True)]
+        launcher._acquire_instance_guard({"desktop": 8501, "api": 8502})
     assert not (tmp_path / launcher.INSTANCE_METADATA).exists()
 
 
@@ -296,16 +258,16 @@ def test_occupied_requested_port_releases_guard_and_cleans_metadata(monkeypatch,
     released = []
     monkeypatch.setattr(launcher, "_release_mutex", lambda value, owned=False: released.append((value, owned)))
     with pytest.raises(RuntimeError, match="port"):
-        launcher._acquire_instance_guard({"streamlit": 8501, "api": 8502})
+        launcher._acquire_instance_guard({"desktop": 8501, "api": 8502})
     assert released == [(handle, True)]
     assert not (tmp_path / launcher.INSTANCE_METADATA).exists()
 
 
 @pytest.mark.parametrize("bad", [
-    {"pid": 1, "version": "dev", "ports": {"streamlit": 8501}},
-    {"pid": 1, "version": "1.2.1", "ports": {"streamlit": 0}},
-    {"pid": 1, "version": "1.2.1", "ports": {"streamlit": 8501, "api": 65536}},
-    {"pid": 1, "version": "1.2.1", "ports": {"streamlit": 8501, "api": 8501}},
+    {"pid": 1, "version": "dev", "ports": {"desktop": 8501}},
+    {"pid": 1, "version": "1.2.1", "ports": {"desktop": 0}},
+    {"pid": 1, "version": "1.2.1", "ports": {"desktop": 8501, "api": 65536}},
+    {"pid": 1, "version": "1.2.1", "ports": {"desktop": 8501, "api": 8501}},
 ])
 def test_malformed_metadata_is_rejected(monkeypatch, tmp_path, bad):
     monkeypatch.setattr(launcher, "_state_dir", lambda: str(tmp_path))
@@ -313,36 +275,22 @@ def test_malformed_metadata_is_rejected(monkeypatch, tmp_path, bad):
     assert launcher._read_instance_metadata() is None
 
 
-def test_services_receive_selected_ports_and_check_occupancy(monkeypatch, tmp_path):
+def test_sync_api_gets_its_port_and_isolated_database_settings(monkeypatch, tmp_path):
     (tmp_path / "api.py").write_text("", encoding="utf-8")
     seen = []
-    class Child:
-        def poll(self): return 0
-    monkeypatch.setattr(launcher, "_port_available", lambda port: seen.append(port) or True)
-    monkeypatch.setattr(launcher, "_mode_command", lambda mode: [mode])
-    monkeypatch.setattr(launcher.subprocess, "Popen", lambda command, **kwargs: seen.append(kwargs["env"]) or Child())
-    children = launcher._start_services(str(tmp_path), str(tmp_path), ports={"streamlit": 9101, "api": 9102})
-    assert len(children) == 2
-    assert seen[:2] == [9101, 9102]
-    assert {env["EXPENSE_TRACKER_STREAMLIT_PORT"] for env in seen[2:]} == {"9101"}
-    assert {env["EXPENSE_TRACKER_API_PORT"] for env in seen[2:]} == {"9102"}
-    assert {env["EXPENSE_TRACKER_SYNC_PORT"] for env in seen[2:]} == {"9102"}
-
-
-def test_isolated_services_force_temporary_database_settings(monkeypatch, tmp_path):
-    seen = []
-    class Child:
-        def poll(self): return None
     monkeypatch.setenv("DATABASE_URL", "sqlite:///external.db")
     monkeypatch.setenv("DB_PATH", "external.db")
     monkeypatch.setenv("BACKUP_DIR", "external-backups")
-    monkeypatch.setattr(launcher, "_port_available", lambda port: True)
-    monkeypatch.setattr(launcher.subprocess, "Popen", lambda *args, **kwargs: seen.append(kwargs["env"]) or Child())
-    launcher._start_services(str(tmp_path), str(tmp_path / "smoke"),
-                             ports={"streamlit": 9101, "api": 9102}, isolated=True)
-    assert "DATABASE_URL" not in seen[0]
-    assert seen[0]["DB_PATH"] == str(tmp_path / "smoke" / "expense_tracker.db")
-    assert seen[0]["BACKUP_DIR"] == str(tmp_path / "smoke" / "backups")
+    monkeypatch.setattr(launcher.subprocess, "Popen",
+                        lambda command, **kwargs: seen.append(kwargs["env"]))
+    launcher._start_sync_api(str(tmp_path), str(tmp_path / "state"), 9102)
+    launcher._start_sync_api(str(tmp_path), str(tmp_path / "smoke"), 9102, isolated=True)
+    normal, isolated = seen
+    assert normal["EXPENSE_TRACKER_API_PORT"] == normal["EXPENSE_TRACKER_SYNC_PORT"] == "9102"
+    assert normal["DB_PATH"] == "external.db"
+    assert "DATABASE_URL" not in isolated
+    assert isolated["DB_PATH"] == str(tmp_path / "smoke" / "expense_tracker.db")
+    assert isolated["BACKUP_DIR"] == str(tmp_path / "smoke" / "backups")
 
 
 def test_health_wait_detects_child_exit(monkeypatch):
@@ -368,14 +316,6 @@ def test_health_wait_times_out(monkeypatch):
     monkeypatch.setattr(launcher.time, "sleep", lambda interval: None)
     with pytest.raises(TimeoutError, match="8501"):
         launcher._wait_for_health(lambda port: False, 8501, timeout=1)
-
-
-def test_supervise_reports_unexpected_child_exit():
-    class Child:
-        returncode = 17
-        def poll(self): return self.returncode
-    with pytest.raises(RuntimeError, match=r"unexpectedly.*17"):
-        launcher._supervise_children([Child()])
 
 
 @pytest.mark.parametrize("payload", [
@@ -428,60 +368,8 @@ def test_the_desktop_app_is_the_default(monkeypatch, arguments):
     started = []
     monkeypatch.setattr(launcher.sys, "argv", ["launcher.py", *arguments])
     monkeypatch.setattr(launcher, "_run_desktop", lambda: started.append("desktop"))
-    monkeypatch.setattr(launcher, "_start_services",
-                        lambda *args, **kwargs: pytest.fail("the browser app was started"))
     launcher.main()
     assert started == ["desktop"]
-
-
-def test_streamlit_health_uses_loopback_tls_url_and_context(monkeypatch):
-    seen = []
-    class Response:
-        status = 200
-        def __enter__(self): return self
-        def __exit__(self, *args): pass
-    monkeypatch.setenv("EXPENSE_TRACKER_TLS", "1")
-    monkeypatch.setattr(launcher.urllib.request, "urlopen",
-                        lambda *args, **kwargs: seen.append((args, kwargs)) or Response())
-    assert launcher._server_healthy(8501)
-    assert seen[0][0][0] == "https://127.0.0.1:8501/_stcore/health"
-    context = seen[0][1]["context"]
-    assert context.check_hostname is False
-    assert context.verify_mode == ssl.CERT_NONE
-
-
-def test_streamlit_tls_uses_generated_certificate(monkeypatch):
-    calls = []
-    monkeypatch.setenv("EXPENSE_TRACKER_TLS", "1")
-    monkeypatch.setattr(launcher, "_project_dir", lambda: "C:/project")
-    monkeypatch.setitem(__import__("sys").modules, "make_cert",
-                        types.SimpleNamespace(ensure_cert=lambda: ("cert.pem", "key.pem")))
-    streamlit_cli = types.SimpleNamespace(main=lambda: calls.append(__import__("sys").argv))
-    monkeypatch.setitem(__import__("sys").modules, "streamlit.web.cli", streamlit_cli)
-    launcher._run_streamlit()
-    assert calls[0][-4:] == ["--server.sslCertFile", "cert.pem",
-                              "--server.sslKeyFile", "key.pem"]
-
-
-@pytest.mark.parametrize("name,value", [
-    ("STREAMLIT_SERVER_PORT", "not-a-port"),
-    ("STREAMLIT_SERVER_PORT", "0"),
-    ("EXPENSE_TRACKER_API_PORT", "65536"),
-])
-def test_invalid_configured_ports_raise_clear_exception(monkeypatch, name, value):
-    monkeypatch.setenv(name, value)
-    with pytest.raises(ValueError, match="1..65535"):
-        launcher._configured_ports()
-
-
-def test_invalid_normal_mode_port_reaches_fail(monkeypatch):
-    monkeypatch.setenv("STREAMLIT_SERVER_PORT", "bad")
-    monkeypatch.setattr(launcher.sys, "argv", ["launcher.py", "--browser"])
-    failures = []
-    monkeypatch.setattr(launcher, "_fail", failures.append)
-    monkeypatch.setattr(launcher, "_project_dir", lambda: "unused")
-    launcher.main()
-    assert failures and "STREAMLIT_SERVER_PORT" in failures[0]
 
 
 def test_invalid_api_child_port_raises_clear_exception(monkeypatch):
@@ -518,28 +406,26 @@ def test_cleanup_waits_again_after_kill():
     assert calls == [("wait", 1), "kill", ("wait", 2)]
 
 
-def test_smoke_uses_ephemeral_ports_and_cleans_children(monkeypatch, tmp_path):
-    (tmp_path / "app.py").write_text("", encoding="utf-8")
-    (tmp_path / "api.py").write_text("", encoding="utf-8")
+def test_smoke_uses_an_ephemeral_port_and_cleans_the_child(monkeypatch, tmp_path):
+    (tmp_path / "desktop_ui" / "dist").mkdir(parents=True)
+    (tmp_path / "desktop_ui" / "dist" / "index.html").write_text("", encoding="utf-8")
     monkeypatch.setattr(launcher, "_project_dir", lambda: str(tmp_path))
-    monkeypatch.setattr(launcher, "_free_local_port", iter([9101, 9102]).__next__)
+    monkeypatch.setattr(launcher, "_free_local_port", lambda: 9102)
     selected = []
     class Child:
         def poll(self): return None
-    children = [Child(), Child()]
-    monkeypatch.setattr(launcher, "_start_services", lambda *args, **kwargs: selected.append(kwargs["ports"]) or children)
+    child = Child()
+    monkeypatch.setattr(launcher, "_start_sync_api", lambda project, state, port, **kwargs: selected.append((port, kwargs)) or child)
     monkeypatch.setattr(launcher, "_wait_for_health", lambda *args, **kwargs: None)
     smoke_state = []
     monkeypatch.setattr(launcher, "_run_database_smoke", lambda state, value: smoke_state.append((state, value)))
     monkeypatch.setattr(launcher, "_ocr_smoke_check", lambda: None)
     monkeypatch.setattr(launcher, "_cleanup_children", lambda value: selected.append(value))
-    monkeypatch.setitem(__import__("sys").modules, "streamlit", object())
-    monkeypatch.setitem(__import__("sys").modules, "sqlcipher3", object())
+    monkeypatch.setitem(__import__("sys").modules, "webview", object())
     monkeypatch.setitem(__import__("sys").modules, "notifications", types.SimpleNamespace(_build_email_message=lambda *args: None))
     launcher._smoke_check()
-    assert selected[0] == {"streamlit": 9101, "api": 9102}
-    assert selected[1] == children
-    assert smoke_state[0][1] == children
+    assert selected == [(9102, {"isolated": True}), [child]]
+    assert smoke_state[0][1] == [child]
     assert os.path.basename(smoke_state[0][0]).startswith("expense-tracker-smoke-")
     assert not os.path.exists(smoke_state[0][0])
 

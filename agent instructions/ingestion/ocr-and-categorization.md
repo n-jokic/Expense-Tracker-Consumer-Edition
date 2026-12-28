@@ -1,5 +1,8 @@
 # OCR & Categorization — Receipt Scanning and Learned Category Suggestion
 
+> **Note (2026-12-28):** the Streamlit app was removed (NJO-19, ADR-035). Passages below about `app.py`, `app_pages/`, `queries.py`,
+> `insights.py`, `st.*` or a rerun are history. `bank_import.py` is now `services/bank_import_commands.py`. The calculations, the rules and the "Desktop app" notes are current.
+
 > **Owner:** Agent 6 — Ingestion Pipeline
 > **Sources of truth:** `ingestion/receipt/service.py` (receipt pipeline), `ocr.py` (136, compatibility layer and Tesseract helpers), `forecasting.py` 585-1000 (categorizer), `ml/registry.py` (model versions), `bank_import.py` `KEYWORD_MAP` + `categorize_expense`, `pdf_import.py` `_parse_amount_core`
 

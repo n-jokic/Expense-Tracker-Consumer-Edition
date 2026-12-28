@@ -32,7 +32,6 @@ from fastapi.exceptions import RequestValidationError
 from fastapi.testclient import TestClient
 from pydantic import ValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
-from streamlit.testing.v1 import AppTest
 
 import db
 from auth import hash_password
@@ -925,27 +924,8 @@ def test_insights_forecast_depth_and_subscriptions_are_user_scoped(users):
 _CYCLE = _INSIGHTS + "/cycle"
 
 
-def _legacy_page(user_id, name, **state):
-    page = AppTest.from_file(str(_ROOT / "app.py"), default_timeout=60)
-    for key, value in {
-            "authenticated": True, "user_id": user_id, "username": "forecast",
-            "display_name": "F", "household_id": None,
-            "onboarding_complete": True, "onboarding_step": 0}.items():
-        page.session_state[key] = value
-    page.run()
-    for key, value in state.items():
-        page.session_state[key] = value
-    page.switch_page(str(_ROOT / "app_pages" / name))
-    page.run()
-    assert not page.exception
-    return page
-
-
-@pytest.mark.parametrize("method,legacy", [
-    ("average", "Period average"), ("recent", "7-day average"),
-    ("model", "ML model")])
-def test_forecast_methods_and_scenario_match_the_legacy_page(users, method,
-                                                              legacy):
+@pytest.mark.parametrize("method", ["average", "recent", "model"])
+def test_forecast_methods(users, method):
     user_id, today = users[0], date.today()
     _salary(user_id, today - timedelta(days=12), 1234.0)
     first = today.replace(day=1)
@@ -964,30 +944,10 @@ def test_forecast_methods_and_scenario_match_the_legacy_page(users, method,
         model = client.get(_INSIGHTS).json()["forecast"]
     assert depth["method"] == method
     assert depth["salary_eur"] == 1234.0
-
-    page = _legacy_page(user_id, "forecast.py", forecast_method=legacy)
-    text = " ".join(item.value for item in [*page.caption, *page.info])
-    for shown in (f"€{depth['lower_eur']:,.2f} – €{depth['upper_eur']:,.2f}",
-                  f"Pacing **€{depth['daily_avg_eur']:,.2f}/day",
-                  f"on track for **€{depth['projected_total_eur']:,.2f}**"):
-        assert shown in text
-    page.slider(key="scen_salary").set_value(1000.0)
-    page.slider(key="scen_rec_delta").set_value(50).run()
-    metrics = {item.label: item.value for item in page.metric}
-    spend = depth["fixed_eur"] * 1.5 + depth["discretionary_eur"]
-    assert metrics["Projected spend"] == f"€{spend:,.2f}"
-    assert metrics["Savings rate"] == f"{(1000 - spend) / 10:.0f}%"
-
+    assert depth["lower_eur"] < depth["projected_total_eur"] < depth["upper_eur"]
     if method == "model":
         assert model["metrics"] and model["by_category"]
-        assert (f"{model['backtest_origins']} rolling origins · selection: "
-                f"{model['selection_reason']}") in text
-        backtest, categories = (item.value for item in page.dataframe)
-        assert [tuple(row) for row in backtest.itertuples()] == [
-            (m["model"], m["mae_eur"], m["smape_pct"], m["bias_eur"])
-            for m in model["metrics"]]
-        assert [tuple(row) for row in categories.itertuples(index=False)] == [
-            (c["category"], c["amount_eur"]) for c in model["by_category"]]
+        assert model["backtest_origins"] and model["selection_reason"]
 
 
 def test_the_model_method_falls_back_to_the_average_without_history(users):
@@ -999,7 +959,7 @@ def test_the_model_method_falls_back_to_the_average_without_history(users):
         assert client.get(_CYCLE, params={"method": "magic"}).status_code == 422
 
 
-def test_a_salary_in_another_currency_is_converted_on_both_pages(users):
+def test_a_salary_in_another_currency_is_converted(users):
     _expense(users[0], date.today(), "Food", 60.0)
     db.save_settings(users[0], {
         "salary_amount": 117000.0, "salary_currency": "RSD",
@@ -1007,13 +967,11 @@ def test_a_salary_in_another_currency_is_converted_on_both_pages(users):
         "rates_updated_at": datetime.now(timezone.utc)})
     with _client(users[0]) as client:
         assert client.get(_CYCLE).json()["salary_eur"] == 1000.0
-    page = _legacy_page(users[0], "forecast.py")
-    assert page.slider(key="scen_salary").value == 1000.0
 
 
 # ── Cards, category comparison and AI summary (NJO-52) ───────────────────────
 
-def test_the_overview_matches_the_legacy_page(users):
+def test_the_overview(users):
     user_id, today = users[0], date.today()
     last_month = today.replace(day=1) - timedelta(days=5)
     _salary(user_id, last_month, 900.0)
@@ -1034,7 +992,6 @@ def test_the_overview_matches_the_legacy_page(users):
     with _client(user_id) as client:
         body = client.get(_INSIGHTS + "/overview").json()
 
-    page = _legacy_page(user_id, "insights_view.py")
     texts = [card["text"] for card in body["cards"]]
     for start in ("You've spent **€180.00** this month", "Your biggest spend",
                   "**Car**: Balance", "You've already exceeded",
@@ -1043,18 +1000,13 @@ def test_the_overview_matches_the_legacy_page(users):
                   "Income this month is led by", "Fun money on track",
                   "Travel budget: **€"):
         assert any(text.startswith(start) for text in texts), start
-    shown = [item.value for item in page.markdown]
-    assert [text for text in shown if text in texts] == texts
-
-    legacy = page.dataframe[-1].value
-    assert [tuple(row) for row in legacy.itertuples(index=False)] == [
-        (c["category"], c["current_eur"], c["previous_eur"],
-         f"{ {'up': '▲', 'down': '▼', 'same': '—'}[c['direction']] } "
-         f"{abs(c['change_pct']):.0f}%")
-        for c in body["categories"]]
+    assert {c["category"]: (c["current_eur"], c["previous_eur"], c["direction"])
+            for c in body["categories"]} == {
+        "Food": (150.0, 100.0, "up"), "Entertainment": (30.0, 0.0, "up"),
+        "Travel": (0.0, 50.0, "down")}
 
 
-def test_the_cards_use_the_display_currency_like_the_legacy_page(users):
+def test_the_cards_use_the_display_currency(users):
     """NJO-59."""
     _expense(users[0], date.today(), "Food", 150.0)
     db.save_settings(users[0], {
@@ -1066,9 +1018,6 @@ def test_the_cards_use_the_display_currency_like_the_legacy_page(users):
     assert any(text.startswith("You've spent **15,000 din**") for text in texts)
     # The numbers of the API stay in EUR; the page converts them.
     assert body["categories"][0]["current_eur"] == 150.0
-
-    shown = [item.value for item in _legacy_page(users[0], "insights_view.py").markdown]
-    assert [text for text in shown if text in texts] == texts
 
 
 def test_expenses_without_a_category_do_not_break_the_page(users):
@@ -1084,10 +1033,6 @@ def test_expenses_without_a_category_do_not_break_the_page(users):
     texts = [card["text"] for card in response.json()["cards"]]
     assert any(text.startswith("You've spent **€40.00**") for text in texts)
     assert not any("biggest spend" in text for text in texts)
-
-    page = _legacy_page(users[0], "insights_view.py")
-    shown = [item.value for item in page.markdown]
-    assert [text for text in shown if text in texts] == texts
 
 
 def test_the_overview_of_a_new_user_is_empty(users):

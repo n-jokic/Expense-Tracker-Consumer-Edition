@@ -82,13 +82,10 @@ app_pages/settings_ai.py) — THE SECRETS SURFACE:
 
 There is no cloud OCR setting: receipts are only read on this PC (ADR-032).
 
-queries.save_settings is Streamlit-coupled (session snapshot + global cache
-bump) and is deliberately NOT used; the delegates here build on
-db.save_settings directly. The live fetch goes through the LEGACY fetcher
-(rates.fetch_live_rates — Frankfurter primary, open.er-api fallback,
-offline-safe None) via a deferred import so the desktop server never pays
-the Streamlit-coupled module import at startup; tests monkeypatch
+The live fetch goes through rates.fetch_live_rates (Frankfurter primary,
+open.er-api fallback, offline-safe None); tests monkeypatch
 rates.urllib.request.urlopen (the tests/test_rates.py convention).
+services/daily_jobs.py calls rates_refresh too, when the rates are old.
 """
 
 from __future__ import annotations
@@ -246,10 +243,8 @@ def _map_delegate_error(exc: Exception) -> Exception | None:
 def _fetch_rates() -> dict | None:
     """Live EUR-based rates via the LEGACY fetcher (rates.fetch_live_rates).
 
-    Deferred import: rates.py (and the queries module it imports) is
-    Streamlit-coupled at module level — the desktop server must not pay that
-    import at startup, only when a refresh actually runs. Returns
-    ``{code: rate}`` or None when nothing usable was retrieved (offline)."""
+    Returns ``{code: rate}`` or None when nothing usable was retrieved
+    (offline)."""
     from rates import fetch_live_rates
     return fetch_live_rates()
 

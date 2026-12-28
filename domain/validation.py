@@ -1,7 +1,7 @@
 """
 domain/validation.py — canonical validation (Streamlit-free).
 
-Shared by Streamlit, bank import, OCR, MCP, sync, and future AI actions.
+Shared by the desktop API, bank import, OCR, MCP, sync, and future AI actions.
 All finance arithmetic lives in services/; this module only validates inputs.
 """
 
@@ -59,7 +59,7 @@ def map_unknown_category(text: str, cats_dict: dict[str, list]) -> tuple[str, st
     if raw_cat in cats_dict:
         return raw_cat, ""
     try:
-        from bank_import import categorize_expense
+        from services.bank_import_commands import categorize_expense
         kw_cat, kw_sub = categorize_expense(raw_cat)
     except Exception:
         kw_cat, kw_sub = None, ""

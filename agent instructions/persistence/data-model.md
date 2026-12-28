@@ -1,5 +1,8 @@
 # Data Model — Expense Tracker (db.py)
 
+> **Note (2026-12-28):** the Streamlit app was removed (NJO-19, ADR-035). Passages below about `app.py`, `app_pages/`, `queries.py`,
+> `insights.py`, `st.*` or a rerun are history. `bank_import.py` is now `services/bank_import_commands.py`. The calculations, the rules and the "Desktop app" notes are current.
+
 > Persistence reference for Agent 2. Covers every table, the main columns and constraints, and the data-access helpers in `db.py` (5,166 lines), plus related paths in `app_paths.py` and test harnesses.
 
 **Desktop app:** the desktop app uses the same models and the same database file format. Its routes (`server/desktop/`) do not write with their own SQL; they call the command modules in `services/`, which change several rows, the audit log and the revision in one transaction.

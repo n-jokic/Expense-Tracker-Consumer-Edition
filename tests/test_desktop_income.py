@@ -1,23 +1,15 @@
-"""NJO-12: income logging and auto-allocation for the desktop client.
-
-The reference for totals is the legacy page itself: the parity tests drive
-app_pages/log_income.py with AppTest and compare its rows and balances with
-those of the desktop API on an identical account.
-"""
+"""NJO-12: income logging and auto-allocation for the desktop client."""
 
 import calendar
-from datetime import date, datetime, timedelta, timezone
-from pathlib import Path
+from datetime import date, timedelta
 
 import pytest
 from fastapi import Depends, FastAPI, HTTPException, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.testclient import TestClient
-from streamlit.testing.v1 import AppTest
 
 import db
 import notifications
-import queries as q
 import services.commands as commands
 from api import app as sync_app
 from auth import hash_password
@@ -27,9 +19,6 @@ from services.finance_queries import get_savings_summary, unallocated_funds_eur
 
 BASE = "/api/web/v1/income"
 TODAY = date.today()
-ROOT = Path(__file__).resolve().parents[1]
-
-
 def _make_user(name: str) -> int:
     db.init_db()
     if db.username_exists(name):
@@ -41,13 +30,6 @@ def _make_user(name: str) -> int:
 @pytest.fixture()
 def user():
     uid = _make_user("desktop_income")
-    yield uid
-    db.delete_user_account(uid)
-
-
-@pytest.fixture()
-def legacy_user():
-    uid = _make_user("legacy_income")
     yield uid
     db.delete_user_account(uid)
 
@@ -132,86 +114,49 @@ def _state(uid: int) -> dict:
     }
 
 
-# ── Parity with the legacy page ───────────────────────────────────────────────
-
-def _legacy_page(uid: int) -> AppTest:
-    # The page would otherwise fetch live rates and replace the seeded one.
-    db.save_settings(uid, {"rates_updated_at": datetime.now(timezone.utc)})
-    for name in ("_income", "_savings", "_loans", "_income_templates"):
-        getattr(q, name).clear()
-    db.bump_data_revision(uid)
-    at = AppTest.from_file(str(ROOT / "app.py"), default_timeout=60)
-    for key, value in {"authenticated": True, "user_id": uid,
-                       "username": "legacy_income", "display_name": "Legacy",
-                       "household_id": None, "onboarding_complete": True,
-                       "onboarding_step": 0}.items():
-        at.session_state[key] = value
-    at.run()
-    at.switch_page(str(ROOT / "app_pages" / "log_income.py"))
-    at.run()
-    assert not at.exception
-    return at
-
-
-def _field(elements, label: str):
-    return next(e for e in elements if e.label.startswith(label))
-
+# ── Totals (the same as on the old income page) ───────────────────────────────
 
 @pytest.mark.parametrize("allocation", [False, True])
-@pytest.mark.parametrize("kind, currency", [
-    ("Bonus / Raise", "EUR"), ("Freelance", "USD"), ("Hourly", "EUR"),
-    ("Salary", "EUR")])
-def test_totals_match_the_legacy_page(user, legacy_user, kind, currency, allocation):
-    for uid in (user, legacy_user):
-        loan_id = _seed(uid)
-        if allocation:
-            _rules(uid, loan_id)
-
-    at = _legacy_page(legacy_user)
-    at.selectbox(key="inc_type").set_value(kind)
-    at.selectbox(key="inc_cur").set_value(currency)
-    at.run()
-    body = {"income_type": kind, "currency": currency}
-    if kind == "Hourly":
-        _field(at.number_input, "Hours worked").set_value(37.5)
-        _field(at.number_input, "Hourly rate").set_value(21.33)
-        body |= {"hours": 37.5, "rate": 21.33}
-    else:
-        _field(at.number_input, "Actual (").set_value(1234.56)
-        body["amount"] = 1234.56
-        if kind == "Freelance":
-            _field(at.number_input, "Budgeted (").set_value(1000.0)
-            body["budgeted"] = 1000.0
-    _field(at.button, "Save income").click()
-    at.run()
-    assert not at.exception
-
-    with _client(user) as client:
-        response = _log(client, **body)
+@pytest.mark.parametrize("body, row, cash, split", [
+    ({"income_type": "Bonus / Raise", "amount": 1234.56},
+     ["Bonus / Raise", "Bonus / Raise", 1234.56, 1234.56, "EUR", 1234.56, 1234.56, 0, 0],
+     7034.56, (6664.19, 246.91, 123.46)),
+    ({"income_type": "Freelance", "currency": "USD", "amount": 1234.56, "budgeted": 1000.0},
+     ["Freelance", "Freelance", 1000.0, 1234.56, "USD", 800.0, 987.648, 0, 0],
+     6787.65, (6491.36, 197.53, 98.76)),
+    ({"income_type": "Hourly", "hours": 37.5, "rate": 21.33},
+     ["Hourly", "Hourly", 799.87, 799.87, "EUR", 799.87, 799.87, 37.5, 21.33],
+     6599.87, (6359.91, 159.97, 79.99)),
+    ({"income_type": "Salary", "amount": 1234.56},
+     ["Salary", "Salary", 1234.56, 1234.56, "EUR", 1234.56, 1234.56, 0, 0],
+     7034.56, (6664.19, 246.91, 123.46)),
+])
+def test_totals(client, user, body, row, cash, split, allocation):
+    """``split``: cash, goal deposit and loan payment with the 20% and 10% rules."""
+    loan_id = _seed(user)
+    if allocation:
+        _rules(user, loan_id)
+    response = _log(client, **{"currency": "EUR", **body})
     assert response.status_code == 200, response.text
     assert (response.json()["allocation"] is not None) == allocation
-    assert _state(user) == _state(legacy_user)
+    state = _state(user)
+    assert str(row) in state["income"]
+    if allocation:
+        assert (state["cash"], sorted(state["savings"]), state["expenses"]) == (
+            split[0], sorted([200.0, split[1]]), [split[2]])
+    else:
+        assert (state["cash"], state["savings"], state["expenses"]) == (cash, [200.0], [])
 
 
-def test_fixed_salary_matches_the_legacy_page(user, legacy_user):
-    for uid in (user, legacy_user):
-        db.save_settings(uid, {"salary_amount": 2500.0, "salary_currency": "USD",
-                               "salary_day": 31, "salary_active": True,
-                               "currency_rates": {"USD": 1.25}})
-        db.sync_salary_income_template(uid)
-    at = _legacy_page(legacy_user)
-    at.selectbox(key="inc_type").set_value("Salary")
-    at.run()
-    _field(at.button, "Save income").click()
-    at.run()
-    assert not at.exception
-    with _client(user) as client:
-        assert _log(client, income_type="Salary",
-                    use_fixed_salary=True).status_code == 200
-    assert _state(user) == _state(legacy_user)
+def test_fixed_salary(client, user):
+    db.save_settings(user, {"salary_amount": 2500.0, "salary_currency": "USD",
+                            "salary_day": 31, "salary_active": True,
+                            "currency_rates": {"USD": 1.25}})
+    db.sync_salary_income_template(user)
+    assert _log(client, income_type="Salary", use_fixed_salary=True).status_code == 200
+    assert _state(user)["cash"] == 2000.0
     last = calendar.monthrange(TODAY.year, TODAY.month)[1]
-    for uid in (user, legacy_user):
-        assert db.get_income(uid).iloc[0]["date"].date() == TODAY.replace(day=last)
+    assert db.get_income(user).iloc[0]["date"].date() == TODAY.replace(day=last)
 
 
 # ── Conservation and allocation failures ──────────────────────────────────────
@@ -388,7 +333,7 @@ def test_note_edit_keeps_the_historical_rate(client, user):
     assert client.get(BASE).json()["entries"][0]["actual_eur"] == 60.0
 
 
-def test_entries_of_other_flows_and_users_are_protected(client, user, legacy_user):
+def test_entries_of_other_flows_and_users_are_protected(client, user):
     row = {"date": TODAY, "source": "Term interest", "income_type": "Investment",
            "budgeted": 5.0, "budgeted_eur": 5.0, "actual": 5.0, "actual_eur": 5.0,
            "currency": "EUR"}
@@ -398,10 +343,12 @@ def test_entries_of_other_flows_and_users_are_protected(client, user, legacy_use
     refused = client.delete(f"{BASE}/entries/{entry['id']}",
                             headers=_headers(revision=entry["revision"]))
     assert refused.status_code == 422
-    foreign = db.add_income(legacy_user, row)
+    other = _make_user("desktop_income_other")
+    foreign = db.add_income(other, row)
     assert client.delete(f"{BASE}/entries/{foreign}",
                          headers=_headers(revision="x")).status_code == 404
-    assert unallocated_funds_eur(user) == unallocated_funds_eur(legacy_user) == 5.0
+    assert unallocated_funds_eur(user) == unallocated_funds_eur(other) == 5.0
+    db.delete_user_account(other)
 
 
 # ── Fixed salary, raises and cards ────────────────────────────────────────────

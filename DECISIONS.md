@@ -8,7 +8,7 @@
 
 **Reason:** The existing code, command services, sync protocol, and Python/TypeScript golden parity are valuable working assets. Rewrites would delay the requested product improvements without solving a demonstrated framework limitation.
 
-**Status (2026-12-28):** Partly out of date for the desktop. A React desktop app (`desktop_ui/`, `server/desktop/`) is built beside Streamlit and uses the same Python services. No ADR records why this was started. The desktop app is the default since ADR-034. The mobile part is unchanged.
+**Status (2026-12-28):** The desktop part is replaced by ADR-034 and ADR-035: the React desktop app (`desktop_ui/`, `server/desktop/`) uses the same Python services, and the Streamlit app is removed. No ADR records why the React app was started. The mobile part is unchanged.
 
 ## ADR-002 — Available cash remains a virtual sources-minus-uses invariant
 
@@ -256,7 +256,7 @@
 
 **Reason:** Streamlit already connects the tested Python finance, OCR, ML, and AI services with no translation layer or duplicate desktop domain model. The reported failure was not a demonstrated framework limit: the release retained the old hierarchy and omitted RapidOCR from the bundle. A framework rewrite would delay the repair. If a future design requires offline browser state, fine-grained client routing, complex drag-and-drop composition, or native-window behavior that Streamlit cannot deliver cleanly, revisit the desktop framework with measured requirements.
 
-**Status (2026-12-28):** The React desktop app exists as a preview, see the status of ADR-001. The rule about release claims still applies to it: the packaged app was not tested on Windows yet (NJO-17).
+**Status (2026-12-28):** The React desktop app has replaced Streamlit, see ADR-035. The rule about release claims still applies to it: the packaged app was not tested on Windows yet (NJO-17).
 
 ## ADR-031 — OvisOCR2 is an explicit advanced local runner, not the default
 
@@ -289,3 +289,13 @@
 **Alternatives considered:** Copy `data` to `%LOCALAPPDATA%\ExpenseTracker` on the first start; keep the browser app as the default until the installer is tested (NJO-17).
 
 **Reason:** The old launcher used `%LOCALAPPDATA%\ExpenseTracker` also from source, and copied `data` only into an empty folder. One old log file there was enough to start with an empty database. With one folder there is nothing to copy or merge: entries, key, certificate and paired phones stay as they are. The pages are built from source on start when they are out of date, because old pages against a newer API can fail.
+
+**Status (2026-12-28):** `--browser` and the Streamlit app are removed, see ADR-035.
+
+## ADR-035 — The Streamlit app is removed
+
+**Decision:** The Streamlit pages, their cached readers, and everything that only served them are deleted: `app.py`, `app_pages/`, `onboarding.py`, `queries.py`, `insights.py`, the page parts of `ui/`, `.streamlit/`, and the hosting files (`Dockerfile`, `compose.yaml`, `Caddyfile`, `run_tunnel.bat`). The owner decided on 2026-12-28 that no fallback is needed (NJO-19). `services/`, `domain/`, the models, the sync API and the database stay as they are; no table or stored value changes.
+
+**Alternatives considered:** Keep the old app behind `--browser`; keep only the hosting; make the new pages reachable from other devices.
+
+**Reason:** Every old page has a replacement (parity ledger in `IMPLEMENTATION_STATUS.md`), and two interfaces on one database doubled the work for each change. Three things end with it. Another device can no longer open the app in a browser; a phone uses the phone app. There is no server deployment, because the desktop pages listen only on `127.0.0.1`. The key can no longer come from the Streamlit secret `encryption_key`; `EXPENSE_TRACKER_DB_KEY` with the same text gives the same key, unless the text is itself a 64-digit hex or a 32-byte base64 key.

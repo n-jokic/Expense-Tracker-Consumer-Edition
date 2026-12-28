@@ -1,7 +1,5 @@
-"""services/daily_jobs.py — backups, alert emails and rewards without a click.
-
-The legacy app does this whenever a page opens (app.py). The desktop app has
-no such page run, so the launcher starts one background loop instead."""
+"""services/daily_jobs.py — backups, exchange rates, alert emails and rewards
+without a click. The launcher starts one background loop."""
 
 from __future__ import annotations
 
@@ -18,8 +16,10 @@ def run_due_jobs() -> None:
     failed job must not stop the others."""
     import db as db_module
     from github_backup import maybe_auto_backup
+    from rates import rates_are_stale
     from services.alert_emails import send_due_emails
     from services.rewards_commands import award_due
+    from services.settings_commands import rates_refresh
     try:
         db_module.init_db()
         db_module.backup_db()
@@ -33,6 +33,12 @@ def run_due_jobs() -> None:
             maybe_auto_backup(user_id, db_module.get_settings(user_id))
         except Exception:
             log.exception("GitHub backup failed for user %s", user_id)
+        try:
+            # Before the emails, which print amounts in the user's currency.
+            if rates_are_stale(db_module.get_settings(user_id)):
+                rates_refresh(user_id)
+        except Exception:
+            log.exception("exchange rates failed for user %s", user_id)
         try:
             send_due_emails(user_id)
         except Exception:
