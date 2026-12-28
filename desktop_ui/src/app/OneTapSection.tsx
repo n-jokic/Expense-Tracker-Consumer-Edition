@@ -92,8 +92,7 @@ export function OneTapSection({ client, csrfToken, onLogged }: {
 
   const adjusted = data?.presets.find((preset) => preset.id === adjusting?.id);
   return (
-    <section aria-label="One-tap logging">
-      <h2>One-tap logging</h2>
+    <>
       {(loadError || error) && <ErrorState message={(loadError || error) as string} />}
       {message && <p role="status">{message}</p>}
       {data && (editing ? (
@@ -128,6 +127,6 @@ export function OneTapSection({ client, csrfToken, onLogged }: {
           )}
         </>
       ))}
-    </section>
+    </>
   );
 }

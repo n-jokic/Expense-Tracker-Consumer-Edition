@@ -20,7 +20,7 @@ const overview: HomeOverview = {
     { id: 'c1', title: 'By category', visualization: 'pie', rows: [{ label: 'Food', amount_eur: 40 }] },
     { id: 'c2', title: 'By month', visualization: 'line', rows: [] },
   ],
-  panels_revision: 'pr', in_household: true,
+  panels_revision: 'pr', in_household: true, intelligence: 'Local Gemma ready · forecast ready',
 };
 const presets: HomePresets = {
   presets: [{ id: 'coffee', label: 'Coffee', amount: 2.5, currency: 'EUR', category: 'Dining Out', subcategory: '', description: 'Coffee' }],
@@ -35,6 +35,7 @@ function setup(overrides: Partial<Record<keyof ApiClient, ReturnType<typeof vi.f
       attention_items: [], recent_activity: [],
     }),
     homeOverview: vi.fn().mockResolvedValue(overview),
+    homeLayout: vi.fn().mockResolvedValue({ folded: [], revision: 'l1' }),
     homePresets: vi.fn().mockResolvedValue(presets),
     homeCharts: vi.fn().mockRejectedValue(new Error('no charts in this test')),
     logPreset: vi.fn().mockResolvedValue({ ...ok, message: 'Coffee logged.' }),
@@ -92,6 +93,26 @@ describe('HomePage', () => {
     expect(client.home.mock.calls.length).toBe(calls);
     fireEvent.change(screen.getByLabelText('From'), { target: { value: '2025-01-05' } });
     await waitFor(() => expect(client.home).toHaveBeenLastCalledWith(`2025-01-05..${todayIso()}`));
+  });
+
+  it('folds a part without loading the numbers again', async () => {
+    const homeLayout = vi.fn().mockResolvedValueOnce({ folded: ['custom_c1'], revision: 'l1' })
+      .mockResolvedValue({ folded: ['custom_c1', 'dash_recent'], revision: 'l2' });
+    const foldHomePart = vi.fn().mockResolvedValue(ok);
+    const client = setup({ homeLayout, foldHomePart });
+    expect(await screen.findByText('Local Gemma ready · forecast ready')).toBeInTheDocument();
+    const chart = screen.getByRole('region', { name: 'By category' });
+    expect(within(chart).queryByRole('img')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Show By category' })).toHaveAttribute('aria-expanded', 'false');
+
+    expect(screen.getByText('No expenses in this period.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Fold Recent activity' }));
+    await waitFor(() => expect(screen.queryByText('No expenses in this period.')).not.toBeInTheDocument());
+    expect(foldHomePart).toHaveBeenCalledWith('dash_recent', true, 'csrf', 'l1', expect.any(String));
+    expect(client.homeOverview).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show Recent activity' }));
+    await waitFor(() => expect(foldHomePart).toHaveBeenLastCalledWith('dash_recent', false, 'csrf', 'l2', expect.any(String)));
   });
 
   it('switches to the household and back', async () => {

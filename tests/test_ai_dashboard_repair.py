@@ -32,12 +32,8 @@ def test_dashboard_exposes_ai_panel_empty_state_and_local_intelligence():
     assert "Customize dashboard with AI" in source
     assert "No custom panels yet" in source
     assert "Local intelligence" in source
-    assert "list_ml_models" in source
-    assert "MIN_ROWS_FOR_ANOMALIES" in source
-    assert "MIN_HISTORY_MONTHS" in source
-    assert "configured but unavailable" in source
-    assert "pd.period_range" in source
-    assert "consecutive months with no gaps" in source
+    # The text itself: test_desktop_home_overview.py::test_the_ai_and_model_status
+    assert "intelligence_status(" in source
     for target in ("Forecast", "Insights", "Settings"):
         assert target in source
 

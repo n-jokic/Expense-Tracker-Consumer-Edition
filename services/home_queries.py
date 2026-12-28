@@ -9,10 +9,13 @@ from datetime import date, timedelta
 import pandas as pd
 
 import db
+import llm
 from domain.money import SUPPORTED_CURRENCIES
 from domain.periods import (Period, due_date_for, filter_started_templates,
                             quarter_period, unlogged_templates, year_period)
 from finance import without_term_transfers
+from forecasting import (MIN_HISTORY_MONTHS, MIN_LABELLED_FOR_TRAINING,
+                         MIN_ROWS_FOR_ANOMALIES)
 from services import finance_queries as finance
 from services.dashboard_panels import load_dashboard_panels
 
@@ -128,6 +131,52 @@ def load_presets(user_id: int, session=None) -> list[dict]:
     return presets or [dict(preset) for preset in DEFAULT_PRESETS]
 
 
+def intelligence_status(user_id: int, settings: dict, expenses: pd.DataFrame) -> str:
+    """One line on the AI provider and the local models. It never loads or
+    trains a model."""
+    try:
+        provider = llm.resolve_provider(settings)
+        wants_local = str(settings.get("ai_provider") or "none").strip().lower() == "local"
+        if provider == "api":
+            ai = f"Cloud API model ready ({settings.get('ai_api_model') or 'configured model'})"
+        elif provider == "local" or wants_local:
+            ready, reason = llm.local_runtime_status(settings)
+            ai = "Local Gemma ready" if ready else (
+                f"Local Gemma unavailable — {reason}" if provider == "local"
+                else f"Local Gemma configured but unavailable — {reason}")
+        else:
+            ai = "Deterministic services ready · optional AI provider not configured"
+    except Exception:
+        ai = "Deterministic services ready · AI provider status unavailable"
+
+    try:
+        versions = db.list_ml_models(user_id, "expense_categorizer")
+        active = db.get_active_ml_model(user_id, "expense_categorizer")
+    except Exception:
+        versions, active = [], None
+    labelled = 0 if expenses.empty else int(expenses["category"].notna().sum())
+    if active is not None:
+        categorizer = f"categorizer active (v{active.version})"
+    elif versions:
+        categorizer = "categorizer candidate awaiting review"
+    elif labelled >= MIN_LABELLED_FOR_TRAINING:
+        categorizer = "categorizer keyword rules"
+    else:
+        categorizer = ("categorizer keyword rules · "
+                       f"{MIN_LABELLED_FOR_TRAINING - labelled} more labelled expense(s) to train")
+
+    # The forecast needs a history without a missing month.
+    months = (pd.PeriodIndex([], freq="M") if expenses.empty else
+              pd.PeriodIndex(pd.to_datetime(expenses["date"], errors="coerce")
+                             .dropna().dt.to_period("M").unique()))
+    complete = len(months) > 0 and (months.max() - months.min()).n + 1 == len(months)
+    forecast = ("forecast ready" if complete and len(months) >= MIN_HISTORY_MONTHS else
+                f"forecast fallback · requires {MIN_HISTORY_MONTHS}+ consecutive months with no gaps")
+    anomaly = ("anomaly scan ready" if len(expenses) >= MIN_ROWS_FOR_ANOMALIES else
+               f"anomaly scan needs {MIN_ROWS_FOR_ANOMALIES} expenses")
+    return f"{ai} · {categorizer} · {forecast} · {anomaly}"
+
+
 def overview(user_id: int, period: Period, today: date | None = None) -> dict:
     from services.rewards_commands import fun_money_month
     user_id, today = int(user_id), today or date.today()
@@ -174,6 +223,8 @@ def overview(user_id: int, period: Period, today: date | None = None) -> dict:
                     "rows": panel_rows(panel, expenses)}
                    for panel in load_dashboard_panels(user_id)],
         "in_household": db.get_household_by_member(user_id) is not None,
+        "intelligence": intelligence_status(
+            user_id, db.get_settings(user_id) or {}, all_expenses),
     }
 
 
