@@ -622,6 +622,47 @@ def test_readiness_polling_never_transmits_or_consumes_the_startup_secret(monkey
     assert response.json() == {"ready": True}
 
 
+def test_closing_the_window_leaves_a_complete_database_file(monkeypatch, tmp_path):
+    """The newest entries must not stay in the -wal file (NJO-79)."""
+    import db
+
+    monkeypatch.setattr(db, "DB_PATH", str(tmp_path / "ledger.db"))
+    monkeypatch.setattr(db, "_engine", None)
+    monkeypatch.setattr(db, "_ENCRYPTION_DONE", False)
+    wal = tmp_path / "ledger.db-wal"
+    seen = []
+
+    def use_the_app():
+        with db.get_engine().begin() as connection:
+            connection.exec_driver_sql("CREATE TABLE entry (id INTEGER)")
+        seen.append(wal.stat().st_size > 0)
+
+    child = types.SimpleNamespace(poll=lambda: None, terminate=lambda: None,
+                                  wait=lambda timeout: None)
+    listener = types.SimpleNamespace(getsockname=lambda: ("127.0.0.1", 41234),
+                                     close=lambda: None)
+    monkeypatch.setitem(sys.modules, "webview", types.SimpleNamespace(
+        settings={}, create_window=lambda *args, **kwargs: None, start=use_the_app))
+    monkeypatch.setitem(sys.modules, "uvicorn", types.SimpleNamespace(
+        Config=lambda app, **kwargs: None,
+        Server=lambda config: types.SimpleNamespace(run=lambda sockets: None)))
+    monkeypatch.setattr(launcher.threading, "Thread", lambda **kwargs: types.SimpleNamespace(
+        start=lambda: None, is_alive=lambda: True, join=lambda timeout: None))
+    for name, value in {
+            "_project_dir": str(tmp_path), "_state_dir": str(tmp_path),
+            "_prepare_state": str(tmp_path), "_configured_sync_port": 9902,
+            "_bind_native_listener": listener, "_acquire_instance_guard": True,
+            "_release_instance_guard": None, "_start_sync_api": child,
+            "_desktop_application": object(), "_wait_for_health": None,
+            "_desktop_ready": True}.items():
+        monkeypatch.setattr(launcher, name, lambda *args, _value=value, **kwargs: _value)
+
+    launcher._run_desktop(supervise=False)
+
+    assert seen == [True]
+    assert not wal.exists()
+
+
 def test_concurrent_native_startup_waits_for_owner_metadata_then_foregrounds(monkeypatch):
     """Startup race: a second native launch taken while the first owner is still
     mid-startup must WAIT for complete, healthy metadata (missing -> wait,

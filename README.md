@@ -744,6 +744,16 @@ phone sync. Budgets and fun money live on their own pages (see above).
   **private GitHub repository** automatically (once a day) or on demand — see
   [Backing up to GitHub](#-backing-up-to-github-free).
 
+**Restoring a local backup:**
+
+1. Close the app. Copy the whole data folder to a safe place: `data\` for a
+   checkout, `%LOCALAPPDATA%\ExpenseTracker` for the installed app.
+2. In the data folder, delete `expense_tracker.db` and, if they exist,
+   `expense_tracker.db-wal` and `expense_tracker.db-shm`. An old `-wal` file
+   next to a restored database damages it.
+3. Copy the file you want from `backups\` into the data folder, name it
+   `expense_tracker.db`, and start the app. Do not change `.secret_key`.
+
 ### ☁️ Backing up to GitHub (free)
 
 The app can upload its **encrypted** database backups to a **private GitHub
