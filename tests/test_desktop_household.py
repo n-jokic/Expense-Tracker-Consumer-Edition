@@ -82,6 +82,38 @@ def _members(user_id: int) -> list[dict]:
 
 # ── GET /household enrichment (decision 3) ────────────────────────────────────
 
+def test_combined_spending_counts_current_members_only():
+    from datetime import date
+    db.init_db()
+    users = [_user("spend-owner"), _user("spend-member"), _user("spend-outside")]
+    try:
+        for user_id, category, amount in zip(
+                users, ("Groceries", "Travel", "Travel"), (70.0, 30.0, 999.0)):
+            db.add_expense(user_id, {
+                "date": date(2026, 1, 5), "category": category, "description": "x",
+                "amount": amount, "currency": "EUR", "amount_eur": amount})
+        with _client(users[0]) as client:
+            code = _create(client, "Spenders").json()["invite_code"]
+            assert _join(_client(users[1]), code).status_code == 200
+
+            def spending():
+                view = client.get("/api/web/v1/household").json()["household"]
+                return view["spending_by_category"], view["spending_by_member"]
+
+            assert spending() == (
+                [{"category": "Groceries", "amount_eur": 70.0},
+                 {"category": "Travel", "amount_eur": 30.0}],
+                [{"member_id": users[0], "amount_eur": 70.0},
+                 {"member_id": users[1], "amount_eur": 30.0}])
+            db.leave_household(users[1])
+            assert spending() == (
+                [{"category": "Groceries", "amount_eur": 70.0}],
+                [{"member_id": users[0], "amount_eur": 70.0}])
+    finally:
+        for user_id in users:
+            db.delete_user_account(user_id)
+
+
 def test_get_household_exposes_owner_invite_and_prefs_and_null_state():
     db.init_db()
     owner = _user("get-owner")

@@ -336,6 +336,8 @@ export type HouseholdResponse = {
     owner_id: number | null; invite_code: string | null;
     share_prefs: Record<string, ShareLevel | string>;
     members: Array<{ id: number; display_name: string }>;
+    spending_by_category: Array<{ category: string; amount_eur: number }>;
+    spending_by_member: Array<{ member_id: number; amount_eur: number }>;
   } | null;
 };
 export type HouseholdMutationResponse = MutationResponse & { invite_code: string | null };

@@ -44,6 +44,20 @@ class HouseholdMemberResponse(BaseModel):
     display_name: str = Field(max_length=160)
 
 
+class CategorySpending(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    category: str
+    amount_eur: float
+
+
+class MemberSpending(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    member_id: int
+    amount_eur: float
+
+
 class HouseholdDataResponse(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -58,6 +72,9 @@ class HouseholdDataResponse(BaseModel):
     # household-wide, NOT per-member — db.save_share_prefs semantics).
     share_prefs: dict[str, str] = Field(default_factory=dict)
     members: list[HouseholdMemberResponse] = Field(max_length=100)
+    # All expenses of the current members, as on the legacy page.
+    spending_by_category: list[CategorySpending]
+    spending_by_member: list[MemberSpending]
 
 
 class HouseholdResponse(BaseModel):
@@ -160,6 +177,8 @@ def register_household_routes(
                 )
                 for member in view["members"][:100]
             ],
+            spending_by_category=view["spending_by_category"],
+            spending_by_member=view["spending_by_member"],
         ))
 
     # ── 5G-G2 mutations ──────────────────────────────────────────────────────
