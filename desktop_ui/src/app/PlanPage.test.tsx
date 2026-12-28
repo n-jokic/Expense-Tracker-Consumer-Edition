@@ -57,6 +57,12 @@ const termsData: PlanSavingsTermsResponse = {
   locked_eur: 402.5, count: 1,
 };
 
+const recurringTemplate = {
+  id: 'r1', description: 'Internet', category: 'Bills', subcategory: '',
+  amount: 30, currency: 'EUR', amount_eur: 30, due_day: null, due_date: null,
+  start_month: null, notes: '', active: true, state: 'due', sort_order: 0, revision: 'rev-1',
+};
+
 function emptyBudgets(): PlanBudgetsResponse {
   return { rows: [] };
 }
@@ -72,6 +78,7 @@ function baseClient(overrides: Partial<Record<keyof ApiClient, unknown>> = {}) {
     planBudgets: vi.fn().mockResolvedValue(emptyBudgets()),
     savingsGoals: vi.fn().mockResolvedValue(savingsData),
     savingsTerms: vi.fn().mockResolvedValue(termsData),
+    recurring: vi.fn().mockResolvedValue({ items: [], order_revision: 'o1' }),
     ...overrides,
   } as unknown as ApiClient;
 }
@@ -92,7 +99,9 @@ describe('PlanPage', () => {
   });
 
   it('renders service-backed budgets, goals, and commitments', async () => {
-    const client = baseClient();
+    const client = baseClient({
+      recurring: vi.fn().mockResolvedValue({ items: [recurringTemplate], order_revision: 'o1' }),
+    });
     renderPlanPage(client);
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Budgets' })).toBeInTheDocument());
     expect(screen.getByText('Food')).toBeInTheDocument();
@@ -100,7 +109,7 @@ describe('PlanPage', () => {
     // the goal name as an <option>, so a page-wide text query is ambiguous.
     const savingsTable = screen.getByRole('table', { name: 'Savings goals' });
     expect(within(savingsTable).getByText('Emergency')).toBeInTheDocument();
-    expect(screen.getByText('Internet')).toBeInTheDocument();
+    expect(await screen.findByText('Internet')).toBeInTheDocument();
     expect(client.planBudgets).toHaveBeenCalledWith();
   });
 

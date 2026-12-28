@@ -1,5 +1,6 @@
 import { Fragment, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
+import { RecurringSection } from './RecurringSection';
 import {
   createOperationKeys, withOperationKey,
   type ApiClient, type Bootstrap, type BudgetRow, type BudgetUpsertInput,
@@ -865,6 +866,8 @@ export function PlanPage({ client, live, csrfToken }: {
             </div>
           )}
       </section>
+      <RecurringSection client={client} csrfToken={csrfToken} bootstrap={bootstrap}
+                        onChanged={refreshPlanSummary} />
       <div className="plan-grid">
         <section>
           <h2>Budgets</h2>
@@ -872,15 +875,6 @@ export function PlanPage({ client, live, csrfToken }: {
             <article className="activity-row" key={item.category}>
               <span>{item.category}<small className="muted">{' · '}{Math.round(item.utilization * 100)}% used</small></span>
               <strong>€{item.remaining_eur.toFixed(2)} left</strong>
-            </article>
-          ))}
-        </section>
-        <section>
-          <h2>Recurring commitments</h2>
-          {plan.recurring.length === 0 ? <EmptyState message="No recurring commitments." /> : plan.recurring.map((item) => (
-            <article className="activity-row" key={item.description + item.category}>
-              <span>{item.description}<small className="muted">{' · '}{item.category}</small></span>
-              <strong>€{item.amount_eur.toFixed(2)}</strong>
             </article>
           ))}
         </section>

@@ -19,6 +19,7 @@ import pandas as pd
 import queries as q
 from db import get_settings as _db_get_settings, \
     save_settings as _db_save_settings
+from domain.periods import unlogged_templates as _unlogged_templates
 from utils import NEAR_LIMIT_THRESHOLD, fmt, effective_category_budgets
 
 log = logging.getLogger("notifications")
@@ -238,49 +239,6 @@ def due_reminder_day(due_day: int, days_before: int, month_length: int) -> int:
     if day < 1:
         day = 1
     return min(day, int(month_length))
-
-
-def _unlogged_templates(recurring_df: pd.DataFrame, expenses_df: pd.DataFrame,
-                        today: date) -> list:
-    """Active templates with no expense logged this month.
-
-    Matching: expense.rec_template_id == template id (new rows), with a
-    description+amount fallback for rows logged before template links existed.
-    Templates whose start_month hasn't arrived yet are never "unlogged".
-    """
-    active = recurring_df[recurring_df["active"] == True]
-    if active.empty:
-        return []
-    from utils import filter_started_templates
-    active = filter_started_templates(active, today.year, today.month)
-    if active.empty:
-        return []
-
-    template_ids = set()
-    desc_amounts = set()
-    if not expenses_df.empty:
-        m_exp = expenses_df[(expenses_df["date"].dt.year == today.year) &
-                             (expenses_df["date"].dt.month == today.month)]
-        if "rec_template_id" in m_exp.columns:
-            template_ids = set(m_exp["rec_template_id"].dropna().astype(str))
-        # Legacy fallback: rows logged from a template BEFORE rec_template_id
-        # links existed. Restrict to recurring-flagged rows so a random manual
-        # expense with the same description+amount can't hide the reminder.
-        legacy = m_exp
-        if "recurring" in m_exp.columns:
-            legacy = m_exp[m_exp["recurring"] == True]
-        desc_amounts = set(zip(legacy["description"].str.strip().str.lower(),
-                               legacy["amount_eur"].round(2)))
-
-    unlogged = []
-    for _, row in active.iterrows():
-        tid = str(row.get("id"))
-        key = (str(row["description"]).strip().lower(),
-               round(float(row["amount_eur"]) if pd.notna(row["amount_eur"]) else 0.0, 2))
-        if tid in template_ids or key in desc_amounts:
-            continue
-        unlogged.append(row)
-    return unlogged
 
 
 def _unlogged_income_templates(tpls_df: pd.DataFrame,
