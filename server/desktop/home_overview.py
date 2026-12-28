@@ -103,6 +103,7 @@ class OverviewResponse(_Model):
     panels: list[Panel]
     panels_revision: str
     in_household: bool
+    intelligence: str
 
 
 class HouseholdOverviewResponse(_Model):
@@ -133,6 +134,16 @@ class PanelInput(_Model):
     recipe: str = Field(max_length=40)
     visualization: str = Field(max_length=10)
     limit: int
+
+
+class LayoutResponse(_Model):
+    folded: list[str]
+    revision: str
+
+
+class FoldInput(_Model):
+    part: str = Field(max_length=80)
+    folded: bool
 
 
 class PanelMoveInput(_Model):
@@ -202,6 +213,20 @@ def register_home_overview_routes(api, current_user: Callable[..., dict[str, Any
         except commands.CommandError as exc:
             raise _reject_command(exc) from exc
         return _expense_response(result, f"{preset['label']} logged.")
+
+    @router.get("/layout", response_model=LayoutResponse, responses=_READ_ERRORS)
+    def layout(user: dict[str, Any] = Depends(current_user)):
+        settings = db.get_settings(int(user["user_id"])) or {}
+        return {"folded": home_commands.folded_parts(settings),
+                "revision": home_commands.folded_revision(settings)}
+
+    @router.post("/layout", response_model=MutationResponse, responses=_WRITE_ERRORS)
+    def fold(body: FoldInput, if_match: str | None = _IF_MATCH,
+             idempotency_key: str | None = _KEY,
+             user: dict[str, Any] = Depends(require_csrf)):
+        return _response(home_commands.fold(
+            int(user["user_id"]), body.part, body.folded, if_match=if_match,
+            idempotency_key=idempotency_key))
 
     @router.post("/panels", response_model=MutationResponse, responses=_CREATE_ERRORS)
     def add_panel(body: PanelInput, idempotency_key: str | None = _KEY,

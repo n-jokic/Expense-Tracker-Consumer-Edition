@@ -40,7 +40,7 @@ No legacy page is deletion-safe. These points are open:
 | Item | Ticket |
 |---|---|
 | Plan page: reorder and collapse the category groups, drag an item to another category | NJO-13, waits for the owner's decision |
-| Home: collapse a panel, card with the AI and model status. Ask: AI bookings, edits and undo | NJO-14, waits for the owner's decision |
+| Ask: AI bookings, edits and undo | NJO-14, approved, in progress |
 | Security and regression check of the final commit | NJO-15 |
 | Revision checks on budget and savings actions | NJO-55, waits for the owner's decision |
 | Transport of the phone sync on the home network | NJO-56, waits for the owner's decision |
@@ -326,7 +326,8 @@ run `desktop_ui/e2e/home.e2e.ts`.
 | Saved charts: show, move, remove | yes. They follow the period |
 | Handoff to Ask | yes, the question is filled in but not sent |
 | Income split rules | on the Income page (NJO-12) |
-| Collapse a panel, card with the AI and model status | not ported, not yet approved as a deferral. The status is on the Settings page |
+| Collapse a panel | yes. Both apps share the folded state. The two charts that legacy folds at each start are always open here |
+| Card with the AI and model status | yes, the same text on both apps |
 
 ### NJO-14: action coverage of the savings page
 

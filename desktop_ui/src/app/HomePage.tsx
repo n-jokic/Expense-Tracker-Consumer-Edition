@@ -1,8 +1,8 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { DonutChart } from '../components/charts';
-import type { ApiClient, HomeHousehold, HomeOverview, HomeResponse } from '../api/client';
+import type { ApiClient, HomeHousehold, HomeLayout, HomeOverview, HomeResponse } from '../api/client';
 import { ChartView } from './ChartView';
 import { HomeCharts } from './HomeCharts';
 import { OneTapSection } from './OneTapSection';
@@ -16,7 +16,6 @@ const ASK_STARTERS = [
   'Can I afford a big purchase?',
 ];
 
-
 function change(current: number, previous: number): string | null {
   if (previous <= 0) return null;
   const percent = Math.round((current - previous) / previous * 100);
@@ -29,6 +28,27 @@ function Kpi({ label, value, note }: { label: string; value: string; note?: stri
       <p className="muted">{label}</p>
       <strong className="kpi-value">{value}</strong>
       {note && <small className="muted">{note}</small>}
+    </section>
+  );
+}
+
+function FoldablePart({ title, folded, disabled, onFold, card = false, children }: {
+  title: string;
+  folded: boolean;
+  disabled: boolean;
+  onFold: (folded: boolean) => void;
+  card?: boolean;
+  children: ReactNode;
+}) {
+  const Heading = card ? 'h3' : 'h2';
+  return (
+    <section aria-label={title} className={card ? 'state-card' : undefined}>
+      <div className="foldable-title">
+        <Heading>{title}</Heading>
+        <button type="button" aria-expanded={!folded} aria-label={`${folded ? 'Show' : 'Fold'} ${title}`}
+          disabled={disabled} onClick={() => onFold(!folded)}>{folded ? '▶' : '▼'}</button>
+      </div>
+      {!folded && children}
     </section>
   );
 }
@@ -71,20 +91,25 @@ export function HomePage({ client, live, csrfToken }: { client: ApiClient; live:
   const [version, setVersion] = useState(0);
   const [home, setHome] = useState<HomeResponse | null>(null);
   const [overview, setOverview] = useState<HomeOverview | null>(null);
+  const [layout, setLayout] = useState<HomeLayout | null>(null);
   const [household, setHousehold] = useState<HomeHousehold | null>(null);
   const [error, setError] = useState<string | null>(null);
   const { busy, error: panelError, run } = usePlanActions('home-panels',
     async () => setVersion((current) => current + 1));
+  const fold = usePlanActions('home-fold', async () => {
+    await client.homeLayout().then(setLayout).catch(() => undefined);
+  });
 
   useEffect(() => {
     if (!live) return;
     let active = true; // a slow answer for an old period must not win
     const requests = showHousehold
       ? client.homeHousehold(period).then((data) => { if (active) setHousehold(data); })
-      : Promise.all([client.home(period), client.homeOverview(period)]).then(([first, second]) => {
+      : Promise.all([client.home(period), client.homeOverview(period), client.homeLayout()]).then(([first, second, third]) => {
         if (!active) return;
         setHome(first);
         setOverview(second);
+        setLayout(third);
       });
     requests.then(() => { if (active) setError(null); })
       .catch((reason) => { if (active) setError(reason instanceof Error ? reason.message : 'Could not load Home'); });
@@ -105,6 +130,15 @@ export function HomePage({ client, live, csrfToken }: { client: ApiClient; live:
     );
   }
 
+  const foldable = (part: string, title: string) => ({
+    title,
+    folded: layout?.folded.includes(part) ?? false,
+    disabled: !csrfToken || fold.busy,
+    onFold: (folded: boolean) => {
+      if (csrfToken && layout) void fold.run(`${part}:${folded}`, (key) => client.foldHomePart(part, folded, csrfToken, layout.revision, key));
+    },
+  });
+
   const inHousehold = overview?.in_household ?? showHousehold;
   return (
     <main className="page" id="main-content">
@@ -118,9 +152,10 @@ export function HomePage({ client, live, csrfToken }: { client: ApiClient; live:
         </div>
       )}
       {error && <ErrorState message={error} />}
+      {fold.error && <ErrorState message={fold.error} />}
       {showHousehold
         ? (household ? <HouseholdView data={household} /> : !error && <LoadingState message="Loading household…" />)
-        : (!home || !overview ? !error && <LoadingState message="Loading your overview…" /> : (
+        : (!home || !overview || !layout ? !error && <LoadingState message="Loading your overview…" /> : (
           <>
             <p className="muted">{home.period.start} – {home.period.end_exclusive} · your private overview</p>
             <div className="kpi-grid">
@@ -137,27 +172,29 @@ export function HomePage({ client, live, csrfToken }: { client: ApiClient; live:
               {overview.debt_eur > 0 && <Kpi label="Total debt" value={fromEur(overview.debt_eur)} note={overview.debt_free_date && `Debt-free by ${overview.debt_free_date.slice(0, 7)}`} />}
               {overview.net_worth_eur !== 0 && <Kpi label="Net worth" value={fromEur(overview.net_worth_eur)} />}
             </div>
-            <div className="activity-actions" role="group" aria-label="Quick actions">
-              <Link to="/activity">Log expense</Link>
-              <Link to="/income">Log income</Link>
-              <Link to="/plan">Budgets</Link>
-              <Link to="/settings">Open settings</Link>
-            </div>
-            <OneTapSection client={client} csrfToken={csrfToken} onLogged={() => setVersion((current) => current + 1)} />
+            <FoldablePart {...foldable('dash_quick_actions', 'Quick actions')}>
+              <div className="activity-actions">
+                <Link to="/activity">Log expense</Link>
+                <Link to="/income">Log income</Link>
+                <Link to="/plan">Budgets</Link>
+                <Link to="/settings">Open settings</Link>
+              </div>
+            </FoldablePart>
+            <FoldablePart {...foldable('dash_one_tap', 'One-tap logging')}>
+              <OneTapSection client={client} csrfToken={csrfToken} onLogged={() => setVersion((current) => current + 1)} />
+            </FoldablePart>
             <section>
               <h2>Needs attention</h2>
               {home.attention_items.length === 0 ? <EmptyState message="Nothing needs your attention right now." /> : home.attention_items.map((item) => <p className="state-card" key={`${item.category}-${item.message}`}>{item.message}: {item.category} · {fromEur(item.amount_eur)}</p>)}
             </section>
             {overview.upcoming_bills.length > 0 && (
-              <section aria-label="Upcoming bills">
-                <h2>Upcoming bills</h2>
+              <FoldablePart {...foldable('dash_upcoming_bills', 'Upcoming bills')}>
                 {overview.upcoming_bills.map((bill) => (
                   <p className="activity-row" key={bill.id}><span>{bill.name}<small className="muted">{` · due ${bill.due}`}</small></span><strong>{fromEur(bill.amount_eur)}</strong></p>
                 ))}
-              </section>
+              </FoldablePart>
             )}
-            <section aria-label="Where your money goes">
-              <h2>Where your money goes</h2>
+            <FoldablePart {...foldable('dash_allocation', 'Where your money goes')}>
               <p>{`Received ${fromEur(overview.allocation.received_eur)} − spent ${fromEur(overview.allocation.spent_eur)} − allocated ${fromEur(overview.allocation.allocated_eur)} = unallocated ${fromEur(overview.allocation.unallocated_eur)}`}</p>
               <p className="muted">All time. Received includes loan money. Allocated is savings, term deposits and holdings.</p>
               <h3>This month&apos;s plan</h3>
@@ -167,10 +204,17 @@ export function HomePage({ client, live, csrfToken }: { client: ApiClient; live:
                   {overview.fun_money.bonus_eur > 0 && ` · incl. +${fromEur(overview.fun_money.bonus_eur)} milestone bonus`}</p>
               )}
               <p className="muted">Budgets, bills and fun money are plans. They do not change the unallocated balance.</p>
-            </section>
-            <section>
-              <h2>Recent activity</h2>
+            </FoldablePart>
+            <FoldablePart {...foldable('dash_recent', 'Recent activity')}>
               {home.recent_activity.length === 0 ? <EmptyState message="No expenses in this period." /> : home.recent_activity.map((item) => <p className="activity-row" key={item.id}><span>{item.description || item.category}</span><strong>{fromEur(item.amount_eur)}</strong></p>)}
+            </FoldablePart>
+            <section aria-label="Local intelligence">
+              <h2>Local intelligence</h2>
+              <p>{overview.intelligence}</p>
+              <div className="activity-actions">
+                <Link to="/insights">Forecast and insights</Link>
+                <Link to="/settings">AI and model settings</Link>
+              </div>
             </section>
             <section aria-label="Ask your data">
               <h2>Ask your data</h2>
@@ -188,8 +232,7 @@ export function HomePage({ client, live, csrfToken }: { client: ApiClient; live:
                 };
                 const locked = !csrfToken || busy;
                 return (
-                  <article className="state-card" key={panel.id}>
-                    <h3>{panel.title}</h3>
+                  <FoldablePart key={panel.id} card {...foldable(`custom_${panel.id}`, panel.title)}>
                     <ChartView title={panel.title} type={panel.visualization} rows={panel.rows} />
                     <div className="activity-actions">
                       <button type="button" aria-label={`Move ${panel.title} up`} disabled={locked || index === 0}
@@ -199,7 +242,7 @@ export function HomePage({ client, live, csrfToken }: { client: ApiClient; live:
                       <button type="button" aria-label={`Remove ${panel.title}`} disabled={locked}
                         onClick={() => act((token, key) => client.deleteHomePanel(panel.id, token, overview.panels_revision, key))}>Remove</button>
                     </div>
-                  </article>
+                  </FoldablePart>
                 );
               })}
             </section>

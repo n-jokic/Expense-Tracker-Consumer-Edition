@@ -94,5 +94,15 @@ test('home charts render for the seeded user with per-dataset states', async ({ 
   await page.getByLabel('Period type').selectOption('year');
   await page.getByLabel('Year').fill('2001');
   await expect(spent).toHaveText('€0.00');
+
+  // A folded part stays folded after a restart.
+  await page.getByRole('button', { name: 'Fold Quick actions' }).click();
+  await expect(page.getByRole('link', { name: 'Log expense' })).toHaveCount(0);
+  await expect(page.getByRole('region', { name: 'Local intelligence' })).toContainText('categorizer keyword rules');
+  await page.reload();
+  await page.getByRole('button', { name: 'Show Quick actions' }).click();
+  await expect(page.getByRole('link', { name: 'Log expense' })).toBeVisible();
+  await page.getByLabel('Period type').selectOption('year');
+  await page.getByLabel('Year').fill('2001');
   await expect(chartsSection.getByText('No expenses for this period.')).toBeVisible();
 });

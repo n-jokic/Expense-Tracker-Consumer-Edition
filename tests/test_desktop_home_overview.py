@@ -212,6 +212,7 @@ def test_writes_need_the_csrf_token(desktop):
     for path, body in (("/home/presets", {"presets": [COFFEE]}),
                        ("/home/presets/coffee/log", {}),
                        ("/home/panels", CHART),
+                       ("/home/layout", {"part": "dash_recent", "folded": True}),
                        ("/home/panels/x/move", {"direction": "up"})):
         assert code(desktop.post(path, body, rev="x")) == (403, "CSRF_INVALID")
 
@@ -228,3 +229,59 @@ def test_buttons_beyond_the_desktop_limits_can_be_read_and_repaired(desktop):
     assert desktop.post("/home/presets", {"presets": [{**button, "amount": 20}]},
                         rev=view["revision"]).status_code == 200
     assert desktop.post("/home/presets/p1/log", {}).status_code == 200
+
+
+def test_a_folded_part_stays_folded_in_both_apps(desktop):
+    from ui.layout_state import is_collapsed, toggle_collapsed
+    toggle_collapsed(desktop.user_id, "dash_auto_alloc")  # only on the legacy page
+    chart = desktop.post("/home/panels", CHART).json()["affected_ids"][0]
+    before = desktop.get("/home/layout")
+    body = {"part": f"custom_{chart}", "folded": True}
+
+    assert code(desktop.post("/home/layout", body)) == (428, "LAYOUT_REVISION_REQUIRED")
+    assert desktop.post("/home/layout", body, key="f", rev=before["revision"]).json()["changed"]
+    assert desktop.post("/home/layout", body, key="f", rev=before["revision"]).json()["changed"]
+    after = desktop.get("/home/layout")
+    assert after["folded"] == ["dash_auto_alloc", f"custom_{chart}"]
+    assert is_collapsed(desktop.user_id, f"custom_{chart}")
+    assert [p["id"] for p in desktop.get("/home/overview")["panels"]] == [chart]
+
+    assert code(desktop.post("/home/layout", {**body, "folded": False},
+                             rev=before["revision"])) == (409, "LAYOUT_REVISION_CONFLICT")
+    assert code(desktop.post("/home/layout", {"part": "other", "folded": True},
+                             rev=after["revision"])) == (404, "PANEL_NOT_FOUND")
+    toggle_collapsed(desktop.user_id, f"custom_{chart}")
+    assert desktop.get("/home/layout")["folded"] == ["dash_auto_alloc"]
+
+
+def test_the_ai_and_model_status(desktop, monkeypatch):
+    import llm
+    from crypto import encrypt_str
+
+    def status():
+        return desktop.get("/home/overview")["intelligence"]
+
+    assert status() == (
+        "Deterministic services ready · optional AI provider not configured · "
+        "categorizer keyword rules · 10 more labelled expense(s) to train · "
+        "forecast fallback · requires 6+ consecutive months with no gaps · "
+        "anomaly scan needs 20 expenses")
+
+    for month in (1, 2, 3, 4, 5, 7):
+        for day in (1, 2, 3, 4):
+            desktop.expense("Travel", date=date(2026, month, day))
+    text = status()
+    assert "categorizer keyword rules · forecast fallback" in text  # June is missing
+    assert text.endswith("anomaly scan ready")
+    desktop.expense("Travel", date=date(2026, 6, 1))
+    assert "forecast ready" in status()
+
+    db.save_settings(desktop.user_id, {
+        "ai_provider": "api", "ai_api_model": "some-model",
+        "ai_api_key_enc": encrypt_str("test-key")})
+    assert status().startswith("Cloud API model ready (some-model) · ")
+    monkeypatch.setattr(llm, "find_bundled_model", lambda: "")
+    db.save_settings(desktop.user_id, {"ai_provider": "local", "ai_local_model": ""})
+    assert status().startswith("Local Gemma configured but unavailable — Choose a GGUF")
+    db.save_settings(desktop.user_id, {"ai_local_model": "missing.gguf"})
+    assert status().startswith("Local Gemma unavailable — ")

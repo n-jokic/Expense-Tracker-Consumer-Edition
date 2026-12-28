@@ -137,7 +137,9 @@ export type HomeOverview = {
   fun_money: { spent_eur: number; allowance_eur: number; bonus_eur: number };
   panels: Array<{ id: string; title: string; visualization: 'line' | 'bar' | 'pie'; rows: Array<{ label: string; amount_eur: number }> }>;
   panels_revision: string; in_household: boolean;
+  intelligence: string;
 };
+export type HomeLayout = { folded: string[]; revision: string };
 export type HomeHousehold = {
   period: { start: string; end_exclusive: string };
   spending_eur: number; member_count: number;
@@ -972,6 +974,9 @@ export function createApiClient(baseUrl = '') {
     home: (period = 'current') => get<HomeResponse>(`/api/web/v1/home?period=${encodeURIComponent(period)}`),
     homeOverview: (period = 'current') => get<HomeOverview>(`/api/web/v1/home/overview?period=${encodeURIComponent(period)}`),
     homeHousehold: (period = 'current') => get<HomeHousehold>(`/api/web/v1/home/household?period=${encodeURIComponent(period)}`),
+    homeLayout: () => get<HomeLayout>('/api/web/v1/home/layout'),
+    foldHomePart: (part: string, folded: boolean, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      post<MutationResponse>('/api/web/v1/home/layout', { part, folded }, csrfToken, idempotencyKey, revision),
     homePresets: () => get<HomePresets>('/api/web/v1/home/presets'),
     savePresets: (presets: OneTapPreset[], csrfToken: string, revision: string, idempotencyKey?: string) =>
       post<MutationResponse>('/api/web/v1/home/presets', { presets }, csrfToken, idempotencyKey, revision),

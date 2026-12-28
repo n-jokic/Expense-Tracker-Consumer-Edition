@@ -8,6 +8,10 @@ from services.plan_commands import (PlanCommandError, PlanOutcome,
                                     check_revision, rejected, run_plan_command)
 
 _PANELS = "custom_panels"  # key inside user_settings.ui_layout
+# Parts of Home that can be folded, with the ids of the legacy dashboard, so
+# both apps share the state. A saved chart has the id "custom_<id>".
+FOLDABLE = ("dash_quick_actions", "dash_upcoming_bills", "dash_allocation",
+            "dash_one_tap", "dash_recent")
 
 
 def presets_revision(presets: list[dict]) -> str:
@@ -17,6 +21,45 @@ def presets_revision(presets: list[dict]) -> str:
 def panels_revision(settings: dict) -> str:
     return canonical_request_hash({
         "panels": (settings.get("ui_layout") or {}).get(_PANELS) or []})
+
+
+def folded_parts(settings: dict) -> list[str]:
+    """Ids of the folded parts, also of parts that only the legacy app has."""
+    dashboard = (settings.get("ui_layout") or {}).get("dashboard")
+    stored = dashboard.get("collapsed") if isinstance(dashboard, dict) else None
+    return [part for part in stored if isinstance(part, str)] if isinstance(stored, list) else []
+
+
+def folded_revision(settings: dict) -> str:
+    return canonical_request_hash({"folded": folded_parts(settings)})
+
+
+def fold(user_id: int, part: str, folded: bool, *, if_match: str | None,
+         idempotency_key: str | None) -> PlanOutcome:
+    import db
+
+    def execute(session, _prepared):
+        settings = db.get_settings(int(user_id), session=session)
+        layout = dict(settings.get("ui_layout") or {})
+        charts = [f"custom_{panel.get('id')}" for panel in layout.get(_PANELS) or []
+                  if isinstance(panel, dict)]
+        if part not in FOLDABLE and part not in charts:
+            raise PlanCommandError(404, "PANEL_NOT_FOUND",
+                                   "This part of Home does not exist any more.")
+        check_revision(if_match, folded_revision(settings), "LAYOUT")
+        current = folded_parts(settings)
+        if (part in current) == folded:
+            return False, (), "Layout unchanged."
+        dashboard = layout.get("dashboard")
+        layout["dashboard"] = {
+            **(dashboard if isinstance(dashboard, dict) else {}),
+            "collapsed": [*current, part] if folded else [p for p in current if p != part]}
+        db.save_settings(int(user_id), {"ui_layout": layout}, session=session)
+        return True, (part,), "Layout saved."
+
+    return run_plan_command(
+        user_id, "home.fold", {"part": part, "folded": folded}, idempotency_key,
+        prepare=lambda: None, execute=execute)
 
 
 def save_presets(user_id: int, presets: list[dict], *, if_match: str | None,
