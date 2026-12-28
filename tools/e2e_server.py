@@ -72,6 +72,10 @@ E2E_TERMS_PASSWORD = "e2e-terms-password-1234"
 E2E_TERMS_DISPLAY_NAME = "E2E Terms User"
 E2E_TERMS_INCOME_EUR = 1000.0
 
+# Kept in sync with desktop_ui/e2e/recurring.e2e.ts.
+E2E_PLAN_USERNAME = "e2e_plan_user"
+E2E_PLAN_PASSWORD = "e2e-plan-password-1234"
+
 
 def _configure_environment(db_dir: Path) -> None:
     """Point db/crypto at a throwaway plain-SQLite DB before they are imported.
@@ -132,6 +136,12 @@ def _seed_savings_user() -> int:
     return _seed_income_user(E2E_SAVINGS_USERNAME, E2E_SAVINGS_PASSWORD,
                              E2E_SAVINGS_DISPLAY_NAME, E2E_SAVINGS_INCOME_EUR,
                              "e2e savings seed")
+
+
+def _seed_plan_actions_user() -> int:
+    """Fourth harness identity: recurring, loan and planned purchase specs."""
+    return _seed_income_user(E2E_PLAN_USERNAME, E2E_PLAN_PASSWORD,
+                             "E2E Plan User", 5000.0, "e2e plan seed")
 
 
 def _seed_terms_user() -> int:
@@ -223,6 +233,7 @@ def main() -> int:
     user_id = _seed_user()
     _seed_savings_user()
     _seed_terms_user()
+    _seed_plan_actions_user()
     application = create_app(
         session_store=DesktopSessionStore(startup_secret=E2E_SECRET),
         assets_root=assets_root,
