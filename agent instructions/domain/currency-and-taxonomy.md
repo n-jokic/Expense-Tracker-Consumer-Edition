@@ -1,6 +1,6 @@
 # Currency & Taxonomy — Domain Reference
 
-> **Sources:** `utils.py` (731 lines), `rates.py` (117 lines), `db.py` (`_migrate_taxonomy`, `_migrate_settings_taxonomy`, `_migrate_budgets_taxonomy`, `sync_core` remap), `sync_core.py` (`validate_fields`), tests: `test_taxonomy_migration.py`, `test_currency.py`, `test_rates.py`, `test_rate_validation.py`, `test_formula_injection.py`, `test_fun_travel.py`
+> **Sources:** `domain/taxonomy.py`, `domain/money.py`, `domain/periods.py`, `ui/formatting.py`, `ui/styles.py`, `utils.py`, `rates.py`, `db.py` (`_migrate_taxonomy`, `_migrate_settings_taxonomy`, `_migrate_budgets_taxonomy`, `effective_taxonomy`), `sync_core.py` (`validate_fields`), tests: `test_taxonomy_migration.py`, `test_currency.py`, `test_rates.py`, `test_rate_validation.py`, `test_formula_injection.py`, `test_fun_travel.py`
 
 ---
 
@@ -8,25 +8,29 @@
 
 This document is the authoritative reference for the Expense Tracker **category taxonomy** and **currency subsystem**. It covers:
 
-- The single canonical `CATEGORIES` dict (13 groups, ~45 subcategories) and its derived sets (`CAT_LIST`, `ALL_SUBCATS`).
-- The complete legacy→current taxonomy migration table (`TAXONOMY_MIGRATION`, 40+ rows) and how it is applied at rest (`db._migrate`) and on the wire (`sync_core.validate_fields`).
+- The single canonical `CATEGORIES` dict (12 groups) and its derived sets (`CAT_LIST`, `ALL_SUBCATS`).
+- The complete legacy→current taxonomy migration table (`TAXONOMY_MIGRATION`, 54 rows) and how it is applied at rest (`db._migrate`) and on the wire (`sync_core.validate_fields`).
 - The supported-currencies map, default rates table, and symbol helper.
 - The currency engine: rate validation, EUR-base storage, display conversions, and formatting.
 - Live-rate refresh: Frankfurter → open.er-api fallback, 3-day staleness, 30-minute failure cache, and the force flag.
 - Salary-cycle math, fun-money / travel pools, quadrant classification, Excel injection guard, and grouped-order validation.
 
-All code references point at `utils.py` unless noted as `rates.py`, `db.py`, or `sync_core.py`.
+**Where the code is:** the taxonomy is in `domain/taxonomy.py`, currencies and limits in `domain/money.py`, period helpers in `domain/periods.py`, formatting in `ui/formatting.py`, colors in `ui/styles.py`, `classify_quadrant` in `finance.py`. `utils.py` exports the same names again, so `from utils import ...` still works in the Streamlit pages. Some helpers are still only in `utils.py`: `effective_category_budgets`, `fun_spent`, `travel_spent`, `validate_grouped_order`, `to_excel`.
+
+**Desktop app:** categories are edited in `CategoriesSection` (`services/taxonomy_commands.py`), rates and display currency in `SettingsPage` (`services/settings_commands.py`). Amounts are printed with `fromEur` / `fromRecord` from `desktop_ui/src/app/money.ts`.
 
 ---
 
 ## 2. Canonical Category Taxonomy — `CATEGORIES`
 
-`utils.CATEGORIES: dict[str, list[str]]` — **12 top-level groups** (the code comment says 13 including the legacy count; the live dict has 12 keys). Keys are category names; values are ordered subcategory lists. Derived helpers:
+`domain.taxonomy.CATEGORIES: dict[str, list[str]]` — **12 top-level groups**. Keys are category names; values are ordered subcategory lists. Derived helpers:
 
 ```python
 CAT_LIST    = list(CATEGORIES.keys())                          # 12 categories, insertion order
-ALL_SUBCATS = sorted({s for subs in CATEGORIES.values() for s in subs})  # ~45, alphabetically sorted
+ALL_SUBCATS = sorted({s for subs in CATEGORIES.values() for s in subs})  # alphabetically sorted
 ```
+
+This is the built-in list. A user can add, rename, hide and reorder categories (table `user_taxonomy`). `db.effective_taxonomy(user_id)` / `queries.effective_categories(user_id)` return the user's own `(CAT_LIST, CATEGORIES)`; pickers use that.
 
 | # | Category | Subcategories |
 |---|----------|---------------|
@@ -56,7 +60,7 @@ DEFAULT_TRAVEL_CATEGORIES = ["Travel"]   # bare category = whole category counts
 
 ## 3. Full `TAXONOMY_MIGRATION` Table (old → new)
 
-`utils.TAXONOMY_MIGRATION: list[tuple[str,str,str,str]]` — each row is `(old_cat, old_sub, new_cat, new_sub)`. An empty subcategory `""` means **the whole category** (used for bare-category rows). Identity rows (old == new) are included for completeness but skipped during `db._migrate`.
+`domain.taxonomy.TAXONOMY_MIGRATION: list[tuple[str,str,str,str]]` — each row is `(old_cat, old_sub, new_cat, new_sub)`. An empty subcategory `""` means **the whole category** (used for bare-category rows). Identity rows (old == new) are included for completeness but skipped during `db._migrate`.
 
 | # | old_cat | old_sub | new_cat | new_sub | Notes |
 |---|---------|---------|---------|---------|-------|
@@ -315,9 +319,9 @@ fmt_dual(10000, "RSD", 85.47)             # "10,000 din / €85.47"
 
 | Constant | Value | Meaning |
 |----------|-------|---------|
-| `MAX_AMOUNT` | `1_000_000.0` | Hard ceiling for any single amount field (expense `amount`, income `actual`/`budgeted`, saving deposits, big-purchase price, etc.). UI `number_input` uses `max_value=MAX_AMOUNT`; import and API paths reject `> MAX_AMOUNT` or non-finite. Verified in `test_bank_import`, `mcp_server` guards. |
+| `MAX_AMOUNT` | `1_000_000.0` | Hard ceiling for any single amount field (expense `amount`, income `actual`/`budgeted`, saving deposits, big-purchase price, etc.). UI `number_input` uses `max_value=MAX_AMOUNT`; import and API paths reject `> MAX_AMOUNT` or non-finite. `domain.validation.is_valid_amount` is the shared check. |
 | `MAX_SAVINGS_TARGET` | `10_000_000.0` | Ceiling for savings goal targets. |
-| `NEAR_LIMIT_THRESHOLD` | `0.85` | Budget-alert band: `spent >= budget * 0.85` triggers "near limit" (used in `notifications.py`, `dashboard.py`, `insights.py`). |
+| `NEAR_LIMIT_THRESHOLD` | `0.85` | Budget-alert band: `spent >= budget * 0.85` triggers "near limit" (used by the budget emails, the dashboard and Insights). |
 | `SAVINGS_TARGET_PCT` / `SAVINGS_GOAL_PCT` | `15` / `20` | Suggested savings percentages. |
 | `BACKUP_RETENTION_DAYS` | `30` | Encrypted backup retention (also consumed by `db.backup_db`). |
 
@@ -384,7 +388,7 @@ return (new_settings, True)
 - **30-min failure cache** prevents hammering a down provider — `_fetch_cached` already memoised `None`.
 - **Last known survives failure** — on `fresh is None` the stored `currency_rates` are untouched.
 - Re-reads settings from DB before merging to avoid overwriting a concurrent write.
-- Invoked on login flow; also directly from `app_pages/settings.py` currency tab with `force=True`.
+- Invoked on login flow; also directly from `app_pages/settings.py` currency tab with `force=True`. The desktop app has its own refresh command in `services/settings_commands.py`, which keeps the same rules.
 
 Storage: `user_settings.currency_rates: JSON` (dict) + `user_settings.rates_updated_at: TIMESTAMP` — additive columns in `db._migrate`.
 
@@ -392,7 +396,7 @@ Storage: `user_settings.currency_rates: JSON` (dict) + `user_settings.rates_upda
 
 ## 11. Salary Cycle & Time Math
 
-### 11.1 `compute_salary_cycle(today: date, salary_day: int=10, latest_salary: date|None=None) -> (date, date)`
+### 11.1 `domain.periods.compute_salary_cycle(today: date, salary_day: int=10, latest_salary: date|None=None) -> (date, date)`
 
 Returns `(period_start, period_end)` for the salary cycle.
 
@@ -402,15 +406,15 @@ Returns `(period_start, period_end)` for the salary cycle.
 - Else → start = clamped previous month (handles January wrap to December previous year).
 - `period_end` = day **before** the next cycle start: advance one month from `period_start`, clamp again with `min(period_start.day, monthrange(next_y,next_m)[1])`, minus one day.
 
-Forecast pages use this to bucket expenses/income into salary cycles rather than calendar months.
+The Forecast page uses this to bucket expenses/income into salary cycles rather than calendar months.
 
 ---
 
 ## 12. Fun-Money & Travel Pools + Priority Quadrant
 
-### 12.1 Pool matching — `_pool_members(entries) -> (cats, subs)`
+### 12.1 Pool matching
 
-Splits `fun_categories` entries into `([category names], [subcategory names])` using `CATEGORIES` / `ALL_SUBCATS` membership. Bare subcategory names accepted for backward compatibility.
+Fun-money entries are category or subcategory names. They are matched as text, not against `CATEGORIES`, because users add and rename categories. Bare subcategory names are accepted for backward compatibility.
 
 ### 12.2 `fun_spent(expenses_df, categories, year, month) -> float`
 
@@ -418,9 +422,8 @@ EUR spent this month across fun-money categories.
 
 ```python
 m = expenses_df[(expenses_df["date"].dt.year == year) & (expenses_df["date"].dt.month == month)]
-cats, subs = _pool_members(categories)
-mask = m["category"].isin(cats)                     # whole-category match
-if subs: mask |= m["subcategory"].fillna("").isin(subs)  # bare subcat fallback
+pool = [c.strip() for c in categories if c.strip()]
+mask = m["category"].isin(pool) | m["subcategory"].isin(pool)
 return float(m[mask]["amount_eur"].sum())
 ```
 
@@ -428,16 +431,16 @@ Tests (`test_fun_travel.py`): month filter, multi-category sum, bare-subcategory
 
 ### 12.3 `travel_spent(expenses_df, pairs, year) -> float`
 
-EUR spent this year on travel pairs. Each entry may be:
+EUR spent this year on travel pairs. It calls `services/travel_queries.py` (`travel_spending_year`), which also has the versions for any `Period` and for trips. Each entry may be:
 
 | Entry form | Semantics |
 |------------|-----------|
 | `"Travel"` (bare category) | Whole category counts |
 | `"Category › Subcategory"` (with `›`) | Exact pair match when `sub` non-empty |
-| `"Shopping › "` (trailing empty sub) | Whole category counts (check `›` **before** stripping trailing space) |
+| `"Shopping › "` (trailing empty sub) | Whole category counts (also `"Shopping › (all)"`) |
 | Bare subcategory name | Subcategory match (backward compat) |
 
-Overlapping pairs (e.g. `"Travel › "` plus `"Travel › Flights & Trains"`) are **unioned** — `mask = mask | pair_match` — an expense is never counted twice (regression test `test_travel_spent_overlapping_pairs_not_double_counted`).
+Overlapping pairs (e.g. `"Travel › "` plus `"Travel › Flights & Trains"`) are **unioned** (`mask |= ...`) — an expense is never counted twice (regression test `test_travel_spent_overlapping_pairs_not_double_counted`).
 
 Defaults: `DEFAULT_FUN_CATEGORIES` and `DEFAULT_TRAVEL_CATEGORIES` as above; stored per-user as `user_settings.fun_categories`, `travel_categories`, `fun_money`, `travel_budget`, `fun_bonus_amount`/`fun_bonus_month`/`fun_bonuses` (migrated via §5.3).
 
@@ -466,6 +469,8 @@ Cells beginning with certain characters are **formulas** when the spreadsheet op
 _XL_UNSAFE_PREFIXES = ("=", "+", "@")
 
 def _xl_safe(v):
+    if isinstance(v, str):      # openpyxl refuses control characters
+        v = ILLEGAL_CHARACTERS_RE.sub("", v)
     if isinstance(v, str) and v.startswith(_XL_UNSAFE_PREFIXES):
         return "'" + v
     if isinstance(v, str) and len(v) > 1 and v[0] == "-" and v[1].isdigit():
@@ -487,7 +492,7 @@ def to_excel(df):
 
 ### 13.2 Grouped-order validation — `validate_grouped_order(order, expected) -> dict|None`
 
-Validates a drag-and-drop board order (dashboard / big-purchases / savings boards via `draggable_card_board`).
+Validates a drag-and-drop board order (recurring and big-purchases boards).
 
 ```python
 def validate_grouped_order(order: dict, expected: dict) -> dict | None:
@@ -506,10 +511,9 @@ def validate_grouped_order(order: dict, expected: dict) -> dict | None:
 - Group keys must exactly match `expected` (order-insensitive membership, but iteration order preserved in return).
 - Every id must appear **exactly once** — no omissions, no duplicates, no foreign ids.
 - Normalises all ids/keys to strings.
-- Called as `validate_grouped_order(result.order, original) or original` in `draggable_card_board` — invalid payloads silently fall back to the original order.
-- The board component itself (`utils._CARD_BOARD` + JS drag/drop + `Alt+Up/Down` keyboard) emits `setStateValue('order', ...)` and actions via `setTriggerValue('action', {id, action, value})`; the Python wrapper sanitises the action dict (must have exactly `{id,action,value}` and `id` in `original`).
+- The board component is `ui.board.grouped_board` (drag/drop, `Alt+Up/Down` keyboard, group reorder and collapse); it checks the returned order itself. `utils.draggable_card_board(groups, key)` is a wrapper around it that returns `(order, action)` with `action = {id, action, value}` or `None`.
 
-Also see `utils.effective_category_budgets` (scope semantics, §8.4) and `filter_started_templates` (§8.4) which live alongside the guards.
+Also see `effective_category_budgets` and `filter_started_templates` (§8.4).
 
 ---
 
@@ -517,17 +521,19 @@ Also see `utils.effective_category_budgets` (scope semantics, §8.4) and `filter
 
 | Concern | Primary file | DB / Sync glue | Tests |
 |---------|--------------|----------------|-------|
-| Categories | `utils.CATEGORIES` | `db._migrate_taxonomy`, `sync_core.validate_fields` remaps legacy pairs before `CATEGORIES` check | `test_taxonomy_migration` |
-| Budgets merge | `utils.remap_category_subcategory` | `db._migrate_budgets_taxonomy` (colliding scopes merged, `sum(budgeted_eur)`, newest id kept) | `test_taxonomy_migration` |
-| Settings pools | `utils.remap_fun/travel_categories` | `db._migrate_settings_taxonomy` | `test_taxonomy_migration` |
-| Currencies | `utils.SUPPORTED_CURRENCIES`, `DEFAULT_RATES`, `get_rates` | `db.user_settings.currency_rates` JSON + `rates_updated_at` | `test_currency`, `test_rate_validation` |
-| Conversions | `utils.to_eur / to_display / fmt* / _valid_rate` | Stored `amount`+`amount_eur` dual write | `test_currency` |
+| Categories | `domain.taxonomy.CATEGORIES` | `db._migrate_taxonomy`, `sync_core.validate_fields` remaps legacy pairs before `CATEGORIES` check | `test_taxonomy_migration` |
+| Budgets merge | `domain.taxonomy.remap_category_subcategory` | `db._migrate_budgets_taxonomy` (colliding scopes merged, `sum(budgeted_eur)`, newest id kept) | `test_taxonomy_migration` |
+| Settings pools | `domain.taxonomy.remap_fun/travel_categories` | `db._migrate_settings_taxonomy` | `test_taxonomy_migration` |
+| Currencies | `domain.money.SUPPORTED_CURRENCIES`, `DEFAULT_RATES`, `get_rates` | `db.user_settings.currency_rates` JSON + `rates_updated_at` | `test_currency`, `test_rate_validation` |
+| Conversions | `domain.money.to_eur / to_display / _valid_rate`, `ui.formatting.fmt*` | Stored `amount`+`amount_eur` dual write | `test_currency` |
 | Rates refresh | `rates.fetch_live_rates / _fetch_cached / rates_are_stale / refresh_rates_if_due` | `rates.py` + `db.save_settings` | `test_rates` |
-| Salary cycle | `utils.compute_salary_cycle` | App settings `salary_day`, `salary_active` | — |
+| Salary cycle | `domain.periods.compute_salary_cycle` | App settings `salary_day`, `salary_active` | — |
 | Fun / Travel | `utils.fun_spent / travel_spent` | `user_settings.fun_money / fun_categories / travel_*` | `test_fun_travel` |
-| Quadrant | `utils.classify_quadrant` | `big_purchases` work/usage hours | — |
+| Quadrant | `finance.classify_quadrant` | `big_purchases` work/usage hours | — |
 | Excel guard | `utils.to_excel / _xl_safe` | Export path | `test_formula_injection` |
-| Board order | `utils.validate_grouped_order / draggable_card_board` | Persisted `sort_order` columns | — |
-| Constants | `MAX_AMOUNT`, `BACKUP_RETENTION_DAYS`, `NEAR_LIMIT_THRESHOLD`, `RATES_MAX_AGE_DAYS`, `_XL_UNSAFE_PREFIXES` | Spread across `utils.py` / `rates.py` | — |
+| Board order | `ui.board.grouped_board`, `utils.validate_grouped_order` | Persisted `sort_order` columns | `test_board_groups` |
+| Constants | `MAX_AMOUNT`, `BACKUP_RETENTION_DAYS`, `NEAR_LIMIT_THRESHOLD`, `RATES_MAX_AGE_DAYS`, `_XL_UNSAFE_PREFIXES` | `domain/money.py`, `rates.py`, `utils.py` | — |
 
 > Historical note: Frankfurter covers ECB currencies; open.er-api fills RSD/BAM/HUF/etc. Never fetch without the `User-Agent: ExpenseTracker/1.0 (+local personal app)` header (set in `rates._open`).
+
+*Last verified on 2026-12-28 against `restore/main` at 617f525.*

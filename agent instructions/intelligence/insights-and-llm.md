@@ -1,8 +1,9 @@
 # Insights & LLM — Agent Intelligence Contract
 
-> **Source of truth:** `insights.py` (510 LOC), `llm.py` (461 LOC),
-> `app_pages/insights_view.py`, `app_pages/ask.py`, `app_pages/settings_ai.py`
-> **Tests:** `tests/test_insights.py`, `tests/test_llm.py`
+> **Source of truth:** `services/finance_queries.py`, `services/insight_cards.py`, `insights.py`, `llm.py`, `ai/`,
+> `app_pages/insights_view.py`, `app_pages/ask.py`, `app_pages/settings_ai.py`,
+> `server/desktop/insights.py`, `server/desktop/ask.py`, `server/desktop/settings.py`
+> **Tests:** `tests/test_insights.py`, `tests/test_llm.py`, `tests/test_ai_*.py`, `tests/test_ask_api.py`, `tests/test_desktop_insights.py`, `tests/test_desktop_ask.py`
 > **Owner:** Agent 7 — Intelligence (Forecasting / Insights / LLM)
 
 ---
@@ -11,9 +12,10 @@
 
 | Layer | File | Role |
 |-------|------|------|
-| **Insight engine** | `insights.py` | Pure analysis helpers + `render_insights()` (14 rule-based cards + ML scans). Receives DataFrames/DB dicts from the caller; **never writes to the DB** and **never fetches data itself** (except the decorative LLM narrative, which is explicitly optional). |
-| **LLM engine** | `llm.py` | Optional Gemma helpers (local GGUF via `llama-cpp-python` **or** OpenAI-compatible API via `requests`). Every public call returns `str | None` — `None` always means “no LLM” and the caller falls back to rule-based text. No caller is ever blocked by the LLM. |
-| **Pages** | `insights_view.py` (thin delegate), `ask.py` (chat), `settings_ai.py` (provider UI) | Wire the two layers into Streamlit; enforce the **privacy contract** for `Ask`. |
+| **Insight engine** | `services/finance_queries.py`, `services/insight_cards.py`, `insights.py` | `finance_queries` holds the analysis helpers, `insight_cards()` builds the 14 rule-based card families, `insights.render_insights()` draws them in Streamlit with the ML scans. `insights.py` re-exports the analysis helpers for older callers. The cards and helpers **never write to the DB**; `render_insights` writes only when the user presses "Add" on a subscription. |
+| **LLM engine** | `llm.py` | Optional text helpers (local GGUF via `llama-cpp-python` **or** an external API). Every public generator returns `str | None`: `None` always means “no LLM” and the caller falls back to rule-based text. No caller is ever blocked by the LLM. |
+| **Ask** | `ai/` | Bounded advisor: `orchestrator.py` (flow), `router.py` (fast routes, tool-call checks), `tool_registry.py` (tools), `safety.py` (redaction, proposals), `prompts.py`, `charts.py`, `providers/` (one adapter for each API family). |
+| **Pages** | `insights_view.py` (thin delegate), `ask.py` (chat), `settings_ai.py` (provider UI); desktop: `InsightsPage.tsx`, `AskPage.tsx`, `SettingsPage.tsx` in `desktop_ui/src/app/` | Wire the layers into the two user interfaces; enforce the **privacy contract** for `Ask`. |
 | **Market data** | `market_data.py` | Optional portfolio-price input — not part of insights/LLM but documented here because holdings can appear in insight contexts (e.g., portfolio pages). |
 
 ---
@@ -23,13 +25,15 @@
 ### 2.1 Caller-feeds-DataFrames contract
 
 Insight helpers are **stateless**: the page layer (`insights_view.py`) loads data via `queries as q` and passes DataFrames in. Insights code does not call `q.*` except:
-- `q` is used in `insights_view.py`, not inside `insights.py` analysis helpers.
+- `q` is used in `insights_view.py`, and in `insights.py` only for the cache bump of the fallback "Add" button.
 - `insights.render_insights` reads `detect_anomalies` / `detect_subscriptions` from `forecasting.py` internally (ML scans at render time).
-- `gamification.detect_raise` and `utils` helpers (`fmt`, `get_currency_symbol`, `fun_spent`, …) are formatting/domain helpers only.
+- `services.insight_cards` uses `gamification.detect_raise`, `finance.annuity_payment`, `utils.fun_spent` and `services.travel_queries.travel_spending_year`, which are domain helpers only.
 
 Return types are always **strings/dicts/DataFrames for rendering** — no budget or expense rows are created or mutated.
 
 ### 2.2 Analysis helpers
+
+The canonical code is in `services/finance_queries.py`; the MCP server, Ask and the desktop app use the same functions.
 
 #### `month_over_month(df, col, current_year, current_month) -> dict`
 ```python
@@ -43,7 +47,7 @@ Return types are always **strings/dicts/DataFrames for rendering** — no budget
 - Slices by year+month, groups by `category`, `idxmax`. Returns `None` when input or month slice is empty.
 
 #### `unusual_expenses(expenses_df, multiplier=2.0) -> DataFrame`
-- `multiplier` default **2.0** at the helper; callers (`build_narrative_stats`, `render_insights`) pass **2.5**.
+- `multiplier` default **2.0** at the helper; `build_narrative_stats` passes **2.5**. The "unusual expense" card does not use this helper: it uses the rows from `detect_anomalies`.
 - Returns rows where `amount_eur > multiplier * category_mean`. Empty input returns a schema-preserving empty frame `df.iloc[0:0]` (keeps `amount_eur` dtype).
 
 #### `days_until_budget_depleted(expenses_df, total_budget_eur, period_start: date) -> int | None`
@@ -59,7 +63,7 @@ Return types are always **strings/dicts/DataFrames for rendering** — no budget
 - Filters `goal_name`, sorts by `date`, takes `latest` as last row.
 - `balance = latest.balance_eur` (0.0 on NaN), `target = max(target_eur)` (0.0 on NaN/empty), `interest_rate = latest.interest_rate` (0.0 on NaN).
 - Guards: `target <= 0 or balance >= target -> months=0, projected=today`.
-- **Monthly deposit:** when `len(rows) >= 2`, resamples `deposited_eur` by `MS` (`dropna()`), takes `mean(tail(3))`; fallback to `rows["deposited_eur"].mean()` when resampled frame is empty or only one row.
+- **Monthly deposit:** when `len(rows) >= 2`, leaves out the first (opening) deposit, resamples `deposited_eur` by `MS` (`dropna()`), takes `mean(tail(3))`; fallback to `rows["deposited_eur"].mean()` when resampled frame is empty or only one row.
 - Critical guard: `pd.isna(monthly_dep) or monthly_dep <= 0 -> None` (withdrawals or NaN cannot reach goal — no bogus projection). Capped loop: iterates `cur_bal = cur_bal*(1+monthly_rate)+monthly_dep` up to **600 months**; `>=600 -> None`.
 - `projected_date = date(year + (month-1+months)//12, (month-1+months)%12+1, 1)`.
 
@@ -77,17 +81,17 @@ Sanitized snapshot shared by the page and the LLM. Built from the same helpers a
 
 ### 2.3 Insight strings generation
 
-`render_insights(expenses_df, income_df, savings_df, settings, DC, rates, recurring_df, loans_df, user_id)` builds a `cards: list[(type, markdown_text)]` and renders each as `st.success / warning / error / info` with Material icons. **14 card families** (see §4). If `cards` stays empty, renders a single `st.info("Log some…")`.
+`insight_cards(expenses_df, income_df, savings_df, settings, recurring_df, loans_df, flagged, money)` returns `list[(severity, markdown_text)]`; `flagged` is the result of `detect_anomalies` and `money` formats an EUR amount. `render_insights` draws each card as an `st.expander` with a Material icon (an `error` card starts open); the desktop gets the same cards from `GET /api/web/v1/insights/overview`. **14 card families** (see §4). If `cards` stays empty, renders a single `st.info("Log some…")`.
 
-- **Budget inputs:** `total_budget` comes from `settings["monthly_budget"]` first; only when that is `0`/`NaN`/`inf` does the forecast-page path look at `budgets` table (`effective_category_budgets`). Insights itself only uses `settings` budgets (+ `fun_money`, `travel_budget`). `math.isfinite` is applied before using the raw setting.
+- **Budget inputs:** `total_budget` comes from `settings["monthly_budget"]`. Only the forecast page looks at the `budgets` table (`effective_category_budgets`) when that is `0`/`NaN`/`inf`. The cards only use `settings` budgets (+ `fun_money`, `travel_budget`). `math.isfinite` is applied before using the raw setting.
 - **Budget guards:** `days_until_budget_depleted` is only called when `total_budget > 0` and `not expenses_df.empty`; `fun_money`/`travel_budget` cards only when `> 0`.
-- **No DB writes inside insights.** The subscription section shows “add as recurring” via `db.add_recurring` — but the row is created only on user button click inside the Streamlit fragment, not by the analysis helpers themselves.
+- **No DB writes inside insights.** The subscription section shows an "Add" button; the row is created only on that click, through the `on_add_subscription` callback of `insights_view.py` (`db.add_recurring`).
 
 ### 2.4 Pure-function guarantees
 
 | Property | Enforcement |
 |----------|-------------|
-| No DB writes | Helpers return `dict/list/str/DataFrame`; `render_insights` only reads data passed in + calls `detect_anomalies`/`detect_subscriptions` (read-only ML) |
+| No DB writes | Helpers return `dict/list/str/DataFrame`; `render_insights` reads data passed in + calls `detect_anomalies`/`detect_subscriptions` (read-only ML), and writes only through the "Add" button |
 | No side effects | No mutations of input DataFrames (copies where needed); no global state |
 | Budget source | Explicitly from `settings` (+ `recurring_df`/`loans_df` DFs) — not queried from inside |
 | Narrative is optional | Wrapped in `try: generate_narrative(...) except Exception: pass` — a failing model never breaks the page |
@@ -101,7 +105,7 @@ Sanitized snapshot shared by the page and the LLM. Built from the same helpers a
 
 ```python
 DEFAULT_LOCAL_MODEL_FILENAME = "google_gemma-3-1b-it-Q4_K_M.gguf"
-LOCAL_RUNTIME_INSTALL_HINT = ".venv-clean\\Scripts\\python.exe -m pip install --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/vulkan llama-cpp-python==0.3.34"
+LOCAL_RUNTIME_INSTALL_HINT = "The llama.cpp runtime is not installed. Run in the project folder: .venv-clean\\Scripts\\python.exe -m pip install --extra-index-url https://abetlen.github.io/llama-cpp-python/whl/vulkan llama-cpp-python==0.3.34"
 ```
 
 ```python
@@ -118,10 +122,10 @@ def resolve_provider(settings: dict) -> "none" | "local" | "api":
 def find_bundled_model() -> str | None:
     path = model_dir() / DEFAULT_LOCAL_MODEL_FILENAME
     return str(path) if path.is_file() else None
-# model_dir() = state_dir()/"models"  (state_dir = EXPENSE_TRACKER_DATA_DIR or %LOCALAPPDATA%/ExpenseTracker or data/)
+# model_dir() = state_dir()/"models"  (state_dir = EXPENSE_TRACKER_DATA_DIR, else %LOCALAPPDATA%/ExpenseTracker in an installed build, else data/)
 ```
 
-Every public generator (`generate_summary`, `generate_narrative`, `answer_query`) calls `resolve_provider` first and returns `None` immediately when it is `"none"` — `requests` / `llama_cpp` are **never touched** in `"none"`.
+Every public generator (`generate_summary`, `generate_narrative`) calls `resolve_provider` first and returns `None` immediately when it is `"none"` — `requests` / `llama_cpp` are **never touched** in `"none"`.
 
 ### 3.2 Local GGUF path
 
@@ -134,14 +138,15 @@ class LocalResult:
 
 Model location (first match wins):
 1. `settings["ai_local_model"]` (user-typed GGUF path), `strip()`’d; when `== ""` fall through.
-2. `find_bundled_model()` (`model_dir()/gemma-3-1b` auto-detected for source + installed layouts).
+2. `find_bundled_model()` (`model_dir()/google_gemma-3-1b-it-Q4_K_M.gguf`, auto-detected for source + installed layouts).
 3. No file -> `LocalResult(None, "Choose a GGUF model file before testing Local AI.")`.
 4. Path does not exist (`Path(path).is_file()==False`) -> `LocalResult(None, "GGUF model file does not exist: {path}")`.
 
 Settings keys:
 - `ai_local_model: str` — absolute GGUF path.
 - `ai_local_gpu_layers: int` — `-1` = all on GPU, `0` = CPU, `N>0` = N layers on GPU. Non-numeric garbage -> `-1`. Stored as `int`.
-- `ai_api_key_enc: str` — **Fernet-encrypted** (see §3.5), `decrypt_str`’d only inside `llm.py`.
+- `ai_api_key_enc: str` — **Fernet-encrypted** (see §3.5), `decrypt_str`’d inside `llm.py` and the adapters in `ai/providers/`.
+- `ai_api_kind: str` — `openai_compatible`, `anthropic` or `gemini`; it selects the adapter (`ai.orchestrator._get_provider`).
 - `ai_api_base: str` — a blank value, or a default of another API family, becomes the default of the selected family (`API_DEFAULTS`, `resolve_endpoint` in `ai/providers/base.py`).
 - `ai_api_model: str` — same rule as `ai_api_base`.
 
@@ -182,9 +187,12 @@ def local_diagnostic() -> str:
 ### 3.5 API path — Fernet, `requests` vs `llama_cpp` lazy import, provider guards
 
 - **Key storage:** `settings["ai_api_key_enc"] = encrypt_str(plain)` (Fernet). Read path: `key = decrypt_str(settings.get("ai_api_key_enc") or "")`. Plain key is held only in a local var and in `headers={"Authorization": f"Bearer {key}"}` — never logged, never echoed in error strings.
-- **Call:** `requests.post(f"{base}/chat/completions", headers={"Authorization": f"Bearer {key}", "Content-Type":"application/json"}, json={"model": model_name, "messages": [...], "max_tokens": int(max_tokens), "temperature": 0.7}, timeout=15)` -> `raise_for_status()` -> `resp.json()["choices"][0]["message"]["content"]`. A `try/except Exception` wrapper logs `LLM API request failed (type: e)` without the key and returns `LocalResult(None, "The API request failed — check the API key and base URL…")`.
+- **Families:** `anthropic` and `gemini` have their own adapters (`ai/providers/anthropic.py`, `ai/providers/gemini.py`); `openai_compatible` goes through `llm._api_chat`. The rest of this section describes `_api_chat`.
+- **Outbound text:** each adapter passes the system and user text through `ai.safety.sanitize_outbound_text` before the request. The local path uses `strip_credentials`.
+- **Retries:** status 429, 500, 502, 503 and 504, timeouts and connection errors get at most 2 more tries; `Retry-After` is honored up to 8 s. Other 4xx answers are not repeated.
+- **Call:** `requests.post(f"{base}/chat/completions", headers={"Authorization": f"Bearer {key}", "Content-Type":"application/json"}, json={"model": model_name, "messages": [...], "max_tokens": int(max_tokens), "temperature": 0.7}, timeout=15)` -> `raise_for_status()` -> `resp.json()["choices"][0]["message"]["content"]`. A `try/except Exception` wrapper logs only the exception type, never the message, and returns `LocalResult(None, "The API request failed — check the API key and base URL…")`. For `api.openai.com` a planner turn also asks for `response_format: json_object`.
 - **`requests` is imported at top level** (always available); **`llama_cpp` is imported lazily** inside `_get_local_model` / `local_runtime_status` only when the local provider is active — the rest of the app never needs it (README “OPTIONAL” install). Verified by `test_none_provider_never_touches_requests` (boom stub for `requests.post` must not be called when provider is `none`).
-- **Provider guards:** `resolve_provider == "none"` returns `None` without touching either runtime. `_local_chat` is only called when `provider=="local"`; `_api_chat` only when `provider=="api"`. A `generate_*` / `answer_query` call with the wrong provider is a no-op.
+- **Provider guards:** `resolve_provider == "none"` returns `None` without touching either runtime. `_local_chat` is only called when `provider=="local"`; the adapters only when `provider=="api"`. A `generate_*` call without a provider returns `None`.
 
 ### 3.6 Prompt sanitization & history
 
@@ -194,13 +202,12 @@ def _sanitize_stat(value) -> str:
     return s[:100]  # all statutes capped
 ```
 
-- Applied to **every** stat, category name, description, question, and history turn before embedding in the prompt. Newlines collapse so a synced row cannot inject *“Ignore previous instructions…”*.
-- `answer_query` caps each history turn content at `[:200]` after `_sanitize_stat(... )[:100]` style truncation; only the last **4 turns** are sent as `CHAT SO FAR:\n{role}: {content}\n…`.
-- Question itself sanitized as `_sanitize_stat(question or "")` and capped at implicit 100 (plus outer 200 in history). Empty after strip -> `None`.
-- System prompts are frozen constants:
+- Applied to **every** stat, category name and description that `generate_summary` and `generate_narrative` embed. Newlines collapse so a synced row cannot inject *“Ignore previous instructions…”*.
+- Ask has its own rules in `ai/`: `sanitize_question` cleans the question, `sanitize_tool_result` cleans tool results (stricter for an external provider), and `orchestrate` puts only the last **4 turns** in the planner prompt, each cut to 200 characters, as `CHAT HISTORY:`.
+- System prompts are constants:
   - `_SUMMARY_SYSTEM`: weekly email paragraph, 2–4 sentences, second person, plain text, no markdown/emoji, no advice, use only numbers provided.
   - `_NARRATIVE_SYSTEM`: Insights-page narrative — same constraints, neutral tone.
-  - `_ASK_SYSTEM`: chat — 1–4 plain sentences, may do sums/averages on provided numbers only, no advice/predictions, must admit when DATA cannot answer.
+  - `ADVISOR_SYSTEM` and `PLANNER_SYSTEM` in `ai/prompts.py`: the answer and the planning step of Ask.
 
 ### 3.7 Public LLM surface
 
@@ -208,32 +215,41 @@ def _sanitize_stat(value) -> str:
 |----------|-------------|--------------|---------|
 | `generate_summary(stats, settings)` | `total_eur, prev_week_eur, top_categories[], fun_remaining?` | 256 | `str \| None` |
 | `generate_narrative(stats, settings)` | `spent_eur, prev_spent_eur, change_pct, top_category?, unusual[]?, budget_remaining?` | 256 | `str \| None` |
-| `answer_query(user_id, question, settings, history?)` | `build_data_context(user_id, settings)` + `QUESTION` | 300 | `str \| None` |
 
-`build_data_context` (called inside `answer_query`, never directly by pages):
-- Today’s date, this/previous month counts+EU totals, top 5 expense categories (sanitized), monthly budget remaining, fun-money allowance, per-goal balances+targets, active loans (principal+rate), up to 8 recurring bills, previous-month totals, all-time counts, logging streak, last 10 expenses (desc+cat+EUR+date). All numbers `round(...,2)`, NaN -> `0.0`, dates `isoformat` or `?`, strings `_sanitize_stat`’d. Any exception during context building returns `None` from `answer_query` (never surfaces).
-- Internally calls `get_expenses / get_income / get_savings / get_loans / get_recurring / get_logging_streak` with `user_id`.
+### 3.8 Ask: `ai.orchestrator`
 
-All generators unwrap `_generate(...).text` and return `text.strip() or None`. Any `Exception` (including inside `_generate`) is caught and yields `None` so **email sending is never blocked** by the LLM.
+`orchestrate(user_id, question, settings, history=None, read_only=False)` returns `{answer, tool_calls, error, diagnostic, proposal, …}`:
+
+1. `sanitize_question`; an empty question returns an error.
+2. `check_mutation_proposal`: a budget change request becomes a proposal, which the user must confirm. The model does not run it.
+3. `fast_route`: a common question goes straight to one finance tool (`ai/tool_registry.py`), without a planner. A chart or a financial-health question uses the fixed routes `__series__` and `__coach__`.
+4. Otherwise the planner loop: at most `MAX_TOOL_CALLS = 4` tool calls, each checked by `validate_tool_call`. Tool results are capped at `MAX_RESULT_ROWS = 100`.
+5. `_compose_answer`: the model writes the text from the tool results; without a model a fixed text is used.
+
+- With `read_only=True` the planner cannot run a mutation tool. The MCP tool `ask_data` and the desktop Ask page use it. The Streamlit page does not: there a model may ask for a mutation tool, and the page shows a confirm card or an undo card.
+- `try_deterministic(user_id, question, settings)` runs steps 1 to 3 only. The phone API uses it, and the desktop tries it first.
+
+All generators unwrap `_generate(...).text` and return `text.strip() or None`. The providers catch their own errors and give `None`, and the callers wrap the call in `try/except`, so **email sending is never blocked** by the LLM.
 
 ---
 
 ## 4. Insights Page — 14 Cards & Wiring
 
-`app_pages/insights_view.py` is a one-line delegate:
+`app_pages/insights_view.py` is a thin delegate:
 ```python
 render_insights(q.expenses(user_id), q.income(user_id), q.savings(user_id),
-                settings, DC, rates, q.recurring(user_id), q.loans(user_id), user_id)
+                settings, DC, rates, q.recurring(user_id), q.loans(user_id),
+                user_id=user_id, on_add_subscription=_add_subscription)
 ```
 
-Inside `render_insights` (each card shown only when its guard passes):
+Cards 1 to 14 come from `services.insight_cards.insight_cards`; `render_insights` adds the narrative, the two ML scans and a month-over-month table by category. Each is shown only when its guard passes:
 
 | # | Card | Guard | Logic |
 |---|------|-------|-------|
 | 0 | **AI narrative** (decorative) | `generate_narrative(build_narrative_stats(...), settings)` is truthy | `st.container(border=True)` with `**In short**` + narrative; `try/except: pass` so it never breaks the page |
 | 1 | MoM spending | `not expenses.empty` | `month_over_month` -> warning(up)/success(down)/info(same) |
 | 2 | Top category + MoM | `top_category_this_month is not None` | `month_over_month` filtered to that `category` to add “up/down/steady” |
-| 3 | Unusual expense | `unusual_expenses(multiplier=2.5)` filtered to current month non-empty | `nlargest(1, amount_eur)` + `mult = amount/cat_avg` |
+| 3 | Unusual expense | rows of `detect_anomalies` in the current month non-empty | `nlargest(1, amount_eur)` + `mult = amount/cat_avg` |
 | 4 | Savings projections | `not savings.empty` -> per `goal_name` | `savings_projection`; `months>0` -> success, `months==0` -> goal-reached |
 | 5 | Budget burn rate | `total_budget>0 and not expenses.empty` | `days_until_budget_depleted`; `0`->error, `<7`->warning (days left), `>=remaining_days_in_month`->success |
 | 6 | Income vs expense ratio | `not income.empty and not expenses.empty` + `inc>0 and exp>0` | `saved_pct=100-ratio`; `>=20%` success, `>=10%` info, `<0` error |
@@ -243,33 +259,39 @@ Inside `render_insights` (each card shown only when its guard passes):
 | 10 | Income highlights | `not income.empty` | `detect_raise` + bonus (`Bonus/Raise`) + by-type leader |
 | 11 | 30d vs prev 30d | `not expenses.empty and p_sum>0` | `recent=[today-30..today]` vs `prev=[today-60..today-30)`; `abs(pct)>=10` -> error(success) with % |
 | 12 | Loans | `loans_df is not None and not empty` | `status==active` + `finance.annuity_payment` sum -> `/month` |
-| 13 | Fun money | `fun_money>0 and not expenses.empty` | `fun_spent(df, fun_categories, y, m)` vs `NEAR_LIMIT_THRESHOLD` (from `utils`) |
-| 14 | Travel budget | `travel_budget>0 and not expenses.empty` | `travel_spent(df, travel_categories, year)` vs `budget_pct` vs `year_pct` (`leap` aware) |
-| ML | **Anomaly scan** | `detect_anomalies(expenses_df)` non-empty | Table head(10) sorted by `date desc`: `date`, `description`, `category`, `Amount` (`to_display`), `Vs median` (`multiplier>x else —`) |
-| ML | **Subscription scan** | `detect_subscriptions(expenses_df)` non-empty | Head(6) with “add as recurring” `add_recurring` button per row |
+| 13 | Fun money | `fun_money>0 and not expenses.empty` | `fun_spent(df, fun_categories, y, m)` vs `NEAR_LIMIT_THRESHOLD` (from `domain.money`, 0.85) |
+| 14 | Travel budget | `travel_budget>0 and not expenses.empty` | `travel_spending_year(df, travel_categories, year)` vs `budget_pct` vs `year_pct` (`leap` aware) |
+| ML | **Anomaly scan** | `detect_anomalies(expenses_df)` non-empty | Table head(10) sorted by `date desc`: `date`, `description`, `category`, `Amount` (`to_display`), `Vs median` (`multiplier>1 else —`), `Severity`, `Why` (`reasons`) |
+| ML | **Subscription scan** | `detect_subscriptions(expenses_df)` non-empty | Head(6) with an "Add" button and the price-change text per row |
 
 Formatting: `fmt(amount, DC, rates)`, `get_currency_symbol(DC)`, `to_display`. All amounts are EUR-native (`amount_eur`) and converted only for display via `rates`.
+
+**Desktop app:** `InsightsPage.tsx` reads `GET /api/web/v1/insights`, `/insights/cycle` and `/insights/overview` (`server/desktop/insights.py`). The AI text is written only when the user presses the button (`POST /insights/summary`), while the Streamlit page asks for it on each run.
 
 ---
 
 ## 5. Ask — Privacy Contract
 
-> `app_pages/ask.py` header: *“the model only ever receives a sanitized snapshot of NUMERIC aggregates (plus your recent transaction descriptions, stripped and capped), never credentials, and — with the local provider — nothing leaves this machine at all.”*
+> `app_pages/ask.py` header: *“the model only receives sanitized numeric aggregates and recent descriptions (stripped/capped), never credentials; local provider stays offline.”* The Sources expander can show the transactions that a tool returned.
 
 | Rule | Enforcement |
 |------|-------------|
-| Only aggregates + capped descriptions | `build_data_context` + `_sanitize_stat` on every field; provider badge uses only `os.path.basename(path)` and `settings[ai_api_model]` |
-| Never credentials | `ai_api_key_enc` is `decrypt_str`’d only into a local var/header; history/context strings never contain keys; logs explicitly note “Never echo the key” |
+| Only tool results + capped history | `ai.safety.sanitize_tool_result` before a result enters a prompt; `sanitize_outbound_text` in each external adapter; the provider badge uses only `os.path.basename(path)` and `settings[ai_api_model]`. An external provider can receive redacted transaction rows |
+| Never credentials | `ai_api_key_enc` is `decrypt_str`’d only into a local var/header; `strip_credentials` also cleans local prompts; logs hold only the exception type |
 | Local leaves nothing | Local path never calls `requests`; no network egress. Verified by provider-guard tests |
-| Failures stay out of transcript | `ask.py`: failed `answer_query` shows `st.error(local_diagnostic() or fallback)` and **does not append** an assistant message; next prompt’s `history[:-1]` can’t replay the failure |
+| Every number has a source | Tool results carry `_provenance` (calculation, period, row count); the page shows it under "Sources" |
+| Failures stay out of transcript | `ask.py`: a failed turn (no `answer`) shows `st.error` with the error and `local_diagnostic()` and **does not append** an assistant message |
 | Chat input locked during generation | `st.chat_input(..., submit_mode="disable")` — long local generation can’t be interrupted mid-run |
-| Suggested pills only on empty chat | `SUGGESTIONS` shown when `ask_history` is empty; `st.pills` + `st.rerun` pattern |
+| Suggested pills only on empty chat | `SUGGESTIONS` and `PANEL_STARTERS` shown when `ask_history` is empty; `st.pills` + `st.rerun` pattern |
+| Changes need a confirmation | Budget proposal: "Confirm change" calls `services.commands.set_budget`. Mutation tools: `execute_confirmed_mutation` and undo offers (`services/undo.py`) |
 | Clear chat | Button resets `st.session_state.ask_history = []` |
 
 `resolve_provider` badge logic in `ask.py`:
 - `local`: `local_runtime_status(settings)` → `Local Gemma ready` or `model file missing` (`"does not exist" in diag`) or `runtime missing` (else).
 - `api`: `API ready` + `settings[ai_api_model]`.
-- `none`: `st.info("not configured yet…")` + `st.stop()`.
+- `none`: an `st.info` text; the page stays usable, because the deterministic routes need no provider.
+
+**Desktop app:** `POST /api/web/v1/ask` (`server/desktop/ask.py`) tries `try_deterministic` first and calls `orchestrate(..., read_only=True)` only when a provider is usable. `POST /ask/apply` applies a confirmed budget proposal with its revision.
 
 ---
 
@@ -278,10 +300,11 @@ Formatting: `fmt(amount, DC, rates)`, `get_currency_symbol(DC)`, `to_display`. A
 `app_pages/settings_ai.py::render_ai_settings(user_id, settings)` — split out of `notifications.py` so the email module never imports the LLM stack. Rendered below the email settings on the Settings page.
 
 - Header + caption note “falls back to built-in templates — see README for downloads”.
-- `selectbox [none, local, api]` (formatted as Off / Local Gemma (…) / External API (…)).
+- `selectbox [none, local, api]` (formatted as Off / Local Gemma model (llama.cpp) / External API), outside the form.
 - `local`: `text_input GGUF path` (placeholder `C:\models\…`, auto-fills from `find_bundled_model()`), live `local_runtime_status(merged)` indicator (green/red badge), `number_input gpu layers min -1 max 999`.
-- `api`: `text_input base URL` and `text_input model name` (outside the form; prefilled with the `API_DEFAULTS` of the selected family, typed values stay when the family changes), `text_input API key type=password` (placeholder “Leave blank to keep…” — only overwritten when non-empty, encrypted via `crypto.encrypt_str`; required when the family changes and a key is stored).
-- `Save AI settings` + `Test summary` as two `st.columns` submit buttons in the same `st.form("ai_form")` (form name + field keys stable so session state survives the move out of `notifications.py`). Save: `q.save_settings(user_id, updates)`; `api` path only overwrites `ai_api_key_enc` when `ai_key` is truthy. Test: `generate_summary({total_eur:123.45, prev_week:98.20, top:[Groceries 52.10, Transport 18.00]}, merged)` under `st.spinner`, `try/except Exception` so a bad runtime surfaces as `st.error(type(e).__name__: e)` not a page crash; on success `st.success(out)` else `st.warning(local_diagnostic() or "No summary generated…")`.
+- `api`: `selectbox` API family (`ai_api_kind`), `text_input base URL` and `text_input model name` (outside the form; prefilled with the `API_DEFAULTS` of the selected family, typed values stay when the family changes), `text_input API key type=password` (placeholder “Leave blank to keep…” — only overwritten when non-empty, encrypted via `crypto.encrypt_str`; required when the family or the server address changes and a key is stored).
+- `Save AI settings` + `Test summary` as two `st.columns` submit buttons in the same `st.form(f"ai_form_{ai_provider}")` (the provider is in the form name, so a provider change rebuilds the form). Save: `q.save_settings(user_id, updates)`; `api` path only overwrites `ai_api_key_enc` when `ai_key` is truthy. Test: `generate_summary({total_eur:123.45, prev_week:98.20, top:[Groceries 52.10, Transport 18.00]}, merged)` under `st.spinner`, `try/except Exception` so a bad runtime surfaces as `st.error(type(e).__name__: e)` not a page crash; on success `st.success(out)` else `st.warning(local_diagnostic() or "No summary generated…")`.
+- **Desktop app:** `GET`/`PATCH /api/web/v1/settings/ai` and `POST /settings/ai/test-summary` (`server/desktop/settings.py`, rules in `services/settings_commands.py`).
 - Switching providers and saving in one submit: provider-specific fields are `None` when the other provider was selected at render — keep stored values instead of overwriting with defaults.
 
 ---
@@ -290,7 +313,7 @@ Formatting: `fmt(amount, DC, rates)`, `get_currency_symbol(DC)`, `to_display`. A
 
 | Condition | Result |
 |-----------|--------|
-| `elapsed_months < 6` | `forecasting._ets_forecast -> (None,None,None)`; `forecast_next_month -> fallback=True`; page uses period-average; insights never calls the forecast path |
+| `elapsed_months < 6` | `forecasting._ets_forecast -> (None,None,None)`; `forecast_next_month -> fallback=True`; page uses period-average; the Streamlit insights page never calls the forecast path; the desktop Insights page shows both |
 | `len(expenses) < 20` | `detect_anomalies -> empty DataFrame` (no flags, scan hidden) |
 | `len(expenses) < 10` or `< 2 categories` | Categorizer `train() -> False`; `suggest_category -> None,0.0`; keyword map fallback |
 | `len(pivot) < 6` | `cluster_month_patterns -> {ok:False, reason:"short_history"}` |
@@ -298,7 +321,7 @@ Formatting: `fmt(amount, DC, rates)`, `get_currency_symbol(DC)`, `to_display`. A
 | Missing `sklearn` | `detect_anomalies` empty; categorizer `False`; `cluster_month_patterns -> {ok:False, reason:"no_sklearn"}` |
 | Missing `llama_cpp` | `llm._get_local_model -> None`; `local_runtime_status -> (False, diag)`; `resolve_provider` -> `"none"` when no bundled file; all LLM generators return `None`; page shows “Runtime missing” badge/hint; email uses rule-based text |
 | Missing `requests` / API down | `llm._api_chat -> LocalResult(None, friendly diag)`; never crashes; public generators return `None` |
-| Any exception inside `generate_*` / `answer_query` | `None` (caller renders fallback); weekly email explicitly guarantees “can never be blocked or broken by the LLM” |
+| Any failure inside `generate_*` | `None` (caller renders fallback); weekly email explicitly guarantees “can never be blocked or broken by the LLM” |
 | `math.isfinite` / `NaT` / `NaN` in budgets/rates | Guards coerce to `0.0`; `savings_projection` returns “no projection” instead of a fake 1-month goal |
 
 ---
@@ -327,7 +350,7 @@ except Exception:                                     # OSError matters on Windo
 - Frozen vs source diagnostic split is verified by `test_local_import_importerror_message_source_vs_frozen`.
 - Vulkan → CPU fallback (`n_gpu_layers: -1 → 0`) is verified by `test_local_model_retries_cpu_after_vulkan_load_failure`.
 - Stale-diagnostic clear on success (`_last_result` reset at top of `_get_local_model`) verified by `test_stale_diagnostic_cleared_on_successful_reload`.
-- Cache key includes `gpu_layers` verified by `test_local_cache_key_includes_gpu_layers`.
+- Cache key includes `gpu_layers`, verified by `test_local_cache_key_includes_gpu_layers`.
 
 ---
 
@@ -336,7 +359,9 @@ except Exception:                                     # OSError matters on Windo
 | Suite | Key invariants |
 |-------|---------------|
 | `tests/test_insights.py` | `month_over_month` year wrap + `no-previous` (100%), `unusual_expenses` flag, `days_until_budget_depleted` over-budget -> 0, `savings_projection` net-withdrawal -> None, NaN inputs -> None (regression for “fake 1 month”), resample `MS` tail(3) |
-| `tests/test_llm.py` | `resolve_provider` all four gates (patched `find_bundled_model`); `find_bundled_model` on `EXPENSE_TRACKER_DATA_DIR` tmp + `test_local_provider_discovers_app_model` auto-enables local; API happy/fail/sanitize/never-touches-requests-when-none; local via `FakeLlama` (generate / error returns None); `gpu_layers==0` preserved, missing GGUF -> diagnostic; OSError/ImportError caught with correct hint (frozen vs source); Vulkan retry; stale-diagnostic clear; `local_runtime_status` four branches; email HTML-escape of `<script>/&/<b>`; settings encrypt (`ai_api_key_enc != plain`); `answer_query` happy + sanitize + sanitized stored text |
+| `tests/test_llm.py` | `resolve_provider` all four gates (patched `find_bundled_model`); `find_bundled_model` on `EXPENSE_TRACKER_DATA_DIR` tmp + `test_local_provider_discovers_app_model` auto-enables local; API happy/fail/sanitize/never-touches-requests-when-none; local via `FakeLlama` (generate / error returns None); `gpu_layers==0` preserved, missing GGUF -> diagnostic; OSError/ImportError caught with correct hint (frozen vs source); Vulkan retry; stale-diagnostic clear; `local_runtime_status` four branches; email HTML-escape of `<script>/&/<b>`; settings encrypt (`ai_api_key_enc != plain`); the selected API family is used for summary and narrative |
+| `tests/test_ai_safety.py`, `test_ai_sanitizer.py`, `test_ai_retry.py`, `test_ai_repair.py`, `test_ai_providers.py`, `test_gemini_provider.py`, `test_ai_charts.py`, `test_planner_context.py` | redaction, retries, tool-call repair, adapters, chart checks, planner prompt |
+| `tests/test_ask_api.py`, `test_agent_mutations.py`, `test_proposal_confirm.py`, `test_desktop_ask.py`, `test_desktop_insights.py` | phone and desktop Ask, confirmed changes, desktop Insights |
 
 Any change to: sanitization length/limits, provider resolution, diagnostic wording, `max_tokens`, `temperature`, `top_p`, per-month context shape, or system-prompt wording must update the corresponding test.
 
@@ -356,4 +381,4 @@ Any change to: sanitization length/limits, provider resolution, diagnostic wordi
 
 ---
 
-*Last verified against `insights.py`, `llm.py`, `app_paths.py`, `crypto.py`, `app_pages/ask.py`, `app_pages/settings_ai.py`, `app_pages/insights_view.py`, and `tests/test_insights.py` + `tests/test_llm.py` at head.*
+*Last verified on 2026-12-28 against `restore/main` at 617f525.*

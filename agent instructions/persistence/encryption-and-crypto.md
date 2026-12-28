@@ -4,10 +4,12 @@
 
 ## 1. Purpose & Threat Model
 
-- **Goal:** whole-file at-rest encryption for the SQLite DB (SQLCipher) + field-level encryption for SMTP/GitHub/AI secrets (Fernet). Losing the DB file alone leaks nothing (ciphertext); losing the secret alone is safe if the DB stays local.
+- **Goal:** whole-file at-rest encryption for the SQLite DB (SQLCipher) + field-level encryption for SMTP/GitHub/AI/IMAP secrets (Fernet). Losing the DB file alone leaks nothing (ciphertext); losing the secret alone is safe if the DB stays local.
 - **Non-goal:** transport encryption (TLS), multi-user E2EE, or per-row crypto. One **master secret** protects everything.
 - **Key never leaves the machine** — deliberately **never included in `.db` backups or GitHub backups** (see §13). Back it up separately.
 - **Household is experimental** — encryption and key scope are per-installation, not per-household; household membership (see `data-model.md §4`) does not change the master secret or per-user ciphertext boundary.
+
+**Desktop app:** it uses the same code. The packaged app and `launcher.py --desktop` keep their database and `.secret_key` in `%LOCALAPPDATA%\ExpenseTracker`, so they do not share data with a `run_server.bat` installation, which uses `data\`. The desktop routes never return a stored secret, only a flag that says whether one is set (`services/settings_commands.py`, `services/data_commands.py`).
 
 ## 2. Architecture — One Master Secret, Two Derivations
 
@@ -39,7 +41,7 @@ _ENCRYPT = env EXPENSE_TRACKER_NO_ENCRYPT not in ("1","true","yes","on")
 | 3 | `st.secrets["encryption_key"]` | hosted string | SHA-256 digest |
 | 4 | *(none found)* | — | auto-generate Fernet key, write `data/.secret_key` |
 
-See `crypto.py:93` (`get_master_bytes`) and `crypto.py:34/54/64`.
+See `crypto.py:103` (`get_master_bytes`) and `crypto.py:34/64/74`.
 
 ## 5. Source 1 — ENV (`EXPENSE_TRACKER_DB_KEY`)
 
@@ -54,15 +56,15 @@ See `crypto.py:93` (`get_master_bytes`) and `crypto.py:34/54/64`.
 
 ## 6. Source 2 — File (`data/.secret_key` or DB-colocated)
 
-`_secret_key_path()` → `_file_secret() -> bytes | None` — `crypto.py:54`:
+`_secret_key_path()` → `_file_secret() -> bytes | None` — `crypto.py:54/64`:
 
-- Path: when `DB_PATH` is overridden (tests, custom install) the secret is **colocated** with the DB: `dirname(abspath(DB_PATH))/.secret_key` (T2-001, P4 lock/memo fix); otherwise `os.path.join(state_dir(), ".secret_key")` — `state_dir()` respects `EXPENSE_TRACKER_DATA_DIR`, then frozen `%LOCALAPPDATA%/ExpenseTracker`, then `<repo>/data` (`app_paths.py:12`). This prevents different DBs sharing one `state_dir` secret/lock.
+- Path: when `DB_PATH` is overridden (tests, custom install) the secret is **colocated** with the DB: `dirname(abspath(DB_PATH))/.secret_key` (T2-001, P4 lock/memo fix); otherwise `os.path.join(state_dir(), ".secret_key")` — `state_dir()` respects `EXPENSE_TRACKER_DATA_DIR`, then frozen `%LOCALAPPDATA%/ExpenseTracker`, then `<repo>/data` (`app_paths.py`). This prevents different DBs sharing one `state_dir` secret/lock.
 - If the file exists, `f.read().strip()` non-empty → return **raw bytes**.
 - **Auto-generation:** `_generate_and_store_file_key()` → `Fernet.generate_key()`, `os.open(...,0o600)` + `fdopen`, fallback to plain `open` on Windows. Logs `generated new master key at …`.
 
 ## 7. Source 3 — Streamlit Secrets
 
-`_streamlit_secret() -> bytes | None` — `crypto.py:64`:
+`_streamlit_secret() -> bytes | None` — `crypto.py:74`:
 
 ```python
 try: secret = st.secrets.get("encryption_key")
@@ -110,7 +112,7 @@ def _file_is_plaintext(path) -> bool:
 
 ## 12. Migration & Concurrency — _migrate_plaintext_to_encrypted() + _wait_for_migration_lock()
 
-**Lock file:** `_ENCRYPTION_LOCK = <_DB_DIR>/.db-encrypting` where `_DB_DIR = dirname(abspath(DB_PATH))` — colocation with the DB file (T2-001). Exclusive creation via `os.open(O_CREAT|O_EXCL|O_WRONLY,0o600)`, content = PID. Similarly `BACKUP_DIR` and `.last_backup` marker are cololated with `_DB_DIR` when `DB_PATH` is overridden (otherwise `<BASE_DIR>/backups`).
+**Lock file:** `_ENCRYPTION_LOCK = <_DB_DIR>/.db-encrypting` where `_DB_DIR = dirname(abspath(DB_PATH))` — colocation with the DB file (T2-001). Exclusive creation via `os.open(O_CREAT|O_EXCL|O_WRONLY,0o600)`, content = PID. Similarly `BACKUP_DIR` and `.last_backup` marker are colocated with `_DB_DIR` when `DB_PATH` is overridden (otherwise `<BASE_DIR>/backups`).
 
 - **_wait_for_migration_lock(timeout_s=600)** — busy-waits while the lock exists. If the lock is **>600 s stale** (`mtime` >600 s ago) it is removed (crashed migrator). Returns `True` when the caller may proceed, `False` when the lock is *freshly held* at the deadline — caller must NOT start its own migration (same temp files `*.migrating`, `*.enc-new`).
 - **Retry loop:** `_ensure_db_encrypted()` tries up to 2 attempts; `FileExistsError("database encryption is already running…")` causes a re-check after the other process finishes. Once another process produces ciphertext, waiting callers see `not _file_is_plaintext` and return without migrating.
@@ -137,7 +139,7 @@ def decrypt_str(enc: str) -> str:
         return ""
 ```
 
-- Used for `UserSettings.smtp_password_enc, gh_token_enc, ai_api_key_enc` and SMTP/notification paths. Tampered tokens return `""` (not an exception). `github_backup.py:_resolve_config` and `notifications._decrypt` call `decrypt_str`.
+- Used for `UserSettings.smtp_password_enc, gh_token_enc, ai_api_key_enc, imap_app_password_enc` and SMTP/notification paths. Tampered tokens return `""` (not an exception). `github_backup.py:_resolve_config` and `notifications._decrypt` call `decrypt_str`.
 
 **Backups stay ciphertext:**
 
@@ -150,3 +152,5 @@ def decrypt_str(enc: str) -> str:
 **Recovery:** if the ciphertext persists but the key is lost → `_ensure_db_encrypted` raises *"key does not match. Set EXPENSE_TRACKER_DB_KEY or restore data/.secret_key from your backup."* Restore the file key or set `EXPENSE_TRACKER_DB_KEY` to the same value before restarting. Wrong keys fail loudly (`test_wrong_key_cannot_open_the_db`) rather than silently corrupting.
 
 **Pragmas on every connection (`_keyed_pragmas`):** `PRAGMA key` (if encrypted), `PRAGMA journal_mode=WAL`, `PRAGMA foreign_keys=ON`, `PRAGMA busy_timeout=5000` — applied to engine connections and `_raw_connect` equally.
+
+*Last verified on 2026-12-28 against `restore/main` at 617f525.*

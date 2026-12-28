@@ -1,24 +1,25 @@
 # Forecasting & Anomalies — Agent Intelligence Contract
 
-> **Source of truth:** `forecasting.py` (459 LOC) + `app_pages/forecast.py` (175 LOC)
-> **Tests:** `tests/test_forecasting.py`, `tests/test_forecast.py`
+> **Source of truth:** `forecasting.py` + `app_pages/forecast.py`; the desktop app reads the same helpers through `services/finance_queries.py`
+> **Tests:** `tests/test_forecasting.py`, `tests/test_forecast.py`, `tests/test_forecast_scenarios.py`, `tests/test_ml_improvements.py`, `tests/test_anomaly_phase4.py`, `tests/test_desktop_insights.py`
 > **Owner:** Agent 7 — Intelligence (Forecasting / Insights / LLM)
-> All models run **server-side** (Streamlit server). The phone only renders results.
+> All models run **server-side** (Streamlit server or desktop server). The desktop page and the phone only render results.
 > Every model **degrades gracefully** — never crashes the page.
 
 ---
 
 ## 1. Purpose & Scope
 
-`forecasting.py` provides five server-side ML helpers:
+`forecasting.py` provides these server-side ML helpers:
 
 | # | Helper | Library | What it does |
 |---|--------|---------|---------------|
-| 1 | **ETS next-month forecast** | `statsmodels.tsa.holtwinters.ExponentialSmoothing` | Holt-Winters point + 80% band for total spend and per-category |
+| 1 | **Next-month forecast** | `statsmodels.tsa.holtwinters.ExponentialSmoothing` + simple candidates (last month, means, EWMA, hybrid) | Point + band for total spend, with the model chosen by backtest; ETS per category |
 | 2 | **Anomaly detection** | `sklearn.ensemble.IsolationForest` | Flags unusual transactions |
-| 3 | **Learned categorizer** | `sklearn.feature_extraction.text.TfidfVectorizer` + `LogisticRegression` | Predicts `category` (and per-category `subcategory`) from `description` |
-| 4 | **Subscription detection** | pure pandas | Finds `(description, amount)` pairs that repeat monthly |
+| 3 | **Learned categorizer** | `TfidfVectorizer` (word + character n-grams) + `LogisticRegression`, optional calibration | Predicts `category` (and per-category `subcategory`) from `description` |
+| 4 | **Subscription detection** | pure pandas | Finds merchants that repeat weekly, monthly, quarterly or yearly |
 | 5 | **Month-pattern clustering + budget recommender** | `sklearn.cluster.KMeans` / `numpy.polyfit` | Clusters months by category-mix; suggests next-month budgets |
+| 6 | **Projection helpers** | pure Python | Cycle burn rate, budget status, naive band, fixed/discretionary split, savings scenario (`period_days` … `savings_scenario`) |
 
 `market_data.py` is treated as **optional intelligence input** (portfolio holdings) — it does not drive forecasts but shares the same "free-source, stale-safe" philosophy (see §8).
 
@@ -78,7 +79,7 @@ Key contracts:
 - **2-SD band:** `sd = model.resid.std()`. Lower = `max(fc - 2*sd, 0)`, Upper = `fc + 2*sd`. An 80%–95% style interval (no explicit `alpha` — pure residual dispersion).
 - **Model:** `trend="add"`, `initialization_method="estimated"`, single-step `forecast(1)`. No seasonal component — spending seasonality is handled by the caller (period-average vs ML toggle).
 
-### 2.3 `forecast_next_month(expenses_df) -> dict`
+### 2.3 `forecast_next_month(expenses_df, recurring_templates=None) -> dict`
 
 ```python
 {
@@ -88,13 +89,19 @@ Key contracts:
   "by_category":     dict[str, float],  # cat -> rounded fc (only when cat_fc is not None)
   "fallback":        bool,           # True when total is None — caller must use period-average
   "history_months":  int,            # _elapsed_months(_monthly_totals(df))
+  "selected_model":  str,            # last_month | mean_3 | mean_6 | ewma | ets | hybrid
+  "model_metrics":   dict,           # per model: mae, smape, bias
+  "backtest_origins": int,
+  "selection_reason": str,
 }
 ```
 
-- Computes `total/lower/upper` via `_ets_forecast(df)`.
-- Early return with `fallback=True` when `total is None` or `df` is empty.
+- `_ets_forecast(df)` is the history gate: when it returns `None`, no other model is used, so `total` is `None` and `fallback=True`.
+- `backtest_forecasts(monthly_values, recurring_templates)` chooses the model for the total with a rolling-origin backtest. A candidate must beat the MAE of `last_month` by at least 5%; with fewer than 3 origins `last_month` stays. `hybrid` (fixed bills + EWMA of the rest) runs only when `recurring_templates` is given.
+- Band: ETS uses its 2-SD band. Another model uses `max(1.28 * MAE, 10% of total)` when there are at least 3 origins, else ±20%.
+- A non-finite total falls back to the ETS values, then to `None`.
 - **Per-category loop:** for each `category` in `dropna().unique()`, slices `df[category == cat]`, runs `_ets_forecast(sub)` independently. Entry added only when `cat_fc is not None`, rounded to 2 decimals. Categories with insufficient history are silently omitted.
-- **Caller contract (`app_pages/forecast.py`):** When `fallback` is `True` or `total is None`, the page shows a caption *"Not enough history (needs 6+ months)"* and falls back to `daily_avg * days_in_period` (burn-rate projection). When `fallback` is `False`, it shows `80% range: lower – upper` and `history_months` in the caption.
+- **Caller contract (`app_pages/forecast.py`):** When `fallback` is `True` or `total is None`, the page shows a caption *"Not enough history (needs 6+ months)"* and falls back to `daily_avg * days_in_period` (burn-rate projection). When `fallback` is `False`, it shows the selected model, `80% range: lower – upper` and `history_months` in the caption, and the backtest metrics in the "Model accuracy" expander.
 
 ---
 
@@ -108,37 +115,40 @@ def detect_anomalies(expenses_df: pd.DataFrame, contamination: float = 0.05) -> 
 
 ### 3.2 Feature engineering
 
-| Feature | Derivation | Notes |
-|---------|-----------|-------|
-| `amount_eur` | raw `amount_eur` column | Primary signal |
-| `dow` | `date.dt.dayofweek` (0=Mon) | Captures weekday vs weekend patterns |
-| `month` | `date.dt.month` (1–12) | Captures seasonal spikes |
-| `cat_code` | `category.fillna("").astype("category").cat.codes` | **NaN -> empty string** first; NaN sentinel `-1` would be treated as a real class, so missing categories become their own code for `""` instead |
-|`fillna(0)` on the final `X` matrix | | | Notes |
+The `category` code is not a feature any more. The matrix has these columns (`feature_cols`):
 
-Feature matrix: `X = df[["amount_eur","dow","month","cat_code"]].fillna(0)`.
+| Feature | Derivation |
+|---------|-----------|
+| `amount_eur`, `log_amount` | raw amount, and `log1p` of the amount (clipped at 0) |
+| `amount_vs_user_median`, `amount_vs_cat_median`, `amount_vs_merch_median` | amount divided by the median of the user, the category and the merchant |
+| `merchant_count`, `merchant_age_days`, `is_new_merchant`, `days_since_same_merchant` | history of the merchant (key from `domain.merchant.normalize_merchant`); 999 days when there is no earlier charge |
+| `dow`, `month`, `dom` | weekday (0=Mon), month, day of month |
+| `recurring_prob` | 0.1 to 0.9, from the mean gap between charges of the merchant |
+
+`NaN` and infinite values become 0. The matrix is then standardized with `StandardScaler`; if that fails, the raw matrix is used.
 
 ### 3.3 Model & output
 
 ```python
 model  = IsolationForest(contamination=contamination, random_state=42)
 labels = model.fit_predict(X)          # -1 = anomaly
-scores = model.decision_function(X)     # stored as anomaly_score (lower = more anomalous)
+scores = model.decision_function(X)    # stored as anomaly_score (lower = more anomalous)
 flagged = df[labels == -1].sort_values("anomaly_score")
 ```
 
 Enrichment on flagged rows:
 
 ```python
-medians = df.groupby("category")["amount_eur"].median()
-flagged["cat_median"] = flagged["category"].map(medians)
 flagged["multiplier"] = amount / cat_median  # rounded to 1 decimal; None when median is 0/falsy
+flagged["severity"]   # high | medium | low, by tertile of anomaly_score among the flagged rows
+flagged["reasons"]    # list of short texts: category, merchant and user multiples, new merchant, MAD and IQR outliers
 ```
 
 - Default `contamination=0.05` — ~5% flagged. Caller (`insights.py`) uses the default.
 - Deterministic via `random_state=42`.
 - Returned DataFrame is sorted by `anomaly_score` ascending (most anomalous first). Insights page re-sorts by `date desc` for display.
-- `MIN_ROWS` gate: `len(df) < 20` -> empty frame. Mirrors the stated 20-row minimum.
+- `structured_anomalies(df)` returns the same scan as `ExpenseAnomaly` records (`transaction_id`, `score`, `severity`, `reasons`).
+- `MIN_ROWS_FOR_ANOMALIES` gate: `len(df) < 20` -> empty frame. Mirrors the stated 20-row minimum.
 
 ---
 
@@ -151,12 +161,12 @@ def detect_subscriptions(expenses_df, min_months: int = 3) -> DataFrame
 | Step | Detail |
 |------|--------|
 | Guard | `None`/empty or no `description` column -> empty frame |
-| Normalization | `desc_norm = description.fillna("").astype(str).str.strip().str.lower()` — NaN-safe (pandas 3 raises on `NaN + .str`) |
-| Empty filter | Drops `desc_norm == ""` — a subscription needs a name |
-| Key | `desc_norm + "|" + amount_eur.round(2).astype(str)` — exact description + exact cent amount |
+| Key | `normalize_merchant(description)`; if that is empty, the stripped lower-case description. Rows without a key are dropped. The amount is **not** part of the key, so a price change stays in the same group |
 | Group gate | `len(grp) < min_months` skip |
-| Regularity | `avg_gap = gaps.mean()`, `max_gap = gaps.max()` where `gaps = dates.diff().dt.days`. Require `25 <= avg_gap <= 35` **and** `max_gap <= 60`. Catches `[1, 59]` (avg 30 but irregular) |
-| Output columns | `description` (original, not normalized), `category`, `amount_eur`, `months_seen`, `avg_gap_days` (1 dec), `last_date` |
+| Cadence | Each gap in days falls in a bucket of `_CADENCE_RANGES`: weekly 5–9, monthly 25–35, quarterly 80–100, annual 340–390. One bucket must hold at least 60% of the gaps, or the average gap must fall in a bucket that has at least one gap |
+| Regularity | The largest gap must not exceed `_CADENCE_MAX_GAP` (weekly 15, monthly 60, quarterly 120, annual 500). The average gap must be in the range of the bucket, unless 80% of the gaps are |
+| Amount drift | Median of the first half against the median of the second half (at least 2 charges in each half); a rise of 10% or more sets `price_change_narrative` |
+| Output columns | `description` (most frequent original text), `merchant_key`, `category`, `amount_eur` (median), `old_median`, `new_median`, `months_seen` (number of charges), `avg_gap_days` (1 dec), `cadence`, `amount_change_pct`, `price_change_narrative`, `last_date` |
 | Sort | `last_date desc` |
 
 ---
@@ -167,17 +177,18 @@ def detect_subscriptions(expenses_df, min_months: int = 3) -> DataFrame
 
 | Class | Training data | Gate | Vectorizer | Classifier |
 |-------|--------------|------|------------|------------|
-| `_CategorizerModel` | `description, category, subcategory` (dropna on desc+cat) | `len < 10` or `nunique(cat) < 2` -> fail | `TfidfVectorizer(ngram_range=(1,2), min_df=1)` | `LogisticRegression(max_iter=500)` |
-| `_SubcategorizerModel` | Per-category rows with non-empty `subcategory` | `len < 8` or `nunique(subcat) < 2` -> fail | same | same |
+| `_CategorizerModel` | `description, category, subcategory` (dropna on desc+cat) | `len < 10` or `nunique(cat) < 2` -> fail | `FeatureUnion` of word TF-IDF `(1,2)` and `char_wb` TF-IDF `(3,5)` | `LogisticRegression(max_iter=500, class_weight="balanced")`; `CalibratedClassifierCV(cv=3)` with 50+ rows and 3+ categories |
+| `_SubcategorizerModel` | Per-category rows with non-empty `subcategory` | `len < 8` or `nunique(subcat) < 2` -> fail | same | `LogisticRegression(max_iter=500)`, not balanced; calibrated with 50+ rows |
 
 - `_CategorizerModel.train` also trains one `_SubcategorizerModel` per `category` on its non-empty subcategory rows.
+- Texts are lower-cased and get the normalized merchant name in front (`_prepare_texts`).
 - `predict(text) -> (label, confidence)` via `predict_proba().max()`.
 - Sub-model parent keeps `sub_models: dict[category, _SubcategorizerModel]`.
 
 ### 5.2 Caching & fingerprinting
 
 ```python
-CATEGORIZER_MODEL_VERSION = 3   # bump invalidates all caches
+CATEGORIZER_MODEL_VERSION = 4   # bump invalidates all caches
 CATEGORY_CONFIDENCE    = 0.5
 SUBCATEGORY_CONFIDENCE = 0.4
 ```
@@ -190,6 +201,8 @@ def get_categorizer(user_id, model_version, fingerprint) -> _CategorizerModel: .
 - Cache keys on `(user_id, model_version, fingerprint)` — never leaks across users.
 - **Fingerprint:** `len(df) + "|" + md5(sorted((desc|cat|subcat).lower().strip()))`. Any addition, deletion, or correction (category or subcategory edit) changes the fingerprint and forces a fresh model. `subcategory` missing -> filled with `""`.
 - `clear_categorizers()` calls `get_categorizer.clear()` (e.g. on account deletion).
+
+**Registry gate:** with a `user_id`, `_active_categorizer` trains and registers a candidate (`ml/registry.py`, table `ml_models`), but it predicts only from the version that the user activated. When the expenses changed after the activation, that version is trained again from the rows stored with it (`ml_models.training_rows`) and keeps serving. The keyword map answers when no version is active, or when an active version has no stored rows and the expenses changed. The user activates models in Settings (Streamlit: ML tab; desktop: `server/desktop/ml.py`). Without a `user_id` the trained model answers directly.
 
 ### 5.3 Suggestion pipeline
 
@@ -205,10 +218,12 @@ suggest_category_and_subcategory(df, text, min_confidence=0.5, min_sub_confidenc
 
 Rules:
 1. `categorize_expense(text)` (keyword map from `bank_import`) is always computed as `kw_cat, kw_sub`.
-2. If `model.clf is None` -> return `(kw_cat, kw_sub, 0, 0)`.
-3. `cat, cat_conf = model.predict(text)`. If `cat_conf < min_confidence` -> return `(kw_cat, kw_sub, 0, 0)` (keyword wins both fields).
+2. If there is no active model (see the registry gate) or `model.clf is None` -> return `(kw_cat, kw_sub, 0, 0)`.
+3. `cat, cat_conf = model.predict(text)`. If `cat_conf < max(min_confidence, auto_threshold)` (the threshold stored with the active model) -> return `(kw_cat, kw_sub, 0, 0)` (keyword wins both fields).
 4. Otherwise look up `sm = model.sub_models.get(cat)`. If it exists, `s, sc = sm.predict(text)` and keep it only when `sc >= min_sub_confidence`.
 5. Fallback refinement: if no confident subcategory but `kw_cat == cat` and `kw_sub` exists, borrow `kw_sub` with `sub_conf = 0.0`.
+
+`pick_manual_suggestion(df, text, user_id)` wraps this for the manual expense form and adds `source` (`classifier` or `keywords`). `ml_status_line(...)` gives the one-line model state.
 
 ---
 
@@ -262,15 +277,17 @@ Treated as intelligence input, not a forecast driver. Refresh is **optional, key
 q.income(user_id) -> salary-cycle detection (compute_salary_cycle, SALARY_DAY=10)
 q.expenses(user_id), q.budgets(user_id) -> period slice [period_start, period_end]
 Method toggle: "Period average" | "7-day average" | "ML model"
-  Period average: daily_avg = total_spent / days_elapsed
-  7-day:          daily_avg = sum(recent_7d) / min(days_elapsed,7)  (fallback to period if recent empty)
-  ML model:       forecast_next_month(dfe)  (fallback to period if fallback)
+  Period average: period_average_projection: total_spent / days_elapsed
+  7-day:          seven_day_projection: sum(recent_7d) / min(days_elapsed,7)  (fallback to period if recent empty)
+  ML model:       forecast_next_month(dfe, q.recurring(user_id))  (fallback to period if fallback)
   projected = daily_avg * days_in_period   (except ML path where projected = ml total directly)
 ```
 
-Displays four `st.metric` cards (spent, daily avg, projected, budget) with alt-currency deltas (`delta_color="off"`), a budget progress bar, and an overspend target `target_per_day = (budget - spent)/days_remaining`.
+Displays a KPI band (`ui.panel.page_kpi_band`: spent, daily average, projected, budget, each with the amount in another currency), a naive ±15% band for the two non-ML methods, a budget progress bar, a pacing line, the overspend target `target_per_day = (budget - spent)/days_remaining`, the fixed/discretionary split and the savings scenarios.
 
 Per-category table rendered only when `ml_result and not fallback and by_category`.
+
+**Desktop app:** the forecast is part of the Insights page (`desktop_ui/src/app/InsightsForecast.tsx`), which reads `GET /api/web/v1/insights/cycle` (`server/desktop/insights.py`, calculation in `services/finance_queries.py`). Budget suggestions are at `GET /api/web/v1/plan/budgets/suggestions` (`server/desktop/plan.py`).
 
 ---
 
@@ -301,8 +318,9 @@ On Windows, missing Vulkan/MSVC DLLs raise `OSError` on import — the `Exceptio
 | Test file | Key cases |
 |-----------|-----------|
 | `tests/test_forecasting.py` | `test_forecast_falls_back_with_short_history` (<6 Months) ; `test_forecast_with_enough_history` (band ordering, history_months==12); `test_forecast_history_months_are_elapsed_not_row_count` (6 rows over 36 months -> fallback); `test_forecast_falls_back_when_a_month_is_missing` (March gap -> None); `test_anomalies_flags_outlier` (huge row flagged); `test_anomalies_returns_empty_for_small_data` (<20 rows); categorizer train/predict, cluster, subscriptions, budgets |
-| `tests/test_forecast.py` | `compute_salary_cycle` salary-day clamping (Feb 28/29, month-end 31->30) and latest-salary override; forecast method toggles |
-| `tests/test_insights.py` | `month_over_month`, `unusual_expenses`, `days_until_budget_depleted`, `savings_projection` (NaN guards, withdrawal, 600-month cap) |
+| `tests/test_forecast.py` | `compute_salary_cycle` salary-day clamping (Feb 28/29, month-end 31->30) and latest-salary override |
+| `tests/test_forecast_scenarios.py` | projection band, breakdown and savings scenario |
+| `tests/test_insights.py` | `month_over_month`, `unusual_expenses`, `days_until_budget_depleted`, `savings_projection` (NaN guards, withdrawal) |
 
 New code must add/extend tests when changing: reindex logic, gap handling, feature list, contamination, or the fallback dict shape.
 
@@ -322,4 +340,4 @@ New code must add/extend tests when changing: reindex logic, gap handling, featu
 
 ---
 
-*Last verified against `forecasting.py` rev. at head and `app_pages/forecast.py` + `tests/test_forecasting.py`.*
+*Last verified on 2026-12-28 against `restore/main` at 617f525.*
