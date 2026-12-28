@@ -87,8 +87,9 @@ def remap_delete_dialog(uid: int, cat: str, info: dict, remaining: list):
     """#16 force-remap: the category is in use — move its rows first."""
     st.write(
         f"**{cat}** is used by {info['expense_count']} transactions, "
-        f"{info['recurring_count']} recurring templates and "
-        f"{info['budget_count']} budgets. Choose where they move:")
+        f"{info['recurring_count']} recurring templates, "
+        f"{info['budget_count']} budgets and "
+        f"{info['purchase_count']} planned purchases. Choose where they move:")
     others = [c for c in remaining if c != cat]
     if not others:
         st.error("No other category exists to move data into.")
@@ -376,8 +377,11 @@ with tab_cats:
                 upsert_user_category(
                     user_id, new_name,
                     [s.strip() for s in (new_subs or "").split(",")
-                     if s.strip()],
-                    len(cats_eff) * 1000)
+                     if s.strip()])
+                # The stored positions have gaps and no fixed step, so number
+                # the whole list again.
+                reorder_user_categories(user_id, list(dict.fromkeys(
+                    [*cats_eff, new_name.strip()])))
                 q.bump_db_version()
                 st.toast(f"Added **{new_name.strip()}**.",
                          icon=":material/check:")
@@ -416,7 +420,7 @@ with tab_cats:
         with row[4]:
             info = can_delete_user_category(user_id, cat)
             in_use = (info["expense_count"] + info["recurring_count"]
-                      + info["budget_count"])
+                      + info["budget_count"] + info["purchase_count"])
             if not reserved:
                 if st.button("Rename", key=f"cat_ren_{cat}"):
                     st.session_state["cat_rename_open"] = cat
@@ -437,7 +441,7 @@ with tab_cats:
             with st.form(f"cat_edit_form_{cat}"):
                 ren = st.text_input("Name", value=cat)
                 subs_new = st.text_input("Subcategories (comma-separated)",
-                                          value=subs_summary)
+                                          value=", ".join(cats_dict_eff.get(cat) or []))
                 ok_btn = st.form_submit_button("Save changes",
                                                icon=":material/save:")
                 cancel = st.form_submit_button("Cancel")
@@ -449,8 +453,9 @@ with tab_cats:
                         upsert_user_category(
                             user_id, target,
                             [s.strip() for s in subs_new.split(",")
-                             if s.strip()],
-                            int(cats_eff.index(cat)) * 1000)
+                             if s.strip()])
+                        reorder_user_categories(
+                            user_id, [target if c == cat else c for c in cats_eff])
                         q.bump_db_version()
                         st.session_state.pop("cat_rename_open", None)
                         st.rerun()
@@ -492,9 +497,10 @@ with tab_data:
     _s = dict(st.session_state.settings)
     # Never export credentials: the settings sheet must not leak the SMTP
     # password ciphertext, user, the alert email address, the GitHub
-    # backup token, or the AI API key.
+    # backup token, the inbox account, or the AI API key.
     for _k in ("smtp_password_enc", "smtp_user", "alert_email", "smtp_host",
-               "smtp_port", "gh_token_enc", "ai_api_key_enc"):
+               "smtp_port", "gh_token_enc", "ai_api_key_enc", "imap_host",
+               "imap_user", "imap_app_password_enc"):
         _s.pop(_k, None)
     exports["settings"] = pd.DataFrame(
         [{k: (json.dumps(v, default=str) if isinstance(v, (list, dict)) else v)
