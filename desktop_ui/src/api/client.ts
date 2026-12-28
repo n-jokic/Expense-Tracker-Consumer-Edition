@@ -337,15 +337,16 @@ export type AiTestSummaryResponse = {
 // name with the ACTIVE row, the CANDIDATE (newest version awaiting review)
 // and the tab's verbatim candidate-status strings, plus the ml_status_line
 // composition and the labelled-expense count. Artifact paths/hashes have NO
-// field — server filesystem details never reach the wire. Mutations are the
-// plain MutationResponse (no ML-specific variant): no undo token exists for
-// ML transitions and revision is always null (the legacy tab never bumps the
-// data revision); ids are ml_models ROW ids and travel in paths only.
+// field — server filesystem details never reach the wire. Mutations send the
+// revision that was read as If-Match; the response adds the affected version,
+// and its revision is the model lifecycle revision, not the data revision.
+// Ids are ml_models ROW ids and travel in paths only.
 export type MlModelVersion = {
   id: number; name: string; version: number; trained_rows: number;
   trained_at: string; dataset_fingerprint: string;
-  metrics: Record<string, number>; is_active: boolean;
+  metrics: Record<string, number>; is_active: boolean; revision: number;
 };
+export type MlMutationResponse = MutationResponse & { version: number | null };
 export type MlModelGroup = {
   name: string;
   active: MlModelVersion | null;
@@ -531,13 +532,14 @@ export function createApiClient(baseUrl = '') {
   }
 
   async function post<T>(path: string, body: unknown, csrfToken?: string,
-                         idempotencyKey?: string): Promise<T> {
+                         idempotencyKey?: string, revision?: number): Promise<T> {
     const response = await fetch(`${baseUrl}${path}`, {
       method: 'POST',
       credentials: 'include',
       headers: {
         'Content-Type': 'application/json',
         ...(csrfToken ? { 'X-CSRF-Token': csrfToken } : {}),
+        ...(revision === undefined ? {} : { 'If-Match': String(revision) }),
         ...(idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : {}),
       },
       body: JSON.stringify(body),
@@ -722,12 +724,12 @@ export function createApiClient(baseUrl = '') {
     testAiSummary: (csrfToken: string, idempotencyKey?: string) =>
       post<AiTestSummaryResponse>('/api/web/v1/settings/ai/test-summary', {}, csrfToken, idempotencyKey),
     mlModels: () => get<MlModelsResponse>('/api/web/v1/ml/models'),
-    activateMlModel: (modelId: number, csrfToken: string, idempotencyKey?: string) =>
-      post<MutationResponse>(`/api/web/v1/ml/models/${modelId}/activate`, {}, csrfToken, idempotencyKey),
-    deactivateMlModel: (modelId: number, csrfToken: string, idempotencyKey?: string) =>
-      post<MutationResponse>(`/api/web/v1/ml/models/${modelId}/deactivate`, {}, csrfToken, idempotencyKey),
-    discardMlModel: (modelId: number, csrfToken: string, idempotencyKey?: string) =>
-      post<MutationResponse>(`/api/web/v1/ml/models/${modelId}/discard`, {}, csrfToken, idempotencyKey),
+    activateMlModel: (modelId: number, revision: number, csrfToken: string, idempotencyKey?: string) =>
+      post<MlMutationResponse>(`/api/web/v1/ml/models/${modelId}/activate`, {}, csrfToken, idempotencyKey, revision),
+    deactivateMlModel: (modelId: number, revision: number, csrfToken: string, idempotencyKey?: string) =>
+      post<MlMutationResponse>(`/api/web/v1/ml/models/${modelId}/deactivate`, {}, csrfToken, idempotencyKey, revision),
+    discardMlModel: (modelId: number, revision: number, csrfToken: string, idempotencyKey?: string) =>
+      post<MlMutationResponse>(`/api/web/v1/ml/models/${modelId}/discard`, {}, csrfToken, idempotencyKey, revision),
     auditLog: (params: AuditLogParams = {}) => {
       const query = new URLSearchParams();
       if (params.limit !== undefined) query.set('limit', String(params.limit));
