@@ -21,7 +21,8 @@ def _fake_session():
         def filter(self, *_args): return self
         def first(self):
             return SimpleNamespace(id=7, username="a", email="a@example.test",
-                                   display_name="A", household_id=None)
+                                   display_name="A", household_id=None,
+                                   onboarding_complete=True)
     class Session:
         def query(self, *_args): return Query()
     yield Session()
@@ -71,6 +72,7 @@ def test_session_does_not_expose_csrf_without_cookie_authentication(monkeypatch)
     with TestClient(app) as client:
         assert client.get("/api/web/v1/session").json() == {
             "authenticated": False, "user": None, "csrf_token": None,
+            "setup_complete": None, "registration_enabled": True,
         }
 
 
@@ -95,7 +97,9 @@ def test_invalid_bearer_does_not_fall_back_to_cookie(monkeypatch):
         client.cookies.set("expense_tracker_session", token)
         response = client.get("/api/web/v1/session", headers={"Authorization": "Bearer invalid"})
         assert response.status_code == 200
-        assert response.json() == {"authenticated": False, "user": None, "csrf_token": None}
+        assert response.json() == {
+            "authenticated": False, "user": None, "csrf_token": None,
+            "setup_complete": None, "registration_enabled": True}
 
 
 def test_invalid_login_does_not_consume_bootstrap(monkeypatch):

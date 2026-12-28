@@ -135,6 +135,7 @@ def buy(user_id: int, fields: dict, *,
 
 
 def sell(user_id: int, holding_id: str, fields: dict, *, if_match: str | None,
+         confirmed: bool = False,
          idempotency_key: str | None = None) -> PlanOutcome:
     def execute(session, _prepared):
         symbol = _live_holding(session, user_id, holding_id, if_match).symbol
@@ -142,13 +143,14 @@ def sell(user_id: int, holding_id: str, fields: dict, *, if_match: str | None,
             int(user_id), holding_id, fields["quantity"], fields["price"],
             sell_date=fields["sell_date"],
             withheld_tax_eur=fields["withheld_tax_eur"],
-            reference=str(uuid.uuid4()), session=session)
+            reference=str(uuid.uuid4()), confirmed=confirmed, session=session)
         return True, result.affected_ids, (
             f"Sold {fields['quantity']:g} {symbol}. The net proceeds are now "
             "unallocated cash.")
 
     return run_plan_command(
-        user_id, "portfolio.sell", {"id": holding_id, **fields},
+        user_id, "portfolio.sell",
+        {"id": holding_id, "confirmed": confirmed, **fields},
         idempotency_key, prepare=lambda: None, execute=execute)
 
 

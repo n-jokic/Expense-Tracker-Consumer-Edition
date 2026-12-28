@@ -70,7 +70,9 @@ def _web_session_user(tmp_path):
 
 def test_unauthenticated_session_and_protected_routes_have_stable_errors() -> None:
     with TestClient(app) as client:
-        assert client.get("/api/web/v1/session").json() == {"authenticated": False, "user": None, "csrf_token": None}
+        assert client.get("/api/web/v1/session").json() == {
+            "authenticated": False, "user": None, "csrf_token": None,
+            "setup_complete": None, "registration_enabled": True}
         response = client.get("/api/web/v1/me")
         assert response.status_code == 401
         assert response.json() == {"error": {"code": "UNAUTHENTICATED", "message": "Authentication required", "details": None}}
@@ -219,6 +221,7 @@ def test_authorized_session_and_bootstrap_use_injected_auth(monkeypatch) -> None
     })
     monkeypatch.setattr(desktop_app, "effective_taxonomy", lambda uid: (["Groceries"], {"Groceries": ["Groceries"]}))
     monkeypatch.setattr(desktop_app, "get_data_revision", lambda uid: 3)
+    monkeypatch.setattr(desktop_app, "_setup_complete", lambda uid: True)
     monkeypatch.setattr(desktop_app, "get_household_by_member", lambda uid: None)
     app.dependency_overrides[get_current_user] = _authorized
     try:
@@ -258,13 +261,17 @@ def test_openapi_contains_only_the_desktop_slice() -> None:
     paths = spec["paths"]
     assert set(paths) == {
         "/api/web/v1/session", "/api/web/v1/session/exchange",
-        "/api/web/v1/session/login", "/api/web/v1/me",
+        "/api/web/v1/session/login", "/api/web/v1/session/register",
+        "/api/web/v1/setup/preferences", "/api/web/v1/setup/opening",
+        "/api/web/v1/setup/opening/preview", "/api/web/v1/me",
         "/api/web/v1/bootstrap", "/api/web/v1/dashboard-catalog",
                 "/api/web/v1/dashboards", "/api/web/v1/dashboards/{dashboard_id}", "/health",
                 "/api/web/v1/dashboards/{dashboard_id}/data", "/api/web/v1/panel-previews",
                 "/api/web/v1/dashboard-drafts",
                 "/api/web/v1/home", "/api/web/v1/home/charts", "/api/web/v1/activity/expenses",
                 "/api/web/v1/activity/expenses/{expense_id}", "/api/web/v1/activity/undo",
+                "/api/web/v1/activity/expenses/{expense_id}/restore",
+                "/api/web/v1/activity/expenses/trash", "/api/web/v1/activity/history",
                 "/api/web/v1/activity/import/parse", "/api/web/v1/activity/import/apply",
                 "/api/web/v1/activity/categorization/suggest",
                 "/api/web/v1/activity/receipts/analyze", "/api/web/v1/activity/receipts/items",
@@ -330,6 +337,7 @@ def test_openapi_contains_only_the_desktop_slice() -> None:
                 "/api/web/v1/data/exports/{name}", "/api/web/v1/data/backup",
                 "/api/web/v1/data/github", "/api/web/v1/data/github/run",
                 "/api/web/v1/data/inbox",
+                "/api/web/v1/data/email", "/api/web/v1/data/email/test",
                 "/api/web/v1/sync", "/api/web/v1/sync/pairing-codes",
                 "/api/web/v1/sync/devices/{device_id}/revoke",
                 "/api/web/v1/sync/conflicts/{conflict_id}/resolve",

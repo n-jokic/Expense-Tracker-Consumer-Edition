@@ -42,6 +42,9 @@ input[type="range"] { display: block; width: 100%; padding: 0; }
 button { min-height: 2.5rem; padding: var(--space-2) var(--space-4); border: 0; border-radius: 0.375rem; color: #fff; background: var(--accent); cursor: pointer; }
 button:disabled { opacity: 0.55; cursor: not-allowed; }
 .form-error { color: #b42318; }
+.setup-cards { display: grid; grid-template-columns: repeat(auto-fit, minmax(12rem, 1fr)); gap: var(--space-3); }
+.setup-table input { width: 100%; min-width: 6rem; }
+.setup-actions { display: flex; flex-wrap: wrap; gap: var(--space-2); margin-top: var(--space-4); }
 .inline-form { display: flex; gap: var(--space-2); }
 .inline-form input { flex: 1; }
 .kpi-grid { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: var(--space-3); }
@@ -57,6 +60,9 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 .activity-edit-form label { display: grid; gap: var(--space-1); }
 .income-edit-form { grid-template-columns: repeat(auto-fit, minmax(10rem, 1fr)); }
 .income-edit-form input, .income-edit-form select { width: 100%; min-width: 0; }
+.activity-text { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.activity-form input[type="checkbox"], .activity-row input[type="checkbox"], .chip-row input[type="checkbox"] { min-height: 0; margin: 0; vertical-align: middle; }
+.activity-pager { display: flex; align-items: center; gap: var(--space-3); margin-top: var(--space-3); }
 .undo-bar { display: flex; align-items: center; justify-content: space-between; gap: var(--space-3); padding: var(--space-3); background: var(--accent-soft); border-radius: 0.375rem; }
 .insight-cards { display: grid; gap: var(--space-2); margin: 0; padding: 0; list-style: none; }
 .insight-cards li { display: flex; gap: var(--space-3); padding: var(--space-3); border: 1px solid var(--border); border-radius: 0.375rem; background: var(--surface); }

@@ -691,6 +691,7 @@ def register_plan_routes(
                  responses=_SAVINGS_MUTATION_ERROR_RESPONSES)
     def restore_savings_row(
         savings_id: str,
+        confirmed: bool = False,
         idempotency_key: str | None = Header(
             default=None, alias="Idempotency-Key"),
         user: dict[str, Any] = Depends(csrf_guard),
@@ -698,7 +699,7 @@ def register_plan_routes(
         try:
             outcome = savings_commands.restore_row(
                 int(user["user_id"]), savings_id,
-                idempotency_key=idempotency_key)
+                idempotency_key=idempotency_key, confirmed=confirmed)
         except savings_commands.SavingsCommandError as exc:
             raise _savings_error(exc) from exc
         return _mutation_response(outcome, "Row restored.")

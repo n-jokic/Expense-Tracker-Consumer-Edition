@@ -72,7 +72,7 @@ def _checked_entry(session, user_id: int, entry_id: str, if_match: str | None):
 
 
 def edit_entry(user_id: int, entry_id: str, fields: dict, *,
-               if_match: str | None,
+               if_match: str | None, confirmed: bool = False,
                idempotency_key: str | None = None) -> PlanOutcome:
     """Edit one entry. A negative amount is a withdrawal. The EUR value is
     converted again only when the amount or the currency changes."""
@@ -90,24 +90,27 @@ def edit_entry(user_id: int, entry_id: str, fields: dict, *,
                 raise rejected(f"The amount must be at most {MAX_AMOUNT:,.0f} EUR.")
             values.update(deposited=amount, currency=currency, deposited_eur=eur)
         result = commands.update_savings_row_checked(
-            int(user_id), entry_id, values, session=session)
+            int(user_id), entry_id, values, session=session,
+            confirmed=confirmed)
         return result.changed, result.affected_ids, "Savings entry updated."
 
     return run_plan_command(
-        user_id, "plan.savings_entry_edit", {"id": entry_id, **fields},
+        user_id, "plan.savings_entry_edit", {"id": entry_id, "confirmed": confirmed, **fields},
         idempotency_key, prepare=lambda: user_rates(user_id), execute=execute)
 
 
 def trash_entry(user_id: int, entry_id: str, *, if_match: str | None,
+                confirmed: bool = False,
                 idempotency_key: str | None = None) -> PlanOutcome:
     def execute(session, _prepared):
         _checked_entry(session, user_id, entry_id, if_match)
         result = commands.soft_delete_savings_row_checked(
-            int(user_id), entry_id, session=session)
+            int(user_id), entry_id, session=session, confirmed=confirmed)
         return result.changed, result.affected_ids, "Savings entry moved to trash."
 
     return run_plan_command(
-        user_id, "plan.savings_entry_trash", {"id": entry_id}, idempotency_key,
+        user_id, "plan.savings_entry_trash",
+        {"id": entry_id, "confirmed": confirmed}, idempotency_key,
         prepare=lambda: None, execute=execute)
 
 
@@ -227,7 +230,7 @@ def list_records(user_id: int) -> dict:
                 db_module.SavingsAccount.is_deleted.is_(True)).all()]
     goals = []
     for name, group in frame.groupby("goal_name"):
-        group = group.sort_values("date")
+        group = group.sort_values("date", kind="stable", na_position="first")
         posted = group.loc[group["accrual_key"].notna(), "deposited_eur"].sum()
         projection = savings_projection(frame, name)
         goals.append({
