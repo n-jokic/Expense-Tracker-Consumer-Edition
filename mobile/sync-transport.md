@@ -52,3 +52,53 @@ Status: **normative** for the phone client and the desktop API.
 8. If a response is lost and the user edits the same existing row again before
    the next sync, the PC records a conflict. It cannot tell the phone's first
    edit from a PC edit. Both versions are kept for the user to choose.
+
+## Unknown fields
+
+The PC database is the hub. An unknown field is one that this PC version has
+no meaning for, for example from a later phone version.
+
+- **Storage:** the PC keeps it in `sync_extra_fields`, beside the record, and
+  returns it unchanged in every snapshot, tombstone and conflict. It never
+  reaches a database column. If a stored name is also a real column, the
+  column wins.
+- **Merge:** a change replaces only the fields it names. A change of only an
+  unknown field also reaches the other devices.
+- **Conflict:** unknown fields are compared like known ones. Both sides are
+  kept, and "keep device" writes them back.
+- **Phone:** the phone does not store fields it does not know. This loses
+  nothing, because an edit sends only the fields that the user changed. The
+  outbox keeps every queued field unchanged until the PC accepts the change.
+- **Rejected, whole change:** protected fields (`id`, `user_id`, `created_at`,
+  `updated_at`, `revision`), every column or synced field name of any synced
+  table, names that are not `[A-Za-z][A-Za-z0-9_]{0,63}`, values that are not
+  valid JSON, more than 8,192 bytes per record, and more than 10 levels.
+  Unknown keys inside `definition_json` and `checklist_json` are rejected too.
+  The response lists the change in `failed` with the reason. The phone keeps it
+  queued and sends it again, so a newer field goes through once the PC app
+  knows it.
+- **Later versions:** a migration that adds a synced column must copy the
+  values stored under that name in `sync_extra_fields`.
+
+## Compatibility matrix
+
+Real requests and responses: `protocol/golden/sync_matrix.json`, recorded from
+the API by `tools/sync_matrix_fixtures.py` and replayed by the phone code in
+`mobile/core/test/sync.matrix.test.ts`. Server tests:
+`tests/test_sync_unknown_fields.py` (U) and `tests/test_sync_cursor.py` (C).
+
+| Case | Result | Evidence |
+|---|---|---|
+| v3 phone, v3 PC | Not supported. No v3 build exists in this repository, so it cannot be tested. | none |
+| v3 phone, v4 PC | `426`, `required 4, received 3`. Nothing is written and the cursor does not move. The queued change goes through after the update. | U, recording |
+| v4 phone, v3 PC | Pairing stops at the bootstrap version. A sync gets `426`, `required 3, received 4`. The queue and the cursor are kept. The v3 PC is simulated by its version number. | U, `sync.matrix.test.ts`, `sync.transport.test.ts` |
+| v4 phone, v4 PC | Unknown fields make the round trip unchanged on all nine tables. | U, recording |
+| Request without a version | Accepted as v4 (older clients). | `tests/test_schema_negotiation.py` |
+| Offline | An offline create and its edits stay in one queued entry and survive a restart. | recording, `edits.test.ts` |
+| Conflict | A stale edit is stored once, with both versions. Either choice reaches both phones. | U, C, recording |
+| Tombstone | The deletion reaches the other phone and keeps the unknown fields. | U, C, recording |
+| Retry | A lost response is sent again. The repeated change is applied once. | C, recording |
+| Duplicate | A repeated create makes no second row; a repeated conflict makes no second conflict. | U, C, recording |
+| Convergence | Both phones hold the same rows, and the next sync is empty. | recording |
+
+Not covered here: a physical phone (NJO-18).

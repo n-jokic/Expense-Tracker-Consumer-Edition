@@ -889,8 +889,10 @@ parked in Settings → Sync for manual resolution (keep device / keep server).
 
 The Sync v4 protocol is security-hardened:
 
-- every change is validated against **per-table field schemas** (unknown
-  fields, protected fields, wrong types, and oversized strings are rejected);
+- every change is validated against **per-table field schemas** (protected
+  fields, wrong types, and oversized strings are rejected); fields from a later
+  app version are stored separately and returned unchanged, and never reach a
+  database column;
   creates carrying a derived `*_eur` value without its base amount are
   rejected outright — the server always computes EUR values itself;
 - the sync cursor is the device's **server-recorded last-sync time** — a

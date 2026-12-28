@@ -102,6 +102,16 @@ def test_sync_golden_fixtures_match_current_api() -> None:
     )
 
 
+def test_sync_matrix_fixture_matches_current_api() -> None:
+    """The recorded two-phone conversation that the phone client replays."""
+    res = subprocess.run(
+        [sys.executable, str(ROOT / "tools" / "sync_matrix_fixtures.py"), "--check"],
+        capture_output=True, text=True, cwd=ROOT, timeout=180)
+    assert res.returncode == 0, (
+        "sync matrix drifted from api.py/sync_core; regenerate with: "
+        f"python tools/sync_matrix_fixtures.py\n{res.stdout}{res.stderr}")
+
+
 def test_ask_golden_fixtures_match_current_router() -> None:
     """T0 port drift gate: the TS ask engine must replay what ai/router.py
     produces TODAY; a routing-table or repair change fails here first."""
