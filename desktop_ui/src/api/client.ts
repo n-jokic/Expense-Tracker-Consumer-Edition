@@ -233,7 +233,7 @@ export type OverallBudgetInput = { amount: number; currency: string };
 // Pinned contracts for the Plan savings money-flow endpoints (Wave 5D-2).
 export type SavingsGoalRow = {
   goal_name: string; balance_eur: number; target_eur: number;
-  interest_rate_pct: number; progress: number; currency: string;
+  interest_rate_pct: number; progress: number; currency: string; revision: string;
 };
 export type PlanSavingsGoalsResponse = {
   goals: SavingsGoalRow[];
@@ -260,12 +260,12 @@ export type SavingsArchiveInput = { goal_name: string };
 // today); maturity_value_eur projects to maturity; days_left/matured come
 // from the same read).
 export type SavingsTermRow = {
-  id: string; goal_name: string; name: string;
-  amount_eur: number; currency: string; annual_rate: number;
+  id: string; goal_name: string; name: string; amount: number;
+  amount_eur: number; currency: string; annual_rate: number; early_annual_rate: number | null;
   current_value_eur: number; maturity_value_eur: number;
   days_left: number | null; matured: boolean;
   status: string;
-  start_date: string | null; maturity_date: string | null;
+  start_date: string | null; maturity_date: string | null; revision: string;
 };
 export type PlanSavingsTermsResponse = {
   terms: SavingsTermRow[];
@@ -277,6 +277,28 @@ export type SavingsTermOpenInput = {
   notes?: string;
 };
 export type SavingsInterestPostInput = { asof?: string };
+export type SavingsEntry = {
+  id: string; date: string | null; goal_name: string; amount: number; currency: string;
+  amount_eur: number; target_eur: number; interest_rate: number; notes: string;
+  balance_eur: number; owner: string | null; revision: string;
+};
+export type SavingsRecords = {
+  entries: SavingsEntry[]; trash: SavingsEntry[];
+  term_trash: { id: string; name: string; goal_name: string; amount_eur: number }[];
+  goals: {
+    goal_name: string; interest_eur: number; average_entry_eur: number; target_eur: number;
+    months_to_goal: number | null; projected_date: string | null;
+  }[];
+  saved_this_year_eur: number; interest_eur: number;
+};
+export type SavingsGoalEditInput = { goal_name: string; target_eur: number; interest_rate: number };
+export type SavingsEntryEditInput = {
+  date: string; amount: number; currency: string; target_eur: number; interest_rate: number; notes: string;
+};
+export type SavingsTermEditInput = {
+  goal_name: string; name: string; amount: number; currency: string;
+  annual_rate: number; start_date: string; maturity_date: string;
+};
 export type InsightsResponse = {
   period: { start: string; end_exclusive: string };
   trend: { current_eur: number; previous_eur: number; change_pct: number; direction: string };
@@ -864,6 +886,15 @@ export function createApiClient(baseUrl = '') {
       post<MutationResponse>('/api/web/v1/plan/savings/withdraw', body, csrfToken, idempotencyKey),
     restoreSavingsRow: (savingsId: string, csrfToken: string, idempotencyKey?: string) =>
       post<MutationResponse>(`/api/web/v1/plan/savings/rows/${encodeURIComponent(savingsId)}/restore`, {}, csrfToken, idempotencyKey),
+    savingsRecords: () => get<SavingsRecords>('/api/web/v1/plan/savings/entries'),
+    editSavingsGoal: (body: SavingsGoalEditInput, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      patch<MutationResponse>('/api/web/v1/plan/savings/goals', body, csrfToken, revision, idempotencyKey),
+    editSavingsEntry: (id: string, body: SavingsEntryEditInput, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      patch<MutationResponse>(`/api/web/v1/plan/savings/entries/${encodeURIComponent(id)}`, body, csrfToken, revision, idempotencyKey),
+    trashSavingsEntry: (id: string, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      remove<MutationResponse>(`/api/web/v1/plan/savings/entries/${encodeURIComponent(id)}`, csrfToken, revision, idempotencyKey),
+    editSavingsTerm: (id: string, body: SavingsTermEditInput, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      patch<MutationResponse>(`/api/web/v1/plan/savings/terms/${encodeURIComponent(id)}`, body, csrfToken, revision, idempotencyKey),
     savingsTerms: () => get<PlanSavingsTermsResponse>('/api/web/v1/plan/savings/terms'),
     openSavingsTerm: (body: SavingsTermOpenInput, csrfToken: string, idempotencyKey?: string) =>
       post<MutationResponse>('/api/web/v1/plan/savings/terms', body, csrfToken, idempotencyKey),
