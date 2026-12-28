@@ -157,12 +157,15 @@ def _seed_plan_actions_user() -> int:
 
 
 def _seed_account_user() -> int:
-    """Fifth harness identity: password, category and account deletion spec."""
+    """Fifth harness identity: password, category, sync and deletion spec."""
     import db
     user_id = _seed_income_user(E2E_ACCOUNT_USERNAME, E2E_ACCOUNT_PASSWORD,
                                 "E2E Account User", 1000.0, "e2e account seed")
-    for row in SEED_EXPENSES:
-        db.add_expense(user_id, dict(row))
+    ids = [db.add_expense(user_id, dict(row)) for row in SEED_EXPENSES]
+    db.complete_pairing(db.create_pairing_device(user_id)[1], "E2E phone")
+    db.add_sync_conflict(user_id, "expenses", ids[1],
+                         {"description": "Chair from the phone"},
+                         {"description": "E2E seed office chair"})
     return user_id
 
 

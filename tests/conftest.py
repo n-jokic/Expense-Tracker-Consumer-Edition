@@ -15,6 +15,8 @@ import pathlib
 import tempfile
 import uuid
 
+import pytest
+
 # DSH harness runs with workspace-write sandbox: writes are only allowed
 # under the session workspace. System temp (via tempfile.mkdtemp default)
 # is blocked for SQLite opens (Permission denied). Use a workspace-backed
@@ -35,3 +37,12 @@ os.environ["BACKUP_DIR"] = os.path.join(_TMP, "backups")
 # tests hermetic: they never read or generate the live data/.secret_key, and
 # the test DB can always be opened by the same key.
 os.environ["EXPENSE_TRACKER_DB_KEY"] = "9f2c8e6a1b4d7f3e5c8a2b6d4f1e7c3a5b8d2f6e1a4c7b3d5f8e2a6c1b4d7f3"
+
+
+@pytest.fixture()
+def desktop():
+    """A signed-in desktop client. Imported here because db reads the
+    environment above when it is imported."""
+    from desktop_client import signed_in
+    with signed_in() as client:
+        yield client
