@@ -6,7 +6,7 @@ import sys
 from typing import Any, Callable
 from urllib.parse import unquote
 
-from fastapi import Depends, FastAPI, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.exceptions import RequestValidationError
 from starlette.exceptions import HTTPException as StarletteHTTPException
 from starlette.responses import FileResponse, JSONResponse
@@ -28,7 +28,8 @@ from .activity_import import register_activity_import_routes
 from .activity_receipts import register_activity_receipt_routes
 from .contracts import (
     BootstrapResponse, HealthResponse, Household, MeResponse,
-    LoginRequest, LoginResponse, SessionResponse, StartupExchangeRequest, User,
+    LoginRequest, LoginResponse, RegisterRequest, RegisterResponse,
+    SessionResponse, StartupExchangeRequest, User,
 )
 from .dependencies import get_current_user
 from .sessions import SESSION_COOKIE as _SESSION_COOKIE
@@ -67,6 +68,12 @@ def _user_record(principal: dict[str, Any]) -> MeResponse:
                      for member in get_household_members(int(household["id"]))],
         )
     return MeResponse(**User(**{k: user[k] for k in User.model_fields}).model_dump(), household=hh)
+
+
+def _setup_complete(user_id: int) -> bool:
+    with get_session() as session:
+        user = session.query(DBUser).filter(DBUser.id == user_id).first()
+        return bool(user and user.onboarding_complete)
 
 
 def get_household_members(household_id: int) -> list[dict[str, int | str]]:
@@ -254,10 +261,8 @@ def create_app(auth_dependency: Callable[..., dict[str, Any]] = get_current_user
         set_bootstrap_cookie(request, response, bootstrap)
         return {"ready": True}
 
-    @api.post("/api/web/v1/session/login", response_model=LoginResponse,
-              responses=_ERROR_RESPONSES, tags=["session"])
-    def login(request: Request, response: Response,
-              body: LoginRequest) -> LoginResponse:
+    def require_startup(request: Request) -> None:
+        """The guard of the routes that work without a session."""
         origin = request.headers.get("Origin")
         expected_origin = f"{request.url.scheme}://{request.url.netloc}"
         if origin in (None, "null") or origin != expected_origin:
@@ -267,6 +272,23 @@ def create_app(auth_dependency: Callable[..., dict[str, Any]] = get_current_user
         if not sessions.get_bootstrap(request.cookies.get(_BOOTSTRAP_COOKIE)):
             raise HTTPException(status_code=401,
                                 detail={"code": "BOOTSTRAP_REQUIRED", "message": "Desktop startup authorization is required"})
+
+    @api.post("/api/web/v1/session/register", response_model=RegisterResponse,
+              responses=_error_responses(400, 401, 403, 404, 405, 409, 422, 429, 500),
+              tags=["session"], dependencies=[Depends(require_startup)])
+    def register(body: RegisterRequest, idempotency_key: str | None = Header(
+            default=None, alias="Idempotency-Key")) -> RegisterResponse:
+        from services import account_commands
+        account_commands.register(
+            body.username, body.email, body.password, body.display_name,
+            idempotency_key=idempotency_key)
+        return RegisterResponse(created=True)
+
+    @api.post("/api/web/v1/session/login", response_model=LoginResponse,
+              responses=_ERROR_RESPONSES, tags=["session"],
+              dependencies=[Depends(require_startup)])
+    def login(request: Request, response: Response,
+              body: LoginRequest) -> LoginResponse:
         from auth import login_user
         ok, user, _message = login_user(body.username, body.password)
         if not ok or user is None:
@@ -284,7 +306,8 @@ def create_app(auth_dependency: Callable[..., dict[str, Any]] = get_current_user
         from market_data import maybe_refresh_in_background
         maybe_refresh_in_background(int(user["id"]))
         return LoginResponse(user=_user_record({"user_id": int(user["id"]), "user": user}),
-                             csrf_token=csrf_token)
+                             csrf_token=csrf_token,
+                             setup_complete=_setup_complete(int(user["id"])))
 
     @api.delete("/api/web/v1/session", responses=_ERROR_RESPONSES, tags=["session"])
     def logout(request: Request, response: Response,
@@ -299,8 +322,11 @@ def create_app(auth_dependency: Callable[..., dict[str, Any]] = get_current_user
         response.headers["Cache-Control"] = "no-store"
         record = sessions.get(request.cookies.get(_SESSION_COOKIE))
         cookie_session = record is not None and "authorization" not in request.headers
+        from auth import _registration_enabled
         return SessionResponse(authenticated=bool(user), user=_user_record(user) if user else None,
-                               csrf_token=record.csrf_token if cookie_session else None)
+                               csrf_token=record.csrf_token if cookie_session else None,
+                               setup_complete=_setup_complete(user["user_id"]) if user else None,
+                               registration_enabled=_registration_enabled())
 
     @api.get("/api/web/v1/me", response_model=MeResponse, responses=_ERROR_RESPONSES, tags=["session"])
     def me(user: dict[str, Any] = Depends(web_current_user)) -> MeResponse:
@@ -364,6 +390,8 @@ def create_app(auth_dependency: Callable[..., dict[str, Any]] = get_current_user
     from .account import register_account_routes
     register_account_routes(api, web_current_user, require_csrf, sessions,
                             end_session)
+    from .setup import register_setup_routes
+    register_setup_routes(api, web_current_user, require_csrf)
     from .ml import register_ml_routes
     register_ml_routes(api, web_current_user, require_csrf)
     from .ask import register_ask_routes
