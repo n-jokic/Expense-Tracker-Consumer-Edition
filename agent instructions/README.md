@@ -2,13 +2,10 @@
 
 > **For future AI coding agents and subagents, not human docs.** Load this file first; it routes you to minimal context for any task. Deep details live in per-domain files — load only what the router says.
 
-> **Status (2026-12-28, NJO-16).** This file, `architecture/overview.md`,
-> `architecture/invariants.md` and the sync protocol part of
-> `connectivity/sync-and-household.md` were compared with the code. The other
-> topic files date from 2026-08-23. They describe the Streamlit pages and `db.py`
-> of that day: line numbers, file sizes and test counts are out of date, and they
-> do not cover the desktop app or most of `services/`. Use them for the ideas,
-> and check each detail in the code. The refresh is NJO-63.
+> **Status (2026-12-28).** All files here were compared with the code at 617f525
+> (NJO-16 and NJO-63). They describe the Streamlit pages in detail. For the desktop app
+> each topic file only names the page, the route file and the service. Line numbers go
+> out of date quickly: search for the symbol name when a number does not fit.
 >
 > `AGENTS.md` in the repository root has priority over every file here.
 
@@ -30,11 +27,11 @@
 | # | Domain | Responsibility | Docs |
 |---|--------|---------------|------|
 | D1 | **Shell / Auth / Onboarding** | Boot, sidebar, routing, login/throttle, wizard | `app-shell/shell-and-navigation.md`, `auth-and-onboarding.md` |
-| D2 | **Persistence / Crypto / Caching** | 18 tables, SQLCipher+Fernet, WAL, `bump_data_revision`, backup 30d | `persistence/data-model.md`, `encryption-and-crypto.md`, `caching-and-revision.md` |
+| D2 | **Persistence / Crypto / Caching** | 30 tables, SQLCipher+Fernet, WAL, `bump_data_revision`, backup 30d | `persistence/data-model.md`, `encryption-and-crypto.md`, `caching-and-revision.md` |
 | D3 | **Currency & Taxonomy** | 12 `CATEGORIES`, `TAXONOMY_MIGRATION`, currencies, `to_eur/fmt`, rates 3d/30m | `domain/currency-and-taxonomy.md` |
 | D4 | **Ledger / Recurring / Audit** | Expense/income CRUD, soft-delete, templates, audit 200 | `domain/transactions-and-recurring.md` |
 | D5 | **Planning & Wealth** | Budgets, savings+accounts, loans amortization, portfolio, big-purchases, travel | `domain/planning-and-wealth.md` |
-| D6 | **Ingestion** | CSV (Revolut/N26/Wise), PDF pdfplumber, OCR Tesseract 30s, categorizer | `ingestion/import-pipeline.md`, `ocr-and-categorization.md` |
+| D6 | **Ingestion** | CSV (Revolut/N26/Wise), PDF pdfplumber, OCR RapidOCR with Tesseract fallback, categorizer | `ingestion/import-pipeline.md`, `ocr-and-categorization.md` |
 | D7 | **Intelligence** | ETS forecast 6mo, IsolationForest, insights, LLM local GGUF vs API | `intelligence/forecasting-and-anomalies.md`, `insights-and-llm.md` |
 | D8 | **Connectivity** | Sync v4 (500/5000 caps), household, SMTP CERT_REQUIRED, MCP, GitHub 50MB+manifest | `connectivity/sync-and-household.md`, `notifications-and-market-data.md`, `external-surfaces.md` |
 | — | **Architecture (cross-cutting)** | Layers, import graph, 7 flows, global invariants | `architecture/overview.md`, `dependency-map.md`, `execution-flows.md`, `invariants.md` |
@@ -54,7 +51,7 @@ graph TD
   Ingestion[Ingestion\nCSV PDF OCR] --> DB
   Ingestion --> Intel[Forecasting\ncategorizer]
   Intel --> Cache
-  Domain[Currency / Taxonomy\nutils + rates] --> DB
+  Domain[Currency / Taxonomy\ndomain/ + utils + rates] --> DB
   Domain --> Ingestion
   Planning[Budgets / Savings / Loans\nPortfolio / Travel] --> Domain
   Planning --> DB
@@ -89,7 +86,7 @@ Dependency direction is **acyclic** — see `architecture/dependency-map.md` for
 | Change OCR or category suggestion | `ingestion/ocr-and-categorization.md` | `intelligence/forecasting-and-anomalies.md`, `domain/currency-and-taxonomy.md` |
 | Adjust forecast, anomalies, subscriptions | `intelligence/forecasting-and-anomalies.md` | `intelligence/insights-and-llm.md`, `domain/planning-and-wealth.md` |
 | Change insights, Ask-your-data, AI narratives | `intelligence/insights-and-llm.md` | `intelligence/forecasting-and-anomalies.md` |
-| Change a page or route of the desktop app | `desktop_ui/src/app/`, `server/desktop/` and its tests (no topic file yet) | `IMPLEMENTATION_STATUS.md` (parity and decisions), `architecture/invariants.md` |
+| Change a page or route of the desktop app | `desktop_ui/src/app/`, `server/desktop/` and its tests (the topic file names the route file and the service) | `IMPLEMENTATION_STATUS.md` (parity and decisions), `architecture/invariants.md` |
 | Change the phone app | `mobile/README.md`, `mobile/sync-transport.md` | `connectivity/sync-and-household.md` |
 | Change phone sync, pairing, conflicts, household | `connectivity/sync-and-household.md` | `persistence/encryption-and-crypto.md`, `domain/currency-and-taxonomy.md` |
 | Alter email alerts or bill/loan/weekly checks | `connectivity/notifications-and-market-data.md` | `domain/planning-and-wealth.md`, `domain/currency-and-taxonomy.md` |
@@ -155,7 +152,7 @@ agent instructions/
 │   ├── shell-and-navigation.md            boot order, sidebar, st.navigation
 │   └── auth-and-onboarding.md             bcrypt/throttle, registration toggle, wizard
 ├── persistence/
-│   ├── data-model.md                      tables of August 2026 (18 of 30), user scoping, soft-delete
+│   ├── data-model.md                      30 tables, user scoping, soft-delete
 │   ├── encryption-and-crypto.md           master secret precedence, SQLCipher, Fernet
 │   └── caching-and-revision.md            data_revision, queries TTL matrix, backup 30d
 ├── domain/
@@ -164,7 +161,7 @@ agent instructions/
 │   └── planning-and-wealth.md             budgets/savings/loans/portfolio/travel
 ├── ingestion/
 │   ├── import-pipeline.md                 CSV/PDF normalization → review → persist
-│   └── ocr-and-categorization.md          Tesseract 30s, keyword vs ML (TF-IDF)
+│   └── ocr-and-categorization.md          RapidOCR, Tesseract fallback, keyword vs ML (TF-IDF)
 ├── intelligence/
 │   ├── forecasting-and-anomalies.md       ETS 6mo, IsolationForest 20 rows
 │   └── insights-and-llm.md                insights pure funcs, LLM local vs API, Ask privacy
@@ -174,7 +171,7 @@ agent instructions/
     └── external-surfaces.md               MCP (2 writes), GitHub 50MB+manifest, Docker/Caddy
 ```
 
-Total: 19 files (~344 KB). Pass-1 discovery → 8-specialist swarm (Pass 2) → coordinator integration (this README). Re-run swarm for deep refreshes; coordinator owns the router.
+Total: 19 files (~390 KB). Pass-1 discovery → 8-specialist swarm (Pass 2) → coordinator integration (this README). Re-run swarm for deep refreshes; coordinator owns the router.
 
 ---
 

@@ -1,7 +1,7 @@
 # Import Pipeline — Bank CSV & PDF Statement Ingestion
 
 > **Owner:** Agent 6 — Ingestion Pipeline
-> **Sources of truth:** `bank_import.py` (640), `pdf_import.py` (501), `app_pages/bank_import_view.py` (12), `queries.py`, `db.py`, `utils.py`
+> **Sources of truth:** `services/bank_import_commands.py` (parsing, checks and saving), `bank_import.py` (629, Streamlit page), `pdf_import.py` (562), `app_pages/bank_import_view.py` (7), `queries.py`, `db.py`, `utils.py`
 
 ## 1. Purpose & Scope
 
@@ -14,6 +14,8 @@ documented separately in `ocr-and-categorization.md`.
 Out of scope: receipt photo OCR (see companion doc), recurring / income /
 savings flows, market-price fetching.
 
+**Desktop app:** `desktop_ui/src/app/ImportPage.tsx` uses `POST /api/web/v1/activity/import/parse` and `/activity/import/apply` (`server/desktop/activity_import.py`), which call `preview_bank_import` and `apply_bank_import` in `services/bank_import_commands.py`. The legacy page calls `apply_reviewed_import` in the same module, so both apps save rows with the same code. The parsing helpers (`detect_bank_format`, `normalize_bank_csv`, `_to_numeric_locale`, `KEYWORD_MAP`, ...) exist twice, in `bank_import.py` and in the service: a fix must go into both. Purchase emails are a separate source: `server/desktop/activity_email.py`, `EmailCandidates.tsx`, `services/mail_ingestion.py`.
+
 ## 2. Supported Banks & File Types
 
 | `bank_format` | Trigger columns (`detect_bank_format`) | Amount column | Currency column | Date column |
@@ -21,17 +23,17 @@ savings flows, market-price fetching.
 | **revolut** | `"Started Date"` in lower-cased headers | `"Amount"` (pos 5) | `"Currency"` | `"Started Date"` |
 | **n26** | `"Amount (EUR)"` anywhere | first column with `"amount"` | hardcoded `"EUR"` | `"Date"` |
 | **wise** | `"Source amount"` / `"Source currency"` | `"Source amount (after fees)"` → `"Amount"` | `"Source currency"` | `"Date"` |
-| **generic** | fallback | first `"amount"` else last column | first `"currency"` else blank | first `"date"` else col 0 |
+| **generic** | fallback | first header with `amount`, `value`, `debit`, `credit`, `sum`, `total`, `iznos`, `betrag`, ... else last column | first `"currency"` else blank | first `"date"` else col 0 |
 | **pdf** | file extension `.pdf` | pdfplumber table / text parse | hardcoded EUR (see §5) | pdfplumber parse |
 
-* Upload widget (`render_bank_import_page`): `st.file_uploader(..., type=["csv","pdf"])`, 20 MB limit (`MAX_UPLOAD_MB`).
+* Upload widget (`render_bank_import_page`): `st.file_uploader(..., type=["csv","pdf"])`, 20 MB limit (`MAX_UPLOAD_MB`). In the Streamlit app, `maxUploadSize = 10` in `.streamlit/config.toml` stops the upload earlier, at 10 MB. The desktop route uses the 20 MB limit.
 * PDF branch: `extract_transactions_from_pdf(uploaded.getvalue())` → same normalized frame as CSV; empty result → warning and early return.
 * CSV branch: delimiter sniffed via `csv.Sniffer` (`,`, `;`, `\t`) with `sep=None, engine='python'` fallback — EU `;` + `,` decimal files parse without re-export. Header detection is case-insensitive (`cols = [c.lower() for c in df.columns]`).
 
 ### Header normalisation
 
 * `_pick(df, names, fallback_idx)` — first matching name wins, else positional fallback; returns empty Series if neither exists.
-* Generic fallback searches by substring: date ← `"date"`, description ← `"desc" | "payee" | "merchant" | "name" | "detail"`, amount ← `"amount"`, currency ← `"currency"`.
+* Generic fallback searches by substring: date ← `"date"`, description ← `"desc" | "payee" | "merchant" | "name" | "detail"`, amount ← `"amount" | "value" | "debit" | "credit" | "sum" | "total" | "iznos" | "betrag" | ...`, currency ← `"currency"`.
 * All currencies go through `_clean_currency`: `fillna("") → str → strip() → upper()` — never NaN. Empty/blank is left as `""` so the downstream "Statement currency" selector can fill it (§5).
 
 ## 3. CSV Dialect, Locale & Date Handling
@@ -42,7 +44,7 @@ Handles four notations in one path:
 
 1. **Per-value pure dot-thousands** (Serbian `1.234`): each token examined independently — pure 3-digit dot groups → dots stripped (no column-wide all-or-nothing check that misparsed mixed `1.200`/`1.50`).
 2. **Both separators**: last separator is the decimal (`1.234,56` → EU, `1,234.56` → US) per token.
-3. **Single comma**: `12,50` → `12.50` per token.
+3. **Single comma**: `12,50` → `12.50` per token, but `1,234` (pure 3-digit comma groups) → 1234. A leading sign is kept.
 4. **Fallback**: `pd.to_numeric` on raw, filled by per-value `conv`.
 
 ### Date parsing (`_parse_date_series` → `pdf_import._parse_date_token`)
@@ -118,8 +120,8 @@ Covers English, Serbian (Latin), Macedonian (Cyrillic), German. Roles assigned p
 ### 4.6 Text-line fallback (`parse_text_lines`)
 
 * Strips dates before scanning amounts (dates must not parse as amounts).
-* Noise lines (`_is_noise`) clear any pending wrapped transaction.
-* Bare amount fragment on its own line completes the previous `pending_tx` (date+description without amount → joined to amount on next line). Filtered if zero/huge.
+* Noise lines (`_is_noise`) without a date are skipped and do not clear a pending wrapped transaction; a new dated line does.
+* Bare amount fragment on its own line completes the previous `pending_tx` (date+description without amount → joined to amount on next line). `_is_real_amount_token` rejects short integers such as page numbers. Filtered if zero/huge.
 * Wrapped description continuation appended to `out[-1]["description"]`.
 * Trailing-balance heuristic: 2+ amounts on a line → first is transaction amount, last is running balance (discarded).
 
@@ -150,7 +152,7 @@ Every path converges to:
 
 `suggest_category_and_subcategory(user_exp, desc, user_id)` per row (see companion doc). Results stored as `category`, `subcategory` plus hidden `_suggest_source`, `_suggest_conf`, `_suggest_cat/sub`, `_suggest_sub_source/conf` for telemetry.
 
-### 6.3 Statement currency & FX
+### 6.3 Statement currency & FX (legacy page)
 
 * PDF: `inferred = "EUR"` (parser hardcodes EUR).
 * CSV: collect distinct non-blank `currency` values; single distinct code → inferred, else user's `settings.default_currency` (fallback EUR if not in `SUPPORTED_CURRENCIES`).
@@ -158,7 +160,7 @@ Every path converges to:
   * PDF: `expenses_only["currency"] = stmt_cur`.
   * CSV: `fillna(stmt_cur).replace("", stmt_cur)` — empty/NaN cells inherit the statement currency.
 * EUR conversion: `expenses_only["amount_eur"] = _to_eur_amount(amount, currency, rates)` row-wise:
-  * `_to_eur_amount`: NaN/blank → EUR; known code → `amount / rates[code]` rounded to 4 dp; unknown non-empty → `NaN` so the row is skipped at save (never silently 1:1). `rates` is `utils.get_rates(settings)` (1 EUR = X).
+  * `_to_eur_amount`: NaN/blank → EUR; known code → `amount / rates[code]` rounded to 4 dp; unknown non-empty → `NaN` so the row is skipped at save (never silently 1:1). `rates` is `get_rates(settings)` from `domain/money.py` (1 EUR = X).
 * Unknown codes warned; NaN `amount_eur` rows show as NaN in the editor and are rejected at save.
 
 ### 6.4 Editable review
@@ -171,18 +173,18 @@ Every path converges to:
 
 ### 6.5 Save & dedup
 
-On **Import N expenses** click:
+On **Import N expenses** click, `_save_edited_rows` pairs each included row with its suggestion and calls `apply_reviewed_import(user_id, rows, rates)`. The desktop route calls `apply_bank_import(user_id, rows, idempotency_key, statement_currency)`; there the server takes the rates from the settings and makes the suggestions again. Both use `_apply_import`, in one transaction:
 
-1. Build `existing_keys` from `q.expenses(user_id)`: `{(date, norm_desc, round(amount_eur,2))}` where `norm_desc = re.sub(r"\s+", " ", str(desc)).strip().lower()`.
-2. For each included row: `_save_edited_row(user_id, row, rates, existing_keys)`:
-   * Recalculates `ae = _to_eur_amount(float(row["amount"]), row["currency"], rates)` from **edited** values; rejects if not `0 < ae <= MAX_AMOUNT` (covers NaN).
-   * Key ` (d, norm_desc, round(ae,2))` against `existing_keys` → `"skipped"` if present (covers both pre-existing DB rows **and** duplicate rows within this upload via `existing_keys.add(key)` after each successful insert).
-   * Records ML telemetry (suggest source/conf/model version/merchant/accepted) and calls `db.add_expense(user_id, {..., suggest_*, notes="Imported from bank statement"})`.
-   * Returns `"imported"` / `"skipped"`; raises on DB errors (counted as `failed`).
-3. If any imported: `q.bump_db_version()` → `db.bump_data_revision(user_id)` (shared DB revision + household cascade), `st.success` + balloons; else error summary. Counts: imported / skipped / failed.
+1. With an idempotency key, claim it first. An exact retry returns the stored result.
+2. `_prepare_row` checks each row: positive amount, known category and subcategory, non-empty description, valid date, known currency, and `0 < amount_eur <= MAX_AMOUNT`. `amount_eur` is always recalculated with `_to_eur_amount` from the **edited** values. A failed check counts as `skipped_invalid`.
+3. Build the existing keys from the stored, non-deleted expenses: `_dup_key` = `(date, description with single spaces in lower case, round(amount_eur, 2))`. A row whose key is in the ledger or earlier in this upload counts as `skipped_duplicate`.
+4. Write each row in its own savepoint with its ML telemetry (`suggest_*`), `notes="Imported from bank statement"` and one audit entry. A row that raises is rolled back alone and counts as `failed`.
+5. Bump the data revision once, in the same transaction, if any row was imported. After the commit, record the suggestions in `ml_feedback_events`.
+
+The result has `summary` = `{imported, skipped_duplicate, skipped_invalid, failed}`, the new `revision` and up to 10 `affected_ids`. The Streamlit page copies the revision into its session snapshot, so the next read is fresh.
 
 > **Dedup signals (three layers):**
-> 1. **Cross-DB**: date + normalised description + rounded EUR amount against all stored expenses.
+> 1. **Cross-DB**: date + normalised description + rounded EUR amount against all stored, non-deleted expenses.
 > 2. **Within-upload**: same key added to the set after each insert.
 > 3. **Pre-filter**: `normalize_*.dropna` + zero/huge amount filters remove malformed rows before review.
 
@@ -190,7 +192,7 @@ On **Import N expenses** click:
 
 ## 7. Wrapper Page
 
-`app_pages/bank_import_view.py` (12 lines) is a thin delegator:
+`app_pages/bank_import_view.py` (7 lines) is a thin delegator:
 
 ```python
 import streamlit as st
@@ -205,7 +207,7 @@ Named `bank_import_view.py` so it doesn't shadow the top-level `bank_import` mod
 
 * `MAX_UPLOAD_MB` exceeded → `st.error`.
 * `pd.read_csv` exception → `st.error`.
-* `normalize_bank_csv` exception → `st.error` + empty frame with correct columns.
+* `normalize_bank_csv` exception → `st.error` + empty frame with correct columns. In the service, a bad file raises `ImportFileInvalid`, `ImportTooLarge` or `ImportUnsupportedType`, which the desktop route turns into an error response.
 * PDF open / page `extract_tables` / `extract_text` exceptions → warning / empty list, never crash.
 * Empty `normalised` → `"No valid rows found"` warning.
 * No debit rows → info/warning paths (single-sign handled gracefully).
@@ -215,7 +217,8 @@ Named `bank_import_view.py` so it doesn't shadow the top-level `bank_import` mod
 
 | File | What it proves |
 |---|---|
-| `tests/test_bank_import.py` | format detection, Revolut/N26/Wise/generic normalisation, day-first dates, Serbian dot-thousands (1.234→1234), empty-but-present currency → `""` not NaN, `_clean_currency` never NaN, EUR recalculation from edited values, within-upload dedup, NaN amount rejection, unknown currency → NaN→skip, suggestion telemetry |
+| `tests/test_bank_import.py` | format detection, Revolut/N26/Wise/generic normalisation, day-first dates, Serbian dot-thousands (1.234→1234), empty-but-present currency → `""` not NaN, `_clean_currency` never NaN, EUR recalculation from edited values, within-upload dedup, NaN amount rejection, unknown currency → NaN→skip, suggestion telemetry, rollback when the revision bump fails |
+| `tests/test_desktop_activity_import.py` | desktop preview and apply routes |
 | `tests/test_pdf_import.py` | EU/US/ISO dates & amounts, comma decimals, Serbian thousands, parenthesised/trailing-minus/currency-symbol amounts, date≠amount guards, day-first heuristic, 2-digit year pivot, column classification (Serbian headers), balance-column ignore + headerless monotonic heuristic, debit=- / credit=+, zero/huge filters, `PAYMENT REF 1234` not misread as amount, trailing-balance uses first amount, wrapped description continuation, noise skip, borderless text-strategy fallback, mocked `extract_transactions_from_pdf` tables & text paths |
 
 ## 10. When Changing This Pipeline
@@ -224,3 +227,5 @@ Named `bank_import_view.py` so it doesn't shadow the top-level `bank_import` mod
 * **New PDF language**: extend `*_WORDS` regexes + `_HEADER_WORDS` set; cover both Latin and Cyrillic where applicable; add a `_classify_columns` test.
 * **Amount/date heuristics**: keep `_parse_amount_core` and `_parse_date_token` shared — CSV and PDF both call them. Any change needs both `test_bank_import` and `test_pdf_import` updates.
 * Never persist `amount_eur` from the editor — always recalculate via `_to_eur_amount`.
+
+*Last verified on 2026-12-28 against `restore/main` at 617f525.*

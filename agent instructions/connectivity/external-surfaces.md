@@ -10,7 +10,7 @@ These surfaces let *other systems* touch the otherwise local, SQLCipher-encrypte
 
 - **MCP server** — local AI agents (OpenClaw, Claude Desktop, etc.) read live data and log expenses/income audited.
 - **GitHub backup** — ciphertext DB off-site to a free private GitHub repo, chunked + manifest-verified.
-- **Hosting edge** — Docker + Caddy expose only the Streamlit app (loopback-bound) with automatic TLS, keeping the DB and sync API off the public surface unless explicitly proxied.
+- **Hosting edge** — Docker + Caddy serve only the Streamlit app, not the desktop app (loopback-bound) with automatic TLS, keeping the DB and sync API off the public surface unless explicitly proxied.
 
 Plus: what is NOT exposed (holdings history, raw DB key, tokens).
 
@@ -18,8 +18,8 @@ Plus: what is NOT exposed (holdings history, raw DB key, tokens).
 
 | Surface | File | Lines | Entrypoint |
 |---|---|---|---|
-| MCP server | `mcp_server.py` | 574 | `python mcp_server.py` (stdio) or `--http --port 8510` → `server.run(transport="streamable-http", host="127.0.0.1")` |
-| GitHub backup | `github_backup.py` | 457 | `github_backup.py list|restore|test --user NAME` CLI; `maybe_auto_backup` called from `app.py` on page load; `run_github_backup(user_id)` from Settings "Back up to GitHub now" |
+| MCP server | `mcp_server.py` | 527 | `python mcp_server.py` (stdio) or `--http --port 8510` → `server.run(transport="streamable-http", host="127.0.0.1")` |
+| GitHub backup | `github_backup.py` | 458 | `github_backup.py list|restore|test --user NAME` CLI; `maybe_auto_backup` called from `app.py` on page load and from `services/daily_jobs.py` in the desktop app; `run_github_backup(user_id)` from Settings "Back up to GitHub now" (desktop: `POST /api/web/v1/data/github/run`) |
 | Dockerfile | `Dockerfile` | 26 | `FROM python:3.12-slim` + tesseract-ocr, `useradd appuser`, `HEALTHCHECK /_stcore/health`, `CMD streamlit run app.py` |
 | Compose | `compose.yaml` | 30 | `app` loopback `127.0.0.1:8501:8501`, `caddy` on 80/443, `app-data` volume |
 | Caddyfile | `Caddyfile` | 11 | `expenses.example.com { reverse_proxy app:8501; encode gzip }` |
@@ -54,20 +54,19 @@ Plus: what is NOT exposed (holdings history, raw DB key, tokens).
 OpenClaw (local)                          mcp_server.py                         SQLite (SQLCipher)
   | spawns: python mcp_server.py (stdio)     init_db(); _resolve_user() → user_id
   | JSON-RPC over stdin/stdout                                          |
-  |  tools/list → server registers 14 tools (10 read, 2 write, 2 meta) |
+  |  tools/list → server registers 13 tools (11 read, 2 write)          |
   |  tools/call {name:"list_expenses", arguments:{month:"current"}}     |
   |                                      ──────────────────────────────>|
   |                                      uid = _resolve_user()           |
-  |                                      df = get_expenses(uid)         |
-  |                                      _in_month / filter / _records   |
+  |                                      fq.list_expenses(uid, month, …)  |  // services/finance_queries.py
+  |                                      _records                         |
   |                                      _clean (NaN→None, dates→ISO)   |
   | <─────────────────────────── {ok:true, count, total_eur, expenses:[...]}|
   |  tools/call {name:"add_expense", arguments:{amount:12.5, category:"Groceries", description:"Milk"}}
-  |                                      validations (amount finite<=MAX_AMOUNT, cat∈CAT_LIST, sub∈CATEGORIES[cat], desc non-empty ≤500, currency∈SUPPORTED) |
+  |                                      domain/validation.py (amount finite<=MAX_AMOUNT, cat∈CAT_LIST, sub∈CATEGORIES[cat], desc non-empty ≤500, currency∈SUPPORTED) |
   |                                      rates = _user_rates() (get_rates from that user's settings)
   |                                      ae = to_eur(amt, cur, rates)   |
-  |                                      db_add_expense(uid, {via:"mcp", ...}) → id + log_audit(via:mcp) |
-  |                                      bump_data_revision(uid)        |
+  |                                      services.commands.add_expense(uid, …, via="mcp") → write + audit(via:mcp) + revision bump |
   | <─────────────────────────── {ok:true, id, amount_eur, date, message} |
 ```
 
@@ -97,7 +96,7 @@ Trigger: Settings "Back up to GitHub now" / maybe_auto_backup(user_id, settings)
   On exception: _record_status(error, msg[:500]), log.warning, return {status:"error", message}
 ```
 
-**Auto path:** `maybe_auto_backup(user_id, settings)` — if `gh_backup_enabled` and `now - gh_last_backup_at ≥ 24h` (or never ran), spawns `Thread(target=run_github_backup, daemon=True)` — never blocks UI.
+**Auto path:** `maybe_auto_backup(user_id, settings)` — if `gh_backup_enabled` and `now - gh_last_backup_at ≥ 24h` (or never ran; the time of a failed run counts too), spawns `Thread(target=run_github_backup, daemon=True)` — never blocks UI.
 
 **CLI restore:**
 
@@ -140,19 +139,19 @@ Internet → Caddy (80/443, auto TLS) → reverse_proxy app:8501 (Streamlit)
 - `list_savings_goals() → {goals:[{goal_name,balance_eur,target_eur,interest_rate_pct}], term_deposits:[...]}`
 - `list_recurring_bills() → {count, bills}`, `list_loans() → {count, loans}`, `get_milestones() → {count, milestones:[{id, ...MILESTONE_INDEX}]}`
 - `get_insights() → {spending_mom, income_mom, top_category_this_month, unusual_expenses (head 5), days_until_budget_depleted?, narrative?}` — AI narrative optional, gracefully missing
-- `ask_data(question) → {ok, answer} or {ok:false, error:"AI assistant is not configured..."}` — read-only free-form over own data
+- `ask_data(question) → {ok, answer, tool_calls} or {ok:false, error}` — read-only free-form over own data through `ai.orchestrator.orchestrate(..., read_only=True)`; common questions work without a provider
 - `add_expense(amount, category, description, date?, subcategory?, currency?) → {ok, id, amount_eur, date, message} or {ok:false, error}`
 - `add_income(amount, income_type?, date?, currency?, notes?) → {ok, id, amount_eur, date, message}`
 
-All records passed through `_clean` (NaN→None, np scalars unwrapped, dates→ISO, recusive). Limit params clamped via `max(1, min(int(limit), 500/100))`.
+All records passed through `_clean` (NaN→None, np scalars unwrapped, dates→ISO, recursive). Limit params clamped via `max(1, min(int(limit), 500/100))` in `services/finance_queries.py`.
 
 ## 6. Validation & Caps
 
 | Surface | Cap / Rule | Value | Notes |
 |---|---|---|---|
-| MCP add_expense amount | `>0 and <= MAX_AMOUNT and finite` (bool rejected) | MAX_AMOUNT from utils (e.g. 1e9) | NaN/Inf → ValueError, returned as `{ok:false, error}` |
+| MCP add_expense amount | `>0 and <= MAX_AMOUNT and finite` (bool rejected) | `MAX_AMOUNT` from `domain.money` (1,000,000) | NaN/Inf → ValueError, returned as `{ok:false, error}` |
 | MCP category | `∈ CAT_LIST` (current taxonomy) | e.g. Groceries, Housing & Utilities | Unknown → error with valid list |
-| MCP subcategory | empty or `∈ CATEGORIES[cat]` | after legacy remap | Wrong pair → error with valid subs |
+| MCP subcategory | empty or `∈ CATEGORIES[cat]` | no legacy remap | Wrong pair → error with valid subs |
 | MCP description | non-empty, len ≤500 | — | Empty → error; >500 → error |
 | MCP currency | `∈ SUPPORTED_CURRENCIES` | EUR, USD, RSD, ... | Upper-normalised |
 | MCP date | `"YYYY-MM-DD" / today / yesterday / None` | — | Other format → ValueError |
@@ -181,13 +180,13 @@ All records passed through `_clean` (NaN→None, np scalars unwrapped, dates→I
 | Github repo visibility | User creates public repo → ciphertext world-readable | Medium | Docs say "free private GitHub repository" repeatedly; no code enforces — user responsibility. |
 | GitHub backup swap | Partial upload visible → corrupt restore | Low | Parts written before manifest; manifest written LAST → backup folder only restorable once manifest exists; SHA-256 per part + whole file verified on restore. |
 | MCP amount injection | Opportunistic oversized amount exhausts storage | Low | `MAX_AMOUNT` finite cap + per-field validation; DB column is Float not unbounded text. |
-| MCP category spoof | Invalid category breaks downstream taxonomy migrator | Low | Server-side whitelist + legacy remap reject — never persisted. |
+| MCP category spoof | Invalid category breaks downstream taxonomy migrator | Low | Server-side whitelist (`domain/validation.py`) — never persisted. |
 | Streamlit → Caddy | Caddy misconfig exposes 8501 directly to Internet | Medium | `compose.yaml` binds `127.0.0.1:8501:8501`; Caddy is only public entrypoint. Verify `docker compose ps` shows 127.0.0.1 binding. |
 | API 8502 → Internet | Same — sync API not in compose, accidental `docker run -p 8502:8502` exposes bearer tokens | Medium | Keep 8502 internal or front with Caddy TLS + IP allowlist; bearer tokens over plaintext HTTP leak. |
 
 ## 8. Authentication, Authorization & Secrets
 
-- **MCP:** no credential — identity is `MCP_USERNAME` (env) or "first account by id ASC" (fallback). Resolution fails fast before serving if user not found. Writes audit as `via:mcp` + bump so other sessions refresh.
+- **MCP:** no credential — identity is `EXPENSE_TRACKER_MCP_USERNAME` (env) or "first account by id ASC" (fallback). Resolution fails fast before serving if user not found. Writes audit as `via:mcp` + bump so other sessions refresh.
 - **GitHub:** fine-grained PAT (classic not recommended) with contents write; encrypted at rest. Transport is Bearer + GitHub API versioning; repo determined from `gh_repo` or env `GH_REPO`/`GH_TOKEN` for CLI. Branch via `GET /repos/{repo}` (default branch). Content encoding: body `{message, content: base64(blob), branch}` for puts; base64 decode + SHA-256 on restore. Concurrent uploads serialised by process-local lock.
 - **Streamlit/Caddy:** Streamlit session auth via hashed password (`auth.py: hash_password`); Caddy terminates TLS (auto-certificate) then proxies plaintext to app over compose network.
 - **SQLCipher key:** not per-surface — one master secret encrypts DB, Fernet tokens, and backup ciphertext key. Stored `data/.secret_key` mode 0600; alternative `EXPENSE_TRACKER_DB_KEY` env.
@@ -215,7 +214,7 @@ All records passed through `_clean` (NaN→None, np scalars unwrapped, dates→I
 | Docker health | Streamlit unreachable 30s interval | HEALTHCHECK fails; compose `restart: unless-stopped` | `docker inspect` shows health |
 | Caddy | upstream app down | 502 Bad Gateway | Caddy logs |
 
-**Audit:** MCP writes call `log_audit(s, user_id, "CREATE", "expenses"|"income", id, {via:"mcp", ...})` inside the same session as the insert. GitHub status persisted in `UserSettings` (last attempt always recorded). Sync API audit also logs (`via:sync`).
+**Audit:** MCP writes go through `services.commands.add_expense` / `add_income` with `via="mcp"`, which write the row, the audit record and the revision bump. GitHub status persisted in `UserSettings` (last attempt always recorded). Sync API audit also logs (`via:sync`).
 
 ## 11. Configuration & Deployment Surfaces
 
@@ -239,7 +238,7 @@ services:
 
 **Caddyfile:** one site `expenses.example.com { reverse_proxy app:8501; encode gzip }` — replace domain; Caddy manages TLS + 80→443 redirect automatically. Add sync/MCP routes explicitly if needed (not included).
 
-**Env vars:** `EXPENSE_TRACKER_DB_KEY` or `data/.secret_key` (master secret), `EXPENSE_TRACKER_NO_ENCRYPT=1` (opt out SQLCipher), `DATABASE_URL` (Postgres alternative), `ALLOW_REGISTRATION`, `GH_TEST_CHUNK_SIZE` (tests), `MCP_USERNAME / EXPENSE_TRACKER_MCP_USERNAME` (MCP).
+**Env vars:** `EXPENSE_TRACKER_DB_KEY` or `data/.secret_key` (master secret), `EXPENSE_TRACKER_NO_ENCRYPT=1` (opt out SQLCipher), `DATABASE_URL` (Postgres alternative), `ALLOW_REGISTRATION`, `GH_TEST_CHUNK_SIZE` (tests), `EXPENSE_TRACKER_MCP_USERNAME` (MCP).
 
 **Manual commands:**
 
@@ -259,8 +258,8 @@ python github_backup.py test --user alice  # branch resolution check
 
 | Suite | Command | Coverage |
 |---|---|---|
-| MCP server | `pytest tests/test_mcp.py -v` | month/date parsing, user resolution (env/default/missing), read tools (summary/lists/search/budgets/savings/bills/loans/milestones/insights+budget), ask_data no-provider error, write validation (unknown cat/sub, bad amount, empty desc, >500, unknown currency), audit + bump_data_revision on write, insight reuse with budget, error wrapped as `{ok:false}` |
-| GitHub backup | `pytest tests/test_github_backup.py -v` (18) | split/merge roundtrip, gap check, SHA-256 mismatch, manifest wrapper regression, missing manifest, >1 MB download_url fallback, chunk size wiring, repo shape rejection, 401 error recording, encrypted token storage, concurrent skip lock, find_manifest+download roundtrip, missing-raises, file-in-use guard keeps original, auto-backup gates (disabled / <24h skip / >25h run / string timestamp) |
+| MCP server | `pytest tests/test_mcp.py -v` | month/date parsing, user resolution (env/default/missing), read tools (summary/lists/search/budgets/savings/bills/loans/milestones/insights+budget), ask_data (answer, error, and that it cannot write), write validation (unknown cat/sub, bad amount, empty desc, >500, unknown currency), audit + bump_data_revision on write, insight reuse with budget, error wrapped as `{ok:false}` |
+| GitHub backup | `pytest tests/test_github_backup.py -v` | split/merge roundtrip, gap check, SHA-256 mismatch, manifest wrapper regression, missing manifest, >1 MB download_url fallback, chunk size wiring, repo shape rejection, 401 error recording, encrypted token storage, concurrent skip lock, find_manifest+download roundtrip, missing-raises, file-in-use guard keeps original, auto-backup gates (disabled / <24h skip / >25h run / string timestamp) |
 | Hosting smoke | `pytest tests/test_app_smoke.py -v` etc. | app loads, DB init, no crash |
 | Manual MCP | `python mcp_server.py` then JSON-RPC via stdio client | live read/write + revision bump visible in app |
 | Manual GitHub | Configure Settings → GitHub → Save + "Back up to GitHub now" → check Settings caption + repo `backups/YYYY-MM-DD/` | ciphertext parts + manifest last + retention prune |
@@ -296,4 +295,6 @@ Run combined: `pytest tests/test_mcp.py tests/test_github_backup.py -q --tb=shor
 - GitHub backup has no encryption-at-rest verification beyond SHA-256 — master secret strength not checked.
 - Compose has no `api` service — sync API must be run manually or added as a separate service with its own Caddy route + TLS.
 - Retry for market or billing emails is synchronous on next page load — no circuit breaker if SMTP provider is down for hours.
-- Holding snapshot `quantity`/`rate` frozen at refresh time is correct for history, but the daily snapshot row for today keeps appending if `refresh_prices_if_due(force=True)` called repeatedly — add daily dedupe if schedule tightened.
+- Holding snapshot `quantity`/`rate` frozen at refresh time is correct for history. `add_holding_price` keeps one row per holding and day: a second refresh on the same day updates it.
+
+*Last verified on 2026-12-28 against `restore/main` at 617f525.*
