@@ -40,6 +40,7 @@ from domain.money import (
 )
 from domain.periods import (
     Period,
+    custom_period,
     month_bounds,
     month_period,
     month_weights,
@@ -937,20 +938,36 @@ def compare_spending_periods(
 # against HomeChartsResponse.
 
 _CHART_PERIOD_MESSAGE = ("period must be 'current', 'last', 'YYYY-MM', "
-                         "'YYYY-Q1'..'YYYY-Q4', or 'YYYY'")
+                         "'YYYY-Q1'..'YYYY-Q4', 'YYYY', or "
+                         "'YYYY-MM-DD..YYYY-MM-DD'")
 _QUARTER_PATTERN = re.compile(r"^(\d{4})-q([1-4])$")  # spec is lowercased first
 _YEAR_PATTERN = re.compile(r"^(\d{4})$")
 
 
 def parse_chart_period(spec: str | None) -> Period:
-    """Home-chart period grammar: 'current' | 'last' | 'YYYY-MM' | 'YYYY-Q[1-4]' | 'YYYY'.
+    """Home-chart period grammar: 'current' | 'last' | 'YYYY-MM' | 'YYYY-Q[1-4]' | 'YYYY'
+    | 'YYYY-MM-DD..YYYY-MM-DD' (both days included).
 
     Month forms delegate to month_period (domain/periods.py:49-62); quarters
     and years use quarter_period / year_period (domain/periods.py:37-46).
-    Raises ValueError on anything else (the route maps that to 422
+    Raises ValueError on anything else, before 1900 or over 50 years: the
+    charts have a row for each day (the route maps that to 422
     PERIOD_INVALID, mirroring _period() in server/desktop/home_activity.py).
     """
+    period = _read_chart_period(spec)
+    if period.start.year < 1900 or (period.end_exclusive - period.start).days > 50 * 366:
+        raise ValueError("The period must start in 1900 or later and last at most 50 years")
+    return period
+
+
+def _read_chart_period(spec: str | None) -> Period:
     text = (spec or "current").strip().lower()
+    if ".." in text:  # first and last day, both included
+        try:
+            first, last = (date.fromisoformat(part) for part in text.split(".."))
+            return custom_period(first, last + timedelta(days=1))
+        except (ValueError, OverflowError) as exc:
+            raise ValueError(_CHART_PERIOD_MESSAGE) from exc
     quarter = _QUARTER_PATTERN.match(text)
     if quarter:
         return quarter_period(int(quarter.group(1)), int(quarter.group(2)))

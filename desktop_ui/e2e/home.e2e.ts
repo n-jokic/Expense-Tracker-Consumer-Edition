@@ -84,4 +84,15 @@ test('home charts render for the seeded user with per-dataset states', async ({ 
     chartsSection, /Where it is allocated/, 'No allocation data for this period.',
     charts.allocation.length > 0,
   );
+
+  // One tap logs an expense, and the numbers follow the chosen period.
+  const spent = page.locator('.kpi-grid .state-card').filter({ hasText: 'expenditure' }).getByRole('strong');
+  const before = Number((await spent.textContent())?.slice(1));
+  await page.getByRole('button', { name: 'Coffee · 2.50 EUR' }).click();
+  await expect(page.getByText('Coffee logged.')).toBeVisible();
+  await expect(spent).toHaveText(`€${(before + 2.5).toFixed(2)}`);
+  await page.getByLabel('Period type').selectOption('year');
+  await page.getByLabel('Year').fill('2001');
+  await expect(spent).toHaveText('€0.00');
+  await expect(chartsSection.getByText('No expenses for this period.')).toBeVisible();
 });

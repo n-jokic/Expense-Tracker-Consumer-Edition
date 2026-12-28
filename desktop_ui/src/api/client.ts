@@ -123,6 +123,35 @@ export type HomeChartsResponse = {
   allocation: Array<{ label: string; amount_eur: number }>;
   top_expenses: Array<{ date: string; description: string; category: string; amount: number; currency: string; amount_eur: number }>;
 };
+// Home extras (NJO-14): GET /home/overview, /home/household and /home/presets.
+export type HomeOverview = {
+  period: { start: string; end_exclusive: string };
+  income_eur: number; previous_income_eur: number;
+  expenses_eur: number; previous_expenses_eur: number;
+  saved_eur: number; after_funding_eur: number; savings_rate_pct: number;
+  fixed_costs_eur: number; bill_count: number;
+  debt_eur: number; debt_free_date: string | null; net_worth_eur: number;
+  upcoming_bills: Array<{ id: string; due: string; name: string; amount_eur: number }>;
+  allocation: { unallocated_eur: number; received_eur: number; spent_eur: number; allocated_eur: number };
+  month_plan: { budgets_eur: number; spent_eur: number; reserve_eur: number; unpaid_bills: number };
+  fun_money: { spent_eur: number; allowance_eur: number; bonus_eur: number };
+  panels: Array<{ id: string; title: string; visualization: 'line' | 'bar' | 'pie'; rows: Array<{ label: string; amount_eur: number }> }>;
+  panels_revision: string; in_household: boolean;
+};
+export type HomeHousehold = {
+  period: { start: string; end_exclusive: string };
+  spending_eur: number; member_count: number;
+  category_totals: HomeChartsResponse['category_totals'];
+  top_expenses: HomeChartsResponse['top_expenses'];
+};
+export type OneTapPreset = {
+  id: string; label: string; amount: number; currency: string;
+  category: string; subcategory: string; description: string;
+};
+export type HomePresets = {
+  presets: OneTapPreset[]; revision: string;
+  categories: Record<string, string[]>; currencies: string[];
+};
 export type ActivityExpenses = {
   count: number; total_eur: number; period: { start: string; end_exclusive: string };
   expenses: HomeResponse['recent_activity'];
@@ -936,7 +965,18 @@ export function createApiClient(baseUrl = '') {
     session: () => get<Session>('/api/web/v1/session'),
     me: () => get<Me>('/api/web/v1/me'),
     bootstrap: () => get<Bootstrap>('/api/web/v1/bootstrap'),
-    home: () => get<HomeResponse>('/api/web/v1/home'),
+    home: (period = 'current') => get<HomeResponse>(`/api/web/v1/home?period=${encodeURIComponent(period)}`),
+    homeOverview: (period = 'current') => get<HomeOverview>(`/api/web/v1/home/overview?period=${encodeURIComponent(period)}`),
+    homeHousehold: (period = 'current') => get<HomeHousehold>(`/api/web/v1/home/household?period=${encodeURIComponent(period)}`),
+    homePresets: () => get<HomePresets>('/api/web/v1/home/presets'),
+    savePresets: (presets: OneTapPreset[], csrfToken: string, revision: string, idempotencyKey?: string) =>
+      post<MutationResponse>('/api/web/v1/home/presets', { presets }, csrfToken, idempotencyKey, revision),
+    logPreset: (id: string, amount: number | undefined, csrfToken: string, idempotencyKey?: string) =>
+      post<MutationResponse>(`/api/web/v1/home/presets/${encodeURIComponent(id)}/log`, amount === undefined ? {} : { amount }, csrfToken, idempotencyKey),
+    moveHomePanel: (id: string, direction: 'up' | 'down', csrfToken: string, revision: string, idempotencyKey?: string) =>
+      post<MutationResponse>(`/api/web/v1/home/panels/${encodeURIComponent(id)}/move`, { direction }, csrfToken, idempotencyKey, revision),
+    deleteHomePanel: (id: string, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      remove<MutationResponse>(`/api/web/v1/home/panels/${encodeURIComponent(id)}`, csrfToken, revision, idempotencyKey),
     homeCharts: (period = 'current') => {
       const params = new URLSearchParams({ period });
       return get<HomeChartsResponse>(`/api/web/v1/home/charts?${params.toString()}`);
