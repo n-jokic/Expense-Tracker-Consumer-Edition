@@ -1363,8 +1363,7 @@ effective taxonomy across every surface, and the unified UI kit.
 These files are kept as history and are not updated: [STATE.md](./STATE.md)
 (work log to October 2026), [plan.md](./plan.md) (improvement items 12 to 27),
 [research.md](./research.md), [PROMPT.md](./PROMPT.md), `.zcode/plans/`, `qa/`,
-and [reports/](./reports/ocr-model-evaluation.md). The three Markdown files in
-`tasks/` are blank since the restoration of September 2026.
+and [reports/](./reports/ocr-model-evaluation.md).
 
 ## Agent Knowledge System
 
