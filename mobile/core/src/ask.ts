@@ -10,6 +10,7 @@
 export type Args = Record<string, number | string | boolean | null>;
 
 const PATTERNS: Array<[RegExp, string]> = [
+    [/fun money/, "fun_money_status"],
     [/improve.*financ|financial.*improve|doing financially|help.*financ/, "__coach__"],
     [/search my|find my|show my .*(?:purchases?|transactions?|expenses?)/, "search_transactions"],
     [/can i afford|afford.*(?:€|eur|euro)|purchase/, "purchase_scenario"],
@@ -35,10 +36,22 @@ const PATTERNS: Array<[RegExp, string]> = [
     [/chart|plot|graph|visuali[sz]e|over time|trend/, "__series__"],
 ];
 
+// These tools report what already happened.
+const HISTORY_TOOLS = new Set([
+  "aggregate_spending", "category_breakdown", "merchant_breakdown", "cashflow_summary",
+]);
+
+// Periods that the month-based tools cannot answer.
+const OTHER_PERIOD = /\b(?:yesterday|today|tonight|weeks?|weekend|quarters?|years?|days)\b/;
+
 export function fastRoute(question: string): string | null {
   const q = question.toLowerCase();
   for (const [re, tool] of PATTERNS) {
-    if (re.test(q)) return tool;
+    if (!re.test(q)) continue;
+    const namesMonth = MONTHS.some(([name]) => new RegExp(`\\b${name}\\b`).test(q));
+    if (HISTORY_TOOLS.has(tool)
+      && (OTHER_PERIOD.test(q) || (/\b20\d{2}\b/.test(q) && !namesMonth))) return null;
+    return tool;
   }
   return null;
 }
@@ -54,12 +67,16 @@ export type YearMonth = { year: number; month: number };
 // "May I see…" asks for permission and does not name a month (NJO-34).
 const MAY_VERB = /\bmay (?=(?:i|we)\b)/g;
 
-export function extractMonth(question: string, today: Date): YearMonth {
+export function extractMonth(question: string, today: Date, tool = ""): YearMonth {
   const q = question.toLowerCase().replace(MAY_VERB, "");
   const explicit = q.match(/\b(january|february|march|april|may|june|july|august|september|october|november|december)\s+(20\d{2})\b/);
   if (explicit) return { year: Number(explicit[2]), month: MONTHS.find(([n]) => n === explicit[1])![1] };
   for (const [name, month] of MONTHS) {
-    if (new RegExp(`\\b${name}\\b`).test(q)) return { year: today.getFullYear(), month };
+    if (new RegExp(`\\b${name}\\b`).test(q)) {
+      // For a history tool, a month without a year is its latest occurrence.
+      const past = HISTORY_TOOLS.has(tool) && month > today.getMonth() + 1;
+      return { year: today.getFullYear() - (past ? 1 : 0), month };
+    }
   }
   if (q.includes("last month") || q.includes("previous month")) {
     return today.getMonth() === 0
@@ -107,7 +124,7 @@ export function repairMissingDates(
   const namedMonths = new Set(MONTHS.filter(([name]) => new RegExp(`\\b${name}\\b`).test(ql)).map(([, m]) => m));
   const ambiguous = namedMonths.size > 1;
   if (YEAR_MONTH_TOOLS.has(tool)) {
-    const ym = extractMonth(question, today);
+    const ym = extractMonth(question, today, tool);
     if (!("year" in args)) args.year = ym.year;
     if (!("month" in args)) args.month = ym.month;
   }

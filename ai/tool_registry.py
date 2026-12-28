@@ -32,6 +32,7 @@ TOOL_SCHEMAS: dict[str, dict] = {
     "project_savings": {"required": ["goal_name"], "optional": []},
     "debt_summary": {"required": [], "optional": []},
     "loan_scenario": {"required": ["principal_eur", "annual_rate_pct", "term_months"], "optional": ["extra_monthly_eur"]},
+    "fun_money_status": {"required": [], "optional": []},
     "recurring_costs": {"required": [], "optional": []},
     "subscription_changes": {"required": [], "optional": []},
     "anomalies": {"required": [], "optional": ["multiplier"]},
@@ -95,24 +96,17 @@ def search_transactions(user_id: int, query: str, limit: int = 20) -> dict:
     limit = max(1, min(int(limit), 100))
     res = fq.search_expenses(user_id, query, limit)
     expenses = res.get("expenses")
-    # Convert DataFrame to records when present (fq returns DF)
+    # The records go out as JSON: a missing value (NaN, NaT) becomes null and
+    # every date becomes text.
     records: list[dict] = []
-    if expenses is not None and hasattr(expenses, "to_dict"):
-        try:
-            import pandas as pd
-            if not expenses.empty:
-                df = expenses.head(limit)
-                records = df.to_dict("records")
-                # Make dates json-safe
-                for r in records:
-                    if "date" in r and hasattr(r["date"], "isoformat"):
-                        try:
-                            r["date"] = r["date"].isoformat()
-                        except Exception:
-                            r["date"] = str(r["date"])
-        except Exception:
-            records = []
-    truncated = res.get("count", 0) > len(records) and len(records) >= limit
+    if expenses is not None and not expenses.empty:
+        df = expenses.head(limit)
+        records = df.astype(object).where(df.notna(), None).to_dict("records")
+        for r in records:
+            for key, value in r.items():
+                if hasattr(value, "isoformat"):
+                    r[key] = value.isoformat()
+    truncated = len(records) >= limit
     return {
         "count": res.get("count", len(records)),
         "expenses": records[:MAX_RESULT_ROWS],
@@ -280,6 +274,18 @@ def cashflow_summary(user_id: int, year: int, month: int) -> dict:
     result = dict(summary)
     result["requested_month"] = month_key
     result["_provenance"] = _prov("cashflow_summary", period_start=date(year, month, 1))
+    return result
+
+
+@_register("fun_money_status")
+def fun_money_status(user_id: int) -> dict:
+    import db
+    from services.rewards_commands import fun_money_month
+
+    today = date.today()
+    result = fun_money_month(db.get_settings(user_id), db.get_expenses(user_id), today)
+    result["left_eur"] = round(result["allowance_eur"] - result["spent_eur"], 2)
+    result["_provenance"] = _prov("fun_money_status", period_start=today.replace(day=1))
     return result
 
 

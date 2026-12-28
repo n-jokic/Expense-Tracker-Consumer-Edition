@@ -41,6 +41,9 @@ CASES = [
     ("what did I spend in january or february", {}),
     ("May I compare my spending in March?", {}),
     ("how much may I spend on groceries", {}),
+    ("how much did I spend in December", {}),
+    ("how much did I spend yesterday", {}),
+    ("how much did I spend in 2024", {}),
 ]
 
 
