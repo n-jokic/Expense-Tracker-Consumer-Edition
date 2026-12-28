@@ -81,7 +81,8 @@ test('Ask: apply survives a lost response, and a stale proposal conflicts', asyn
   expect(await budgets(page)).toEqual([400]);
 
   // A chart answer can be saved to Home, and the chat survives the visit.
-  await ask(page, 'Show my spending trend chart');
+  await page.getByLabel('Your question').fill('Show my spending trend chart');
+  await page.getByRole('button', { name: 'Ask', exact: true }).click();
   await page.getByRole('button', { name: 'Save chart to Home' }).click();
   await expect(page.getByText('Chart saved to Home.')).toBeVisible();
   await page.getByRole('link', { name: 'Home', exact: true }).click();
