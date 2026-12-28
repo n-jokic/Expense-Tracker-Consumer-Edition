@@ -304,19 +304,20 @@ def savings_projection(savings_df: pd.DataFrame, goal_name: str) -> dict:
     if target <= 0 or balance >= target:
         return {"current_balance": balance, "target": target,
                 "months_to_goal": 0, "projected_date": date.today()}
-    if len(rows) >= 2:
+    deposits = fin.without_term_transfers(rows)
+    if len(deposits) >= 2:
         # The first deposit row CREATES the goal (seed/opening deposit) and is
         # not representative of the ongoing monthly run-rate. Exclude it before
         # resampling so a large opening deposit doesn't inflate the projection.
         # If excluding it leaves zero rows, fall back to all-rows behaviour.
-        trailing = rows.iloc[1:] if len(rows) >= 2 else rows
+        trailing = deposits.iloc[1:]
         monthly = (trailing.set_index("date")["deposited_eur"].resample("MS").sum().dropna())
         if monthly.empty:
-            monthly_dep = float(rows["deposited_eur"].mean())
+            monthly_dep = float(deposits["deposited_eur"].mean())
         else:
             monthly_dep = float(monthly.tail(3).mean())
     else:
-        monthly_dep = float(rows["deposited_eur"].mean())
+        monthly_dep = float(deposits["deposited_eur"].mean())
     if pd.isna(monthly_dep) or monthly_dep <= 0:
         return {"current_balance": balance, "target": target,
                 "months_to_goal": None, "projected_date": None}
@@ -1071,12 +1072,13 @@ def monthly_trend_for_period(income: pd.DataFrame, expenses: pd.DataFrame,
     full. Frames are expected already period-filtered (legacy feeds it
     flt()-masked frames), so edge-month rows outside the period never count.
     Income sums actual_eur, expenses amount_eur, savings deposited_eur
-    (dashboard.py:1048-1050).
+    without the moves between a goal and its term deposits.
     """
+    deposits = fin.without_term_transfers(savings)
     return [{"month": month.strftime("%Y-%m"),
              "income_eur": _month_sum(income, "actual_eur", month),
              "expenses_eur": _month_sum(expenses, "amount_eur", month),
-             "savings_eur": _month_sum(savings, "deposited_eur", month)}
+             "savings_eur": _month_sum(deposits, "deposited_eur", month)}
             for month in _calendar_months(period)]
 
 

@@ -71,13 +71,21 @@ export function rowToHolding(row: Record<string, unknown>): HoldingRow {
   return { id: str(row.id), symbol: str(row.symbol), costEur: num(row.cost_eur) };
 }
 
-export type SavingsEntryRow = { id: string; goalName: string; amountEur: number; createdAt: string };
+/** Mirrors finance.without_term_transfers: a move between a goal and its term
+ *  deposit is not a new deposit or withdrawal. */
+export function isTermTransfer(row: Record<string, unknown>): boolean {
+  return /^(Term opened|Term amount changed|Term settlement|Opening term allocation): /.test(str(row.notes))
+    || /^(term-edit:|term-settle:.*:p$)/.test(str(row.settlement_ref));
+}
+
+export type SavingsEntryRow = { id: string; goalName: string; amountEur: number; createdAt: string; termTransfer?: boolean };
 export function rowToSavingsEntry(row: Record<string, unknown>): SavingsEntryRow {
   return {
     id: str(row.id),
     goalName: str(row.goal_name),
     amountEur: num(row.deposited_eur),
     createdAt: day(row.date ?? row.created_at),
+    termTransfer: isTermTransfer(row),
   };
 }
 

@@ -8,7 +8,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
-import { rowToExpense } from "../src/merge.ts";
+import { rowToExpense, rowToSavingsEntry } from "../src/merge.ts";
 import { initializeEncryptedDatabase, SQLiteStore, type SQLiteDatabase } from "../../src/sqliteStore.ts";
 import type { Expense } from "../../src/store.ts";
 
@@ -142,7 +142,7 @@ test("v1 store migrates additively: existing rows read back with tripId null", a
   );
 
   await initializeEncryptedDatabase(db, "a".repeat(64));
-  assert.equal(db.userVersion(), 2);
+  assert.equal(db.userVersion(), 3);
   assert.deepEqual(
     (await db.getAllAsync<{ name: string }>("PRAGMA table_info(expenses);")).map((c) => c.name),
     ["id", "amount_eur", "currency", "category", "note", "created_at", "trip_id"],
@@ -160,5 +160,21 @@ test("v1 store migrates additively: existing rows read back with tripId null", a
   });
   await initializeEncryptedDatabase(db, "a".repeat(64));
   assert.equal((await store.listExpenses()).find((e) => e.id === "exp-new")?.tripId, "trip-2");
-  assert.equal(db.userVersion(), 2);
+  assert.equal(db.userVersion(), 3);
+});
+
+test("a move into a term deposit keeps its mark, also in a migrated store", async () => {
+  const db = fakeDb();
+  await db.execAsync("CREATE TABLE IF NOT EXISTS savings (id TEXT PRIMARY KEY, goal_name TEXT NOT NULL, amount_eur REAL NOT NULL, created_at TEXT NOT NULL); PRAGMA user_version = 2;");
+  await initializeEncryptedDatabase(db, "a".repeat(64));
+  const store = new SQLiteStore(db);
+  const row = { goal_name: "Car", date: "2026-08-02" };
+  await store.upsertSynced({ savingsEntries: [
+    rowToSavingsEntry({ ...row, id: "in", deposited_eur: 500, notes: "" }),
+    rowToSavingsEntry({ ...row, id: "open", deposited_eur: -200, notes: "Term opened: 1Y (0a1b2c3d)" }),
+    rowToSavingsEntry({ ...row, id: "back", deposited_eur: 200, notes: "x", settlement_ref: "term-settle:t1:p" }),
+    rowToSavingsEntry({ ...row, id: "interest", deposited_eur: 5, notes: "Term interest: 1Y", settlement_ref: "term-settle:t1:i" }),
+  ] });
+  assert.deepEqual((await store.listSavings()).map((s) => [s.id, s.termTransfer]),
+    [["in", false], ["open", true], ["back", true], ["interest", false]]);
 });

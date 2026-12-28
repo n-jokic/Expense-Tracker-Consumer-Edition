@@ -31,6 +31,8 @@ export type SavingsEntry = {
   goalName: string;
   amountEur: number;
   createdAt: string;
+  /** A move between the goal and its term deposit: not a new saving. */
+  termTransfer?: boolean;
 };
 
 export type TermAccount = {
