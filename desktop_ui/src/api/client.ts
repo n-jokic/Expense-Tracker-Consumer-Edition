@@ -709,6 +709,8 @@ export async function withOperationKey<T>(keys: OperationKeys, scope: string,
   }
 }
 
+const confirmation = (confirmed: boolean) => (confirmed ? '?confirmed=true' : '');
+
 export function createApiClient(baseUrl = '') {
   // Dashboard mutations carry an Idempotency-Key that is stable across
   // retries of the SAME logical action (same scope). The key is released
@@ -917,15 +919,15 @@ export function createApiClient(baseUrl = '') {
       post<MutationResponse>('/api/web/v1/plan/savings/deposit', body, csrfToken, idempotencyKey),
     withdrawFromSavings: (body: SavingsWithdrawInput, csrfToken: string, idempotencyKey?: string) =>
       post<MutationResponse>('/api/web/v1/plan/savings/withdraw', body, csrfToken, idempotencyKey),
-    restoreSavingsRow: (savingsId: string, csrfToken: string, idempotencyKey?: string) =>
-      post<MutationResponse>(`/api/web/v1/plan/savings/rows/${encodeURIComponent(savingsId)}/restore`, {}, csrfToken, idempotencyKey),
+    restoreSavingsRow: (savingsId: string, csrfToken: string, idempotencyKey?: string, confirmed = false) =>
+      post<MutationResponse>(`/api/web/v1/plan/savings/rows/${encodeURIComponent(savingsId)}/restore${confirmation(confirmed)}`, {}, csrfToken, idempotencyKey),
     savingsRecords: () => get<SavingsRecords>('/api/web/v1/plan/savings/entries'),
     editSavingsGoal: (body: SavingsGoalEditInput, csrfToken: string, revision: string, idempotencyKey?: string) =>
       patch<MutationResponse>('/api/web/v1/plan/savings/goals', body, csrfToken, revision, idempotencyKey),
-    editSavingsEntry: (id: string, body: SavingsEntryEditInput, csrfToken: string, revision: string, idempotencyKey?: string) =>
-      patch<MutationResponse>(`/api/web/v1/plan/savings/entries/${encodeURIComponent(id)}`, body, csrfToken, revision, idempotencyKey),
-    trashSavingsEntry: (id: string, csrfToken: string, revision: string, idempotencyKey?: string) =>
-      remove<MutationResponse>(`/api/web/v1/plan/savings/entries/${encodeURIComponent(id)}`, csrfToken, revision, idempotencyKey),
+    editSavingsEntry: (id: string, body: SavingsEntryEditInput, csrfToken: string, revision: string, idempotencyKey?: string, confirmed = false) =>
+      patch<MutationResponse>(`/api/web/v1/plan/savings/entries/${encodeURIComponent(id)}${confirmation(confirmed)}`, body, csrfToken, revision, idempotencyKey),
+    trashSavingsEntry: (id: string, csrfToken: string, revision: string, idempotencyKey?: string, confirmed = false) =>
+      remove<MutationResponse>(`/api/web/v1/plan/savings/entries/${encodeURIComponent(id)}${confirmation(confirmed)}`, csrfToken, revision, idempotencyKey),
     editSavingsTerm: (id: string, body: SavingsTermEditInput, csrfToken: string, revision: string, idempotencyKey?: string) =>
       patch<MutationResponse>(`/api/web/v1/plan/savings/terms/${encodeURIComponent(id)}`, body, csrfToken, revision, idempotencyKey),
     savingsTerms: () => get<PlanSavingsTermsResponse>('/api/web/v1/plan/savings/terms'),
@@ -969,8 +971,8 @@ export function createApiClient(baseUrl = '') {
     portfolio: () => get<PortfolioResponse>('/api/web/v1/portfolio'),
     buyHolding: (body: PortfolioBuyInput, csrfToken: string, idempotencyKey?: string) =>
       post<MutationResponse>('/api/web/v1/portfolio/buys', body, csrfToken, idempotencyKey),
-    sellHolding: (id: string, body: PortfolioSellInput, csrfToken: string, revision: string, idempotencyKey?: string) =>
-      post<MutationResponse>(`/api/web/v1/portfolio/holdings/${encodeURIComponent(id)}/sell`, body, csrfToken, idempotencyKey, revision),
+    sellHolding: (id: string, body: PortfolioSellInput, csrfToken: string, revision: string, idempotencyKey?: string, confirmed = false) =>
+      post<MutationResponse>(`/api/web/v1/portfolio/holdings/${encodeURIComponent(id)}/sell${confirmation(confirmed)}`, body, csrfToken, idempotencyKey, revision),
     removeHolding: (id: string, csrfToken: string, revision: string, idempotencyKey?: string) =>
       remove<MutationResponse>(`/api/web/v1/portfolio/holdings/${encodeURIComponent(id)}`, csrfToken, revision, idempotencyKey),
     refreshPrices: (csrfToken: string, idempotencyKey?: string) =>

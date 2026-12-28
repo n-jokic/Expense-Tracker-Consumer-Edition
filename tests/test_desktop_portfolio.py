@@ -130,7 +130,8 @@ def test_rejected_sales_change_nothing(portfolio):
     portfolio.buy()
     holding = portfolio.holding()
     assert code(portfolio.sell(holding, 11, 100)) == (422, "MUTATION_REJECTED")
-    assert code(portfolio.sell(holding, 1, 150)) == (422, "MUTATION_REJECTED")
+    assert code(portfolio.sell(holding, 1, 150)) == (
+        422, "CONFIRMATION_REQUIRED")
     assert code(portfolio.sell(holding, 1, 100, withheld_tax_eur=101)) == (
         422, "MUTATION_REJECTED")
     assert portfolio.holding() == holding
@@ -254,6 +255,36 @@ def test_import_reads_an_ibkr_file(portfolio):
     assert len(preview["unsupported"]) == 1
     assert portfolio.load("/import", content, "ibkr").status_code == 200
     assert portfolio.holding("ASML")["cost_eur"] == 1201
+
+
+def test_a_far_price_needs_a_confirmation(portfolio):
+    portfolio.buy()
+    holding = portfolio.holding()
+    body = {"quantity": 1, "price": 150, "sell_date": TODAY.isoformat()}
+    path = f"/holdings/{holding['id']}/sell"
+    refused = portfolio.send("POST", path, body, rev=holding["revision"], key="s")
+    assert "last known price 100.0000" in refused.json()["error"]["message"]
+    assert portfolio.send("POST", path + "?confirmed=true", body,
+                          rev=holding["revision"], key="s").status_code == 200
+    assert portfolio.cash() == 4000 + 150
+
+
+def test_import_skips_a_currency_without_a_rate(portfolio):
+    buy = "2026-01-02,buy,{},,{},100,{},0,0,{},,\n"
+    rows = "1," + buy.format("7203", 10, "JPY", 160) + "2," + buy.format(
+        "MSFT", 1, "EUR", "")
+    preview = portfolio.load("/import/preview", HEADER + rows).json()
+    assert [row["symbol"] for row in preview["accepted"]] == ["MSFT"]
+    assert preview["unsupported"] == [
+        {"row": 2, "issue": "currency JPY is not supported"}]
+    assert preview["cash_change_eur"] == -100
+    assert portfolio.load("/import", HEADER + rows).status_code == 200
+    assert [h["symbol"] for h in portfolio.read()["holdings"]] == ["MSFT"]
+    # A skipped trade of a symbol that is also imported would leave a wrong
+    # quantity, so the file is refused.
+    mixed = HEADER + rows + "3," + buy.format("7203", 1, "EUR", "")
+    assert len(portfolio.load("/import/preview", mixed).json()["rejected"]) == 1
+    assert code(portfolio.load("/import", mixed)) == (422, "MUTATION_REJECTED")
 
 
 def test_a_long_imported_symbol_does_not_break_the_wealth_page(portfolio):

@@ -242,6 +242,76 @@ def test_progress_and_interest_are_counted_once_per_goal(savings):
     assert date.fromisoformat(goal["projected_date"]) > TODAY
 
 
+def test_a_negative_balance_needs_a_confirmation(savings):
+    savings.income()
+    savings.goal(amount=600)
+    savings.send("POST", "/withdraw", {"goal_name": "Trip", "amount": 500})
+    withdrawal, deposit = sorted(savings.records()["entries"],
+                                 key=lambda entry: entry["amount"])
+    path = f"/entries/{deposit['id']}"
+    refused = savings.send("DELETE", path, rev=deposit["revision"], key="t")
+    assert code(refused) == (422, "CONFIRMATION_REQUIRED")
+    assert refused.json()["error"]["message"] == (
+        "After this change, the balance of Trip would be -500.00 €.")
+    assert savings.goals()["Trip"]["balance_eur"] == 100
+    before = savings.money()[2]
+    # An increase above the unallocated cash asks too.
+    assert code(savings.edit_entry(deposit, amount=600 + before + 1)) == (
+        422, "CONFIRMATION_REQUIRED")
+    assert savings.edit_entry(deposit, amount=600 + before).status_code == 200
+    deposit = next(e for e in savings.records()["entries"] if e["amount"] > 0)
+    trash = savings.send("DELETE", path + "?confirmed=true",
+                         rev=deposit["revision"], key="t")
+    assert trash.status_code == 200, trash.text
+    assert savings.goals()["Trip"]["balance_eur"] == -500
+    # A change that makes a negative balance smaller does not ask.
+    assert savings.edit_entry(withdrawal, amount=-400).status_code == 200
+
+
+def test_restore_above_the_unallocated_cash_needs_a_confirmation(savings):
+    savings.goal(amount=600)
+    savings.send("POST", "/deposit", {"goal_name": "Trip", "amount": 100})
+    entry = next(e for e in savings.records()["entries"] if e["amount"] == 100)
+    savings.send("DELETE", f"/entries/{entry['id']}", rev=entry["revision"])
+    savings.send("POST", "/deposit", {
+        "goal_name": "Trip", "amount": savings.money()[2]})
+    path = f"/rows/{entry['id']}/restore"
+    refused = savings.send("POST", path)
+    assert refused.json()["error"] | {"details": None} == {
+        "code": "CONFIRMATION_REQUIRED", "details": None,
+        "message": "After this change, the unallocated cash would be -100.00 €."}
+    assert savings.send("POST", path + "?confirmed=true").status_code == 200
+    assert savings.money()[2] == -100
+
+
+def test_summary_counts_interest_once_and_keeps_target_and_rate(savings):
+    savings.goal(target_amount=1000, interest_rate_pct=3.65,
+                 initial_deposit={"amount": 300, "date": (TODAY - timedelta(99)).isoformat()})
+    savings.send("POST", "/deposit", {"goal_name": "Trip", "amount": 100})
+    savings.send("POST", "/deposit", {"goal_name": "Trip", "amount": 50})
+    summary = fq.get_savings_summary(savings.user_id)
+    assert summary["interest_total_eur"] == pytest.approx(3.02, abs=0.01)
+    term = savings.term()
+    goal = fq.get_savings_summary(savings.user_id)["goals"][0]
+    assert (goal["target_eur"], goal["interest_rate_pct"]) == (1000, 3.65)
+    # The payout of the term (3 %) must not change the rate of the goal.
+    commands.settle_term_account(savings.user_id, term["id"],
+                                 realized_interest_eur=5.0)
+    goal = fq.get_savings_summary(savings.user_id)["goals"][0]
+    assert (goal["balance_eur"], goal["interest_rate_pct"]) == (455, 3.65)
+
+
+def test_money_left_in_a_goal_earns_interest_after_a_term_is_opened(savings):
+    day = TODAY - timedelta(99)
+    savings.goal(interest_rate_pct=3.65, initial_deposit={
+        "amount": 500, "date": day.isoformat()})
+    commands.open_term_from_goal(savings.user_id, "Trip", "CD", 400.0, 3.0,
+                                 day, day + YEAR)
+    # 100 days at 0.01 % of the 100 € that stay in the goal.
+    assert fq.get_savings_summary(savings.user_id)["interest_total_eur"] == (
+        pytest.approx(1.0, abs=0.01))
+
+
 def test_users_cannot_read_or_change_each_other(savings):
     savings.goal()
     term, entry = savings.term(), savings.records()["entries"][-1]

@@ -448,7 +448,11 @@ def get_savings_summary(user_id: int) -> dict:
         rows = sv[sv["goal_name"] == name]
         last = rows.iloc[-1]
         bal = float(last.get("balance_eur") or 0.0)
-        tgt = float(last.get("target_eur") or 0.0)
+        # Interest, term and purchase entries can carry a target or rate of 0,
+        # so the last entry alone does not tell what the goal is set to.
+        targets = rows.loc[rows["target_eur"] > 0, "target_eur"]
+        earning = rows.loc[rows["deposited_eur"] > 0, "interest_rate"].fillna(0.0)
+        tgt = float(targets.iloc[-1]) if len(targets) else 0.0
         total_bal += bal
         # FIN-04: balances are POSTED principal, so interest is no longer
         # balance-minus-deposits. Interest shown = posted credits (rows with
@@ -459,12 +463,11 @@ def get_savings_summary(user_id: int) -> dict:
             posted_interest = float(
                 pd.to_numeric(rows.loc[mask, "deposited_eur"],
                               errors="coerce").fillna(0.0).sum())
-        pending = float(pd.to_numeric(rows.get("pending_interest_eur"),
-                                      errors="coerce").fillna(0.0).sum()) \
-            if "pending_interest_eur" in rows.columns else 0.0
+        # Every row carries the pending interest of the whole goal.
+        pending = float(last["pending_interest_eur"])
         interest_total += posted_interest + pending
         goals.append({"goal_name": name, "balance_eur": bal, "target_eur": tgt,
-                      "interest_rate_pct": float(last.get("interest_rate") or 0.0)})
+                      "interest_rate_pct": float(earning.iloc[-1]) if len(earning) else 0.0})
     return {"goals": goals, "total_balance_eur": total_bal, "interest_total_eur": interest_total}
 
 

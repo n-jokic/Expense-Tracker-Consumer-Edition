@@ -162,13 +162,13 @@ def register_portfolio_routes(
 
     @router.post("/holdings/{holding_id}/sell", response_model=MutationResponse,
                  responses=_WRITE_ERRORS)
-    def sell(holding_id: str, body: SellInput,
+    def sell(holding_id: str, body: SellInput, confirmed: bool = False,
              if_match: str | None = _IF_MATCH,
              idempotency_key: str | None = _KEY,
              user: dict[str, Any] = Depends(require_csrf)):
         return _response(actions.sell(
             int(user["user_id"]), holding_id, body.model_dump(),
-            if_match=if_match, idempotency_key=idempotency_key))
+            confirmed=confirmed, if_match=if_match, idempotency_key=idempotency_key))
 
     @router.delete("/holdings/{holding_id}", response_model=MutationResponse,
                    responses=_WRITE_ERRORS)

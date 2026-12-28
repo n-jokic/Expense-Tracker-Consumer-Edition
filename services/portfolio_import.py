@@ -9,6 +9,8 @@ import math
 from dataclasses import dataclass
 from datetime import date, datetime
 
+from domain.money import SUPPORTED_CURRENCIES
+
 
 REQUIRED = ("trade_date", "side", "symbol", "quantity", "price", "currency")
 FIELDS = REQUIRED + ("name", "fees", "tax", "fx_rate", "account_ref", "broker", "external_id")
@@ -130,7 +132,21 @@ def preview_portfolio_csv(source, *, format: str = "generic", broker: str = "", 
               parse_generic_csv(raw, broker=broker or "generic", account_ref=account_ref))
     accepted, rejected, unsupported, duplicates = [], [], [], []
     seen = {}
+    # The app has no exchange rate for these rows, so it skips them. That is
+    # safe only if no other row of the file trades the same symbol.
+    usable = {row.data["symbol"] for row in parsed
+              if row.error is None and row.data["currency"] in SUPPORTED_CURRENCIES}
     for row in parsed:
+        if row.error is None and row.data["currency"] not in SUPPORTED_CURRENCIES:
+            issue = f"currency {row.data['currency']} is not supported"
+            if row.data["symbol"] in usable:
+                rejected.append(ImportRow(
+                    row.data, row.row_number, row.raw, issue + ", and the file "
+                    f"has other trades of {row.data['symbol']}"))
+            else:
+                unsupported.append(ImportRow(row.data, row.row_number, row.raw,
+                                             issue, True))
+            continue
         if row.unsupported:
             unsupported.append(row)
         elif row.error is not None:

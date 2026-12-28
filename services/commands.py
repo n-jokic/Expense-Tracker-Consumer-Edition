@@ -250,6 +250,10 @@ class InsufficientFunds(CommandError):
     """Requested amount exceeds the available pool / spendable principal."""
 
 
+class ConfirmationRequired(CommandError):
+    """Allowed, but only after the user confirms the effect in the message."""
+
+
 def _q2(v) -> float:
     """Quantize to cents (half-up)."""
     from decimal import Decimal, ROUND_HALF_UP
@@ -393,6 +397,22 @@ def _goal_principal_eur(s, user_id: int, goal_name: str) -> float:
         Savings.goal_name == goal_name,
         Savings.is_deleted.isnot(True)).scalar()
     return round(float(val or 0.0), 2)
+
+
+def _confirm_negative(s, user_id: int, goal: str, before: tuple[float, float],
+                      confirmed: bool) -> None:
+    """Ask before a change of an entry makes a balance negative, or more
+    negative. ``before`` holds the goal balance and the unallocated cash."""
+    s.flush()
+    after = (_goal_principal_eur(s, user_id, goal),
+             _unallocated_eur_in_session(s, user_id))
+    problems = [f"{what} would be {new:,.2f} €"
+                for what, old, new in zip((f"the balance of {goal}",
+                                           "the unallocated cash"), before, after)
+                if new < -0.005 and new < old - 0.005]
+    if problems and not confirmed:
+        text = " and ".join(problems)
+        raise ConfirmationRequired(f"After this change, {text}.")
 
 
 def _session():
@@ -960,13 +980,23 @@ def settle_term_account(user_id: int, account_id: str, *,
                                  affected_ids=(str(account_id),))
         principal = _q2(float(acc.amount_eur or 0.0))
         goal = str(acc.goal_name)
+        # The payout earns the rate of the goal, not the rate of the term: a
+        # deposit sets the rate for the whole goal from its date on.
+        last_deposit = (s.query(Savings.interest_rate)
+                        .filter(Savings.user_id == user_id,
+                                Savings.goal_name == goal,
+                                Savings.is_deleted.isnot(True),
+                                Savings.deposited_eur > 0)
+                        .order_by(Savings.date.desc(), Savings.created_at.desc())
+                        .first())
+        goal_rate = float(last_deposit.interest_rate or 0.0) if last_deposit else 0.0
         pay_day = payout_date or _date.today()
 
         principal_credit = Savings(
             user_id=user_id, goal_name=goal, date=pay_day,
             deposited=float(deposited if deposited is not None else principal),
             currency=str(acc.currency or "EUR"),
-            deposited_eur=principal, interest_rate=float(acc.annual_rate or 0.0),
+            deposited_eur=principal, interest_rate=goal_rate,
             balance_eur=0.0, notes=f"Term settlement: {acc.name}",
             settlement_ref=f"{ref}:p",
         )
@@ -981,7 +1011,7 @@ def settle_term_account(user_id: int, account_id: str, *,
             s.add(Savings(
                 user_id=user_id, goal_name=goal, date=pay_day,
                 deposited=interest, currency="EUR", deposited_eur=interest,
-                interest_rate=float(acc.annual_rate or 0.0),
+                interest_rate=goal_rate,
                 balance_eur=0.0, notes=f"Term interest: {acc.name}",
                 settlement_ref=f"{ref}:i",
             ))
@@ -1319,7 +1349,8 @@ def _system_leg_owner(s, user_id: int, row) -> str | None:
 
 
 def soft_delete_savings_row_checked(user_id: int, savings_id: str,
-                                    session=None) -> CommandResult:
+                                    session=None, *,
+                                    confirmed: bool = False) -> CommandResult:
     """Soft-delete ONE savings row from the page's row editor — reject system
     legs (E4/R3): trashing a leg of another money flow would release or
     double-count money the owning flow still tracks. Ordinary deposits and
@@ -1348,8 +1379,11 @@ def soft_delete_savings_row_checked(user_id: int, savings_id: str,
                 f"This row is a system ledger row owned by the {owner} flow — "
                 "it cannot be moved to trash here (its paired ledger legs "
                 "would go out of sync). Reverse it through the owning flow.")
+        before = (_goal_principal_eur(s, user_id, row.goal_name),
+                  _unallocated_eur_in_session(s, user_id))
         row.is_deleted = True
         row.deleted_at = datetime.now(timezone.utc)
+        _confirm_negative(s, user_id, row.goal_name, before, confirmed)
         log_audit(s, user_id, "DELETE", "savings", str(row.id),
                   {"soft": True, "row_delete": True})
         if session is None:
@@ -1374,7 +1408,8 @@ _ROW_MARKER_FIELDS = {"accrual_key": "accrual marker",
 
 
 def update_savings_row_checked(user_id: int, savings_id: str,
-                               updates: dict, session=None) -> CommandResult:
+                               updates: dict, session=None, *,
+                               confirmed: bool = False) -> CommandResult:
     """Edit ONE savings row from the page's row editor — system legs keep the
     fields their owning flow depends on (E4/R3 + rework R1/R2).
 
@@ -1439,9 +1474,12 @@ def update_savings_row_checked(user_id: int, savings_id: str,
         if not clean:
             return CommandResult(changed=False, revision=None,
                                  affected_ids=(str(savings_id),))
+        before = (_goal_principal_eur(s, user_id, row.goal_name),
+                  _unallocated_eur_in_session(s, user_id))
         for k, v in clean.items():
             if hasattr(row, k):
                 setattr(row, k, v)
+        _confirm_negative(s, user_id, row.goal_name, before, confirmed)
         log_audit(s, user_id, "UPDATE", "savings", str(savings_id), clean)
         if session is None:
             s.commit()
@@ -1455,7 +1493,8 @@ def update_savings_row_checked(user_id: int, savings_id: str,
                          affected_ids=(str(savings_id),))
 
 
-def restore_savings_row_checked(user_id: int, savings_id: str) -> CommandResult:
+def restore_savings_row_checked(user_id: int, savings_id: str, *,
+                                confirmed: bool = False) -> CommandResult:
     """Restore ONE trashed savings row — reject system legs (E4 rework R3):
     the owning flow's compensating command already booked the reversal
     (e.g. a refund tombstones its wishlist debit), so resurrecting the leg
@@ -1476,8 +1515,11 @@ def restore_savings_row_checked(user_id: int, savings_id: str) -> CommandResult:
                 f"This row is a system ledger row owned by the {owner} flow — "
                 "it cannot be restored from the trash here (its reversal is "
                 "already booked; restoring it would double-count the leg).")
+        before = (_goal_principal_eur(s, user_id, row.goal_name),
+                  _unallocated_eur_in_session(s, user_id))
         row.is_deleted = False
         row.deleted_at = None
+        _confirm_negative(s, user_id, row.goal_name, before, confirmed)
         log_audit(s, user_id, "RESTORE", "savings", str(row.id),
                   {"row_restore": True})
         # In-transaction revision bump (5A-2 receipt shape): see
