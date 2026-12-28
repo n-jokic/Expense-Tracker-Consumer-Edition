@@ -10,10 +10,19 @@ would otherwise point the suite — including tests that DROP and recreate
 tables — at the live database.
 """
 
+import datetime
 import os
 import pathlib
 import tempfile
 import uuid
+
+import pytest
+import time_machine
+
+# The run starts after noon of the current day, and the clock then ticks on.
+# Otherwise a run that crosses midnight mixes two dates, because many test
+# files set TODAY once at import (NJO-27).
+time_machine.travel(datetime.datetime.now().astimezone().replace(hour=12)).start()
 
 # DSH harness runs with workspace-write sandbox: writes are only allowed
 # under the session workspace. System temp (via tempfile.mkdtemp default)
@@ -35,3 +44,12 @@ os.environ["BACKUP_DIR"] = os.path.join(_TMP, "backups")
 # tests hermetic: they never read or generate the live data/.secret_key, and
 # the test DB can always be opened by the same key.
 os.environ["EXPENSE_TRACKER_DB_KEY"] = "9f2c8e6a1b4d7f3e5c8a2b6d4f1e7c3a5b8d2f6e1a4c7b3d5f8e2a6c1b4d7f3"
+
+
+@pytest.fixture()
+def desktop():
+    """A signed-in desktop client. Imported here because db reads the
+    environment above when it is imported."""
+    from desktop_client import signed_in
+    with signed_in() as client:
+        yield client

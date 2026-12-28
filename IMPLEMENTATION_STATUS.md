@@ -97,6 +97,33 @@ Evidence: `tests/test_desktop_account.py`, `AccountSection.test.tsx`,
 | Delete a category and move its entries | yes. A move is refused if both categories have a budget in the same month |
 | Register and first-run setup | no, legacy only |
 
+### NJO-14: phones and sync conflicts
+
+Evidence: `tests/test_desktop_sync_admin.py`, `SyncSection.test.tsx`, browser
+run `desktop_ui/e2e/account.e2e.ts`.
+
+| Legacy action (`app_pages/settings.py`, Sync tab) | Desktop |
+|---|---|
+| List paired phones with the last sync | yes |
+| Pairing code with QR code and payload | yes. No idempotency key, because a stored reply would keep a second copy of the code |
+| Revoke a phone | yes. No revision, because a sync changes the row and must not block a revoke |
+| Resolve a conflict with the phone or PC version | yes. Shows the PC record as it is now, and stops if it changed after the list was read |
+
+### NJO-14: export, backup and inbox settings
+
+Evidence: `tests/test_desktop_data.py`, `DataSection.test.tsx`, browser run
+`desktop_ui/e2e/account.e2e.ts`. Not proven: the save dialog in the packaged
+Windows app (`ALLOW_DOWNLOADS` in `launcher.py`), and a real GitHub upload.
+
+| Legacy action (`app_pages/settings.py` Data tab, `app.py`) | Desktop |
+|---|---|
+| Export everything (zip) or one table (xlsx) | yes. The inbox account is no longer exported, also on the legacy page |
+| Back up the database now | yes |
+| Automatic backup once a day, on this PC and on GitHub | yes, a background loop in the launcher (`services/daily_jobs.py`) |
+| GitHub backup settings, upload now, last result | yes. The token is write-only |
+| Inbox settings (IMAP) | yes. A new server needs the password again |
+| Read order emails from the inbox | no, part of Log expense |
+
 ### NJO-14: action coverage of the savings page
 
 Every change runs in one transaction with an Idempotency-Key, and a change to
@@ -113,7 +140,7 @@ restore routes, which need the key only.
 | Progress with locked money, interest earned, average entry, projection | yes. Interest is counted once per goal |
 | Charts: balance, interest rate, projections | yes |
 | Values in the display currency | no, EUR like the rest of the Plan page |
-| Excel export | not here; planned as part of the Settings export |
+| Excel export | on the Settings page |
 
 ### NJO-14: action coverage of the portfolio page
 

@@ -1,0 +1,43 @@
+"""services/daily_jobs.py — work that must happen once a day without a click.
+
+The legacy app does this whenever a page opens (app.py). The desktop app has
+no such page run, so the launcher starts one background loop instead."""
+
+from __future__ import annotations
+
+import logging
+import threading
+
+CHECK_EVERY_S = 3600
+
+log = logging.getLogger("daily_jobs")
+
+
+def run_due_jobs() -> None:
+    """Every job checks for itself if it is due, so a second call is safe. A
+    failed job must not stop the others."""
+    import db as db_module
+    from github_backup import maybe_auto_backup
+    try:
+        db_module.init_db()
+        db_module.backup_db()
+        with db_module.get_session() as session:
+            user_ids = [row.id for row in session.query(db_module.User.id)]
+    except Exception:
+        log.exception("daily backup failed")
+        return
+    for user_id in user_ids:
+        try:
+            maybe_auto_backup(user_id, db_module.get_settings(user_id))
+        except Exception:
+            log.exception("daily jobs failed for user %s", user_id)
+
+
+def start(stop: threading.Event) -> None:
+    def loop():
+        run_due_jobs()
+        while not stop.wait(CHECK_EVERY_S):
+            run_due_jobs()
+
+    threading.Thread(target=loop, name="expense-tracker-daily-jobs",
+                     daemon=True).start()
