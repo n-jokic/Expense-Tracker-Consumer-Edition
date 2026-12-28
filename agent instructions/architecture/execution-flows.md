@@ -99,11 +99,13 @@ sequenceDiagram
 
 ---
 
-## Flow 4 — Phone Sync Push/Pull (v2) + Household Aggregate
+## Flow 4 — Phone Sync Push/Pull (v4) + Household Aggregate
+
+> The current rules for paging, the cursor and unknown fields are in `mobile/sync-transport.md`.
 
 ```mermaid
 sequenceDiagram
-  participant P as Phone PWA
+  participant P as Phone app
   participant API as api.py :8502
   participant SC as sync_core.py
   participant DB as db.py
@@ -111,15 +113,15 @@ sequenceDiagram
   API->>DB: complete_pairing(code) → token
   P->>API: POST /api/v2/sync Bearer token {since=last_sync_at, changes:[{table, id, fields}..≤500]}
   API->>SC: _auth(Bearer) → device record → parse_since(since)
-  SC->>SC: validate_fields(fields) — whitelist per FIELD_SCHEMAS, type coercion date/float/bool/str 500ch, unknown REJECT, category remap via remap_category_subcategory
+  SC->>SC: validate_fields(fields) — whitelist per FIELD_SCHEMAS, type coercion date/float/bool/str 500ch, unknown fields stored beside the record, category remap via remap_category_subcategory
   SC->>DB: atomic session — for each change: load server row, compare updated_at vs since, if server newer && values differ → add_sync_conflict (conflicts table) else apply, log_audit, touch_device_sync
   SC->>DB: bump_data_revision(user_id, include_household=true)
-  API-->>P: {applied, conflicts, snapshot:{expenses, income, savings, savings_accounts ≤5000 each}}
+  API-->>P: {applied, conflicts, snapshot of 9 tables ≤5000 rows each per page, cursor on the last page}
   P->>P: store snapshot, update last_sync_at = server-issued timestamp (never client-chosen)
   Note over DB: Settings→Sync UI lists sync_conflicts for manual resolution; household_expenses aggregates all members' expenses for the shared view
 ```
 
-Deprecated `POST /api/sync` (v1) remains but validates client-provided `sync_token` loosely — v2 is the secure path.
+The old `POST /api/sync` (v1) was removed.
 
 **Docs:** primary `connectivity/sync-and-household.md`; supporting `persistence/encryption-and-crypto.md`, `domain/currency-and-taxonomy.md`, `persistence/caching-and-revision.md`.
 

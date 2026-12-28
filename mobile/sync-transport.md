@@ -12,8 +12,8 @@ Status: **normative** for the phone client and the desktop API.
 
 ## TLS / certificate pinning trade-offs
 
-- The API can serve TLS itself: set `EXPENSE_TRACKER_TLS=1` and drop a
-  self-signed `cert.pem`/`key.pem` into `<data>/certs/`. A self-signed cert
+- The API can serve TLS itself: set `EXPENSE_TRACKER_TLS=1`. The PC creates a
+  self-signed `cert.pem`/`key.pem` in `<data>/certs/` once. A self-signed cert
   is invisible to public CAs. The current Expo client intentionally rejects
   that URL because it has no native trust-on-first-use or certificate-pinning
   module; use trusted LAN HTTP or Tailscale for the phone until that module is

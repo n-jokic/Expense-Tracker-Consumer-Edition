@@ -1,5 +1,7 @@
 # Expense Tracker — Improvement Wave: Items 12–27
 
+> **History, not updated.** This plan was finished in August 2026. Active tasks are in Linear, and the current state is in [IMPLEMENTATION_STATUS.md](./IMPLEMENTATION_STATUS.md).
+
 Baseline: HEAD 036d7e6 (819 tests green, Streamlit 1.61.1). Every item below was investigated against current code (file:line cites held in session research notes); owner decisions locked via Q&A round 2026-08-22.
 
 Progress legend: `[ ]` todo · `[~]` in progress · `[x]` done (append commit hash when landed). Each phase ends with: full pytest green + page smoke + one commit per item (feat/wix(#NN): ...).
