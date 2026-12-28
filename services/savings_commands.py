@@ -57,6 +57,8 @@ from domain.money import (MAX_AMOUNT, SUPPORTED_CURRENCIES, get_rates,
 from services.idempotency import (ClaimMode, ErrorMap, IdempotencyEngine,
                                   ReleasePolicy, canonical_request_hash,
                                   run_idempotent)
+from services.plan_commands import (PlanCommandError, require_revision, revision_guard,
+                                    row_revision)
 
 # Shared operation scopes inside mutation_idempotency (one per wire
 # endpoint, mirroring budget_commands' three scopes).
@@ -349,6 +351,22 @@ def _outcome_and_cache(result) -> tuple[SavingsOutcome, dict]:
                      "affected_ids": list(outcome.affected_ids)}
 
 
+def _goal_guard(user_id: int, goal_name: str, if_match: str | None):
+    """revision_guard for the live entries of one goal."""
+    from services.savings_edit_commands import _live_rows, goal_revision
+    return revision_guard(if_match, lambda session: goal_revision(
+        _live_rows(session, user_id, goal_name)))
+
+
+def _row_guard(model, user_id: int, row_id: str, if_match: str | None):
+    """revision_guard for one savings entry or term account."""
+    def current(session):
+        row = session.query(model).filter_by(
+            id=str(row_id), user_id=int(user_id)).first()
+        return row and row_revision(row)
+    return revision_guard(if_match, current)
+
+
 def _release(operation: str, user_id: int, key: str | None) -> None:
     if key:
         _engine(operation).release_on_failure(int(user_id), key)
@@ -538,6 +556,7 @@ def withdraw(user_id: int, *, goal_name: str, amount: float,
 
 
 def rename_goal(user_id: int, *, old_name: str, new_name: str,
+                if_match: str | None,
                 idempotency_key: str | None = None) -> SavingsOutcome:
     """Rename a goal across its Savings rows AND its SavingsAccount linkage
     (db.rename_savings_goal, which already writes the RENAME audit). Unknown
@@ -555,6 +574,7 @@ def rename_goal(user_id: int, *, old_name: str, new_name: str,
     payload = {"old_name": old_name, "new_name": new_name}
 
     def _validate():
+        require_revision(if_match)
         old = _validate_goal_name(old_name)
         new = _validate_goal_name(new_name)
         if new == old:
@@ -570,7 +590,14 @@ def rename_goal(user_id: int, *, old_name: str, new_name: str,
     def _execute(validated):
         import db as db_module
         old, new = validated
-        renamed = int(db_module.rename_savings_goal(int(user_id), old, new))
+        try:
+            renamed = int(db_module.rename_savings_goal(
+                int(user_id), old, new,
+                check=_goal_guard(user_id, old, if_match)))
+        except PlanCommandError:
+            # The revision check failed — pre-write, release is burn-safe
+            _release(RENAME_OPERATION, user_id, idempotency_key)
+            raise
         if not renamed:
             # taken (or clash-blocked) — pre-write, release is burn-safe
             _release(RENAME_OPERATION, user_id, idempotency_key)
@@ -596,7 +623,7 @@ def rename_goal(user_id: int, *, old_name: str, new_name: str,
     )
 
 
-def archive_goal(user_id: int, *, goal_name: str,
+def archive_goal(user_id: int, *, goal_name: str, if_match: str | None,
                  idempotency_key: str | None = None) -> SavingsOutcome:
     """Soft-delete a goal's rows (soft_delete_goal_checked parity): blocked
     while the goal still holds principal or active term accounts →
@@ -605,6 +632,7 @@ def archive_goal(user_id: int, *, goal_name: str,
     payload = {"goal_name": goal_name}
 
     def _validate():
+        require_revision(if_match)
         name = _validate_goal_name(goal_name)
         if not _goal_has_live_rows(user_id, name):
             raise GoalNotFound({
@@ -614,7 +642,8 @@ def archive_goal(user_id: int, *, goal_name: str,
 
     def _execute(name):
         from services import commands
-        return commands.archive_goal_checked(int(user_id), name)
+        return commands.archive_goal_checked(
+            int(user_id), name, check=_goal_guard(user_id, name, if_match))
 
     return run_idempotent(
         _engine(ARCHIVE_OPERATION), int(user_id), payload, idempotency_key,
@@ -626,6 +655,7 @@ def archive_goal(user_id: int, *, goal_name: str,
 
 def restore_row(user_id: int, savings_id: str,
                 idempotency_key: str | None = None, *,
+                if_match: str | None,
                 confirmed: bool = False) -> SavingsOutcome:
     """Restore ONE trashed savings row (restore_savings_row_checked, pure
     parity): unknown ids are the service's changed=False no-op; system-leg
@@ -638,13 +668,15 @@ def restore_row(user_id: int, savings_id: str,
         payload["confirmed"] = True
 
     def _execute(_validated):
+        from db import Savings
         from services import commands
-        return commands.restore_savings_row_checked(int(user_id),
-                                                    str(savings_id),
-                                                    confirmed=confirmed)
+        return commands.restore_savings_row_checked(
+            int(user_id), str(savings_id), confirmed=confirmed,
+            check=_row_guard(Savings, user_id, savings_id, if_match))
 
     return run_idempotent(
         _engine(RESTORE_OPERATION), int(user_id), payload, idempotency_key,
+        validate=lambda: require_revision(if_match),
         execute=_execute,
         outcome=_outcome_and_cache, decode=_decode_stored,
         on_error=_restore_or_none,
@@ -764,7 +796,8 @@ def _term_trashed(user_id: int, account_id: str) -> bool:
 
 
 def settle_term(user_id: int, account_id: str,
-                idempotency_key: str | None = None) -> SavingsOutcome:
+                idempotency_key: str | None = None, *,
+                if_match: str | None) -> SavingsOutcome:
     """Settle (withdraw) a term deposit into its goal — principal + realized
     interest, exactly once, in one transaction. The payout mirrors the
     legacy dialog (app_pages/savings.py:283-294): matured pays the full term
@@ -785,8 +818,12 @@ def settle_term(user_id: int, account_id: str,
     def _execute(_validated):
         from datetime import date as _date
 
+        from db import SavingsAccount
         from finance import calculate_term_payout
         from services import commands
+        # The check also covers the snapshot below: a term that changes after
+        # it was read has another revision.
+        check = _row_guard(SavingsAccount, user_id, account_id, if_match)
         snapshot = _term_snapshot(user_id, account_id)
         if snapshot is None:
             if _term_trashed(user_id, account_id):
@@ -796,7 +833,8 @@ def settle_term(user_id: int, account_id: str,
                 return SavingsOutcome(changed=False, revision=None,
                                       affected_ids=())
             return commands.settle_term_account(
-                int(user_id), str(account_id), realized_interest_eur=0.0)
+                int(user_id), str(account_id), realized_interest_eur=0.0,
+                check=check)
         today = _date.today()
         start = snapshot["start_date"]
         maturity = snapshot["maturity_date"]
@@ -814,10 +852,11 @@ def settle_term(user_id: int, account_id: str,
             int(user_id), str(account_id),
             realized_interest_eur=payout["interest_eur"],
             payout_date=payout_date,
-            deposited=_q2(snapshot["amount"]))
+            deposited=_q2(snapshot["amount"]), check=check)
 
     return run_idempotent(
         _engine(TERM_SETTLE_OPERATION), int(user_id), payload, idempotency_key,
+        validate=lambda: require_revision(if_match),
         execute=_execute,
         outcome=_outcome_and_cache, decode=_decode_stored,
         on_error=_map_or_none,
@@ -825,7 +864,8 @@ def settle_term(user_id: int, account_id: str,
 
 
 def archive_term(user_id: int, account_id: str,
-                 idempotency_key: str | None = None) -> SavingsOutcome:
+                 idempotency_key: str | None = None, *,
+                 if_match: str | None) -> SavingsOutcome:
     """Soft-delete a term account (commands.soft_delete_account_checked,
     exact guard message): an ACTIVE account holding value must be settled
     first — deleting it would lose track of the money. Unknown ids are the
@@ -833,13 +873,16 @@ def archive_term(user_id: int, account_id: str,
     payload = {"account_id": str(account_id)}
 
     def _execute(_validated):
+        from db import SavingsAccount
         from services import commands
-        return commands.soft_delete_account_checked(int(user_id),
-                                                    str(account_id))
+        return commands.soft_delete_account_checked(
+            int(user_id), str(account_id),
+            check=_row_guard(SavingsAccount, user_id, account_id, if_match))
 
     return run_idempotent(
         _engine(TERM_ARCHIVE_OPERATION), int(user_id), payload,
         idempotency_key,
+        validate=lambda: require_revision(if_match),
         execute=_execute,
         outcome=_outcome_and_cache, decode=_decode_stored,
         on_error=_map_or_none,
@@ -847,7 +890,8 @@ def archive_term(user_id: int, account_id: str,
 
 
 def restore_term(user_id: int, account_id: str,
-                 idempotency_key: str | None = None) -> SavingsOutcome:
+                 idempotency_key: str | None = None, *,
+                 if_match: str | None) -> SavingsOutcome:
     """Restore ONE trashed term account (commands.restore_savings_account_
     checked, exact guard messages): refuses when the linked goal no longer
     exists (the money would be orphaned) and when an ACTIVE account with
@@ -856,13 +900,16 @@ def restore_term(user_id: int, account_id: str,
     payload = {"account_id": str(account_id)}
 
     def _execute(_validated):
+        from db import SavingsAccount
         from services import commands
-        return commands.restore_savings_account_checked(int(user_id),
-                                                        str(account_id))
+        return commands.restore_savings_account_checked(
+            int(user_id), str(account_id),
+            check=_row_guard(SavingsAccount, user_id, account_id, if_match))
 
     return run_idempotent(
         _engine(TERM_RESTORE_OPERATION), int(user_id), payload,
         idempotency_key,
+        validate=lambda: require_revision(if_match),
         execute=_execute,
         outcome=_outcome_and_cache, decode=_decode_stored,
         on_error=_map_or_none,

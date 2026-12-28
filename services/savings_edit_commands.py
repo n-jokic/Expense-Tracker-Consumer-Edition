@@ -19,9 +19,10 @@ from services.plan_commands import (PlanCommandError, PlanOutcome,
 
 
 def goal_revision(rows) -> str:
-    """Digest of what a goal edit replaces: target and rate of every entry."""
+    """Digest of the amount, target and rate of every entry of a goal."""
     return canonical_request_hash(sorted(
-        [row.id, float(row.target_eur or 0.0), float(row.interest_rate or 0.0)]
+        [row.id, float(row.deposited_eur or 0.0), float(row.target_eur or 0.0),
+         float(row.interest_rate or 0.0)]
         for row in rows))
 
 
@@ -225,7 +226,8 @@ def list_records(user_id: int) -> dict:
         term_trash = [
             {"id": term.id, "name": term.name or "",
              "goal_name": term.goal_name or "",
-             "amount_eur": round(float(term.amount_eur or 0.0), 2)}
+             "amount_eur": round(float(term.amount_eur or 0.0), 2),
+             "revision": row_revision(term)}
             for term in session.query(db_module.SavingsAccount).filter(
                 db_module.SavingsAccount.user_id == int(user_id),
                 db_module.SavingsAccount.is_deleted.is_(True)).all()]

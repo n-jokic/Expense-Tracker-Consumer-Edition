@@ -41,7 +41,6 @@ No legacy page is deletion-safe. These points are open:
 |---|---|
 | Ask: AI bookings, edits and undo | NJO-14, approved, in progress |
 | Security and regression check of the final commit | NJO-15 |
-| Revision checks on budget and savings actions | NJO-55, waits for the owner's decision |
 | Transport of the phone sync on the home network | NJO-56, waits for the owner's decision |
 | A release build of the Android app would block sync over HTTP | NJO-64 |
 | Agent instruction files describe the app of August 2026 | NJO-63 |
@@ -331,8 +330,11 @@ run `desktop_ui/e2e/home.e2e.ts`.
 ### NJO-14: action coverage of the savings page
 
 Every change runs in one transaction with an Idempotency-Key, and a change to
-an existing item needs its `revision` as If-Match. Restore uses the older
-restore routes, which need the key only.
+an existing item needs its `revision` as If-Match. Since NJO-55 this is also
+true for the older routes: rename and archive a goal, settle and archive a
+term, both restores, and the budget actions (a new budget sends `new`). A
+deposit, a withdrawal and the monthly interest only add entries and need no
+revision.
 
 | Legacy action (`app_pages/savings.py`) | Desktop |
 |---|---|

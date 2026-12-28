@@ -55,10 +55,11 @@ apply_budget_proposal runs its claim, revision check, agent cap, write,
 counter tick and stored result in ONE transaction (CALLER_TXN), and the
 proposal carries a revision of the budget it was made for.
 
-For the Plan mutations, optimistic concurrency (If-Match) is NOT applicable to
-budget rows: the Budget model has no per-row revision column (db.py:484-498,
-uq_budget_scope is the only constraint) and no soft delete — the shared
-data-revision bump after each write is what desktop clients refresh on.
+Every Plan mutation needs the revision that the client read (If-Match). The
+Budget model has no revision column, so the revision is a digest of the row
+(budget_revision). A budget that does not exist yet has the revision
+NEW_BUDGET, so two clients cannot both create the same one unnoticed. A
+stored result replays before the check.
 """
 
 from __future__ import annotations
@@ -72,6 +73,7 @@ from domain.money import MAX_SAVINGS_TARGET, SUPPORTED_CURRENCIES, get_rates, to
 from services.idempotency import (ClaimMode, ErrorMap, IdempotencyEngine,
                                   ReleasePolicy, canonical_request_hash,
                                   run_idempotent, store_result_on_marker)
+from services.plan_commands import require_revision, revision_guard
 
 # Shared operation scopes inside mutation_idempotency (one per wire
 # endpoint, mirroring receipt_commands.OPERATION / 5A-1 import saves).
@@ -85,6 +87,8 @@ MAX_BUDGET_EUR = 1_000_000.0
 # Overall budget ceiling = legacy widget cap MAX_SAVINGS_TARGET
 # (app_pages/budgets.py:78-85 uses it as the number_input max_value).
 MAX_OVERALL_BUDGET_EUR = float(MAX_SAVINGS_TARGET)
+# If-Match value of a budget that does not exist yet.
+NEW_BUDGET = "new"
 
 _UNKNOWN_DETAIL = {
     "code": "IDEMPOTENCY_UNKNOWN_OUTCOME",
@@ -265,11 +269,21 @@ def _converted_eur(user_id: int, amount, currency: str,
     return budgeted_eur
 
 
+def budget_revision(budget_id: int, budgeted_eur) -> str:
+    return canonical_request_hash(
+        {"id": int(budget_id), "budgeted_eur": float(budgeted_eur or 0.0)})
+
+
+def overall_budget_revision(monthly_budget) -> str:
+    return canonical_request_hash(
+        {"monthly_budget": float(monthly_budget or 0.0)})
+
+
 # ── Commands ──────────────────────────────────────────────────────────────────
 
 def upsert_budget(user_id: int, *, year: int, month: int, category: str,
                   subcategory: str = "", amount: float = 0.0,
-                  currency: str = "EUR",
+                  currency: str = "EUR", if_match: str | None,
                   idempotency_key: str | None = None) -> BudgetSaveOutcome:
     """Upsert one monthly budget row exactly once per Idempotency-Key.
 
@@ -286,6 +300,7 @@ def upsert_budget(user_id: int, *, year: int, month: int, category: str,
                "currency": currency}
 
     def _validate():
+        require_revision(if_match)
         code = _validate_currency(currency)
         yr, mo = _validate_period(year, month)
         cat = str(category or "").strip()
@@ -306,10 +321,20 @@ def upsert_budget(user_id: int, *, year: int, month: int, category: str,
     def _execute(validated):
         yr, mo, cat, sub, budgeted_eur = validated
         import db as db_module
-        row_id = db_module.add_budget(int(user_id), {
-            "year": yr, "month": mo, "category": cat, "subcategory": sub,
-            "budgeted_eur": budgeted_eur,
-        })
+
+        def current(session):
+            row = session.query(db_module.Budget).filter_by(
+                user_id=int(user_id), year=yr, month=mo, category=cat,
+                subcategory=sub).first()
+            return (NEW_BUDGET if row is None
+                    else budget_revision(row.id, row.budgeted_eur))
+
+        with db_module.get_session() as session:
+            revision_guard(if_match, current)(session)
+            row_id = db_module.add_budget(int(user_id), {
+                "year": yr, "month": mo, "category": cat, "subcategory": sub,
+                "budgeted_eur": budgeted_eur,
+            }, session=session)
         return row_id, int(db_module.bump_data_revision(int(user_id)))
 
     return run_idempotent(
@@ -323,7 +348,8 @@ def upsert_budget(user_id: int, *, year: int, month: int, category: str,
 
 
 def delete_budget_checked(user_id: int, budget_id: int,
-                          idempotency_key: str | None = None
+                          idempotency_key: str | None = None, *,
+                          if_match: str | None
                           ) -> BudgetSaveOutcome:
     """Hard-delete one owned budget row exactly once per Idempotency-Key.
 
@@ -342,7 +368,15 @@ def delete_budget_checked(user_id: int, budget_id: int,
 
     def _execute(_validated):
         import db as db_module
-        deleted = bool(db_module.delete_budget(int(user_id), int(budget_id)))
+
+        def current(session):
+            row = session.query(db_module.Budget).filter_by(
+                id=int(budget_id), user_id=int(user_id)).first()
+            return row and budget_revision(row.id, row.budgeted_eur)
+
+        deleted = bool(db_module.delete_budget(
+            int(user_id), int(budget_id),
+            check=revision_guard(if_match, current)))
         if not deleted:
             # The claim is released for this pre-write rejection (the hard
             # delete is idempotent: a retry gets the same 404) — the shared
@@ -354,6 +388,7 @@ def delete_budget_checked(user_id: int, budget_id: int,
 
     return run_idempotent(
         _engine(DELETE_OPERATION), int(user_id), payload, idempotency_key,
+        validate=lambda: require_revision(if_match),
         execute=_execute,
         outcome=lambda revision: _outcome_and_cache(
             True, revision, (str(int(budget_id)),)),
@@ -362,7 +397,7 @@ def delete_budget_checked(user_id: int, budget_id: int,
 
 
 def set_overall_budget(user_id: int, *, amount: float,
-                       currency: str = "EUR",
+                       currency: str = "EUR", if_match: str | None,
                        idempotency_key: str | None = None
                        ) -> BudgetSaveOutcome:
     """Set or CLEAR the overall monthly budget (legacy budgets.py:75-96).
@@ -382,6 +417,7 @@ def set_overall_budget(user_id: int, *, amount: float,
     payload = {"amount": amount, "currency": currency}
 
     def _validate():
+        require_revision(if_match)
         try:
             value = float(amount)
         except (TypeError, ValueError) as exc:
@@ -397,8 +433,17 @@ def set_overall_budget(user_id: int, *, amount: float,
 
     def _execute(monthly_budget):
         import db as db_module
-        db_module.save_settings(int(user_id),
-                                {"monthly_budget": monthly_budget})
+
+        def current(session):
+            stored = session.query(db_module.UserSettings.monthly_budget).filter_by(
+                user_id=int(user_id)).scalar()
+            return overall_budget_revision(stored)
+
+        with db_module.get_session() as session:
+            revision_guard(if_match, current)(session)
+            db_module.save_settings(int(user_id),
+                                    {"monthly_budget": monthly_budget},
+                                    session=session)
         return int(db_module.bump_data_revision(int(user_id)))
 
     return run_idempotent(
@@ -547,6 +592,7 @@ def list_budget_rows(user_id: int, year: int | None = None,
         "category": str(row["category"] or ""),
         "subcategory": str(row["subcategory"] or ""),
         "budgeted_eur": round(float(row["budgeted_eur"] or 0.0), 2),
+        "revision": budget_revision(row["id"], row["budgeted_eur"]),
         "spent_eur": round(spent.get(
             (int(row["year"]), int(row["month"]), row["category"],
              str(row["subcategory"] or "")), 0.0), 2),

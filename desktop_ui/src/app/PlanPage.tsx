@@ -24,11 +24,17 @@ const SAVINGS_CONFLICT_HINT = 'The operation may have already succeeded — chec
 // GOAL_NAME_TAKEN must surface verbatim without the replay hint.
 const IDEMPOTENCY_CONFLICT_CODES = new Set(['IDEMPOTENCY_UNKNOWN_OUTCOME', 'IDEMPOTENCY_KEY_REUSED']);
 
+// The data changed after this page read it. Nothing was saved, so the page
+// shows the current data for the next try.
+function isRevisionConflict(reason: unknown): boolean {
+  return (reason as { code?: string }).code === 'PLAN_REVISION_CONFLICT';
+}
+
 function actionErrorMessage(reason: unknown, fallback: string): string {
   const message = reason instanceof Error ? reason.message : fallback;
   const status = (reason as { status?: number }).status;
   if (status === 404) return `${message} ${NOT_FOUND_HINT}`;
-  if (status === 409) return `${message} ${CONFLICT_HINT}`;
+  if (status === 409 && !isRevisionConflict(reason)) return `${message} ${CONFLICT_HINT}`;
   return message;
 }
 
@@ -225,7 +231,7 @@ export function PlanPage({ client, live, csrfToken }: {
 
   async function saveBudget(event: FormEvent) {
     event.preventDefault();
-    if (!csrfToken || !category.trim() || !(Number(amount) > 0)) return;
+    if (!csrfToken || !budgets || !category.trim() || !(Number(amount) > 0)) return;
     setBusy(true);
     setFormError(null);
     setSavedMessage(null);
@@ -234,14 +240,17 @@ export function PlanPage({ client, live, csrfToken }: {
       year: Number(year), month: Number(month), category: category.trim(),
       subcategory, amount: Number(amount), currency,
     };
+    const saved = budgets.rows.find((row) => row.year === body.year && row.month === body.month
+      && row.category === body.category && row.subcategory === body.subcategory);
     try {
       const result = await withOperationKey(operationKeys, scope, () =>
-        client.upsertBudget(body, csrfToken, operationKey(scope)));
+        client.upsertBudget(body, csrfToken, saved?.revision ?? 'new', operationKey(scope)));
       setSavedMessage(result.message || `Budget saved for ${body.category}.`);
       setAmount('');
       await Promise.all([refreshBudgetRows(), refreshPlanSummary()]);
       releaseOperationKey(scope);
     } catch (reason) {
+      if (isRevisionConflict(reason)) await refreshBudgetRows();
       setFormError(actionErrorMessage(reason, 'Could not save the budget.'));
     } finally {
       setBusy(false);
@@ -252,7 +261,7 @@ export function PlanPage({ client, live, csrfToken }: {
     event.preventDefault();
     // 0 is valid here: it clears the overall monthly budget (legacy parity).
     // The category form above stays strictly > 0.
-    if (!csrfToken || overallAmount.trim() === '' || !(Number(overallAmount) >= 0)) return;
+    if (!csrfToken || !budgets || overallAmount.trim() === '' || !(Number(overallAmount) >= 0)) return;
     setOverallBusy(true);
     setFormError(null);
     setSavedMessage(null);
@@ -262,7 +271,7 @@ export function PlanPage({ client, live, csrfToken }: {
       const result = await withOperationKey(operationKeys, scope, () =>
         client.setOverallBudget(
           { amount: Number(overallAmount), currency: overallCurrency },
-          csrfToken, operationKey(scope),
+          csrfToken, budgets.overall_budget_revision, operationKey(scope),
         ));
       setSavedMessage(result.message
         || (clearing ? 'Overall monthly budget cleared.' : 'Overall monthly budget saved.'));
@@ -270,6 +279,7 @@ export function PlanPage({ client, live, csrfToken }: {
       await Promise.all([refreshBudgetRows(), refreshPlanSummary()]);
       releaseOperationKey(scope);
     } catch (reason) {
+      if (isRevisionConflict(reason)) await refreshBudgetRows();
       setFormError(actionErrorMessage(reason, 'Could not save the overall monthly budget.'));
     } finally {
       setOverallBusy(false);
@@ -284,13 +294,13 @@ export function PlanPage({ client, live, csrfToken }: {
     const scope = `delete:${row.id}`;
     try {
       const result = await withOperationKey(operationKeys, scope, () =>
-        client.deleteBudget(row.id, csrfToken, operationKey(scope)));
+        client.deleteBudget(row.id, csrfToken, row.revision, operationKey(scope)));
       setSavedMessage(result.message || `Budget deleted for ${row.category}.`);
       await Promise.all([refreshBudgetRows(), refreshPlanSummary()]);
       releaseOperationKey(scope);
     } catch (reason) {
       // A 404 means the row is already gone from the ledger — resync the table.
-      if ((reason as { status?: number }).status === 404) {
+      if ((reason as { status?: number }).status === 404 || isRevisionConflict(reason)) {
         await refreshBudgetRows();
       }
       setFormError(actionErrorMessage(reason, 'Could not delete the budget.'));
@@ -401,19 +411,22 @@ export function PlanPage({ client, live, csrfToken }: {
     const newName = renameName.trim();
     if (newName === '' || newName === activeGoalForm.goal) return;
     const { goal } = activeGoalForm;
+    const revision = savings?.goals.find((item) => item.goal_name === goal)?.revision;
+    if (revision === undefined) return;
     const scope = `savings-rename:${goal}`;
     setSavingsBusyScope(scope);
     setFormError(null);
     setSavedMessage(null);
     try {
       const result = await withOperationKey(operationKeys, scope, () =>
-        client.renameSavingsGoal({ old_name: goal, new_name: newName }, csrfToken, operationKey(scope)));
+        client.renameSavingsGoal({ old_name: goal, new_name: newName }, csrfToken, revision, operationKey(scope)));
       setSavedMessage(result.message || `Goal renamed to ${newName}.`);
       setActiveGoalForm(null);
       await Promise.all([refreshSavingsGoals(), refreshPlanSummary()]);
       releaseOperationKey(scope);
     } catch (reason) {
       // GOAL_NAME_TAKEN is a plain domain conflict: verbatim, no replay hint.
+      if (isRevisionConflict(reason)) await refreshSavingsGoals();
       setFormError(savingsActionErrorMessage(reason, 'Could not rename the savings goal.'));
     } finally {
       setSavingsBusyScope(null);
@@ -428,13 +441,14 @@ export function PlanPage({ client, live, csrfToken }: {
     setSavedMessage(null);
     try {
       const result = await withOperationKey(operationKeys, scope, () =>
-        client.archiveSavingsGoal({ goal_name: goal.goal_name }, csrfToken, operationKey(scope)));
+        client.archiveSavingsGoal({ goal_name: goal.goal_name }, csrfToken, goal.revision, operationKey(scope)));
       setSavedMessage(result.message || `Savings goal ${goal.goal_name} archived.`);
       setActiveGoalForm(null);
       await Promise.all([refreshSavingsGoals(), refreshPlanSummary()]);
       releaseOperationKey(scope);
     } catch (reason) {
       // GOAL_NOT_EMPTY (422) carries the service message listing what blocks.
+      if (isRevisionConflict(reason)) await refreshSavingsGoals();
       setFormError(savingsActionErrorMessage(reason, 'Could not archive the savings goal.'));
     } finally {
       setSavingsBusyScope(null);
@@ -496,11 +510,12 @@ export function PlanPage({ client, live, csrfToken }: {
     setSavedMessage(null);
     try {
       const result = await withOperationKey(operationKeys, scope, () =>
-        client.settleSavingsTerm(term.id, csrfToken, operationKey(scope)));
+        client.settleSavingsTerm(term.id, csrfToken, term.revision, operationKey(scope)));
       setSavedMessage(result.message || `Term deposit ${term.name} settled.`);
       await Promise.all([refreshSavingsTerms(), refreshSavingsGoals(), refreshPlanSummary()]);
       releaseOperationKey(scope);
     } catch (reason) {
+      if (isRevisionConflict(reason)) await refreshSavingsTerms();
       setFormError(savingsActionErrorMessage(reason, 'Could not settle the term deposit.'));
     } finally {
       setTermBusyScope(null);
@@ -515,12 +530,13 @@ export function PlanPage({ client, live, csrfToken }: {
     setSavedMessage(null);
     try {
       const result = await withOperationKey(operationKeys, scope, () =>
-        client.archiveSavingsTerm(term.id, csrfToken, operationKey(scope)));
+        client.archiveSavingsTerm(term.id, csrfToken, term.revision, operationKey(scope)));
       setSavedMessage(result.message || `Term deposit ${term.name} archived.`);
       await Promise.all([refreshSavingsTerms(), refreshPlanSummary()]);
       releaseOperationKey(scope);
     } catch (reason) {
       // The active-term guard (422) names the blocked amount in its message.
+      if (isRevisionConflict(reason)) await refreshSavingsTerms();
       setFormError(savingsActionErrorMessage(reason, 'Could not archive the term deposit.'));
     } finally {
       setTermBusyScope(null);
@@ -593,7 +609,7 @@ export function PlanPage({ client, live, csrfToken }: {
         <select id="budget-currency" value={currency} onChange={(event) => setCurrency(event.target.value)}>
           {currencyOptions(currency).map((option) => <option key={option} value={option}>{option}</option>)}
         </select>
-        <button type="submit" disabled={!csrfToken || busy || !category || !(Number(amount) > 0)}>
+        <button type="submit" disabled={!csrfToken || !budgets || busy || !category || !(Number(amount) > 0)}>
           {busy ? 'Saving…' : 'Save budget'}
         </button>
       </form>
@@ -613,7 +629,7 @@ export function PlanPage({ client, live, csrfToken }: {
         </select>
         <button
           type="submit"
-          disabled={!csrfToken || overallBusy || overallAmount.trim() === '' || !(Number(overallAmount) >= 0)}
+          disabled={!csrfToken || !budgets || overallBusy || overallAmount.trim() === '' || !(Number(overallAmount) >= 0)}
         >
           {overallBusy ? 'Saving…' : 'Save overall budget'}
         </button>

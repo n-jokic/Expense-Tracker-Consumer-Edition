@@ -2934,18 +2934,21 @@ def restore_savings(user_id, savings_id):
 
 # ── Savings goal helpers (goal-wide edits) ────────────────────────────────────
 
-def rename_savings_goal(user_id, old_name, new_name):
+def rename_savings_goal(user_id, old_name, new_name, check=None):
     """Rename a goal across its entries AND its term-deposit accounts.
 
     Returns the number of rows renamed, or 0 when the new name is empty,
     unchanged, or already taken by another goal (renaming into an existing
-    goal would silently merge the two histories).
+    goal would silently merge the two histories). ``check(session)`` runs
+    first in the transaction and may raise.
     """
     from sqlalchemy import func as _func
     new_name = (new_name or "").strip()
     if not new_name or new_name == old_name:
         return 0
     with get_session() as s:
+        if check is not None:
+            check(s)
         clash = (s.query(Savings)
                  .filter(Savings.user_id == user_id,
                          Savings.goal_name != old_name,
@@ -3459,8 +3462,10 @@ def add_budget(user_id, row, session=None):
         return obj.id
 
 
-def delete_budget(user_id, budget_id):
+def delete_budget(user_id, budget_id, check=None):
     with get_session() as s:
+        if check is not None:
+            check(s)
         obj = s.query(Budget).filter(Budget.id == budget_id, Budget.user_id == user_id).first()
         if not obj:
             return False

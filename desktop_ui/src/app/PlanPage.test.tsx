@@ -35,7 +35,7 @@ const bootstrap: Bootstrap = {
 
 const budgetRow = {
   id: 7, year: 2026, month: 9, category: 'Housing & Utilities',
-  subcategory: '', budgeted_eur: 1200, spent_eur: 300,
+  subcategory: '', budgeted_eur: 1200, spent_eur: 300, revision: 'rev-b',
 };
 
 const savingsData: PlanSavingsGoalsResponse = {
@@ -65,7 +65,7 @@ const recurringTemplate = {
 };
 
 function emptyBudgets(): PlanBudgetsResponse {
-  return { rows: [], overall_budget_eur: 0, month_spent_eur: 0 };
+  return { rows: [], overall_budget_eur: 0, overall_budget_revision: 'rev-o', month_spent_eur: 0 };
 }
 
 function renderPlanPage(client: ApiClient) {
@@ -152,10 +152,37 @@ describe('PlanPage', () => {
     await waitFor(() => expect(client.upsertBudget).toHaveBeenCalledWith({
       year: new Date().getFullYear(), month: new Date().getMonth() + 1,
       category: 'Groceries', subcategory: 'Supermarket', amount: 150, currency: 'EUR',
-    }, 'csrf-token', expect.any(String)));
+    }, 'csrf-token', 'new', expect.any(String)));
     expect(await screen.findByText('Budget saved for Groceries.')).toBeInTheDocument();
     await waitFor(() => expect(client.planBudgets).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(client.plan).toHaveBeenCalledTimes(2));
+  });
+
+  it('shows the current data after a change was refused as out of date, and then saves over it', async () => {
+    const now = new Date();
+    const shown = {
+      ...budgetRow, year: now.getFullYear(), month: now.getMonth() + 1, category: 'Groceries',
+    };
+    const client = baseClient({
+      planBudgets: vi.fn()
+        .mockResolvedValueOnce({ ...emptyBudgets(), rows: [shown] })
+        .mockResolvedValue({ ...emptyBudgets(), rows: [{ ...shown, budgeted_eur: 250, revision: 'rev-c' }] }),
+      upsertBudget: vi.fn()
+        .mockRejectedValueOnce(Object.assign(new Error('This was changed elsewhere.'), { status: 409, code: 'PLAN_REVISION_CONFLICT' }))
+        .mockResolvedValueOnce({ changed: true, revision: 3, affected_ids: ['7'], undo_token: null, message: 'Budget saved.' }),
+    });
+    await openPlanPage(client);
+    fireEvent.change(screen.getByLabelText('Budget amount'), { target: { value: '150' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save budget' }));
+
+    expect(await screen.findByRole('alert', { name: 'This was changed elsewhere.' })).toBeInTheDocument();
+    expect(screen.queryByText(/may have already succeeded/)).toBeNull();
+    expect(screen.getByRole('table', { name: 'Budget rows' })).toHaveTextContent('€250.00');
+    expect(screen.getByLabelText('Budget amount')).toHaveValue(150);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Save budget' }));
+    expect(await screen.findByText('Budget saved.')).toBeInTheDocument();
+    expect(vi.mocked(client.upsertBudget).mock.calls.map((call) => call[2])).toEqual(['rev-b', 'rev-c']);
   });
 
   it('resets the subcategory when the category changes and offers its own subcategories', async () => {
@@ -235,7 +262,7 @@ describe('PlanPage', () => {
     expect(client.deleteBudget).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: 'Confirm: delete Housing & Utilities budget for September 2026' }));
 
-    await waitFor(() => expect(client.deleteBudget).toHaveBeenCalledWith(7, 'csrf-token', expect.any(String)));
+    await waitFor(() => expect(client.deleteBudget).toHaveBeenCalledWith(7, 'csrf-token', 'rev-b', expect.any(String)));
     await waitFor(() => expect(screen.getByRole('alert', { name: /Budget row not found/ })).toBeInTheDocument());
     expect(screen.getByText(/possibly already deleted/)).toBeInTheDocument();
     await waitFor(() => expect(client.planBudgets).toHaveBeenCalledTimes(2));
@@ -259,7 +286,7 @@ describe('PlanPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save overall budget' }));
 
     await waitFor(() => expect(client.setOverallBudget).toHaveBeenCalledWith(
-      { amount: 2400, currency: 'EUR' }, 'csrf-token', expect.any(String),
+      { amount: 2400, currency: 'EUR' }, 'csrf-token', 'rev-o', expect.any(String),
     ));
     expect(await screen.findByText('Overall monthly budget saved.')).toBeInTheDocument();
     await waitFor(() => expect(client.plan).toHaveBeenCalledTimes(2));
@@ -280,7 +307,7 @@ describe('PlanPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Save overall budget' }));
 
     await waitFor(() => expect(client.setOverallBudget).toHaveBeenCalledWith(
-      { amount: 0, currency: 'EUR' }, 'csrf-token', expect.any(String),
+      { amount: 0, currency: 'EUR' }, 'csrf-token', 'rev-o', expect.any(String),
     ));
     expect(await screen.findByText('Overall monthly budget cleared.')).toBeInTheDocument();
   });
@@ -312,12 +339,12 @@ describe('PlanPage', () => {
     await waitFor(() => expect(screen.getByRole('alert', { name: 'Amount must be greater than 0.' })).toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: 'Save budget' }));
     await waitFor(() => expect(upsertBudget).toHaveBeenCalledTimes(2));
-    expect(upsertBudget.mock.calls[0][2]).toBeTruthy();
-    expect(upsertBudget.mock.calls[0][2]).not.toBe(upsertBudget.mock.calls[1][2]);
+    expect(upsertBudget.mock.calls[0][3]).toBeTruthy();
+    expect(upsertBudget.mock.calls[0][3]).not.toBe(upsertBudget.mock.calls[1][3]);
 
     fireEvent.click(screen.getByRole('button', { name: 'Save budget' }));
     await waitFor(() => expect(upsertBudget).toHaveBeenCalledTimes(3));
-    expect(upsertBudget.mock.calls[1][2]).toBe(upsertBudget.mock.calls[2][2]);
+    expect(upsertBudget.mock.calls[1][3]).toBe(upsertBudget.mock.calls[2][3]);
     expect(await screen.findByText('Budget saved.')).toBeInTheDocument();
   });
 
@@ -506,7 +533,7 @@ describe('PlanPage savings money-flow', () => {
     fireEvent.click(within(renameForm).getByRole('button', { name: 'Save name' }));
 
     await waitFor(() => expect(renameSavingsGoal).toHaveBeenCalledWith(
-      { old_name: 'Emergency', new_name: 'Buffer' }, 'csrf-token', expect.any(String),
+      { old_name: 'Emergency', new_name: 'Buffer' }, 'csrf-token', 'rev-g', expect.any(String),
     ));
     await waitFor(() => expect(screen.getByRole('alert', { name: 'Goal name already taken' })).toBeInTheDocument());
     expect(screen.queryByText(/may have already succeeded/)).toBeNull();
@@ -529,7 +556,7 @@ describe('PlanPage savings money-flow', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Archive Emergency' }));
     await waitFor(() => expect(archiveSavingsGoal).toHaveBeenCalledWith(
-      { goal_name: 'Emergency' }, 'csrf-token', expect.any(String),
+      { goal_name: 'Emergency' }, 'csrf-token', 'rev-g', expect.any(String),
     ));
     await waitFor(() => expect(screen.getByRole('alert', { name: blocker })).toBeInTheDocument());
 
@@ -681,7 +708,7 @@ describe('PlanPage term deposits', () => {
       changed: true, revision: 18, affected_ids: ['term-1'],
       undo_token: null, message: 'Term deposit settled.',
     });
-    await waitFor(() => expect(settleSavingsTerm).toHaveBeenCalledWith('term-1', 'csrf-token', expect.any(String)));
+    await waitFor(() => expect(settleSavingsTerm).toHaveBeenCalledWith('term-1', 'csrf-token', 'rev-t', expect.any(String)));
     expect(await screen.findByText('Term deposit settled.')).toBeInTheDocument();
     await waitFor(() => expect(client.savingsTerms).toHaveBeenCalledTimes(2));
     await waitFor(() => expect(client.savingsGoals).toHaveBeenCalledTimes(2));
@@ -701,7 +728,7 @@ describe('PlanPage term deposits', () => {
     await screen.findByRole('table', { name: 'Term deposits' });
 
     fireEvent.click(screen.getByRole('button', { name: 'Archive CD-12' }));
-    await waitFor(() => expect(archiveSavingsTerm).toHaveBeenCalledWith('term-1', 'csrf-token', expect.any(String)));
+    await waitFor(() => expect(archiveSavingsTerm).toHaveBeenCalledWith('term-1', 'csrf-token', 'rev-t', expect.any(String)));
     await waitFor(() => expect(screen.getByRole('alert', { name: blocker })).toBeInTheDocument());
     expect(screen.queryByText(/may have already succeeded/)).toBeNull();
 

@@ -261,8 +261,8 @@ describe('desktop API client', () => {
     vi.stubGlobal('fetch', fetchMock);
     const client = createApiClient('http://127.0.0.1:9000');
     const body = { year: 2026, month: 9, category: 'Groceries', subcategory: '', amount: 150, currency: 'EUR' };
-    await client.upsertBudget(body, 'csrf');
-    await client.upsertBudget(body, 'csrf', 'plan-upsert-1');
+    await client.upsertBudget(body, 'csrf', 'rev-1');
+    await client.upsertBudget(body, 'csrf', 'rev-1', 'plan-upsert-1');
     const [withoutKey, withKey] = fetchMock.mock.calls;
     expect(withoutKey[0]).toBe('http://127.0.0.1:9000/api/web/v1/plan/budgets');
     expect(withoutKey[1]).toMatchObject({ method: 'POST', credentials: 'include' });
@@ -270,6 +270,7 @@ describe('desktop API client', () => {
     expect(withKey[0]).toBe('http://127.0.0.1:9000/api/web/v1/plan/budgets');
     expect(withKey[1].headers).toMatchObject({
       'Content-Type': 'application/json', 'X-CSRF-Token': 'csrf', 'Idempotency-Key': 'plan-upsert-1',
+      'If-Match': 'rev-1',
     });
     expect(JSON.parse(String(withKey[1].body))).toEqual(body);
   });
@@ -284,14 +285,14 @@ describe('desktop API client', () => {
       }), { status: 200 }));
     vi.stubGlobal('fetch', fetchMock);
     const client = createApiClient('http://127.0.0.1:9000');
-    await expect(client.deleteBudget(17, 'csrf', 'plan-delete-1')).rejects.toMatchObject({
+    await expect(client.deleteBudget(17, 'csrf', 'rev-1', 'plan-delete-1')).rejects.toMatchObject({
       status: 404, message: 'Budget row not found',
     });
-    await client.deleteBudget(17, 'csrf', 'plan-delete-2');
+    await client.deleteBudget(17, 'csrf', 'rev-1', 'plan-delete-2');
     const [failed, ok] = fetchMock.mock.calls;
     expect(failed[0]).toBe('http://127.0.0.1:9000/api/web/v1/plan/budgets/17');
     expect(failed[1]).toMatchObject({ method: 'DELETE', credentials: 'include' });
-    expect(failed[1].headers).toMatchObject({ 'X-CSRF-Token': 'csrf', 'Idempotency-Key': 'plan-delete-1' });
+    expect(failed[1].headers).toMatchObject({ 'X-CSRF-Token': 'csrf', 'Idempotency-Key': 'plan-delete-1', 'If-Match': 'rev-1' });
     expect(ok[1].headers).toMatchObject({ 'Idempotency-Key': 'plan-delete-2' });
   });
 
@@ -302,12 +303,13 @@ describe('desktop API client', () => {
       }), { status: 200 }),
     );
     vi.stubGlobal('fetch', fetchMock);
-    await createApiClient('http://127.0.0.1:9000').setOverallBudget({ amount: 2400, currency: 'EUR' }, 'csrf', 'overall-1');
+    await createApiClient('http://127.0.0.1:9000').setOverallBudget({ amount: 2400, currency: 'EUR' }, 'csrf', 'rev-1', 'overall-1');
     const [url, init] = fetchMock.mock.calls[0];
     expect(url).toBe('http://127.0.0.1:9000/api/web/v1/plan/budgets/overall');
     expect(init).toMatchObject({ method: 'POST', credentials: 'include' });
     expect(init.headers).toMatchObject({
       'Content-Type': 'application/json', 'X-CSRF-Token': 'csrf', 'Idempotency-Key': 'overall-1',
+      'If-Match': 'rev-1',
     });
     expect(JSON.parse(String(init.body))).toEqual({ amount: 2400, currency: 'EUR' });
   });
@@ -385,10 +387,10 @@ describe('desktop API client', () => {
       }), { status: 200 })));
     vi.stubGlobal('fetch', fetchMock);
     const client = createApiClient('http://127.0.0.1:9000');
-    await client.renameSavingsGoal({ old_name: 'House', new_name: 'Home' }, 'csrf', 'sav-rename-1');
-    await client.archiveSavingsGoal({ goal_name: 'Home' }, 'csrf', 'sav-archive-1');
+    await client.renameSavingsGoal({ old_name: 'House', new_name: 'Home' }, 'csrf', 'rev-1', 'sav-rename-1');
+    await client.archiveSavingsGoal({ goal_name: 'Home' }, 'csrf', 'rev-1', 'sav-archive-1');
     await client.withdrawFromSavings({ goal_name: 'Home', amount: 25, currency: 'EUR' }, 'csrf');
-    await client.restoreSavingsRow('row/9', 'csrf', 'sav-restore-1');
+    await client.restoreSavingsRow('row/9', 'csrf', 'rev-1', 'sav-restore-1');
     const [rename, archive, withdraw, restore] = fetchMock.mock.calls;
     expect(rename[0]).toBe('http://127.0.0.1:9000/api/web/v1/plan/savings/goals/rename');
     expect(JSON.parse(String(rename[1].body))).toEqual({ old_name: 'House', new_name: 'Home' });
@@ -397,6 +399,9 @@ describe('desktop API client', () => {
     expect(withdraw[0]).toBe('http://127.0.0.1:9000/api/web/v1/plan/savings/withdraw');
     expect((withdraw[1].headers as Record<string, string>)['Idempotency-Key']).toBeUndefined();
     expect(restore[0]).toBe('http://127.0.0.1:9000/api/web/v1/plan/savings/rows/row%2F9/restore');
+    for (const [, init] of [rename, archive, restore]) {
+      expect(init.headers).toMatchObject({ 'If-Match': 'rev-1' });
+    }
     for (const call of fetchMock.mock.calls) {
       expect(call[1]).toMatchObject({ method: 'POST', credentials: 'include' });
       expect(call[1].headers).toMatchObject({ 'X-CSRF-Token': 'csrf' });
@@ -482,16 +487,16 @@ describe('desktop API client', () => {
       }), { status: 200 })));
     vi.stubGlobal('fetch', fetchMock);
     const client = createApiClient('http://127.0.0.1:9000');
-    await client.settleSavingsTerm('term/9', 'csrf', 'term-settle-1');
-    await client.archiveSavingsTerm('term/9', 'csrf', 'term-archive-1');
-    await client.restoreSavingsTerm('term/9', 'csrf', 'term-restore-1');
+    await client.settleSavingsTerm('term/9', 'csrf', 'rev-1', 'term-settle-1');
+    await client.archiveSavingsTerm('term/9', 'csrf', 'rev-1', 'term-archive-1');
+    await client.restoreSavingsTerm('term/9', 'csrf', 'rev-1', 'term-restore-1');
     const [settle, archive, restore] = fetchMock.mock.calls;
     expect(settle[0]).toBe('http://127.0.0.1:9000/api/web/v1/plan/savings/terms/term%2F9/settle');
     expect(archive[0]).toBe('http://127.0.0.1:9000/api/web/v1/plan/savings/terms/term%2F9/archive');
     expect(restore[0]).toBe('http://127.0.0.1:9000/api/web/v1/plan/savings/terms/term%2F9/restore');
     for (const call of fetchMock.mock.calls) {
       expect(call[1]).toMatchObject({ method: 'POST', credentials: 'include' });
-      expect(call[1].headers).toMatchObject({ 'X-CSRF-Token': 'csrf' });
+      expect(call[1].headers).toMatchObject({ 'X-CSRF-Token': 'csrf', 'If-Match': 'rev-1' });
       expect(JSON.parse(String(call[1].body))).toEqual({});
     }
   });

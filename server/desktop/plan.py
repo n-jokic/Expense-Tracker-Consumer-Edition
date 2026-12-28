@@ -5,7 +5,8 @@ core money flows (goal list, create-by-first-deposit, rename, archive,
 deposit, withdraw, row restore) and Wave 5E-1 savings terms & interest
 (term list, open, settle, archive, restore, monthly interest posting).
 
-Mutations are CSRF-guarded, accept an OPTIONAL Idempotency-Key and
+Mutations are CSRF-guarded, accept an OPTIONAL Idempotency-Key, need the
+revision of the data they change (If-Match, except for new entries) and
 delegate to services/budget_commands.py / services/savings_commands.py,
 which own the ENTIRE durable idempotency lifecycle (claim-first, replay,
 release-on-failure) — this module holds no sessions and no ORM references,
@@ -28,6 +29,7 @@ from domain.errors import error_responses as _error_responses
 from services import budget_commands
 from services import finance_queries as finance
 from services import savings_commands
+from services.plan_commands import PlanCommandError
 from .activity_mutations import MutationResponse
 from .contracts import ErrorResponse, RowId
 from .home_activity import PeriodResponse, _period
@@ -35,10 +37,12 @@ from .home_activity import PeriodResponse, _period
 _ERROR_RESPONSES = {status: {"model": ErrorResponse}
                     for status in (401, 404, 405, 422, 500)}
 _MUTATION_ERROR_RESPONSES = _error_responses(
-    401, 403, 404, 405, 409, 422, 500)
+    401, 403, 404, 405, 409, 422, 428, 500)
 # Savings mutations add 400 (IDEMPOTENCY_KEY_INVALID) to the mutation set.
 _SAVINGS_MUTATION_ERROR_RESPONSES = _error_responses(
-    400, 401, 403, 404, 405, 409, 422, 500)
+    400, 401, 403, 404, 405, 409, 422, 428, 500)
+
+_IF_MATCH = Header(default=None, alias="If-Match")
 
 # Transport bound only (mirrors the receipt item cap): rows are one per
 # (user, year, month, category, subcategory), so 500 is generous; capping
@@ -199,6 +203,7 @@ class BudgetRow(BaseModel):
     subcategory: str
     budgeted_eur: float
     spent_eur: float
+    revision: str
 
 
 class BudgetRowsResponse(BaseModel):
@@ -207,6 +212,7 @@ class BudgetRowsResponse(BaseModel):
     rows: list[BudgetRow] = Field(max_length=_MAX_BUDGET_ROWS)
     # The overall monthly budget (0 = none) and all spending of this month.
     overall_budget_eur: float
+    overall_budget_revision: str
     month_spent_eur: float
 
 
@@ -366,13 +372,15 @@ def _big_purchases(frame: pd.DataFrame, limit: int) -> list[BigPurchaseItem]:
     return out
 
 
-def _budget_error(exc: budget_commands.BudgetCommandError) -> HTTPException:
+def _budget_error(exc: budget_commands.BudgetCommandError
+                  | PlanCommandError) -> HTTPException:
     """Map typed service rejections onto the project error envelope."""
     return HTTPException(status_code=exc.status, detail=exc.detail)
 
 
 def _savings_error(
-        exc: savings_commands.SavingsCommandError) -> HTTPException:
+        exc: savings_commands.SavingsCommandError
+        | PlanCommandError) -> HTTPException:
     """Map typed savings rejections onto the project error envelope
     (status + {"code", "message"[, "details"]} detail verbatim)."""
     return HTTPException(status_code=exc.status, detail=exc.detail)
@@ -494,10 +502,12 @@ def register_plan_routes(
         rows = budget_commands.list_budget_rows(
             uid, year=year, month=month, all_months=all_months,
             limit=_MAX_BUDGET_ROWS)
+        overall_budget = db.get_settings(uid).get("monthly_budget")
         return BudgetRowsResponse(
             rows=[BudgetRow(**row) for row in rows],
-            overall_budget_eur=_number(
-                db.get_settings(uid).get("monthly_budget")),
+            overall_budget_eur=_number(overall_budget),
+            overall_budget_revision=budget_commands.overall_budget_revision(
+                overall_budget),
             month_spent_eur=_number(
                 finance.get_expense_summary(uid)["spent_eur"]))
 
@@ -517,6 +527,7 @@ def register_plan_routes(
                  responses=_MUTATION_ERROR_RESPONSES)
     def upsert_budget(
         body: BudgetUpsertRequest,
+        if_match: str | None = _IF_MATCH,
         idempotency_key: str | None = Header(
             default=None, alias="Idempotency-Key"),
         user: dict[str, Any] = Depends(csrf_guard),
@@ -531,8 +542,9 @@ def register_plan_routes(
                 year=body.year, month=body.month,
                 category=body.category, subcategory=body.subcategory,
                 amount=body.amount, currency=body.currency,
-                idempotency_key=idempotency_key)
-        except budget_commands.BudgetCommandError as exc:
+                if_match=if_match, idempotency_key=idempotency_key)
+        except (budget_commands.BudgetCommandError,
+                PlanCommandError) as exc:
             raise _budget_error(exc) from exc
         return _mutation_response(outcome, "Budget saved.")
 
@@ -540,6 +552,7 @@ def register_plan_routes(
                  responses=_MUTATION_ERROR_RESPONSES)
     def set_overall_budget(
         body: OverallBudgetRequest,
+        if_match: str | None = _IF_MATCH,
         idempotency_key: str | None = Header(
             default=None, alias="Idempotency-Key"),
         user: dict[str, Any] = Depends(csrf_guard),
@@ -547,8 +560,10 @@ def register_plan_routes(
         try:
             outcome = budget_commands.set_overall_budget(
                 int(user["user_id"]), amount=body.amount,
-                currency=body.currency, idempotency_key=idempotency_key)
-        except budget_commands.BudgetCommandError as exc:
+                currency=body.currency, if_match=if_match,
+                idempotency_key=idempotency_key)
+        except (budget_commands.BudgetCommandError,
+                PlanCommandError) as exc:
             raise _budget_error(exc) from exc
         # The client branches on these messages (cleared vs saved); a
         # replay of the same payload lands in the same branch.
@@ -561,6 +576,7 @@ def register_plan_routes(
                    responses=_MUTATION_ERROR_RESPONSES)
     def delete_budget(
         budget_id: RowId,
+        if_match: str | None = _IF_MATCH,
         idempotency_key: str | None = Header(
             default=None, alias="Idempotency-Key"),
         user: dict[str, Any] = Depends(csrf_guard),
@@ -568,8 +584,9 @@ def register_plan_routes(
         try:
             outcome = budget_commands.delete_budget_checked(
                 int(user["user_id"]), budget_id,
-                idempotency_key=idempotency_key)
-        except budget_commands.BudgetCommandError as exc:
+                if_match=if_match, idempotency_key=idempotency_key)
+        except (budget_commands.BudgetCommandError,
+                PlanCommandError) as exc:
             raise _budget_error(exc) from exc
         return _mutation_response(outcome, "Budget deleted.")
 
@@ -620,6 +637,7 @@ def register_plan_routes(
                  responses=_SAVINGS_MUTATION_ERROR_RESPONSES)
     def rename_savings_goal(
         body: SavingsRenameRequest,
+        if_match: str | None = _IF_MATCH,
         idempotency_key: str | None = Header(
             default=None, alias="Idempotency-Key"),
         user: dict[str, Any] = Depends(csrf_guard),
@@ -627,8 +645,10 @@ def register_plan_routes(
         try:
             outcome = savings_commands.rename_goal(
                 int(user["user_id"]), old_name=body.old_name,
-                new_name=body.new_name, idempotency_key=idempotency_key)
-        except savings_commands.SavingsCommandError as exc:
+                new_name=body.new_name, if_match=if_match,
+                idempotency_key=idempotency_key)
+        except (savings_commands.SavingsCommandError,
+                PlanCommandError) as exc:
             raise _savings_error(exc) from exc
         return _mutation_response(outcome, "Goal renamed.")
 
@@ -637,6 +657,7 @@ def register_plan_routes(
                  responses=_SAVINGS_MUTATION_ERROR_RESPONSES)
     def archive_savings_goal(
         body: SavingsArchiveRequest,
+        if_match: str | None = _IF_MATCH,
         idempotency_key: str | None = Header(
             default=None, alias="Idempotency-Key"),
         user: dict[str, Any] = Depends(csrf_guard),
@@ -644,8 +665,9 @@ def register_plan_routes(
         try:
             outcome = savings_commands.archive_goal(
                 int(user["user_id"]), goal_name=body.goal_name,
-                idempotency_key=idempotency_key)
-        except savings_commands.SavingsCommandError as exc:
+                if_match=if_match, idempotency_key=idempotency_key)
+        except (savings_commands.SavingsCommandError,
+                PlanCommandError) as exc:
             raise _savings_error(exc) from exc
         return _mutation_response(outcome, "Goal archived.")
 
@@ -692,6 +714,7 @@ def register_plan_routes(
     def restore_savings_row(
         savings_id: str,
         confirmed: bool = False,
+        if_match: str | None = _IF_MATCH,
         idempotency_key: str | None = Header(
             default=None, alias="Idempotency-Key"),
         user: dict[str, Any] = Depends(csrf_guard),
@@ -699,8 +722,10 @@ def register_plan_routes(
         try:
             outcome = savings_commands.restore_row(
                 int(user["user_id"]), savings_id,
-                idempotency_key=idempotency_key, confirmed=confirmed)
-        except savings_commands.SavingsCommandError as exc:
+                if_match=if_match, idempotency_key=idempotency_key,
+                confirmed=confirmed)
+        except (savings_commands.SavingsCommandError,
+                PlanCommandError) as exc:
             raise _savings_error(exc) from exc
         return _mutation_response(outcome, "Row restored.")
 
@@ -748,6 +773,7 @@ def register_plan_routes(
     def settle_savings_term(
         account_id: str,
         body: TermActionRequest,
+        if_match: str | None = _IF_MATCH,
         idempotency_key: str | None = Header(
             default=None, alias="Idempotency-Key"),
         user: dict[str, Any] = Depends(csrf_guard),
@@ -755,8 +781,9 @@ def register_plan_routes(
         try:
             outcome = savings_commands.settle_term(
                 int(user["user_id"]), account_id,
-                idempotency_key=idempotency_key)
-        except savings_commands.SavingsCommandError as exc:
+                if_match=if_match, idempotency_key=idempotency_key)
+        except (savings_commands.SavingsCommandError,
+                PlanCommandError) as exc:
             raise _savings_error(exc) from exc
         return _mutation_response(outcome, "Term deposit settled.")
 
@@ -766,6 +793,7 @@ def register_plan_routes(
     def archive_savings_term(
         account_id: str,
         body: TermActionRequest,
+        if_match: str | None = _IF_MATCH,
         idempotency_key: str | None = Header(
             default=None, alias="Idempotency-Key"),
         user: dict[str, Any] = Depends(csrf_guard),
@@ -773,8 +801,9 @@ def register_plan_routes(
         try:
             outcome = savings_commands.archive_term(
                 int(user["user_id"]), account_id,
-                idempotency_key=idempotency_key)
-        except savings_commands.SavingsCommandError as exc:
+                if_match=if_match, idempotency_key=idempotency_key)
+        except (savings_commands.SavingsCommandError,
+                PlanCommandError) as exc:
             raise _savings_error(exc) from exc
         return _mutation_response(outcome, "Term deposit archived.")
 
@@ -784,6 +813,7 @@ def register_plan_routes(
     def restore_savings_term(
         account_id: str,
         body: TermActionRequest,
+        if_match: str | None = _IF_MATCH,
         idempotency_key: str | None = Header(
             default=None, alias="Idempotency-Key"),
         user: dict[str, Any] = Depends(csrf_guard),
@@ -791,8 +821,9 @@ def register_plan_routes(
         try:
             outcome = savings_commands.restore_term(
                 int(user["user_id"]), account_id,
-                idempotency_key=idempotency_key)
-        except savings_commands.SavingsCommandError as exc:
+                if_match=if_match, idempotency_key=idempotency_key)
+        except (savings_commands.SavingsCommandError,
+                PlanCommandError) as exc:
             raise _savings_error(exc) from exc
         return _mutation_response(outcome, "Term deposit restored.")
 

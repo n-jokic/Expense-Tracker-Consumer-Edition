@@ -77,6 +77,7 @@ class TrashedTerm(BaseModel):
     name: str
     goal_name: str
     amount_eur: float
+    revision: str
 
 
 class GoalProgress(BaseModel):

@@ -961,7 +961,8 @@ def open_term_from_goal(user_id: int, goal_name: str, name: str,
 def settle_term_account(user_id: int, account_id: str, *,
                         realized_interest_eur: float,
                         payout_date=None,
-                        deposited: float | None = None) -> CommandResult:
+                        deposited: float | None = None,
+                        check=None) -> CommandResult:
     """Withdraw a term deposit into its goal — principal + realized interest,
     exactly once, in ONE transaction.
 
@@ -973,13 +974,17 @@ def settle_term_account(user_id: int, account_id: str, *,
     amount_eur in the NATIVE field); callers moving NATIVE money pass
     deposited=native_principal so the credit's (deposited, currency,
     deposited_eur) triple stays consistent for sync (REQUIRED-B, backlog #38
-    fix #2)."""
+    fix #2).
+
+    ``check(session)`` runs first in the transaction and may raise."""
     from datetime import date as _date
     from db import Savings, SavingsAccount, Income, log_audit
     interest = _q2(max(_finite_amount(realized_interest_eur, "Realized interest"), 0.0))
     ref = f"term-settle:{account_id}"
     s = _session()
     try:
+        if check is not None:
+            check(s)
         acc = s.query(SavingsAccount).filter(
             SavingsAccount.id == str(account_id),
             SavingsAccount.user_id == user_id).first()
@@ -1219,7 +1224,8 @@ def soft_delete_goal_checked(user_id: int, goal_name: str) -> CommandResult:
                          affected_ids=tuple(affected))
 
 
-def archive_goal_checked(user_id: int, goal_name: str) -> CommandResult:
+def archive_goal_checked(user_id: int, goal_name: str, *,
+                         check=None) -> CommandResult:
     """Desktop Plan archive: soft-delete every live row of one goal.
 
     Differs from soft_delete_goal_checked (the service-parity delete, which
@@ -1227,12 +1233,16 @@ def archive_goal_checked(user_id: int, goal_name: str) -> CommandResult:
     on an UNCONFIGURED deposit-name (no live row stamps a target_eur > 0 —
     the resurrect-path parity: names are cheap) and on a fully-withdrawn
     configured goal; a CONFIGURED goal that still holds principal, or one
-    with active term accounts, must be settled first."""
+    with active term accounts, must be settled first.
+
+    ``check(session)`` runs first in the transaction and may raise."""
     from datetime import datetime, timezone
     from db import bump_data_revision, get_engine, Savings, SavingsAccount, log_audit
     from sqlalchemy.orm import sessionmaker
     s = sessionmaker(bind=get_engine(), expire_on_commit=False)()
     try:
+        if check is not None:
+            check(s)
         principal = _goal_principal_eur(s, user_id, goal_name)
         configured = s.query(Savings.id).filter(
             Savings.user_id == user_id,
@@ -1275,16 +1285,21 @@ def archive_goal_checked(user_id: int, goal_name: str) -> CommandResult:
                          affected_ids=tuple(affected))
 
 
-def soft_delete_account_checked(user_id: int, account_id: str) -> CommandResult:
+def soft_delete_account_checked(user_id: int, account_id: str, *,
+                                check=None) -> CommandResult:
     """Soft-delete a term account — blocked while active with value.
 
     Settle (withdraw) first: deleting an active account would otherwise make
-    its principal vanish from the allocations without returning it anywhere."""
+    its principal vanish from the allocations without returning it anywhere.
+
+    ``check(session)`` runs first in the transaction and may raise."""
     from datetime import datetime, timezone
     from db import get_engine, SavingsAccount, log_audit
     from sqlalchemy.orm import sessionmaker
     s = sessionmaker(bind=get_engine(), expire_on_commit=False)()
     try:
+        if check is not None:
+            check(s)
         acc = s.query(SavingsAccount).filter(
             SavingsAccount.id == str(account_id),
             SavingsAccount.user_id == user_id).first()
@@ -1511,15 +1526,20 @@ def update_savings_row_checked(user_id: int, savings_id: str,
 
 
 def restore_savings_row_checked(user_id: int, savings_id: str, *,
-                                confirmed: bool = False) -> CommandResult:
+                                confirmed: bool = False,
+                                check=None) -> CommandResult:
     """Restore ONE trashed savings row — reject system legs (E4 rework R3):
     the owning flow's compensating command already booked the reversal
     (e.g. a refund tombstones its wishlist debit), so resurrecting the leg
     would double-count it. Ordinary trashed rows restore exactly as the page
-    intends."""
+    intends.
+
+    ``check(session)`` runs first in the transaction and may raise."""
     from db import Savings, bump_data_revision, log_audit
     s = _session()
     try:
+        if check is not None:
+            check(s)
         row = s.query(Savings).filter(
             Savings.id == str(savings_id),
             Savings.user_id == user_id).first()
@@ -1552,7 +1572,8 @@ def restore_savings_row_checked(user_id: int, savings_id: str, *,
                          affected_ids=(str(row.id),))
 
 
-def restore_savings_account_checked(user_id: int, account_id: str) -> CommandResult:
+def restore_savings_account_checked(user_id: int, account_id: str, *,
+                                    check=None) -> CommandResult:
     """Restore ONE trashed term account — the FIN-04 delete guard, mirrored
     (E4 follow-up). soft_delete_account_checked only allows trashing an
     account that holds no locked value (settled/closed or ~zero amount), so
@@ -1562,10 +1583,14 @@ def restore_savings_account_checked(user_id: int, account_id: str) -> CommandRes
     goal may already have paid out. The linked goal must still exist too: an
     account restored under a deleted goal would hold value against a ledger
     that is gone. Valid restores get the usual one-txn write + audit +
-    revision bump; unknown ids are a changed=False no-op."""
+    revision bump; unknown ids are a changed=False no-op.
+
+    ``check(session)`` runs first in the transaction and may raise."""
     from db import Savings, SavingsAccount, log_audit
     s = _session()
     try:
+        if check is not None:
+            check(s)
         acc = s.query(SavingsAccount).filter(
             SavingsAccount.id == str(account_id),
             SavingsAccount.user_id == user_id).first()

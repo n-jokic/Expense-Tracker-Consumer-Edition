@@ -32,6 +32,7 @@ from fastapi.testclient import TestClient
 import db
 import services.commands as cmd
 import services.savings_commands as sc
+from services.savings_edit_commands import _live_rows, goal_revision
 from auth import hash_password
 from domain.errors import validation_error as _validation_error
 
@@ -75,6 +76,13 @@ def _seed_goal(user_id, goal="Car", amount=1500.0):
     cmd.deposit_to_goal(user_id, goal, amount, entry_date=JAN1)
 
 
+def _rename_goal(user_id, old_name, new_name):
+    with db.get_session() as session:
+        revision = goal_revision(_live_rows(session, user_id, old_name))
+    sc.rename_goal(user_id, old_name=old_name, new_name=new_name,
+                   if_match=revision)
+
+
 def _seed_agent_rows(user_id, description="Coffee", amount_eur=4.5):
     """Real agent-mutation path: AGENT add, AGENT delete, then a RESTORE
     row whose details carry the "via" key (the details-only discriminator)."""
@@ -93,8 +101,7 @@ def test_audit_log_row_shapes_via_agent_matrix_and_order():
     user_id = _user("shape")
     try:
         _seed_goal(user_id, goal="Car", amount=1500.0)   # CREATE savings
-        sc.rename_goal(user_id, old_name="Car",          # RENAME savings_goal
-                       new_name="Van")
+        _rename_goal(user_id, "Car", "Van")              # RENAME savings_goal
         _seed_agent_rows(user_id)                        # AGENT x2 + RESTORE
 
         with _client(user_id) as client:
@@ -161,7 +168,7 @@ def test_audit_log_action_filter_is_exact_match():
     user_id = _user("filter")
     try:
         _seed_goal(user_id, goal="Car", amount=100.0)
-        sc.rename_goal(user_id, old_name="Car", new_name="Van")
+        _rename_goal(user_id, "Car", "Van")
         with _client(user_id) as client:
             exact = client.get("/api/web/v1/audit-log",
                                params={"action": "RENAME"})
@@ -233,8 +240,8 @@ def test_audit_log_limit_cap_default_and_count_pins_post_cap_length():
         # REGISTER + CREATE income + CREATE savings + 210 RENAME
         for index in range(210):
             current = "Ping" if index % 2 == 0 else "Pong"
-            sc.rename_goal(user_id, old_name=current,
-                           new_name="Pong" if index % 2 == 0 else "Ping")
+            _rename_goal(user_id, current,
+                         "Pong" if index % 2 == 0 else "Ping")
         with _client(user_id) as client:
             default = client.get("/api/web/v1/audit-log")
             everything = client.get("/api/web/v1/audit-log",

@@ -105,15 +105,15 @@ describe('SavingsRecordsSection', () => {
   it('restores entries and term deposits from the trash', async () => {
     const { client } = await open({
       trash: [entry({ id: 's9' }), entry({ id: 's8', date: '2026-03-03', owner: 'wishlist buy/refund' })],
-      term_trash: [{ id: 't9', name: 'Old CD', goal_name: 'Trip', amount_eur: 100 }],
+      term_trash: [{ id: 't9', name: 'Old CD', goal_name: 'Trip', amount_eur: 100, revision: 'rev-9' }],
     });
     expect(screen.getByText('Savings trash (3)')).toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Restore Trip entry of 2026-03-03' })).toBeNull();
     click('Restore Trip entry of 2026-01-01');
-    await waitFor(() => expect(client.restoreSavingsRow).toHaveBeenCalledWith('s9', 'csrf', key, false));
+    await waitFor(() => expect(client.restoreSavingsRow).toHaveBeenCalledWith('s9', 'csrf', 'rev-s', key, false));
     await screen.findByText('Done.');
     click('Restore term deposit Old CD');
-    await waitFor(() => expect(client.restoreSavingsTerm).toHaveBeenCalledWith('t9', 'csrf', key));
+    await waitFor(() => expect(client.restoreSavingsTerm).toHaveBeenCalledWith('t9', 'csrf', 'rev-9', key));
   });
 });
 

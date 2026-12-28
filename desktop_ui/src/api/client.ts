@@ -346,9 +346,10 @@ export type PurchasesResponse = {
 export type BudgetRow = {
   id: number; year: number; month: number;
   category: string; subcategory: string; budgeted_eur: number; spent_eur: number;
+  revision: string;
 };
 export type PlanBudgetsResponse = {
-  rows: BudgetRow[]; overall_budget_eur: number; month_spent_eur: number;
+  rows: BudgetRow[]; overall_budget_eur: number; overall_budget_revision: string; month_spent_eur: number;
 };
 export type BudgetSuggestion = { category: string; amount_eur: number };
 export type BudgetUpsertInput = {
@@ -411,7 +412,7 @@ export type SavingsEntry = {
 };
 export type SavingsRecords = {
   entries: SavingsEntry[]; trash: SavingsEntry[];
-  term_trash: { id: string; name: string; goal_name: string; amount_eur: number }[];
+  term_trash: { id: string; name: string; goal_name: string; amount_eur: number; revision: string }[];
   goals: {
     goal_name: string; interest_eur: number; average_entry_eur: number; target_eur: number;
     months_to_goal: number | null; projected_date: string | null;
@@ -1065,12 +1066,13 @@ export function createApiClient(baseUrl = '') {
     // The rows of every month, newest first.
     planBudgets: () => get<PlanBudgetsResponse>('/api/web/v1/plan/budgets?all_months=true'),
     budgetSuggestions: () => get<BudgetSuggestion[]>('/api/web/v1/plan/budgets/suggestions'),
-    upsertBudget: (body: BudgetUpsertInput, csrfToken: string, idempotencyKey?: string) =>
-      post<MutationResponse>('/api/web/v1/plan/budgets', body, csrfToken, idempotencyKey),
-    deleteBudget: (id: number, csrfToken: string, idempotencyKey?: string) =>
-      remove<MutationResponse>(`/api/web/v1/plan/budgets/${id}`, csrfToken, undefined, idempotencyKey),
-    setOverallBudget: (body: OverallBudgetInput, csrfToken: string, idempotencyKey?: string) =>
-      post<MutationResponse>('/api/web/v1/plan/budgets/overall', body, csrfToken, idempotencyKey),
+    // The revision is 'new' for a budget that does not exist yet.
+    upsertBudget: (body: BudgetUpsertInput, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      post<MutationResponse>('/api/web/v1/plan/budgets', body, csrfToken, idempotencyKey, revision),
+    deleteBudget: (id: number, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      remove<MutationResponse>(`/api/web/v1/plan/budgets/${id}`, csrfToken, revision, idempotencyKey),
+    setOverallBudget: (body: OverallBudgetInput, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      post<MutationResponse>('/api/web/v1/plan/budgets/overall', body, csrfToken, idempotencyKey, revision),
     recurring: () => get<RecurringResponse>('/api/web/v1/plan/recurring'),
     createRecurring: (body: RecurringInput, csrfToken: string, idempotencyKey?: string) =>
       post<MutationResponse>('/api/web/v1/plan/recurring', body, csrfToken, idempotencyKey),
@@ -1114,16 +1116,16 @@ export function createApiClient(baseUrl = '') {
     savingsGoals: () => get<PlanSavingsGoalsResponse>('/api/web/v1/plan/savings/goals'),
     createSavingsGoal: (body: SavingsCreateInput, csrfToken: string, idempotencyKey?: string) =>
       post<MutationResponse>('/api/web/v1/plan/savings/goals', body, csrfToken, idempotencyKey),
-    renameSavingsGoal: (body: SavingsRenameInput, csrfToken: string, idempotencyKey?: string) =>
-      post<MutationResponse>('/api/web/v1/plan/savings/goals/rename', body, csrfToken, idempotencyKey),
-    archiveSavingsGoal: (body: SavingsArchiveInput, csrfToken: string, idempotencyKey?: string) =>
-      post<MutationResponse>('/api/web/v1/plan/savings/goals/archive', body, csrfToken, idempotencyKey),
+    renameSavingsGoal: (body: SavingsRenameInput, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      post<MutationResponse>('/api/web/v1/plan/savings/goals/rename', body, csrfToken, idempotencyKey, revision),
+    archiveSavingsGoal: (body: SavingsArchiveInput, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      post<MutationResponse>('/api/web/v1/plan/savings/goals/archive', body, csrfToken, idempotencyKey, revision),
     depositToSavings: (body: SavingsDepositInput, csrfToken: string, idempotencyKey?: string) =>
       post<MutationResponse>('/api/web/v1/plan/savings/deposit', body, csrfToken, idempotencyKey),
     withdrawFromSavings: (body: SavingsWithdrawInput, csrfToken: string, idempotencyKey?: string) =>
       post<MutationResponse>('/api/web/v1/plan/savings/withdraw', body, csrfToken, idempotencyKey),
-    restoreSavingsRow: (savingsId: string, csrfToken: string, idempotencyKey?: string, confirmed = false) =>
-      post<MutationResponse>(`/api/web/v1/plan/savings/rows/${encodeURIComponent(savingsId)}/restore${confirmation(confirmed)}`, {}, csrfToken, idempotencyKey),
+    restoreSavingsRow: (savingsId: string, csrfToken: string, revision: string, idempotencyKey?: string, confirmed = false) =>
+      post<MutationResponse>(`/api/web/v1/plan/savings/rows/${encodeURIComponent(savingsId)}/restore${confirmation(confirmed)}`, {}, csrfToken, idempotencyKey, revision),
     savingsRecords: () => get<SavingsRecords>('/api/web/v1/plan/savings/entries'),
     editSavingsGoal: (body: SavingsGoalEditInput, csrfToken: string, revision: string, idempotencyKey?: string) =>
       patch<MutationResponse>('/api/web/v1/plan/savings/goals', body, csrfToken, revision, idempotencyKey),
@@ -1136,12 +1138,12 @@ export function createApiClient(baseUrl = '') {
     savingsTerms: () => get<PlanSavingsTermsResponse>('/api/web/v1/plan/savings/terms'),
     openSavingsTerm: (body: SavingsTermOpenInput, csrfToken: string, idempotencyKey?: string) =>
       post<MutationResponse>('/api/web/v1/plan/savings/terms', body, csrfToken, idempotencyKey),
-    settleSavingsTerm: (termId: string, csrfToken: string, idempotencyKey?: string) =>
-      post<MutationResponse>(`/api/web/v1/plan/savings/terms/${encodeURIComponent(termId)}/settle`, {}, csrfToken, idempotencyKey),
-    archiveSavingsTerm: (termId: string, csrfToken: string, idempotencyKey?: string) =>
-      post<MutationResponse>(`/api/web/v1/plan/savings/terms/${encodeURIComponent(termId)}/archive`, {}, csrfToken, idempotencyKey),
-    restoreSavingsTerm: (termId: string, csrfToken: string, idempotencyKey?: string) =>
-      post<MutationResponse>(`/api/web/v1/plan/savings/terms/${encodeURIComponent(termId)}/restore`, {}, csrfToken, idempotencyKey),
+    settleSavingsTerm: (termId: string, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      post<MutationResponse>(`/api/web/v1/plan/savings/terms/${encodeURIComponent(termId)}/settle`, {}, csrfToken, idempotencyKey, revision),
+    archiveSavingsTerm: (termId: string, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      post<MutationResponse>(`/api/web/v1/plan/savings/terms/${encodeURIComponent(termId)}/archive`, {}, csrfToken, idempotencyKey, revision),
+    restoreSavingsTerm: (termId: string, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      post<MutationResponse>(`/api/web/v1/plan/savings/terms/${encodeURIComponent(termId)}/restore`, {}, csrfToken, idempotencyKey, revision),
     postSavingsInterest: (body: SavingsInterestPostInput, csrfToken: string, idempotencyKey?: string) =>
       post<MutationResponse>('/api/web/v1/plan/savings/interest/post', body, csrfToken, idempotencyKey),
     income: (period = 'current') =>
