@@ -40,12 +40,12 @@ claims below reflect pre-incident review state.
 | Bank import view | Import route `/import` (5A e2e-proven) | partial |
 | Budgets | Plan route `/plan` (5C mutations) | partial |
 | Savings | Plan route savings section (5D complete incl. verified rework) + terms & interest (5E complete: open/settle/archive/restore + monthly interest post; PlanPage term section; terms e2e) | partial — remaining: legacy term-edit deliberately deferred (#37); Wealth-page term display = 5G |
-| Recurring/loans/big purchases | Plan route | recurring actions @NJO-13 (coverage table below); loans and big purchases read-only |
+| Recurring/loans/big purchases | Plan route | recurring and loan actions @NJO-13 (coverage tables below); big purchases read-only |
 | Travel / Portfolio+terms / Insights+forecast / Household / Settings+AI | respective routes | Portfolio+terms = wealth @G1 (Option A); Insights @G6; Household = full mutations @G2 (share prefs owner-only household-level, join-switch pinned; CAS waived decision 9); Settings = minimal @G3 (currency/rates/display-name; secrets-safe allowlist; CAS waived decision 10); travel/dashboard datasets → waves 6/7 |
 | ask, audit_log, rewards, log_income | ask @NJO-11 (`/ask`: read-only answers, budget proposals with idempotent, revision-checked apply; no chat history, charts or agent add/edit/undo cards); audit_log @G4 (GET /audit-log + AuditLogPage); rewards @G5 (read-only GET /rewards + RewardsPage; custom-milestone mutations deferred); log_income @NJO-12 (`/income`: log, edit, delete, undo, fixed salary, raises, income cards, auto-allocation rules; idempotent and revision-checked; totals compared with the legacy page in `tests/test_desktop_income.py`; no xlsx export or type filter; phone sync of income rows checked through the sync API, not on a physical phone) | audit_log ✅ (Optionals #52); rewards ✅ read-only (Optionals #55); ask partial; log_income near-full |
 | Dashboards (new 2.0 capability) | `/dashboards` full CRUD | never a deletion basis |
 
-### NJO-13: action coverage of the recurring page
+### NJO-13: action coverage of the recurring and loan pages
 
 Every change runs in one transaction with an Idempotency-Key, and a change to
 an existing item needs its `revision` as If-Match.
@@ -60,6 +60,15 @@ an existing item needs its `revision` as If-Match.
 | Reorder inside a category, by mouse or keyboard | yes, with up and down buttons |
 | Drag a template to another category | through Edit |
 | Reorder and collapse the category groups | no, not yet approved as a deferral |
+
+| Legacy action (`app_pages/loans.py`) | Desktop |
+|---|---|
+| Add a loan, edit its terms and notes | yes. A start date is required on save |
+| Log a payment | yes. The expense and the loan payment are written together |
+| Early repayment with a fixed or percentage fee, optional save as default | yes, with the total shown before saving |
+| Mark paid off, reopen | yes |
+| Delete (payments remain as expenses) | yes, after a confirmation |
+| Remaining debt, next interest and principal, payoff date, overdue, payment history | yes |
 
 ## Accepted slices (pre-incident; work survives in the restored tree)
 
