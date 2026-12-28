@@ -14,6 +14,7 @@ import json
 import os  # noqa: E402
 import re  # noqa: E402
 import sys  # noqa: E402
+from datetime import timedelta  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -93,7 +94,10 @@ def build_document() -> dict:
     import auth
     dev_id, code = db.create_pairing_device(uid)
     token = db.complete_pairing(code, "Fixture Phone")
+    import sync_core
     from api import app
+    # Off here: otherwise the speed of the machine decides which rows are sent.
+    sync_core.SNAPSHOT_OVERLAP = timedelta(0)
     with TestClient(app) as client:
         H = {"Authorization": f"Bearer {token}"}
         boot = client.get("/api/v2/bootstrap", headers=H).json()

@@ -34,7 +34,7 @@ and deleting a deleted row succeeds without changing it.
 import json
 import math
 import re
-from datetime import datetime, date
+from datetime import datetime, date, timedelta
 
 from sqlalchemy import and_, or_
 
@@ -113,6 +113,9 @@ PROTOCOL_VERSION = 4
 
 MAX_CHANGES = 500        # reject sync calls with more changes
 SNAPSHOT_LIMIT = 5000    # cap snapshot rows per table
+# Read rows from this long before the cursor: a PC edit gets its updated_at
+# before its commit, and can wait 5 s (busy_timeout in db.py) for the lock.
+SNAPSHOT_OVERLAP = timedelta(seconds=10)
 STR_MAX = 500            # cap string field length
 MAX_DASHBOARD_DEFINITION_VERSION = 100
 MAX_EXTRA_BYTES = 8192   # cap unknown fields per record (JSON text)
@@ -1146,6 +1149,8 @@ def snapshot_page(user_id: int, since=None, limit: int = SNAPSHOT_LIMIT,
     are intentionally delivered by the next sync because the device cursor is
     advanced to ``until``, never to the end of a multi-request transfer.
 
+    Rows from just before ``since`` are sent again (SNAPSHOT_OVERLAP).
+
     Loans, holdings and dashboards are always sent in full, so a device that
     lost a response still receives every row and deletion.
     """
@@ -1174,7 +1179,7 @@ def snapshot_page(user_id: int, since=None, limit: int = SNAPSHOT_LIMIT,
                 qq = (s.query(model).filter(model.user_id == user_id)
                       .order_by(id_col.asc()))
             if since is not None and has_stamp:
-                qq = qq.filter(stamp_col > since)
+                qq = qq.filter(stamp_col > since - SNAPSHOT_OVERLAP)
             if until is not None and has_stamp:
                 qq = qq.filter(stamp_col <= until)
             if after.get(table) is not None:
