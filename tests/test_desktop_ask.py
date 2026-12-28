@@ -311,6 +311,18 @@ def test_a_chart_answer_can_be_saved_to_home(
     assert saved.status_code == 200, saved.text
 
 
+def test_an_expense_without_a_category_counts(tmp_path) -> None:
+    client, csrf, uid = _web_session_user(tmp_path, "nocat")
+    _seed_expense(uid, 9.0)
+    _seed_expense(uid, 2.0, category=None)
+    total = _ask(client, "How much did I spend this month?", csrf).json()
+    assert total["tool_calls"][0]["result"]["total_eur"] == 11.0
+    body = _ask(client, "Show my spending by category as a chart", csrf).json()
+    assert body["tool_calls"][0]["chart"]["rows"] == [
+        {"label": "Groceries", "amount_eur": 9.0},
+        {"label": "Uncategorized", "amount_eur": 2.0}]
+
+
 def test_malicious_question_is_sanitized_in_the_answer_payload(tmp_path) -> None:
     client, csrf, uid = _web_session_user(tmp_path, "xss")
     response = _ask(

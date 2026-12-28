@@ -88,7 +88,8 @@ def panel_rows(panel: dict, expenses: pd.DataFrame) -> list[dict]:
         totals = (expenses.groupby(expenses["date"].dt.strftime("%Y-%m"))["amount_eur"]
                   .sum().tail(panel["limit"]))
     else:
-        names = (expenses["category"] if panel["recipe"] == "category_spending"
+        names = (expenses["category"].fillna(db.TAXONOMY_RESERVED_CATEGORY)
+                 if panel["recipe"] == "category_spending"
                  else expenses["description"].fillna("Unlabelled"))
         totals = expenses.groupby(names)["amount_eur"].sum().nlargest(panel["limit"])
     return [{"label": str(label), "amount_eur": round(float(value), 2)}

@@ -16,10 +16,16 @@ from datetime import date
 MAX_TOOL_CALLS = 4
 MAX_RESULT_ROWS = 100
 
+# A chart question that does not ask for a development over time.
+_CHART = r"^(?!.*(?:over time|trend))(?=.*(?:chart|plot|graph|visuali[sz]e))"
+
 # Deterministic routing table — common questions skip the model planner entirely.
 # Each pattern maps to a canonical tool; orchestrator infers args from question
 # and current date without invoking the LLM.
 DETERMINISTIC_PATTERNS: list[tuple[str, str]] = [
+    # First, because "by category as a chart" also matches words below.
+    (_CHART + r".*(?:merchant|\bshops?\b|\bstores?\b)", "merchant_breakdown"),
+    (_CHART + r".*categor", "category_breakdown"),
     (r"improve.*financ|financial.*improve|doing financially|help.*financ", "__coach__"),
     (r"search my|find my|show my .*(?:purchases?|transactions?|expenses?)", "search_transactions"),
     (r"can i afford|afford.*(?:€|eur|euro)|purchase", "purchase_scenario"),

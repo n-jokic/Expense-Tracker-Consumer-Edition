@@ -68,6 +68,19 @@ def test_a_period_before_1900_or_over_50_years_is_refused(desktop, path, period)
     assert code(response) == (422, "PERIOD_INVALID")
 
 
+def test_charts_by_category_include_expenses_without_one(desktop):
+    desktop.expense("Groceries", date=date(2026, 3, 5), amount_eur=9.0)
+    desktop.expense(None, date=date(2026, 3, 6), amount_eur=2.0)
+    desktop.post("/home/panels", CHART)
+    view = desktop.get("/home/overview?period=2026-03")
+    assert [(c["category"], c["amount_eur"]) for c in desktop.get(
+        "/home/charts?period=2026-03")["category_totals"]] == [
+        ("Groceries", 9.0), ("Uncategorized", 2.0)]
+    assert view["panels"][0]["rows"] == [
+        {"label": "Groceries", "amount_eur": 9.0},
+        {"label": "Uncategorized", "amount_eur": 2.0}]
+
+
 def test_overview_follows_the_period(desktop):
     desktop.expense(date=date(2026, 2, 5), amount_eur=40.0)
     desktop.expense(date=date(2026, 3, 5), amount_eur=10.0)
