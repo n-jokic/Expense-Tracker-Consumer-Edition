@@ -226,6 +226,23 @@ def create_app(auth_dependency: Callable[..., dict[str, Any]] = get_current_user
         raise HTTPException(status_code=405,
                             detail={"code": "METHOD_NOT_ALLOWED", "message": "Method not allowed"})
 
+    def set_bootstrap_cookie(request: Request, response: Response,
+                             bootstrap: str) -> None:
+        response.set_cookie(_BOOTSTRAP_COOKIE, bootstrap, max_age=300,
+                            httponly=True, samesite="strict",
+                            secure=request.url.scheme == "https",
+                            path="/api/web/v1/session")
+
+    def end_session(request: Request, response: Response) -> None:
+        """Sign out, and let this browser sign in again without a restart. A
+        bearer client had no desktop session, so it gets no such cookie."""
+        token = request.cookies.get(_SESSION_COOKIE)
+        sessions.revoke(token)
+        response.delete_cookie(_SESSION_COOKIE, path="/")
+        if token:
+            set_bootstrap_cookie(request, response,
+                                 sessions.exchange(sessions.startup_secret))
+
     @api.post("/api/web/v1/session/exchange", responses=_ERROR_RESPONSES,
               tags=["session"])
     def exchange(request: Request, response: Response,
@@ -234,10 +251,7 @@ def create_app(auth_dependency: Callable[..., dict[str, Any]] = get_current_user
         if bootstrap is None:
             raise HTTPException(status_code=401,
                                 detail={"code": "STARTUP_SECRET_INVALID", "message": "Desktop startup authorization failed"})
-        response.set_cookie(_BOOTSTRAP_COOKIE, bootstrap, max_age=300,
-                            httponly=True, samesite="strict",
-                            secure=request.url.scheme == "https",
-                            path="/api/web/v1/session")
+        set_bootstrap_cookie(request, response, bootstrap)
         return {"ready": True}
 
     @api.post("/api/web/v1/session/login", response_model=LoginResponse,
@@ -272,8 +286,7 @@ def create_app(auth_dependency: Callable[..., dict[str, Any]] = get_current_user
     @api.delete("/api/web/v1/session", responses=_ERROR_RESPONSES, tags=["session"])
     def logout(request: Request, response: Response,
                user: dict[str, Any] = Depends(require_csrf)) -> dict[str, bool]:
-        sessions.revoke(request.cookies.get(_SESSION_COOKIE))
-        response.delete_cookie(_SESSION_COOKIE, path="/")
+        end_session(request, response)
         return {"authenticated": False}
 
     @api.get("/api/web/v1/session", response_model=SessionResponse,
@@ -333,6 +346,9 @@ def create_app(auth_dependency: Callable[..., dict[str, Any]] = get_current_user
     register_household_routes(api, web_current_user, require_csrf)
     from .settings import register_settings_routes
     register_settings_routes(api, web_current_user, require_csrf)
+    from .account import register_account_routes
+    register_account_routes(api, web_current_user, require_csrf, sessions,
+                            end_session)
     from .ml import register_ml_routes
     register_ml_routes(api, web_current_user, require_csrf)
     from .ask import register_ask_routes

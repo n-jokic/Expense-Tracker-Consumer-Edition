@@ -301,6 +301,9 @@ def test_openapi_contains_only_the_desktop_slice() -> None:
                 "/api/web/v1/ml/models/{model_id}/deactivate",
                 "/api/web/v1/ml/models/{model_id}/discard",
                 "/api/web/v1/ask", "/api/web/v1/ask/apply",
+                "/api/web/v1/account/password", "/api/web/v1/account/delete",
+                "/api/web/v1/settings/categories", "/api/web/v1/settings/categories/edit",
+                "/api/web/v1/settings/categories/reorder", "/api/web/v1/settings/categories/delete",
         }
     for path, operation in ((path, operation) for path, item in paths.items() for operation in item.values() if isinstance(operation, dict)):
         if path.startswith("/api/web/v1/dashboard"):

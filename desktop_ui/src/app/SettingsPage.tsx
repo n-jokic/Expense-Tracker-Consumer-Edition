@@ -6,6 +6,8 @@ import {
   type Bootstrap, type MutationResponse, type Session,
   type SettingsUpdateInput, type SettingsView, type MlModelsResponse, type MlModelVersion,
 } from '../api/client';
+import { AccountSection } from './AccountSection';
+import { CategoriesSection } from './CategoriesSection';
 
 // Legacy parity (app_pages/settings.py Currency tab): the editor lists every
 // supported currency with EUR first; rates are "1 EUR = ?" for the rest.
@@ -64,7 +66,7 @@ function isRevisionConflict(reason: unknown): boolean {
 type MlAction = (modelId: number, revision: number, csrfToken: string, idempotencyKey?: string) =>
   Promise<MutationResponse>;
 
-export function SettingsPage({ client, live }: { client: ApiClient; live: boolean }) {
+export function SettingsPage({ client, live, onAccountDeleted = () => {} }: { client: ApiClient; live: boolean; onAccountDeleted?: () => void }) {
   const [bootstrap, setBootstrap] = useState<Bootstrap | null>(null);
   const [settings, setSettings] = useState<SettingsView | null>(null);
   const [csrfToken, setCsrfToken] = useState<string | null>(null);
@@ -384,6 +386,8 @@ export function SettingsPage({ client, live }: { client: ApiClient; live: boolea
         <button type="button" onClick={() => void refreshRates()}
                 disabled={!csrfToken || busyScope !== null}>Refresh rates now</button>
       </section>
+      <AccountSection client={client} csrfToken={csrfToken} onDeleted={onAccountDeleted} />
+      <CategoriesSection client={client} csrfToken={csrfToken} />
       <section aria-labelledby="ai-heading">
         <h2 id="ai-heading">AI assistant</h2>
         <p className="muted">{AI_SECTION_CAPTION}</p>
