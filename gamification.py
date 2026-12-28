@@ -311,7 +311,7 @@ def get_earned_milestones(expenses_df: pd.DataFrame, income_df: pd.DataFrame,
         # balance vs the most recent target (a peak-then-withdraw must not
         # still count as reached).
         for goal in savings_df["goal_name"].unique():
-            rows = savings_df[savings_df["goal_name"] == goal].sort_values("date")
+            rows = savings_df[savings_df["goal_name"] == goal].sort_values("date", kind="stable", na_position="first")
             if rows.empty:
                 continue
             latest = rows.iloc[-1]

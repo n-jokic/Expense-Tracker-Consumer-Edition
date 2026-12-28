@@ -4,6 +4,7 @@ term-deposit accounts under goals (fixed rate, maturity date), yearly KPIs,
 goal progress, projections and charts.
 """
 
+from functools import partial
 from datetime import date
 import calendar
 
@@ -20,7 +21,7 @@ from db import (
 )
 from finance import accrued_value, maturity_value, calculate_term_payout
 from services.commands import (
-    CommandError, InsufficientFunds,
+    CommandError, ConfirmationRequired, InsufficientFunds,
     deposit_to_goal, withdraw_from_goal, open_term_from_goal,
     settle_term_account, soft_delete_goal_checked, soft_delete_account_checked,
     soft_delete_savings_row_checked, update_savings_row_checked,
@@ -63,7 +64,7 @@ if (flash := st.session_state.pop("sav_flash", None)):
 
 def goal_rows(df, goal_name):
     """Active entries of a goal, ordered by date."""
-    return df[df["goal_name"] == goal_name].sort_values("date")
+    return df[df["goal_name"] == goal_name].sort_values("date", kind="stable", na_position="first")
 
 
 def goal_attrs(rows):
@@ -73,7 +74,9 @@ def goal_attrs(rows):
     lat = rows.iloc[-1]
     tr = rows[rows["target_eur"] > 0]
     tgt = float(tr["target_eur"].iloc[-1]) if not tr.empty else 0.0
-    rate = float(lat["interest_rate"]) if pd.notna(lat["interest_rate"]) else 0.0
+    # A term debit can carry a rate of 0. The last deposit sets the rate.
+    earning = rows.loc[rows["deposited_eur"] > 0, "interest_rate"].fillna(0.0)
+    rate = float(earning.iloc[-1]) if len(earning) else 0.0
     return (tgt,
             rate,
             str(lat["currency"] or "EUR"))
@@ -403,6 +406,35 @@ def delete_account_dialog(uid: int, acc_id: str, name: str):
             st.rerun()
 
 
+def change_entry(change, done: str, key: str):
+    """Run a change of one entry. If it makes a balance negative, keep it
+    under ``key`` until the user confirms it."""
+    try:
+        change()
+    except ConfirmationRequired as e:
+        st.session_state[key] = (str(e), change, done)
+        return
+    except Exception as e:
+        st.error(f"Couldn't save: {e}")
+        return
+    st.session_state.pop(key, None)
+    q.bump_db_version()
+    st.toast(done, icon=":material/check:")
+    st.rerun()
+
+
+def ask_confirmation(key: str):
+    if key not in st.session_state:
+        return
+    text, change, done = st.session_state[key]
+    st.warning(text)
+    if st.button("Do it anyway", key=f"{key}_yes"):
+        change_entry(partial(change, confirmed=True), done, key)
+    if st.button("Keep it as it was", key=f"{key}_no"):
+        del st.session_state[key]
+        st.rerun()
+
+
 @st.dialog("Edit savings entry")
 def edit_savings_dialog(uid: int, row):
     """Edit one savings entry; balances recompute from this entry forward."""
@@ -445,23 +477,14 @@ def edit_savings_dialog(uid: int, row):
     with c2:
         if st.button("Save", type="primary", key=f"sav_edit_save_{row['id']}", width="stretch"):
             de = to_eur(float(e_dep), e_cur, rates)
-            try:
-                update_savings_row_checked(uid, str(row["id"]), {
-                    "date": e_date, "deposited": float(e_dep),
-                    "currency": e_cur, "deposited_eur": de,
-                    "target_eur": to_eur(float(e_tgt), DC, rates),
-                    "interest_rate": float(e_ir),
-                    "notes": e_notes,
-                })
-            except CommandError as e:
-                st.error(f"Couldn't save: {e}")
-                return
-            except Exception as e:
-                st.error(f"Couldn't save: {e}")
-                return
-            q.bump_db_version()
-            st.toast("Savings entry updated.", icon=":material/edit:")
-            st.rerun()
+            change_entry(partial(update_savings_row_checked, uid, str(row["id"]), {
+                "date": e_date, "deposited": float(e_dep),
+                "currency": e_cur, "deposited_eur": de,
+                "target_eur": to_eur(float(e_tgt), DC, rates),
+                "interest_rate": float(e_ir),
+                "notes": e_notes,
+            }), "Savings entry updated.", "sav_edit_confirm")
+    ask_confirmation("sav_edit_confirm")
 
 
 # ── Entry form (first deposit creates the goal) ───────────────────────────────
@@ -577,7 +600,7 @@ if not dfs.empty:
     interest_total = 0.0
     total_balance  = 0.0
     for g in dfs["goal_name"].unique():
-        rows = dfs[dfs["goal_name"] == g].sort_values("date")
+        rows = dfs[dfs["goal_name"] == g].sort_values("date", kind="stable", na_position="first")
         bal = float(rows.iloc[-1]["balance_eur"])
         dep_sum = float(rows["deposited_eur"].sum())
         # FIN-04: balances are POSTED principal — interest shown is the
@@ -585,9 +608,8 @@ if not dfs.empty:
         posted_mask = rows["accrual_key"].notna() if "accrual_key" in rows.columns \
             else pd.Series(False, index=rows.index)
         posted_int = float(rows.loc[posted_mask, "deposited_eur"].fillna(0).sum())
-        pending_int = float(pd.to_numeric(rows.get("pending_interest_eur"),
-                                          errors="coerce").fillna(0.0).sum()) \
-            if "pending_interest_eur" in rows.columns else 0.0
+        # Every row carries the pending interest of the whole goal.
+        pending_int = float(rows.iloc[-1]["pending_interest_eur"])
         interest_total += posted_int + pending_int
         total_balance  += bal
     saved_year = float(ydf["deposited_eur"].sum()) if not ydf.empty else 0.0
@@ -687,7 +709,7 @@ if not dfs.empty:
                     delete_account_dialog(user_id, acc_id, str(row["name"]))
 
     for idx, g in enumerate(goals):
-        rows  = dfs[dfs["goal_name"] == g].sort_values("date")
+        rows  = dfs[dfs["goal_name"] == g].sort_values("date", kind="stable", na_position="first")
         lat   = rows.iloc[-1]
         bal   = float(lat["balance_eur"])
         td    = float(rows["deposited_eur"].sum())
@@ -695,10 +717,7 @@ if not dfs.empty:
         _pmask = rows["accrual_key"].notna() if "accrual_key" in rows.columns \
             else pd.Series(False, index=rows.index)
         interest = (float(rows.loc[_pmask, "deposited_eur"].fillna(0).sum())
-                    + float(pd.to_numeric(rows.get("pending_interest_eur"),
-                                          errors="coerce").fillna(0.0).sum())
-                    if "pending_interest_eur" in rows.columns
-                    else float(rows.loc[_pmask, "deposited_eur"].fillna(0).sum()))
+                    + float(lat["pending_interest_eur"]))
         tgtv, grat, gcur = goal_attrs(rows)
         g_accs = accs[(accs["goal_name"] == g) & (accs["status"] != "closed")]
         g_locked = 0.0
@@ -909,21 +928,16 @@ if not dfs.empty:
             with c1:
                 if st.button("Edit entry", icon=":material/edit:", key="sav_edit_btn",
                              width="stretch"):
+                    st.session_state.pop("sav_edit_confirm", None)
                     edit_savings_dialog(user_id, dfs.iloc[edit_idx])
             with c2:
                 if st.button("Move to trash", icon=":material/delete:",
                              key="sav_del_btn", width="stretch"):
-                    try:
-                        soft_delete_savings_row_checked(user_id, edit_ids[edit_idx])
-                    except CommandError as e:
-                        st.error(f"Couldn't delete: {e}")
-                    except Exception as e:
-                        st.error(f"Couldn't save: {e}")
-                    else:
-                        q.bump_db_version()
-                        st.toast("Savings entry moved to trash.", icon=":material/delete:")
-                        st.rerun()
+                    change_entry(partial(soft_delete_savings_row_checked, user_id,
+                                         edit_ids[edit_idx]),
+                                 "Savings entry moved to trash.", "sav_confirm")
 
+    confirm_place = st.container()
     df_deleted = q.savings(user_id, include_deleted=True)
     df_deleted = df_deleted[df_deleted["is_deleted"] == True]
     accs_deleted = q.savings_accounts(user_id, include_deleted=True)
@@ -937,16 +951,8 @@ if not dfs.empty:
                 with rc2: st.write(fmt(row["deposited_eur"], DC, rates))
                 with rc3:
                     if st.button("Restore", icon=":material/undo:", key=f"rst_sav_{row['id']}", width="stretch"):
-                        try:
-                            restore_savings_row_checked(user_id, row["id"])
-                        except CommandError as e:
-                            st.error(f"Couldn't restore: {e}")
-                        except Exception as e:
-                            st.error(f"Couldn't save: {e}")
-                        else:
-                            q.bump_db_version()
-                            st.toast("Savings entry restored!", icon=":material/undo:")
-                            st.rerun()
+                        change_entry(partial(restore_savings_row_checked, user_id, row["id"]),
+                                     "Savings entry restored!", "sav_confirm")
             for _, row in accs_deleted.iterrows():
                 rc1, rc2, rc3 = st.columns([3, 2, 1])
                 with rc1: st.write(f"{row['name']} — {row['goal_name']}")
@@ -963,6 +969,9 @@ if not dfs.empty:
                             q.bump_db_version()
                             st.toast("Term deposit restored!", icon=":material/undo:")
                             st.rerun()
+
+    with confirm_place:
+        ask_confirmation("sav_confirm")
 
     with st.expander("Export", icon=":material/download:"):
         st.download_button("Download savings.xlsx", icon=":material/download:", data=to_excel(dfs),

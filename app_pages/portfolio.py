@@ -339,6 +339,12 @@ def sell_holding_dialog(uid, holding_id, symbol, held_qty, last_price):
     if s_qty > 0 and s_price > 0:
         st.caption(f"Gross proceeds ≈ {s_qty * s_price:,.2f} "
                    "(holding currency; FX per your stored basis rate)")
+    confirmed = False
+    if last_price and s_price > 0 and abs(s_price - last_price) / last_price > 0.10:
+        confirmed = st.checkbox(
+            f"The price is more than 10% away from the last known price "
+            f"{last_price:,.4f}. Sell at this price anyway.",
+            key=f"sell_ok_{holding_id}")
     hc1, hc2 = st.columns(2)
     with hc1:
         if st.button("Cancel", key=f"sell_cancel_{holding_id}",
@@ -350,7 +356,8 @@ def sell_holding_dialog(uid, holding_id, symbol, held_qty, last_price):
             try:
                 sell_holding_units(uid, holding_id, float(s_qty),
                                    float(s_price), sell_date=s_date,
-                                   withheld_tax_eur=float(withheld))
+                                   withheld_tax_eur=float(withheld),
+                                   confirmed=confirmed)
             except Exception as e:
                 st.error(f"Couldn't sell: {e}")
                 return

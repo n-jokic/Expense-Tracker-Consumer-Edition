@@ -126,22 +126,23 @@ def register_savings_edit_routes(
     @router.patch("/entries/{entry_id}", response_model=MutationResponse,
                   responses=_WRITE_ERRORS)
     def edit_entry(entry_id: str, body: EntryEditInput,
+                   confirmed: bool = False,
                    if_match: str | None = _IF_MATCH,
                    idempotency_key: str | None = _KEY,
                    user: dict[str, Any] = Depends(require_csrf)):
         return _response(edits.edit_entry(
             int(user["user_id"]), entry_id, body.model_dump(),
-            if_match=if_match, idempotency_key=idempotency_key))
+            confirmed=confirmed, if_match=if_match, idempotency_key=idempotency_key))
 
     @router.delete("/entries/{entry_id}", response_model=MutationResponse,
                    responses=_WRITE_ERRORS)
-    def trash_entry(entry_id: str,
+    def trash_entry(entry_id: str, confirmed: bool = False,
                     if_match: str | None = _IF_MATCH,
                     idempotency_key: str | None = _KEY,
                     user: dict[str, Any] = Depends(require_csrf)):
         return _response(edits.trash_entry(
-            int(user["user_id"]), entry_id, if_match=if_match,
-            idempotency_key=idempotency_key))
+            int(user["user_id"]), entry_id, confirmed=confirmed,
+            if_match=if_match, idempotency_key=idempotency_key))
 
     @router.patch("/terms/{account_id}", response_model=MutationResponse,
                   responses=_WRITE_ERRORS)

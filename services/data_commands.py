@@ -1,5 +1,5 @@
-"""services/data_commands.py — data export, backups and the email inbox for
-the desktop Settings page (legacy Data tab).
+"""services/data_commands.py — data export, backups, the email inbox and email
+alerts for the desktop Settings page (legacy Data and Notifications tabs).
 
 Stored credentials are write-only: a read shows only if one is set."""
 
@@ -18,6 +18,9 @@ from services.plan_commands import (PlanCommandError, PlanOutcome,
 
 _GITHUB_FIELDS = ("gh_backup_enabled", "gh_repo", "gh_token_enc",
                   "gh_retention_days")
+_EMAIL_FIELDS = ("email_alerts", "alert_email", "smtp_host", "smtp_port",
+                 "smtp_user", "smtp_password_enc", "bill_reminder_days",
+                 "weekly_summary")
 _INBOX_FIELDS = ("imap_host", "imap_user", "imap_app_password_enc")
 # Never exported, next to every encrypted value (*_enc).
 _PRIVATE_SETTINGS = {"smtp_user", "smtp_host", "smtp_port", "alert_email",
@@ -121,7 +124,18 @@ def data_view(user_id: int) -> dict:
             "host": settings["imap_host"] or "",
             "user": settings["imap_user"] or "",
             "password_set": bool(decrypt_str(settings["imap_app_password_enc"] or "")),
-            "revision": _revision(settings, _INBOX_FIELDS)}}
+            "revision": _revision(settings, _INBOX_FIELDS)},
+        "email": {
+            "enabled": bool(settings["email_alerts"]),
+            "alert_email": settings["alert_email"] or "",
+            "host": settings["smtp_host"] or "",
+            "port": int(settings["smtp_port"] or 587),
+            "user": settings["smtp_user"] or "",
+            "password_set": bool(decrypt_str(settings["smtp_password_enc"] or "")),
+            "reminder_days": (2 if settings["bill_reminder_days"] is None
+                              else int(settings["bill_reminder_days"])),
+            "weekly_summary": bool(settings["weekly_summary"]),
+            "revision": _revision(settings, _EMAIL_FIELDS)}}
 
 
 def save_connection(user_id: int, operation: str, updates: dict,
@@ -175,6 +189,50 @@ def save_inbox(user_id: int, *, host: str, user: str, password: str | None,
         {"imap_host": host.strip(), "imap_user": user.strip()}, password,
         fields=_INBOX_FIELDS, secret_field="imap_app_password_enc",
         host_field="imap_host", message="Inbox settings saved.", **kwargs)
+
+
+def save_email(user_id: int, *, enabled: bool, alert_email: str, host: str,
+               port: int, user: str, password: str | None, reminder_days: int,
+               weekly_summary: bool, **kwargs) -> PlanOutcome:
+    alert_email, host, user = alert_email.strip(), host.strip(), user.strip()
+    if enabled and not (alert_email and host and user):
+        raise rejected("Fill in the address, the SMTP server and the account "
+                       "to turn on email alerts.")
+    return save_connection(
+        user_id, "settings.email",
+        {"email_alerts": enabled, "alert_email": alert_email,
+         "smtp_host": host, "smtp_port": port, "smtp_user": user,
+         "bill_reminder_days": reminder_days, "weekly_summary": weekly_summary},
+        password, fields=_EMAIL_FIELDS, secret_field="smtp_password_enc",
+        host_field="smtp_host", message="Email settings saved.", **kwargs)
+
+
+def send_test_email(user_id: int, *, idempotency_key: str | None) -> PlanOutcome:
+    """Send one email with the saved settings, before the transaction."""
+    import db
+    import notifications as mail
+    from crypto import decrypt_str
+
+    def prepare():
+        settings = db.get_settings(int(user_id))
+        password = decrypt_str(settings["smtp_password_enc"] or "")
+        to = settings["alert_email"]
+        if not (settings["smtp_host"] and settings["smtp_user"] and password and to):
+            raise rejected("Save the address, the SMTP server, the account and "
+                           "the password first.")
+        ok, error = mail.send_email(
+            settings["smtp_host"], int(settings["smtp_port"] or 587),
+            settings["smtp_user"], password, to,
+            "Test — Expense Tracker Notifications",
+            mail._html_wrap("✅ Test Successful", "<p>Your email notifications "
+                            "are set up correctly!</p>"))
+        if not ok:
+            raise PlanCommandError(502, "EMAIL_FAILED", f"Could not send: {error}")
+        return to
+
+    return run_plan_command(
+        user_id, "settings.email_test", {}, idempotency_key, prepare=prepare,
+        execute=lambda _session, to: (False, (), f"Test email sent to {to}."))
 
 
 def backup_now(user_id: int, *, idempotency_key: str | None) -> PlanOutcome:
