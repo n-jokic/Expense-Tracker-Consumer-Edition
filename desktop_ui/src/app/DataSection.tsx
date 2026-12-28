@@ -1,14 +1,16 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import type { ApiClient, DataSettings } from '../api/client';
 import { ErrorState } from '../components/States';
+import { EmailAlertsForm } from './EmailAlertsForm';
 import { usePlanActions } from './planActions';
 
-/** Legacy Data tab: exports, backups and the inbox for order emails. */
+/** Legacy Data and Notifications tabs: exports, backups, inbox and email alerts. */
 export function DataSection({ client, csrfToken }: { client: ApiClient; csrfToken: string | null }) {
   const [data, setData] = useState<DataSettings | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
   const [downloadError, setDownloadError] = useState<string | null>(null);
   const [github, setGithub] = useState({ enabled: false, repo: '', retention_days: '14', token: '' });
+  const [emailVersion, setEmailVersion] = useState(0);
   const [inbox, setInbox] = useState({ host: '', user: '', password: '' });
 
   async function load(): Promise<DataSettings | null> {
@@ -133,6 +135,16 @@ export function DataSection({ client, csrfToken }: { client: ApiClient; csrfToke
                onChange={(event) => setInbox({ ...inbox, password: event.target.value })} />
         <button type="submit" disabled={!csrfToken || !data || busy}>Save inbox</button>
       </form>
+
+      {data && (
+        <EmailAlertsForm key={`${data.email.revision}:${emailVersion}`} email={data.email} disabled={!csrfToken || busy}
+          onSave={async (body) => {
+            if (!csrfToken) return;
+            const result = await run('email', (key) => client.saveEmailAlerts(body, csrfToken, data.email.revision, key));
+            if (result !== 'failed') setEmailVersion((version) => version + 1);
+          }}
+          onTest={() => { if (csrfToken) void run('email-test', (key) => client.sendTestEmail(csrfToken, key)); }} />
+      )}
     </section>
   );
 }

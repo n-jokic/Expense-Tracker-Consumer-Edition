@@ -111,6 +111,19 @@ Windows app (`ALLOW_DOWNLOADS` in `launcher.py`), and a real GitHub upload.
 | Inbox settings (IMAP) | yes. A new server needs the password again |
 | Read order emails from the inbox | no, part of Log expense |
 
+### NJO-14: email alerts
+
+Evidence: `tests/test_alert_emails.py`, `tests/test_desktop_data.py`,
+`DataSection.test.tsx`. Not proven: a real SMTP server.
+
+| Legacy action (`notifications.py`) | Desktop |
+|---|---|
+| Email settings, reminder days, weekly summary on or off | yes. A new server needs the password again |
+| Send a test email | yes, with the saved settings |
+| Emails for budgets, bills, loan payments and the weekly summary | yes, an hourly check in the launcher (`services/alert_emails.py`). It shares the sent markers with the legacy page |
+| Reminder only on one exact day | changed: from that day on, once, until the payment is logged |
+| Pop-up messages and bill counts in the sidebar | the Home page shows attention items |
+
 ## Accepted slices (pre-incident; work survives in the restored tree)
 
 Wave 0 audit + ledger (0.3/0.4); S1 golden regen; S2 concurrent-seed race fix
