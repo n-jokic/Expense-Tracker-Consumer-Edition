@@ -138,7 +138,7 @@ describe('TravelPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Delete Lisbon' }));
     fireEvent.click(screen.getByRole('button', { name: 'Confirm delete Lisbon' }));
     await waitFor(() => expect(client.deleteTrip).toHaveBeenCalledWith(
-      'trip-1', 'csrf', expect.any(String)));
+      'trip-1', 1, 'csrf', expect.any(String)));
     await waitFor(() => expect(screen.getByRole('status',
       { name: 'Trip deleted.' })).toBeInTheDocument());
   });
@@ -165,7 +165,7 @@ describe('TravelPage', () => {
     fireEvent.click(passport);
     await waitFor(() => expect(client.updateTrip).toHaveBeenCalledWith('trip-1', {
       checklist: [{ text: 'passport', done: true }, { text: 'camera', done: true }],
-    }, 'csrf', expect.any(String)));
+    }, 1, 'csrf', expect.any(String)));
 
     // Adding an item appends {text, done:false}.
     fireEvent.change(screen.getByLabelText('Add item'), { target: { value: 'map' } });
@@ -176,7 +176,24 @@ describe('TravelPage', () => {
         { text: 'camera', done: true },
         { text: 'map', done: false },
       ],
-    }, 'csrf', expect.any(String)));
+    }, 1, 'csrf', expect.any(String)));
+  });
+
+  it('shows the current trip after a change elsewhere', async () => {
+    const changed = { ...data, trips: data.trips.map((trip) => ({
+      ...trip, revision: 2, checklist: [{ text: 'map', done: false }],
+      checklist_done: 0, checklist_total: 1 })) };
+    const client = {
+      ...onLoad(), travel: vi.fn().mockResolvedValueOnce(data).mockResolvedValue(changed),
+      updateTrip: vi.fn().mockRejectedValue(Object.assign(
+        new Error('This trip was changed elsewhere.'),
+        { status: 409, code: 'TRIP_REVISION_CONFLICT' })),
+    } as unknown as ApiClient;
+    render(<TravelPage client={client} live csrfToken="csrf" />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Checklist for Lisbon' }));
+    fireEvent.click(screen.getByRole('checkbox', { name: 'Mark passport packed' }));
+    expect(await screen.findByRole('checkbox', { name: 'Mark map packed' })).toBeInTheDocument();
+    expect(screen.getByRole('alert', { name: 'This trip was changed elsewhere.' })).toBeInTheDocument();
   });
 
   it('shows the budget of the chosen period', async () => {
@@ -243,7 +260,7 @@ describe('TravelPage', () => {
     expect(client.travelPlaces).toHaveBeenCalledWith('Portugal');
     await waitFor(() => expect(client.updateTrip).toHaveBeenCalledWith('trip-1', {
       destination: 'Lisbon, Portugal', latitude: 38.7, longitude: -9.1,
-    }, 'csrf', expect.any(String)));
+    }, 1, 'csrf', expect.any(String)));
     const forecast = await screen.findByRole('button', { name: 'Show the forecast for Lisbon, Portugal' });
     expect(client.tripWeather).not.toHaveBeenCalled();
     fireEvent.click(forecast);
