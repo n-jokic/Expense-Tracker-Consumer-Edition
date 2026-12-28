@@ -1,6 +1,6 @@
 # Execution Flows — Cross-Domain Runtime Sequences
 
-> Each flow traces an actual code path with file:line anchors. Load the primary + supporting docs listed per flow before changing that path.
+> Each flow traces an actual code path with file and function names. Load the primary + supporting docs listed per flow before changing that path.
 
 ---
 

@@ -107,7 +107,7 @@ st.navigation({Overview, Track, Plan, Understand, Play, Household & Data}).run()
 | Play | Rewards & badges | `rewards` |
 | Household & Data | Household, Audit log, Settings | `household, audit_log, settings (+ settings_ai)` |
 
-All pages read `st.session_state.user_id/DC/rates/settings`; all writes go through `db.*` then `q.bump_db_version()`.
+All pages read `st.session_state.user_id/DC/rates/settings`; writes go through a command in `services/`, which bumps the revision itself, or (older code) through `db.*` and then `q.bump_db_version()`.
 
 ---
 

@@ -259,7 +259,7 @@ Run full gate: `pytest tests/test_sync.py tests/test_api.py -q --tb=short`.
 
 **Do:**
 
-- Validate every new syncable column by adding it to `FIELD_SCHEMAS` with correct type + STR_MAX + enum checks — otherwise `validate_fields` will reject silently from client perspective.
+- Validate every new syncable column by adding it to `FIELD_SCHEMAS` with correct type + STR_MAX + enum checks — otherwise the value never reaches the column. A column that exists on the model but not in the schema is rejected; a name that the server does not know is only stored in `sync_extra_fields` and forwarded.
 - Remap legacy category names in `validate_fields` before enum check, and extend `TAXONOMY_MIGRATION` + `_migrate_taxonomy` together.
 - Scope every sync query to `user_id`; use `create_record` remap pattern for id collisions.
 - Call `bump_data_revision(include_household=True)` after any mutation that household reads depend on; include `q.bump_db_version()` in UI after household changes.
