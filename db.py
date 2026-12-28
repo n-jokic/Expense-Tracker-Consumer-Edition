@@ -3913,6 +3913,8 @@ def atomic_update_setting_json(user_id: int, column: str, updater) -> dict:
     Runs in a single engine.begin() transaction so concurrent writers serialize
     via SQLite's busy_timeout/WAL.
     """
+    if column not in UserSettings.__table__.columns:  # it goes into the SQL text
+        raise ValueError(f"unknown settings column: {column}")
     import json as _json
     from sqlalchemy import text as _text
     engine = get_engine()

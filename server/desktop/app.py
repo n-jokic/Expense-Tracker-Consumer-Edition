@@ -32,9 +32,8 @@ from .contracts import (
     LoginRequest, LoginResponse, RegisterRequest, RegisterResponse,
     SessionResponse, StartupExchangeRequest, User,
 )
-from .dependencies import get_current_user
 from .sessions import SESSION_COOKIE as _SESSION_COOKIE
-from .sessions import DesktopSessionStore
+from .sessions import ALLOWED_HOSTS, DesktopSessionStore
 
 _BOOTSTRAP_KEYS = (
     "default_currency", "monthly_budget", "fun_money", "fun_categories",
@@ -133,70 +132,28 @@ class _SPAStaticFiles(StaticFiles):
         return FileResponse(index) if response.status_code == 404 else response
 
 
-def create_app(auth_dependency: Callable[..., dict[str, Any]] = get_current_user,
-               session_store: DesktopSessionStore | None = None,
+def create_app(session_store: DesktopSessionStore | None = None,
                assets_root: str | Path | None = None) -> FastAPI:
-    api = FastAPI(title="Expense Tracker Desktop API", version="1.0.0")
+    api = FastAPI(title="Expense Tracker Desktop API", version="1.0.0", openapi_url=None)
     sessions = session_store or DesktopSessionStore()
     api.add_exception_handler(RequestValidationError, _validation_error)
     api.add_exception_handler(HTTPException, _http_error)
     api.add_exception_handler(StarletteHTTPException, _http_error)
     api.add_exception_handler(Exception, _unexpected_error)
 
-    def principal(user: dict[str, Any] | None = Depends(auth_dependency)) -> dict[str, Any] | None:
-        if user is None:
-            return None
-        if not isinstance(user, dict):
-            raise HTTPException(status_code=422, detail={"code": "INVALID_PRINCIPAL", "message": "Authentication principal is invalid"})
-        nested = user.get("user")
-        if "user" in user and not isinstance(nested, dict):
-            raise HTTPException(status_code=422, detail={"code": "INVALID_PRINCIPAL", "message": "Authentication principal is invalid"})
-        for record in (user, nested or {}):
-            for key in ("username", "email", "display_name"):
-                if key in record and not isinstance(record[key], str):
-                    raise HTTPException(status_code=422, detail={"code": "INVALID_PRINCIPAL", "message": "Authentication principal is invalid"})
-            if "household_id" in record and record["household_id"] is not None and (
-                isinstance(record["household_id"], bool)
-                or not isinstance(record["household_id"], int)
-                or record["household_id"] <= 0
-            ):
-                raise HTTPException(status_code=422, detail={"code": "INVALID_PRINCIPAL", "message": "Authentication principal is invalid"})
-            if "device_id" in record and (
-                isinstance(record["device_id"], bool)
-                or not isinstance(record["device_id"], int)
-                or record["device_id"] <= 0
-            ):
-                raise HTTPException(status_code=422, detail={"code": "INVALID_PRINCIPAL", "message": "Authentication principal is invalid"})
-        ids = tuple(
-            record[key]
-            for record in (user, nested or {})
-            for key in ("id", "user_id")
-            if key in record
-        )
-        if any(value is None or isinstance(value, bool) or not isinstance(value, int) or value <= 0 for value in ids):
-            raise HTTPException(status_code=422, detail={"code": "INVALID_PRINCIPAL", "message": "Authentication principal is invalid"})
-        if len(set(ids)) > 1:
-            raise HTTPException(status_code=422, detail={"code": "CONFLICTING_PRINCIPAL_IDS", "message": "Authentication principal IDs conflict"})
-        if not ids:
-            raise HTTPException(status_code=422, detail={"code": "INVALID_PRINCIPAL", "message": "Authentication principal is invalid"})
-        uid = ids[0]
-        record = {key: user[key] for key in ("username", "email", "display_name", "household_id") if key in user}
-        record.update({key: nested[key] for key in ("username", "email", "display_name", "household_id") if nested and key in nested})
-        record.setdefault("household_id", None)
-        principal_record = {"user_id": uid, "user": record}
-        if "device_id" in user:
-            principal_record["device_id"] = user["device_id"]
-        return principal_record
+    @api.middleware("http")
+    async def protect(request: Request, call_next: Callable[..., Any]) -> Response:
+        # The server listens on this computer only. A page on the internet can
+        # still reach it through a name that resolves to 127.0.0.1.
+        if request.headers.get("Host", "").partition(":")[0].lower() not in ALLOWED_HOSTS:
+            return JSONResponse(status_code=400, content=_error(
+                "HOST_INVALID", "The app answers only on this computer"))
+        response = await call_next(request)
+        if request.url.path.startswith("/api/"):
+            response.headers["Cache-Control"] = "no-store"
+        return response
 
-    def current_user(user: dict[str, Any] | None = Depends(principal)) -> dict[str, Any]:
-        if user is None:
-            raise HTTPException(status_code=401, detail={"code": "UNAUTHENTICATED", "message": "Authentication required"})
-        return user
-
-    def web_principal(request: Request,
-                      bearer: dict[str, Any] | None = Depends(principal)) -> dict[str, Any] | None:
-        if bearer is not None or "authorization" in request.headers:
-            return bearer
+    def web_principal(request: Request) -> dict[str, Any] | None:
         record = sessions.get(request.cookies.get(_SESSION_COOKIE))
         return {"user_id": record.user_id} if record else None
 
@@ -207,18 +164,6 @@ def create_app(auth_dependency: Callable[..., dict[str, Any]] = get_current_user
 
     def require_csrf(request: Request,
                      user: dict[str, Any] = Depends(web_current_user)) -> dict[str, Any]:
-        authorization = request.headers.get("Authorization")
-        if authorization is not None:
-            if not authorization.startswith("Bearer "):
-                raise HTTPException(status_code=401, detail={
-                    "code": "UNAUTHENTICATED", "message": "Authentication required",
-                })
-            if request.cookies.get(_SESSION_COOKIE):
-                raise HTTPException(status_code=403, detail={
-                    "code": "SESSION_REQUIRED",
-                    "message": "Use either bearer authentication or the desktop session cookie",
-                })
-            return user
         if not sessions.valid_csrf(request.cookies.get(_SESSION_COOKIE),
                                    request.headers.get("X-CSRF-Token")):
             raise HTTPException(status_code=403,
@@ -315,14 +260,12 @@ def create_app(auth_dependency: Callable[..., dict[str, Any]] = get_current_user
 
     @api.get("/api/web/v1/session", response_model=SessionResponse,
              responses=_ERROR_RESPONSES, tags=["session"])
-    def session(request: Request, response: Response,
+    def session(request: Request,
                 user: dict[str, Any] | None = Depends(web_principal)) -> SessionResponse:
-        response.headers["Cache-Control"] = "no-store"
         record = sessions.get(request.cookies.get(_SESSION_COOKIE))
-        cookie_session = record is not None and "authorization" not in request.headers
         from auth import _registration_enabled
         return SessionResponse(authenticated=bool(user), user=_user_record(user) if user else None,
-                               csrf_token=record.csrf_token if cookie_session else None,
+                               csrf_token=record.csrf_token if record else None,
                                setup_complete=_setup_complete(user["user_id"]) if user else None,
                                registration_enabled=_registration_enabled())
 
@@ -331,9 +274,7 @@ def create_app(auth_dependency: Callable[..., dict[str, Any]] = get_current_user
         return _user_record(user)
 
     @api.get("/api/web/v1/bootstrap", response_model=BootstrapResponse, responses=_ERROR_RESPONSES, tags=["bootstrap"])
-    def bootstrap(response: Response,
-                  user: dict[str, Any] = Depends(web_current_user)) -> BootstrapResponse:
-        response.headers["Cache-Control"] = "no-store"
+    def bootstrap(user: dict[str, Any] = Depends(web_current_user)) -> BootstrapResponse:
         uid = user["user_id"]
         settings = get_settings(uid)
         categories, subcategories = effective_taxonomy(uid)

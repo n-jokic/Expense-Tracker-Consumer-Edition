@@ -80,6 +80,10 @@ class ImportFileInvalid(ImportCommandError):
     status = 400
 
 
+class ImportIdempotencyUnknownOutcome(ImportCommandError):
+    status = 409
+
+
 class ImportTooLarge(ImportCommandError):
     status = 413
 
@@ -824,7 +828,11 @@ _ENGINE_ERRORS = ErrorMap(
     on_invalid=lambda exc: ImportCommandError({
         "code": "IDEMPOTENCY_KEY_INVALID", "message": str(exc),
         "details": None}),
-    on_unknown=None)  # a garbage stored result stays a raw RuntimeError
+    on_unknown=lambda exc: ImportIdempotencyUnknownOutcome({
+        "code": "IDEMPOTENCY_UNKNOWN_OUTCOME",
+        "message": "The outcome of a previous attempt with this Idempotency-Key "
+                   "is unknown — check your expenses, then import again.",
+        "details": None}))
 
 
 def _engine() -> IdempotencyEngine:
@@ -939,6 +947,9 @@ def _apply_import(user_id, rows, idempotency_key, statement_currency, *,
         marker, replay = _engine().claim_on_session(
             session, int(user_id), idempotency_key, request_hash)
         if replay is not None:
+            if not (isinstance(replay, dict)
+                    and {"changed", "summary"} <= replay.keys()):
+                raise _ENGINE_ERRORS.on_unknown(replay)
             return dict(replay)
 
         import db as db_module

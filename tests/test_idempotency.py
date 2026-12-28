@@ -48,21 +48,19 @@ class EngineUnknown(Exception):
     """Stand-in typed unknown-outcome error."""
 
 
-def _errors(on_unknown=EngineUnknown) -> ErrorMap:
+def _errors() -> ErrorMap:
     return ErrorMap(
         on_conflict=lambda exc: EngineConflict(str(exc)),
         on_invalid=lambda exc: EngineInvalid(str(exc)),
-        on_unknown=(lambda exc: EngineUnknown(str(exc)))
-        if on_unknown is not None else None)
+        on_unknown=lambda exc: EngineUnknown(str(exc)))
 
 
 def _engine(operation: str = "test.op", *, mode: ClaimMode = ClaimMode.SEPARATE_TXN,
             policy: ReleasePolicy = ReleasePolicy.RELEASE_ON_FAILURE,
-            allow_nan: bool = False, errors: ErrorMap | None = None
-            ) -> IdempotencyEngine:
+            allow_nan: bool = False) -> IdempotencyEngine:
     from db import get_session
     return IdempotencyEngine(
-        operation=operation, errors=errors or _errors(), mode=mode,
+        operation=operation, errors=_errors(), mode=mode,
         release_policy=policy, hash_allow_nan=allow_nan,
         session_factory=(get_session
                          if mode is ClaimMode.SEPARATE_TXN else None))
@@ -242,13 +240,7 @@ def test_decode_stored_malformed_is_unknown():
     assert isinstance(err.value.__cause__, TypeError)
 
 
-def test_decode_stored_requires_an_unknown_factory():
-    eng = _engine(errors=_errors(on_unknown=None))
-    with pytest.raises(RuntimeError, match="on_unknown"):
-        eng.decode_stored({})
-
-
-def test_lookup_maps_garbage_stored_result_by_error_map():
+def test_lookup_maps_garbage_stored_result():
     db.init_db()
     user_id = _user("garbage")
     operation = "test.op.garbage"
@@ -258,14 +250,8 @@ def test_lookup_maps_garbage_stored_result_by_error_map():
             session.add(db.MutationIdempotency(
                 actor_id=user_id, operation=operation, key="garbage",
                 request_hash=req_hash, response_json="not-json{"))
-        # engine WITH an on_unknown factory → typed UNKNOWN
         with pytest.raises(EngineUnknown):
             _engine(operation=operation).lookup_committed(
-                user_id, "garbage", req_hash)
-        # engine WITHOUT one (dashboard/import semantics) → RuntimeError raw
-        with pytest.raises(RuntimeError):
-            _engine(operation=operation,
-                    errors=_errors(on_unknown=None)).lookup_committed(
                 user_id, "garbage", req_hash)
     finally:
         db.delete_user_account(user_id)

@@ -220,7 +220,7 @@ def test_ai_view_initial_state_is_the_exact_allowlist():
 def test_canary_key_set_via_wire_never_appears_anywhere():
     """THE canary matrix: a MARK-value key set through the wire must appear
     NOWHERE raw-text — GET /settings, GET /settings/ai, GET /bootstrap,
-    /openapi.json, error bodies, the idempotency-conflict body and the audit
+    error bodies, the idempotency-conflict body and the audit
     rows — and must be stored encrypted (ciphertext != plaintext)."""
     db.init_db()
     user = _user("canary")
@@ -235,7 +235,6 @@ def test_canary_key_set_via_wire_never_appears_anywhere():
             settings_body = client.get("/api/web/v1/settings")
             ai_body = _ai_get(client)
             bootstrap_body = client.get("/api/web/v1/bootstrap")
-            openapi_body = client.get("/openapi.json")
             # an error body: invalid family (transport 422)
             bad_kind = _ai_patch(client, {"ai_api_kind": "bogus"})
             assert bad_kind.status_code == 422
@@ -247,7 +246,7 @@ def test_canary_key_set_via_wire_never_appears_anywhere():
             assert conflict.json()["detail"]["code"] == "IDEMPOTENCY_KEY_REUSED"
 
         for response in (settings_body, ai_body, bootstrap_body,
-                         openapi_body, bad_kind, conflict):
+                         bad_kind, conflict):
             assert mark not in response.text, response.url
             assert f"{mark}-2" not in response.text
         # the core GET /settings allowlist carries no AI field

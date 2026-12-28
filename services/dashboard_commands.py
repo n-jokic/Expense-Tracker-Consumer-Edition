@@ -113,13 +113,21 @@ class DashboardIdempotencyInvalid(DashboardCommandError):
     status = 400
 
 
+class DashboardIdempotencyUnknownOutcome(DashboardCommandError):
+    status = 409
+
+
 _ENGINE_ERRORS = ErrorMap(
     on_conflict=lambda exc: DashboardIdempotencyConflict(
         dict(_IDEMPOTENCY_CONFLICT_DETAIL)),
     on_invalid=lambda exc: DashboardIdempotencyInvalid(
         {"code": "IDEMPOTENCY_KEY_INVALID", "message": str(exc),
          "details": None}),
-    on_unknown=None)  # a garbage stored result stays a raw RuntimeError
+    on_unknown=lambda exc: DashboardIdempotencyUnknownOutcome({
+        "code": "IDEMPOTENCY_UNKNOWN_OUTCOME",
+        "message": "The outcome of a previous attempt with this Idempotency-Key "
+                   "is unknown — check your dashboards, then retry with a NEW key.",
+        "details": None}))
 
 
 def _engine(operation: str) -> IdempotencyEngine:
@@ -210,7 +218,7 @@ def _record_to_cache(record: DashboardRecord) -> dict:
 def _record_from_cache(data) -> DashboardRecord:
     """Rebuild a detached record from a cached command result."""
     if not isinstance(data, dict) or "id" not in data:
-        raise RuntimeError("stored dashboard command result is invalid")
+        raise _ENGINE_ERRORS.on_unknown(data)
     return DashboardRecord(
         id=str(data["id"]), user_id=int(data["user_id"]), name=str(data["name"]),
         scope=str(data["scope"]),

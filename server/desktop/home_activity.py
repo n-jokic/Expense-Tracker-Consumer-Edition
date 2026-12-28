@@ -279,7 +279,7 @@ def register_home_activity_routes(api, current_user: Callable[..., dict[str, Any
                     user: dict[str, Any] = Depends(current_user)) -> HomeChartsResponse:
         """Chart payloads for the desktop home screen.
 
-        Read-only: web_current_user session/bearer auth, no CSRF (no
+        Read-only: web_current_user session auth, no CSRF (no
         mutation). Personal scope only — household pooling is out of scope
         for charts, matching the /home slice. The period grammar
         ('current' | 'last' | 'YYYY-MM' | 'YYYY-Q[1-4]' | 'YYYY') and all

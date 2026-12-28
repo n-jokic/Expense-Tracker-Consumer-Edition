@@ -21,8 +21,6 @@ parameterized by the only real variances between the former copies:
 * **typed-error factory** — each service keeps ITS OWN public exception
   classes and wire details (ErrorMap); the engine only maps the db-level
   outcomes (IdempotencyConflict / ValueError / RuntimeError) onto them.
-  ``on_unknown=None`` keeps the RuntimeError raw (dashboard/import
-  semantics).
 * **decode/replay semantics** — decode_stored validates the shared
   ``{"changed", "revision", "affected_ids"}`` cache shape and routes
   anything malformed to the configured UNKNOWN error (never a fabricated
@@ -75,14 +73,12 @@ class ErrorMap:
 
     ``on_conflict`` receives db.IdempotencyConflict, ``on_invalid`` the
     key/operation-normalization ValueError and ``on_unknown`` the
-    RuntimeError db's stored-result decoder raises for garbage. The last
-    may be None, which lets that RuntimeError propagate raw (the
-    dashboard/import choice).
+    RuntimeError db's stored-result decoder raises for garbage.
     """
 
     on_conflict: Callable[[Exception], Exception]
     on_invalid: Callable[[Exception], Exception]
-    on_unknown: Callable[[Exception], Exception] | None = None
+    on_unknown: Callable[[Exception], Exception]
 
 
 @dataclass(frozen=True)
@@ -317,9 +313,6 @@ class IdempotencyEngine:
         """Validate a cached ``{"changed", "revision", "affected_ids"}``
         command result; ANYTHING malformed raises the configured UNKNOWN
         error (never a fabricated success)."""
-        if self.errors.on_unknown is None:
-            raise RuntimeError(
-                "decode_stored requires a configured on_unknown factory")
         if not isinstance(raw, dict) \
                 or not isinstance(raw.get("changed"), bool) \
                 or not isinstance(raw.get("affected_ids"), list):
@@ -344,8 +337,6 @@ class IdempotencyEngine:
         except ValueError as exc:
             raise self.errors.on_invalid(exc) from exc
         except RuntimeError as exc:
-            if self.errors.on_unknown is None:
-                raise
             raise self.errors.on_unknown(exc) from exc
 
     # ── claim modes ─────────────────────────────────────────────────────────

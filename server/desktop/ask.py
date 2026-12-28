@@ -45,9 +45,7 @@ DESKTOP DELTAS from the mobile wire (each deliberate):
    committed key replays before the cap and the revision check; key reuse
    with a different payload is 409 IDEMPOTENCY_KEY_REUSED.
 3. CSRF. Both routes are POSTs and take the desktop family CSRF guard
-   (``require_csrf``): session-cookie callers present X-CSRF-Token,
-   pure-bearer callers (the mobile-style path) are accepted without a
-   cookie. Auth+CSRF on every desktop POST is the safe default.
+   (``require_csrf``): a session cookie plus X-CSRF-Token.
 4. Outbound sanitizer. Every string leaving this module passes the
    ai.safety boundary: answer/error/diagnostic/message run through
    ``sanitize_outbound_text`` (credential/path/email redaction) and
