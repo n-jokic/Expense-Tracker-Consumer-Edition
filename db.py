@@ -3174,8 +3174,9 @@ def upsert_user_category(user_id, category, subcategories, sort_order=0, session
 
 
 def _bulk_remap_category(s, user_id, old, new):
-    """Move expenses, recurring templates and budgets from one category to
-    another inside an open session; audits each touched table."""
+    """Move expenses, recurring templates, budgets and planned purchases from
+    one category to another inside an open session; audits each touched
+    table."""
     n_exp = (s.query(Expense)
              .filter(Expense.user_id == user_id, Expense.category == old)
              .update({"category": new}, synchronize_session=False))
@@ -3184,6 +3185,10 @@ def _bulk_remap_category(s, user_id, old, new):
              .update({"category": new}, synchronize_session=False))
     n_bud = (s.query(Budget)
              .filter(Budget.user_id == user_id, Budget.category == old)
+             .update({"category": new}, synchronize_session=False))
+    n_buy = (s.query(BigPurchase)
+             .filter(BigPurchase.user_id == user_id,
+                     BigPurchase.category == old)
              .update({"category": new}, synchronize_session=False))
     # The fun and travel pools name categories too. Without this, their totals
     # would silently lose the renamed category.
@@ -3209,12 +3214,15 @@ def _bulk_remap_category(s, user_id, old, new):
     if n_bud:
         log_audit(s, user_id, "UPDATE", "budgets", f"remap:{old}->{new}",
                   {"rows": int(n_bud)})
-    return int(n_exp) + int(n_rec) + int(n_bud)
+    if n_buy:
+        log_audit(s, user_id, "UPDATE", "big_purchases", f"remap:{old}->{new}",
+                  {"rows": int(n_buy)})
+    return int(n_exp) + int(n_rec) + int(n_bud) + int(n_buy)
 
 
 def rename_user_category(user_id, old, new, session=None):
     """Rename a category everywhere (registry + expenses + recurring +
-    budgets) atomically. The reserved name can be neither source nor target;
+    budgets + planned purchases) atomically. The reserved name can be neither source nor target;
     renaming onto an existing different category is refused — remap instead."""
     old_c, new_c = str(old or "").strip(), str(new or "").strip()
     if not old_c or not new_c:
@@ -3264,8 +3272,8 @@ def soft_delete_user_category(user_id, category, session=None):
 
 
 def remap_user_category(user_id, old, new, session=None):
-    """Force-move every expense/recurring/budget row from one category to
-    another, then drop the source's registry rows entirely. Intended for the
+    """Force-move every expense/recurring/budget/planned purchase row from one
+    category to another, then drop the source's registry rows entirely. Intended for the
     delete-with-usage flow after can_delete reports usage."""
     old_c, new_c = str(old or "").strip(), str(new or "").strip()
     if not old_c or not new_c or old_c == new_c:
@@ -3339,7 +3347,7 @@ def reorder_user_categories(user_id, ordered_names, session=None):
 
 def can_delete_user_category(user_id, category, session=None):
     """Usage census for the delete dialog: counts across expenses, recurring
-    templates and budgets. deletable=False only for the reserved category."""
+    templates, budgets and planned purchases. deletable=False only for the reserved category."""
     cat = str(category or "").strip()
     with (nullcontext(session) if session is not None else get_session()) as s:
         n_exp = (s.query(Expense)
@@ -3351,10 +3359,14 @@ def can_delete_user_category(user_id, category, session=None):
         n_bud = (s.query(Budget)
                  .filter(Budget.user_id == user_id, Budget.category == cat)
                  .count())
+        n_buy = (s.query(BigPurchase)
+                 .filter(BigPurchase.user_id == user_id,
+                         BigPurchase.category == cat).count())
     return {"deletable": cat != TAXONOMY_RESERVED_CATEGORY,
             "expense_count": int(n_exp),
             "recurring_count": int(n_rec),
-            "budget_count": int(n_bud)}
+            "budget_count": int(n_bud),
+            "purchase_count": int(n_buy)}
 
 
 def add_budget(user_id, row, session=None):
@@ -4747,8 +4759,8 @@ def touch_device_sync(device_id, synced_at=None):
             dev.token_expires_at = _utcnow() + timedelta(days=TOKEN_LIFETIME_DAYS)
 
 
-def revoke_device(user_id, device_id):
-    with get_session() as s:
+def revoke_device(user_id, device_id, session=None):
+    with (nullcontext(session) if session is not None else get_session()) as s:
         dev = s.query(Device).filter(Device.id == device_id,
                                      Device.user_id == user_id).first()
         if not dev:
@@ -5038,15 +5050,16 @@ def _apply_record_fields_in_session(session, user_id, table_name, record_id,
     return True
 
 
-def resolve_sync_conflict_atomic(user_id, conflict_id, choice):
+def resolve_sync_conflict_atomic(user_id, conflict_id, choice, session=None):
     """Claim and resolve one conflict, including an optional device write.
 
     The unresolved conditional update is the claim. No record write occurs
     unless that update wins, and validation errors roll the claim back.
     Returns None for an unknown/cross-user conflict and a ``resolved=False``
-    result when another caller already claimed it.
+    result when another caller already claimed it. A caller that passes
+    ``session`` owns the transaction and the data-revision bump.
     """
-    with get_session() as s:
+    with (nullcontext(session) if session is not None else get_session()) as s:
         claimed = (s.query(SyncConflict)
                    .filter(SyncConflict.id == conflict_id,
                            SyncConflict.user_id == user_id,
@@ -5098,7 +5111,7 @@ def resolve_sync_conflict_atomic(user_id, conflict_id, choice):
                     if existing.table_name == "dashboards":
                         raise
                     applied = False
-                if applied:
+                if applied and session is None:
                     bump_data_revision(user_id, session=s)
         log_audit(s, user_id, "UPDATE", "sync_conflicts", conflict_id,
                   {"resolved": True, "choice": choice})

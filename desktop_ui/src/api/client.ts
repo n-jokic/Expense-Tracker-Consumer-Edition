@@ -180,8 +180,20 @@ export type PlanResponse = {
 // Settings categories (NJO-14). Changes send the list `revision` as If-Match.
 export type SettingsCategory = {
   name: string; subcategories: string[]; reserved: boolean;
-  expense_count: number; recurring_count: number; budget_count: number;
+  expense_count: number; recurring_count: number; budget_count: number; purchase_count: number;
 };
+// Paired phones and sync conflicts (NJO-14). A resolve sends the conflict's
+// `revision` as If-Match.
+export type SyncConflict = {
+  id: number; table_name: string; record_id: string; title: string; created_at: string | null;
+  record_exists: boolean; fields: Array<{ name: string; device: unknown; server: unknown }>;
+  revision: string;
+};
+export type SyncOverview = {
+  devices: Array<{ id: string; name: string; last_sync_at: string | null; expires_at: string | null }>;
+  conflicts: SyncConflict[]; conflict_count: number;
+};
+export type PairingCode = { code: string; payload: string; qr: string[] };
 export type SettingsCategories = { categories: SettingsCategory[]; revision: string };
 // Plan recurring templates (NJO-13). Changes send `revision` as If-Match.
 export type RecurringInput = {
@@ -978,6 +990,13 @@ export function createApiClient(baseUrl = '') {
       post<MutationResponse>('/api/web/v1/account/password', body, csrfToken, idempotencyKey),
     deleteAccount: (csrfToken: string) =>
       post<{ authenticated: boolean }>('/api/web/v1/account/delete', { confirm: 'DELETE' }, csrfToken),
+    syncOverview: () => get<SyncOverview>('/api/web/v1/sync'),
+    createPairingCode: (csrfToken: string) =>
+      post<PairingCode>('/api/web/v1/sync/pairing-codes', {}, csrfToken),
+    revokeDevice: (id: string, csrfToken: string, idempotencyKey?: string) =>
+      post<MutationResponse>(`/api/web/v1/sync/devices/${encodeURIComponent(id)}/revoke`, {}, csrfToken, idempotencyKey),
+    resolveConflict: (id: number, choice: 'device' | 'server', csrfToken: string, revision: string, idempotencyKey?: string) =>
+      post<MutationResponse>(`/api/web/v1/sync/conflicts/${id}/resolve`, { choice }, csrfToken, idempotencyKey, revision),
     categories: () => get<SettingsCategories>('/api/web/v1/settings/categories'),
     addCategory: (body: { name: string; subcategories: string[] }, csrfToken: string, revision: string, idempotencyKey?: string) =>
       post<MutationResponse>('/api/web/v1/settings/categories', body, csrfToken, idempotencyKey, revision),

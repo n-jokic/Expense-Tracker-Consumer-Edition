@@ -111,6 +111,18 @@ Evidence: `tests/test_desktop_signup.py`, `CreateAccountPage.test.tsx`,
 | Start with no opening balances | yes |
 | The setup must be finished before the app opens | **Different on purpose:** "Finish later" opens the app. The setup is offered again at the next start or sign-in |
 
+### NJO-14: phones and sync conflicts
+
+Evidence: `tests/test_desktop_sync_admin.py`, `SyncSection.test.tsx`, browser
+run `desktop_ui/e2e/account.e2e.ts`.
+
+| Legacy action (`app_pages/settings.py`, Sync tab) | Desktop |
+|---|---|
+| List paired phones with the last sync | yes |
+| Pairing code with QR code and payload | yes. No idempotency key, because a stored reply would keep a second copy of the code |
+| Revoke a phone | yes. No revision, because a sync changes the row and must not block a revoke |
+| Resolve a conflict with the phone or PC version | yes. Shows the PC record as it is now, and stops if it changed after the list was read |
+
 ### NJO-14: action coverage of the savings page
 
 Every change runs in one transaction with an Idempotency-Key, and a change to

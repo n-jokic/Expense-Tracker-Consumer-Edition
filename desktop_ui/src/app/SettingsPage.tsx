@@ -8,6 +8,7 @@ import {
 } from '../api/client';
 import { AccountSection } from './AccountSection';
 import { CategoriesSection } from './CategoriesSection';
+import { SyncSection } from './SyncSection';
 
 // Legacy parity (app_pages/settings.py Currency tab): the editor lists every
 // supported currency with EUR first; rates are "1 EUR = ?" for the rest.
@@ -401,6 +402,7 @@ export function SettingsPage({ client, live, onAccountDeleted = () => {} }: { cl
       </section>
       <AccountSection client={client} csrfToken={csrfToken} onDeleted={onAccountDeleted} />
       <CategoriesSection client={client} csrfToken={csrfToken} />
+      <SyncSection client={client} csrfToken={csrfToken} />
       <section aria-labelledby="ai-heading">
         <h2 id="ai-heading">AI assistant</h2>
         <p className="muted">{AI_SECTION_CAPTION}</p>

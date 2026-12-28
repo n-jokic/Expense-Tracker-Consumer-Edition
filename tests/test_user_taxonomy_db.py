@@ -4,13 +4,15 @@ from datetime import date
 import pytest
 
 from auth import hash_password
-from db import (TAXONOMY_RESERVED_CATEGORY, add_budget, add_expense,
-                add_recurring, can_delete_user_category,
+from db import (TAXONOMY_RESERVED_CATEGORY, add_big_purchase, add_budget,
+                add_expense, get_big_purchases, save_settings,
+                add_income, add_recurring, can_delete_user_category,
                 ensure_user_taxonomy_seeded, get_user_taxonomy,
                 get_expenses, get_recurring, remap_user_category,
                 rename_user_category, soft_delete_user_category,
                 upsert_user_category, create_user, delete_user_account,
                 get_user_by_username, init_db, username_exists)
+from services.purchase_commands import buy_wishlist_item
 
 U = "tax_user"
 E = "tax@example.com"
@@ -86,6 +88,21 @@ def test_rename_moves_registry_and_data(user):
         rename_user_category(user, "Food", "Transport")   # exists -> remap
 
 
+@pytest.mark.parametrize("move", [rename_user_category, remap_user_category])
+def test_planned_purchases_move_with_their_category(user, move):
+    """NJO-38: the expense of a later purchase gets the new category too."""
+    ensure_user_taxonomy_seeded(user)
+    save_settings(user, {"currency_rates": {"USD": 1.25}})
+    add_income(user, {"date": date(2026, 1, 1), "actual": 100.0, "actual_eur": 100.0})
+    purchase = add_big_purchase(user, {"name": "Freezer", "category": "Groceries",
+                                       "price": 50.0, "price_eur": 50.0})
+    assert can_delete_user_category(user, "Groceries")["purchase_count"] == 1
+    move(user, "Groceries", "Food")
+    assert set(get_big_purchases(user)["category"]) == {"Food"}
+    buy_wishlist_item(user, purchase)
+    assert set(get_expenses(user)["category"]) == {"Food"}
+
+
 def get_budgets(uid):
     from db import get_budgets as _gb
     return _gb(uid)
@@ -113,7 +130,8 @@ def test_can_delete_counts_and_reserved_guard(user):
                       "subcategory": "", "budgeted_eur": 10.0})
     info = can_delete_user_category(user, "Groceries")
     assert info == {"deletable": True, "expense_count": 2,
-                    "recurring_count": 1, "budget_count": 1}
+                    "recurring_count": 1, "budget_count": 1,
+                    "purchase_count": 0}
     reserved = can_delete_user_category(user, TAXONOMY_RESERVED_CATEGORY)
     assert reserved["deletable"] is False
 
