@@ -6,7 +6,7 @@ import { completeSnapshotPages, getBootstrap, pullAll, pushChanges } from "../..
 
 test("self-signed HTTPS sync is rejected before network access", async () => {
   await assert.rejects(
-    () => pullAll("https://127.0.0.1:8502", "token"),
+    () => pullAll("https://127.0.0.1:8502", "token", null),
     /HTTPS sync is not supported by the mobile client/,
   );
 });
@@ -82,13 +82,14 @@ test("pullAll requests explicit continuation pages and merges them", async () =>
     const page = Number(body.snapshot_page);
     return response({
       applied: [], conflicts: [], failed: [], snapshot_page: page,
-      truncated: page === 0,
+      truncated: page === 0, cursor: page === 0 ? null : "2026-01-01T00:00:00",
       snapshot: { expenses: [{ id: page === 0 ? "first" : "second" }] },
     });
   };
   try {
-    const result = await pullAll("http://127.0.0.1:8502", "token", 3);
+    const result = await pullAll("http://127.0.0.1:8502", "token", null, 3);
     assert.equal(result.pages, 2);
+    assert.equal(result.cursor, "2026-01-01T00:00:00");
     assert.deepEqual(
       (result.snapshot.expenses as Array<{ id: string }>).map((row) => row.id),
       ["first", "second"],
@@ -132,6 +133,31 @@ test("a conflicted change leaves the outbox and is not sent again", async () => 
     const result = await pushChanges("http://127.0.0.1:8502", "token", drained, null);
     outbox.ack([...result.appliedEntries, ...result.conflictEntries], drained, result.newIdMap);
     assert.deepEqual(outbox.toJSON().map((e) => e.id), ["bad"]);
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("a sync sends the stored cursor and the base of each edit", async () => {
+  const original = globalThis.fetch;
+  const bodies: Array<Record<string, unknown>> = [];
+  globalThis.fetch = async (_url, init) => {
+    bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+    return response({ applied: [], conflicts: [], failed: [], truncated: false, snapshot: {} });
+  };
+  try {
+    const outbox = new Outbox();
+    outbox.push("expenses", "e1", { notes: "a" }, "T1");
+    outbox.push("expenses", "e2", { notes: "b" });
+    await pushChanges("http://127.0.0.1:8502", "token", outbox.drain(), "T2");
+    // An older PC app sends no cursor, so the phone still has none.
+    assert.equal((await pullAll("http://127.0.0.1:8502", "token", null)).cursor, null);
+    assert.equal(bodies[0].since, "T2");
+    assert.deepEqual(bodies[0].changes, [
+      { table: "expenses", id: "e1", fields: { notes: "a" }, base: "T1" },
+      { table: "expenses", id: "e2", fields: { notes: "b" } },
+    ]);
+    assert.equal(bodies[1].since, "1970-01-01T00:00:00");
   } finally {
     globalThis.fetch = original;
   }

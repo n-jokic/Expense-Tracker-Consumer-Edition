@@ -57,6 +57,8 @@ export type SyncState = {
   token: string | null;
   url: string | null;
   outbox: Outbox;
+  /** Last server cursor whose snapshot is fully stored on this phone. */
+  cursor: string | null;
   lastSuccessAt: string | null;
 };
 
@@ -86,9 +88,9 @@ export function makeSyncStateStore(kv: KV) {
   const K = (n: string) => `sync.v3.${n}`;
   return {
     async load(): Promise<SyncState> {
-      const [token, url, outboxJson, lastSuccessAt] = await Promise.all([
+      const [token, url, outboxJson, lastSuccessAt, cursor] = await Promise.all([
         kv.get(SYNC_TOKEN_KEY), kv.get(K("url")), kv.get(K("outbox")),
-        kv.get(K("last_success_at")),
+        kv.get(K("last_success_at")), kv.get(K("cursor")),
       ]);
       let outbox = new Outbox();
       try {
@@ -96,15 +98,20 @@ export function makeSyncStateStore(kv: KV) {
       } catch {
         outbox = new Outbox(); // corrupted payload: start clean, never crash
       }
-      return { token: token || null, url: url || null, outbox,
+      return { token: token || null, url: url || null, outbox, cursor: cursor || null,
                lastSuccessAt: lastSuccessAt || null };
     },
+    /** A new pairing starts without a cursor, so its first sync is complete. */
     async saveToken(url: string, token: string): Promise<void> {
+      await kv.set(K("cursor"), "");
       await kv.set(K("url"), url);
       await kv.set(SYNC_TOKEN_KEY, token);
     },
     async saveOutbox(ob: Outbox): Promise<void> {
       await kv.set(K("outbox"), JSON.stringify(ob.toJSON()));
+    },
+    async saveCursor(cursor: string): Promise<void> {
+      await kv.set(K("cursor"), cursor);
     },
     async saveLastSuccess(at: string): Promise<void> {
       await kv.set(K("last_success_at"), at);
@@ -113,6 +120,7 @@ export function makeSyncStateStore(kv: KV) {
       await kv.set(SYNC_TOKEN_KEY, "");
       await kv.set(K("url"), "");
       await kv.set(K("outbox"), "[]");
+      await kv.set(K("cursor"), "");
       await kv.set(K("last_success_at"), "");
     },
   };

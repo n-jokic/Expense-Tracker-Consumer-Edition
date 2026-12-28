@@ -1,0 +1,184 @@
+"""The phone confirms the last cursor it stored (NJO-22).
+
+A lost response must be sent again, and an edit must be compared with the
+version the phone had when the user made it, not with the newest cursor.
+"""
+
+from datetime import date
+
+import pytest
+from fastapi.testclient import TestClient
+
+import api
+import db
+from auth import hash_password
+
+NOTHING_STORED = "1970-01-01T00:00:00"
+
+
+def _fields(**over):
+    return {"date": "2026-01-10", "category": "Groceries", "subcategory": "",
+            "description": "original", "amount": 5.0, "currency": "EUR",
+            "is_deleted": False, **over}
+
+
+def _pc_expense(uid, **over):
+    fields = _fields(**over)
+    return db.add_expense(uid, {**fields, "date": date(2026, 1, 10),
+                                "amount_eur": fields["amount"]})
+
+
+class Phone:
+    """Keeps only what the phone keeps: its cursor and its known rows."""
+
+    def __init__(self, client, uid):
+        _device, code = db.create_pairing_device(uid)
+        self.client = client
+        self.headers = {"Authorization": f"Bearer {db.complete_pairing(code, 'Phone')}"}
+        self.cursor = None
+        self.rows = {}
+
+    def edit(self, rid, base=..., **fields):
+        return {"table": "expenses", "id": rid, "fields": fields,
+                "base": self.cursor if base is ... else base}
+
+    def sync(self, *changes, lost=False):
+        response = self.client.post("/api/v2/sync", headers=self.headers, json={
+            "schema_version": 4, "since": self.cursor or NOTHING_STORED,
+            "changes": list(changes)})
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["failed"] == []
+        if not lost:
+            self.rows.update({r["id"]: r for r in body["snapshot"]["expenses"]})
+            self.cursor = body.get("cursor")
+        return body
+
+
+@pytest.fixture()
+def user():
+    db.init_db()
+    name = "sync_cursor_user"
+    if db.username_exists(name):
+        db.delete_user_account(db.get_user_by_username(name)["id"])
+    uid = db.create_user(name, "cursor@example.com", hash_password("test1234"), "C")
+    yield uid
+    db.delete_user_account(uid)
+
+
+@pytest.fixture()
+def phone(user):
+    with TestClient(api.app) as client:
+        yield Phone(client, user)
+
+
+@pytest.mark.parametrize("first_sync", [True, False], ids=["first sync", "later sync"])
+def test_rows_of_a_lost_response_are_sent_again(user, phone, first_sync):
+    if not first_sync:
+        phone.sync()
+    rid = _pc_expense(user)
+    phone.sync(lost=True)
+    phone.sync(lost=True)
+    phone.sync()
+    assert rid in phone.rows
+
+
+def test_lost_response_sends_a_deletion_again(user, phone):
+    rid = _pc_expense(user)
+    phone.sync()
+    db.soft_delete_expense(user, rid)
+    phone.sync(lost=True)
+    phone.sync()
+    assert phone.rows[rid]["is_deleted"] is True
+
+
+def test_confirmed_response_is_not_sent_again(user, phone):
+    _pc_expense(user)
+    phone.sync()
+    assert phone.sync()["snapshot"]["expenses"] == []
+
+
+def test_stale_edit_after_the_first_500_conflicts(user, phone):
+    rid = _pc_expense(user)
+    phone.sync()
+    queue = [phone.edit(f"cursor-{i}", **_fields()) for i in range(500)]
+    queue.append(phone.edit(rid, description="phone"))
+    db.update_expense(user, rid, {"description": "PC"})
+
+    phone.sync(*queue[:500])
+    result = phone.sync(*queue[500:])
+    assert result["conflicts"] == [{"id": rid, "table": "expenses"}]
+    assert phone.rows[rid]["description"] == "PC"
+
+
+def test_stale_edit_after_a_lost_response_conflicts(user, phone):
+    rid = _pc_expense(user)
+    phone.sync()
+    db.update_expense(user, rid, {"description": "PC"})
+    phone.sync(lost=True)
+    result = phone.sync(phone.edit(rid, description="phone"))
+    assert result["conflicts"] == [{"id": rid, "table": "expenses"}]
+
+
+def test_retried_push_applies_once_without_a_conflict(user, phone):
+    rid = _pc_expense(user)
+    phone.sync()
+    push = [phone.edit(rid, description="phone"),
+            phone.edit("cursor-new", **_fields())]
+    phone.sync(*push, lost=True)
+    result = phone.sync(*push)
+    assert result["conflicts"] == []
+    assert phone.rows[rid]["description"] == "phone"
+    assert len(db.get_expenses(user)) == 2
+
+
+def test_edit_made_while_its_first_part_conflicted_conflicts_too(user, phone):
+    rid = _pc_expense(user)
+    phone.sync()
+    base = phone.cursor
+    db.update_expense(user, rid, {"description": "PC"})
+    phone.sync(phone.edit(rid, description="x"))
+    # The user typed "y" during that sync. The phone keeps the original base.
+    result = phone.sync(phone.edit(rid, base=base, description="y"))
+    assert result["conflicts"] == [{"id": rid, "table": "expenses"}]
+    assert db.get_expenses(user).iloc[0]["description"] == "PC"
+    assert ({c["device_value"]["description"] for c in db.get_sync_conflicts(user)}
+            == {"x", "y"})
+
+
+def test_offline_create_edited_after_a_lost_first_response(user, phone):
+    phone.sync(phone.edit("cursor-new", **_fields()), lost=True)
+    result = phone.sync(phone.edit("cursor-new", **_fields(description="edited")))
+    assert result["conflicts"] == []
+    assert phone.rows["cursor-new"]["description"] == "edited"
+
+
+@pytest.mark.parametrize("base", ["9999-01-01T00:00:00", "not a date", None])
+def test_a_wrong_base_cannot_hide_a_conflict(user, phone, base):
+    rid = _pc_expense(user)
+    phone.sync()
+    db.update_expense(user, rid, {"description": "PC"})
+    result = phone.sync(phone.edit(rid, base=base, description="phone"))
+    assert result["conflicts"] == [{"id": rid, "table": "expenses"}]
+
+
+def test_a_future_cursor_cannot_skip_rows(user, phone):
+    phone.sync()
+    rid = _pc_expense(user)
+    phone.cursor = "9999-01-01T00:00:00"
+    phone.sync()
+    assert rid in phone.rows
+
+
+def test_cursor_is_sent_only_with_the_last_page(user, phone, monkeypatch):
+    ids = {_pc_expense(user) for _ in range(3)}
+    real = api.sync_core.snapshot_page
+    monkeypatch.setattr(api.sync_core, "snapshot_page",
+                        lambda *a, **k: real(*a, **{**k, "limit": 2}))
+    first = phone.client.post("/api/v2/sync", headers=phone.headers, json={
+        "since": NOTHING_STORED}).json()
+    last = phone.client.post("/api/v2/sync", headers=phone.headers, json={
+        "since": NOTHING_STORED, "snapshot_page": 1}).json()
+    assert first["truncated"] and first["cursor"] is None
+    assert not last["truncated"] and last["cursor"]
+    assert {r["id"] for p in (first, last) for r in p["snapshot"]["expenses"]} == ids
