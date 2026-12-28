@@ -275,6 +275,7 @@ def test_openapi_contains_only_the_desktop_slice() -> None:
                 "/api/web/v1/travel/overview", "/api/web/v1/travel/settings",
                 "/api/web/v1/travel/places",
                 "/api/web/v1/plan", "/api/web/v1/insights",
+                "/api/web/v1/insights/cycle",
                 "/api/web/v1/wealth", "/api/web/v1/household", "/api/web/v1/audit-log",
                 "/api/web/v1/portfolio", "/api/web/v1/portfolio/buys",
                 "/api/web/v1/portfolio/holdings/{holding_id}/sell",
