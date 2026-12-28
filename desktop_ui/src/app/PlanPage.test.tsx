@@ -35,7 +35,7 @@ const bootstrap: Bootstrap = {
 
 const budgetRow = {
   id: 7, year: 2026, month: 9, category: 'Housing & Utilities',
-  subcategory: '', budgeted_eur: 1200,
+  subcategory: '', budgeted_eur: 1200, spent_eur: 300,
 };
 
 const savingsData: PlanSavingsGoalsResponse = {
@@ -65,7 +65,7 @@ const recurringTemplate = {
 };
 
 function emptyBudgets(): PlanBudgetsResponse {
-  return { rows: [] };
+  return { rows: [], overall_budget_eur: 0, month_spent_eur: 0 };
 }
 
 function renderPlanPage(client: ApiClient) {
@@ -124,15 +124,16 @@ describe('PlanPage', () => {
 
   it('lists every budget row with the whole-category marker', async () => {
     const client = baseClient({
-      planBudgets: vi.fn().mockResolvedValue({ rows: [budgetRow] }),
+      planBudgets: vi.fn().mockResolvedValue({ ...emptyBudgets(), rows: [budgetRow] }),
     });
     renderPlanPage(client);
 
     expect(await screen.findByRole('table', { name: 'Budget rows' })).toBeInTheDocument();
     const row = screen.getByRole('row', { name: /Housing & Utilities/ });
     expect(row).toHaveTextContent('Whole category');
-    expect(row).toHaveTextContent('€1200.00');
-    expect(screen.getByRole('button', { name: 'Delete Housing & Utilities budget' })).toBeInTheDocument();
+    expect(row).toHaveTextContent('September');
+    expect(row).toHaveTextContent('€1200.00€300.00 (25%)');
+    expect(screen.getByRole('button', { name: 'Delete Housing & Utilities budget for September 2026' })).toBeInTheDocument();
   });
 
   it('upserts a category budget with CSRF and an idempotency key, then refreshes', async () => {
@@ -144,7 +145,7 @@ describe('PlanPage', () => {
     });
     await openPlanPage(client);
 
-    fireEvent.change(screen.getByLabelText('Budget amount (€)'), { target: { value: '150' } });
+    fireEvent.change(screen.getByLabelText('Budget amount'), { target: { value: '150' } });
     fireEvent.change(screen.getByLabelText('Subcategory'), { target: { value: 'Supermarket' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save budget' }));
 
@@ -178,7 +179,7 @@ describe('PlanPage', () => {
     });
     await openPlanPage(client);
 
-    fireEvent.change(screen.getByLabelText('Budget amount (€)'), { target: { value: '150' } });
+    fireEvent.change(screen.getByLabelText('Budget amount'), { target: { value: '150' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save budget' }));
     await waitFor(() => expect(screen.getByRole('alert', { name: 'Currency XYZ is not supported.' })).toBeInTheDocument());
 
@@ -187,9 +188,42 @@ describe('PlanPage', () => {
     expect(screen.getByText(/may have already succeeded/)).toBeInTheDocument();
   });
 
+  it('fills the form from a suggestion in EUR and saves nothing', async () => {
+    const client = baseClient({
+      upsertBudget: vi.fn(),
+      budgetSuggestions: vi.fn().mockResolvedValue([
+        { category: 'Old category', amount_eur: 12 }, { category: 'Transport', amount_eur: 85.5 },
+      ]),
+    });
+    await openPlanPage(client);
+    fireEvent.change(screen.getByLabelText('Subcategory'), { target: { value: 'Supermarket' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest from my history' }));
+    const list = await screen.findByRole('group', { name: 'Suggested monthly budgets' });
+    expect(list).toHaveTextContent('Old category · €12.00');
+    expect(within(list).queryByRole('button', { name: /Old category/ })).not.toBeInTheDocument();
+
+    fireEvent.click(within(list).getByRole('button', { name: 'Use the suggestion for Transport' }));
+    expect(screen.getByLabelText('Category')).toHaveValue('Transport');
+    expect(screen.getByLabelText('Subcategory')).toHaveValue('');
+    expect(screen.getByLabelText('Budget amount')).toHaveValue(85.5);
+    expect(screen.getByLabelText('Budget currency')).toHaveValue('EUR');
+    expect(client.upsertBudget).not.toHaveBeenCalled();
+  });
+
+  it('says when there is not enough history, and shows the overall budget', async () => {
+    const client = baseClient({
+      planBudgets: vi.fn().mockResolvedValue({ rows: [], overall_budget_eur: 1000, month_spent_eur: 1250 }),
+      budgetSuggestions: vi.fn().mockResolvedValue([]),
+    });
+    await openPlanPage(client);
+    expect(await screen.findByText('€1250.00 of €1000.00 spent (125%). €250.00 over this month.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Suggest from my history' }));
+    expect(await screen.findByText(/Not enough history yet/)).toBeInTheDocument();
+  });
+
   it('deletes a budget row, refreshes on a 404, and appends the already-deleted hint', async () => {
     const client = baseClient({
-      planBudgets: vi.fn().mockResolvedValue({ rows: [budgetRow] }),
+      planBudgets: vi.fn().mockResolvedValue({ ...emptyBudgets(), rows: [budgetRow] }),
       deleteBudget: vi.fn()
         .mockRejectedValueOnce(Object.assign(new Error('Budget row not found'), { status: 404 }))
         .mockResolvedValueOnce({
@@ -197,14 +231,17 @@ describe('PlanPage', () => {
         }),
     });
     renderPlanPage(client);
-    fireEvent.click(await screen.findByRole('button', { name: 'Delete Housing & Utilities budget' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete Housing & Utilities budget for September 2026' }));
+    expect(client.deleteBudget).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm: delete Housing & Utilities budget for September 2026' }));
 
     await waitFor(() => expect(client.deleteBudget).toHaveBeenCalledWith(7, 'csrf-token', expect.any(String)));
     await waitFor(() => expect(screen.getByRole('alert', { name: /Budget row not found/ })).toBeInTheDocument());
     expect(screen.getByText(/possibly already deleted/)).toBeInTheDocument();
     await waitFor(() => expect(client.planBudgets).toHaveBeenCalledTimes(2));
 
-    fireEvent.click(screen.getByRole('button', { name: 'Delete Housing & Utilities budget' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Delete Housing & Utilities budget for September 2026' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm: delete Housing & Utilities budget for September 2026' }));
     expect(await screen.findByText('Budget deleted.')).toBeInTheDocument();
     await waitFor(() => expect(client.planBudgets).toHaveBeenCalledTimes(3));
   });
@@ -218,7 +255,7 @@ describe('PlanPage', () => {
     });
     await openPlanPage(client);
 
-    fireEvent.change(screen.getByLabelText('Overall amount (€)'), { target: { value: '2400' } });
+    fireEvent.change(screen.getByLabelText('Overall amount'), { target: { value: '2400' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save overall budget' }));
 
     await waitFor(() => expect(client.setOverallBudget).toHaveBeenCalledWith(
@@ -238,7 +275,7 @@ describe('PlanPage', () => {
     await openPlanPage(client);
 
     expect(screen.getByText('0 clears the overall budget.')).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText('Overall amount (€)'), { target: { value: '0' } });
+    fireEvent.change(screen.getByLabelText('Overall amount'), { target: { value: '0' } });
     expect(screen.getByRole('button', { name: 'Save overall budget' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'Save overall budget' }));
 
@@ -252,7 +289,7 @@ describe('PlanPage', () => {
     const client = baseClient({ upsertBudget: vi.fn() });
     await openPlanPage(client);
 
-    fireEvent.change(screen.getByLabelText('Budget amount (€)'), { target: { value: '0' } });
+    fireEvent.change(screen.getByLabelText('Budget amount'), { target: { value: '0' } });
     expect(screen.getByRole('button', { name: 'Save budget' })).toBeDisabled();
     fireEvent.submit(screen.getByRole('form', { name: 'Add or update budget' }));
     await waitFor(() => expect(client.planBudgets).toHaveBeenCalledTimes(1));
@@ -270,7 +307,7 @@ describe('PlanPage', () => {
     const client = baseClient({ upsertBudget });
     await openPlanPage(client);
 
-    fireEvent.change(screen.getByLabelText('Budget amount (€)'), { target: { value: '150' } });
+    fireEvent.change(screen.getByLabelText('Budget amount'), { target: { value: '150' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save budget' }));
     await waitFor(() => expect(screen.getByRole('alert', { name: 'Amount must be greater than 0.' })).toBeInTheDocument());
     fireEvent.click(screen.getByRole('button', { name: 'Save budget' }));
@@ -290,20 +327,22 @@ describe('PlanPage', () => {
       () => new Promise((resolve) => { releaseDelete = resolve; }),
     );
     const client = baseClient({
-      planBudgets: vi.fn().mockResolvedValue({ rows: [budgetRow] }),
+      planBudgets: vi.fn().mockResolvedValue({ ...emptyBudgets(), rows: [budgetRow] }),
       deleteBudget,
     });
     renderPlanPage(client);
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Delete Housing & Utilities budget' }));
-    const inFlight = screen.getByRole('button', { name: 'Delete Housing & Utilities budget' });
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete Housing & Utilities budget for September 2026' }));
+    expect(client.deleteBudget).not.toHaveBeenCalled();
+    fireEvent.click(screen.getByRole('button', { name: 'Confirm: delete Housing & Utilities budget for September 2026' }));
+    const inFlight = screen.getByRole('button', { name: 'Confirm: delete Housing & Utilities budget for September 2026' });
     expect(inFlight).toBeDisabled();
     expect(screen.getByText('Deleting…')).toBeInTheDocument();
 
     releaseDelete({
       changed: true, revision: 5, affected_ids: [], undo_token: null, message: 'Budget deleted.',
     });
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Delete Housing & Utilities budget' })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Delete Housing & Utilities budget for September 2026' })).toBeEnabled());
     await waitFor(() => expect(deleteBudget).toHaveBeenCalledTimes(1));
   });
 });

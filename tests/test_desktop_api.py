@@ -297,6 +297,7 @@ def test_openapi_contains_only_the_desktop_slice() -> None:
                 "/api/web/v1/household/share-prefs",
                 "/api/web/v1/household/invite/regenerate",
                 "/api/web/v1/plan/budgets", "/api/web/v1/plan/budgets/overall",
+                "/api/web/v1/plan/budgets/suggestions",
                 "/api/web/v1/plan/budgets/{budget_id}",
                 "/api/web/v1/plan/savings/goals",
                 "/api/web/v1/plan/savings/goals/rename",

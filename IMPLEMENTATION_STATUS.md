@@ -38,7 +38,7 @@ claims below reflect pre-incident review state.
 | Dashboard (KPIs, attention, recent, charts) | Home route `/` | partial — KPIs/attention/recent + charts (5B); blockers: legacy writes, AI entries, custom panels, household view |
 | Log expense | Activity route `/activity` | near-full (5A, NJO-44: coverage table below) |
 | Bank import view | Import route `/import` (5A e2e-proven) | partial |
-| Budgets | Plan route `/plan` (5C mutations) | partial |
+| Budgets | Plan route `/plan` (5C mutations) | all actions @NJO-46 (coverage table below) |
 | Savings | Plan route savings section (5D complete incl. verified rework) + terms & interest (5E complete: open/settle/archive/restore + monthly interest post; PlanPage term section; terms e2e) | goal, entry and term edits, trash, projections and charts @NJO-14 (coverage table below) |
 | Recurring/loans/big purchases | Plan route | all actions @NJO-13 (coverage tables below) |
 | Travel | `/travel` | all actions @NJO-45 (coverage table below) |
@@ -111,6 +111,24 @@ Evidence: `tests/test_desktop_signup.py`, `CreateAccountPage.test.tsx`,
 | Opening cash, savings goals, term deposits, loans, holdings, with a preview | yes, through the same `create_opening_snapshot` |
 | Start with no opening balances | yes |
 | The setup must be finished before the app opens | **Different on purpose:** "Finish later" opens the app. The setup is offered again at the next start or sign-in |
+
+### NJO-46: action coverage of the budgets page
+
+Evidence: `tests/test_desktop_plan_budgets.py` (it compares the suggestions
+with the running legacy page), `PlanPage.test.tsx`, browser run
+`desktop_ui/e2e/plan.e2e.ts`.
+
+| Legacy action (`app_pages/budgets.py`) | Desktop |
+|---|---|
+| Overall budget with spent, percent and left this month | yes. Amounts are shown in EUR |
+| Budget for a category or a subcategory, in any month | yes |
+| Enter an amount in another currency | yes, stored in EUR at the user's rates |
+| Suggest from my history | yes. "Use" fills the form, and saving stays a separate step |
+| Spent against budget for each row, subcategories included | yes, for every month (legacy: this month) |
+| List the rows of all months, delete a row after a confirmation | yes |
+
+A suggestion is in EUR, so "Use" also sets the currency to EUR. The legacy form
+keeps the chosen currency and puts the EUR number into it.
 
 ### NJO-45: action coverage of the travel page
 

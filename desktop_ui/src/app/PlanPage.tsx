@@ -6,7 +6,8 @@ import { RecurringSection } from './RecurringSection';
 import { SavingsRecordsSection, TermEditForm } from './SavingsRecordsSection';
 import {
   createOperationKeys, withOperationKey,
-  type ApiClient, type Bootstrap, type BudgetRow, type BudgetUpsertInput,
+  type ApiClient, type Bootstrap, type BudgetRow, type BudgetSuggestion,
+  type BudgetUpsertInput, type PlanBudgetsResponse,
   type PlanResponse, type PlanSavingsGoalsResponse, type PlanSavingsTermsResponse,
   type SavingsCreateInput, type SavingsDepositInput, type SavingsGoalRow,
   type SavingsTermOpenInput, type SavingsTermRow,
@@ -55,6 +56,11 @@ function plusOneYearIso(): string {
   return `${next.getFullYear()}-${String(next.getMonth() + 1).padStart(2, '0')}-${String(next.getDate()).padStart(2, '0')}`;
 }
 
+function budgetName(row: BudgetRow): string {
+  const scope = row.subcategory ? `${row.category} › ${row.subcategory}` : row.category;
+  return `${scope} budget for ${MONTHS[row.month - 1]} ${row.year}`;
+}
+
 export function PlanPage({ client, live, csrfToken }: {
   client: ApiClient;
   live: boolean;
@@ -62,7 +68,9 @@ export function PlanPage({ client, live, csrfToken }: {
 }) {
   const [plan, setPlan] = useState<PlanResponse | null>(null);
   const [bootstrap, setBootstrap] = useState<Bootstrap | null>(null);
-  const [budgetRows, setBudgetRows] = useState<BudgetRow[]>([]);
+  const [budgets, setBudgets] = useState<PlanBudgetsResponse | null>(null);
+  const [suggestions, setSuggestions] = useState<BudgetSuggestion[] | null>(null);
+  const [confirmDeleteId, setConfirmDeleteId] = useState<number | null>(null);
   const [budgetsError, setBudgetsError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
@@ -121,8 +129,7 @@ export function PlanPage({ client, live, csrfToken }: {
   // not surface as "could not save" — they report through their own state.
   async function refreshBudgetRows() {
     try {
-      const data = await client.planBudgets();
-      setBudgetRows(data.rows);
+      setBudgets(await client.planBudgets());
       setBudgetsError(null);
     } catch (reason) {
       setBudgetsError(reason instanceof Error ? reason.message : 'Could not load budget rows');
@@ -187,12 +194,32 @@ export function PlanPage({ client, live, csrfToken }: {
   if (error && !plan) return <main className="page" id="main-content"><ErrorState message={error} /></main>;
   if (!plan) return <main className="page" id="main-content"><LoadingState message="Loading your plan…" /></main>;
 
+  const budgetRows = budgets?.rows ?? [];
+  const overallBudget = budgets?.overall_budget_eur ?? 0;
+  const monthSpent = budgets?.month_spent_eur ?? 0;
   const categories = bootstrap?.taxonomy.categories ?? [];
   const subcategoryOptions = bootstrap?.taxonomy.subcategories[category] ?? [];
 
   function currencyOptions(current: string): string[] {
     const supported = Object.keys(bootstrap?.rates ?? {}).sort();
     return current && !supported.includes(current) ? [current, ...supported] : supported;
+  }
+
+  async function suggestBudgets() {
+    setFormError(null);
+    try {
+      setSuggestions(await client.budgetSuggestions());
+    } catch (reason) {
+      setFormError(actionErrorMessage(reason, 'Could not load suggestions.'));
+    }
+  }
+
+  // Fills the form only. The amount is in EUR, so the currency must be too.
+  function applySuggestion(item: BudgetSuggestion) {
+    setCategory(item.category);
+    setSubcategory('');
+    setAmount(String(item.amount_eur));
+    setCurrency('EUR');
   }
 
   async function saveBudget(event: FormEvent) {
@@ -239,7 +266,7 @@ export function PlanPage({ client, live, csrfToken }: {
       setSavedMessage(result.message
         || (clearing ? 'Overall monthly budget cleared.' : 'Overall monthly budget saved.'));
       setOverallAmount('');
-      await refreshPlanSummary();
+      await Promise.all([refreshBudgetRows(), refreshPlanSummary()]);
       releaseOperationKey(scope);
     } catch (reason) {
       setFormError(actionErrorMessage(reason, 'Could not save the overall monthly budget.'));
@@ -267,6 +294,7 @@ export function PlanPage({ client, live, csrfToken }: {
       }
       setFormError(actionErrorMessage(reason, 'Could not delete the budget.'));
     } finally {
+      setConfirmDeleteId(null);
       setDeletingId(null);
     }
   }
@@ -510,6 +538,25 @@ export function PlanPage({ client, live, csrfToken }: {
       </div>
       <form className="state-card activity-form" aria-label="Add or update budget" onSubmit={saveBudget}>
         <h2>Add or update budget</h2>
+        <button type="button" onClick={() => void suggestBudgets()}>Suggest from my history</button>
+        {suggestions?.length === 0 && (
+          <p role="status">Not enough history yet. Suggestions need 3 months with expenses.</p>
+        )}
+        {suggestions && suggestions.length > 0 && (
+          <div role="group" aria-label="Suggested monthly budgets">
+            <p className="muted">From your last 6 months with expenses. Nothing is saved until you save the form.</p>
+            {suggestions.map((item) => (
+              <p className="activity-row" key={item.category}>
+                <span>{item.category} · €{item.amount_eur.toFixed(2)}</span>
+                {categories.includes(item.category) && item.amount_eur > 0 && (
+                  <button type="button" aria-label={`Use the suggestion for ${item.category}`}
+                          onClick={() => applySuggestion(item)}>Use</button>
+                )}
+              </p>
+            ))}
+            <button type="button" onClick={() => setSuggestions(null)}>Clear suggestions</button>
+          </div>
+        )}
         <div className="inline-form">
           <div>
             <label htmlFor="budget-year">Year</label>
@@ -534,7 +581,7 @@ export function PlanPage({ client, live, csrfToken }: {
           <option value="">Whole category</option>
           {subcategoryOptions.map((option) => <option key={option} value={option}>{option}</option>)}
         </select>
-        <label htmlFor="budget-amount">Budget amount (€)</label>
+        <label htmlFor="budget-amount">Budget amount</label>
         <input id="budget-amount" type="number" min="0.01" step="0.01" value={amount} onChange={(event) => setAmount(event.target.value)} required />
         <label htmlFor="budget-currency">Budget currency</label>
         <select id="budget-currency" value={currency} onChange={(event) => setCurrency(event.target.value)}>
@@ -546,7 +593,12 @@ export function PlanPage({ client, live, csrfToken }: {
       </form>
       <form className="state-card activity-form" aria-label="Overall monthly budget" onSubmit={saveOverallBudget}>
         <h2>Overall monthly budget</h2>
-        <label htmlFor="overall-budget-amount">Overall amount (€)</label>
+        {budgets && (overallBudget > 0 ? (
+          <p>€{monthSpent.toFixed(2)} of €{overallBudget.toFixed(2)} spent ({Math.round((monthSpent / overallBudget) * 100)}%). {monthSpent > overallBudget
+            ? `€${(monthSpent - overallBudget).toFixed(2)} over this month.`
+            : `€${(overallBudget - monthSpent).toFixed(2)} left this month.`}</p>
+        ) : <p className="muted">No overall budget is set.</p>)}
+        <label htmlFor="overall-budget-amount">Overall amount</label>
         <input id="overall-budget-amount" type="number" min="0" step="0.01" value={overallAmount} onChange={(event) => setOverallAmount(event.target.value)} required />
         <p className="muted">0 clears the overall budget.</p>
         <label htmlFor="overall-budget-currency">Overall currency</label>
@@ -575,6 +627,7 @@ export function PlanPage({ client, live, csrfToken }: {
                   <th scope="col">Category</th>
                   <th scope="col">Subcategory</th>
                   <th scope="col">Amount</th>
+                  <th scope="col">Spent</th>
                   <th scope="col">Actions</th>
                 </tr>
               </thead>
@@ -582,18 +635,29 @@ export function PlanPage({ client, live, csrfToken }: {
                 {budgetRows.map((row) => (
                   <tr key={row.id}>
                     <td>{row.year}</td>
-                    <td>{row.month}</td>
+                    <td>{MONTHS[row.month - 1]}</td>
                     <td>{row.category}</td>
                     <td>{row.subcategory || 'Whole category'}</td>
                     <td>{`€${row.budgeted_eur.toFixed(2)}`}</td>
+                    <td>{`€${row.spent_eur.toFixed(2)}`}{row.budgeted_eur > 0
+                      && ` (${Math.round((row.spent_eur / row.budgeted_eur) * 100)}%)`}</td>
                     <td>
-                      <button
-                        type="button" disabled={deletingId === row.id}
-                        onClick={() => void deleteBudgetRow(row)}
-                        aria-label={`Delete ${row.category} budget`}
-                      >
-                        {deletingId === row.id ? 'Deleting…' : 'Delete'}
-                      </button>
+                      {confirmDeleteId === row.id ? (
+                        <>
+                          <button
+                            type="button" disabled={deletingId === row.id}
+                            onClick={() => void deleteBudgetRow(row)}
+                            aria-label={`Confirm: delete ${budgetName(row)}`}
+                          >
+                            {deletingId === row.id ? 'Deleting…' : 'Confirm delete'}
+                          </button>
+                          <button type="button" disabled={deletingId === row.id}
+                                  onClick={() => setConfirmDeleteId(null)}>Cancel</button>
+                        </>
+                      ) : (
+                        <button type="button" onClick={() => setConfirmDeleteId(row.id)}
+                                aria-label={`Delete ${budgetName(row)}`}>Delete</button>
+                      )}
                     </td>
                   </tr>
                 ))}

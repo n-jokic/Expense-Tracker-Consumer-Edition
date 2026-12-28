@@ -100,6 +100,7 @@ test('plan vertical slice: add a category budget with idempotency, see it listed
     response.request().method() === 'DELETE'
     && new URL(response.url()).pathname === `/api/web/v1/plan/budgets/${budgetId}`);
   await page.getByRole('button', { name: `Delete ${CATEGORY} budget` }).click();
+  await page.getByRole('button', { name: `Confirm: delete ${CATEGORY} budget` }).click();
   const deleted = await deletePromise;
   const deleteRequest = deleted.request();
   const deleteKey = deleteRequest.headers()['idempotency-key'] ?? '';
