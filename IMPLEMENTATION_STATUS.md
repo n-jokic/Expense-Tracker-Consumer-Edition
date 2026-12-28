@@ -158,7 +158,7 @@ restore routes, which need the key only.
 | Deposit, withdraw, create a goal, open, settle, archive and restore a term | yes (5D and 5E) |
 | Edit the target and rate of a goal | yes. The name is changed with Rename |
 | Edit an entry | yes. The EUR value changes only when the amount or currency changes. Date, amount, currency, rate and notes of an entry that a term or a purchase owns are fixed |
-| Move an entry to the trash, restore entries and terms | yes. As in legacy, these actions and an entry edit do not check that the goal or the unallocated cash stays above 0 |
+| Move an entry to the trash, restore entries and terms | yes. If this, or an entry edit, makes the goal or the unallocated cash negative, both apps ask first (NJO-41) |
 | Edit a term deposit | yes, active terms only. **Different on purpose:** a changed amount also debits or credits the goal, so the total stays the same; legacy changes only the term |
 | Progress with locked money, interest earned, average entry, projection | yes. Interest is counted once per goal |
 | Charts: balance, interest rate, projections | yes |
@@ -174,7 +174,7 @@ If-Match.
 | Legacy action (`app_pages/portfolio.py`) | Desktop |
 |---|---|
 | Record a buy with the total paid | yes |
-| Sell units, oldest first, with withheld tax | yes. Two equal sales on one day both count; legacy ignores the second. As in legacy, a price more than 10 % away from the last quote is refused, and the average exchange rate of the buys converts the proceeds |
+| Sell units, oldest first, with withheld tax | yes. Two equal sales on one day both count; legacy ignores the second. Both apps ask before a sale at a price more than 10 % away from the last quote (NJO-43). As in legacy, the average exchange rate of the buys converts the proceeds |
 | Remove a holding | yes, after a confirmation |
 | Import a generic or IBKR file: preview, template, all or nothing | yes. The template download in the packaged app is not checked yet |
 | Refresh prices | yes, on request and once a day at sign-in. A refresh on request saves the quotes together and names the symbols without a quote. Tests use fake quotes; the live price services were not reached |

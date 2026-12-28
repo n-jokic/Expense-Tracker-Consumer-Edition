@@ -373,6 +373,9 @@ def _archive_or_none(exc: Exception) -> Exception | None:
 def _restore_or_none(exc: Exception) -> Exception | None:
     """restore_savings_row_checked CommandError → MUTATION_REJECTED."""
     from services import commands
+    if isinstance(exc, commands.ConfirmationRequired):
+        return SavingsRejected({
+            "code": "CONFIRMATION_REQUIRED", "message": str(exc)})
     if isinstance(exc, commands.CommandError):
         return SavingsRejected({
             "code": "MUTATION_REJECTED", "message": str(exc)})
@@ -620,7 +623,8 @@ def archive_goal(user_id: int, *, goal_name: str,
 
 
 def restore_row(user_id: int, savings_id: str,
-                idempotency_key: str | None = None) -> SavingsOutcome:
+                idempotency_key: str | None = None, *,
+                confirmed: bool = False) -> SavingsOutcome:
     """Restore ONE trashed savings row (restore_savings_row_checked, pure
     parity): unknown ids are the service's changed=False no-op; system-leg
     rejections (the owning flow already booked the reversal) →
@@ -628,11 +632,14 @@ def restore_row(user_id: int, savings_id: str,
     burn-safe: the guard is deterministic, so a same-key retry gets the same
     rejection."""
     payload = {"savings_id": str(savings_id)}
+    if confirmed:
+        payload["confirmed"] = True
 
     def _execute(_validated):
         from services import commands
         return commands.restore_savings_row_checked(int(user_id),
-                                                    str(savings_id))
+                                                    str(savings_id),
+                                                    confirmed=confirmed)
 
     return run_idempotent(
         _engine(RESTORE_OPERATION), int(user_id), payload, idempotency_key,
@@ -915,21 +922,13 @@ def list_goals(user_id: int, limit: int = 100) -> dict:
     summary = finance.get_savings_summary(int(user_id))
     frame = get_savings(int(user_id))
     currency_by_goal: dict[str, str] = {}
-    target_by_goal: dict[str, float] = {}
-    rate_by_goal: dict[str, float] = {}
     revision_by_goal: dict[str, str] = {}
     if not frame.empty:
-        ordered = frame.sort_values("date", kind="stable")
+        ordered = frame.sort_values("date", kind="stable", na_position="first")
         for name, rows in ordered.groupby(
                 ordered["goal_name"].fillna("")):
             last = rows.iloc[-1]
             currency_by_goal[str(name)] = str(last.get("currency") or "EUR")
-            # Interest and term entries can carry a target or rate of 0, so
-            # the last entry alone does not tell what the goal is set to.
-            targets = rows.loc[rows["target_eur"] > 0, "target_eur"]
-            earning = rows.loc[rows["deposited_eur"] > 0, "interest_rate"]
-            target_by_goal[str(name)] = float(targets.iloc[-1]) if len(targets) else 0.0
-            rate_by_goal[str(name)] = float(earning.iloc[-1]) if len(earning) else 0.0
         with get_session() as s:
             live: dict[str, list] = {}
             for row in s.query(Savings).filter(
@@ -947,12 +946,12 @@ def list_goals(user_id: int, limit: int = 100) -> dict:
     for goal in summary.get("goals", []):
         name = str(goal.get("goal_name") or "")
         balance = float(goal.get("balance_eur") or 0.0)
-        target = target_by_goal[name]
+        target = float(goal.get("target_eur") or 0.0)
         goals.append({
             "goal_name": name,
             "balance_eur": round(balance, 2),
             "target_eur": target,
-            "interest_rate_pct": rate_by_goal[name],
+            "interest_rate_pct": float(goal.get("interest_rate_pct") or 0.0),
             "progress": round(balance / target, 4) if target > 0 else 0.0,
             "currency": currency_by_goal.get(name, "EUR"),
             "revision": revision_by_goal[name],

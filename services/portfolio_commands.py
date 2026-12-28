@@ -28,6 +28,7 @@ from datetime import date as _date
 from .commands import (
     CommandError,
     CommandResult,
+    ConfirmationRequired,
     _bump,
     _finite_amount,
     _q2,
@@ -242,13 +243,14 @@ def sell_holding_units(user_id: int, holding_id: str, qty: float,
                        price_per_unit: float, *, sell_date=None,
                        tax_rate=None, withheld_tax_eur=None,
                        reference: str | None = None,
+                       confirmed: bool = False,
                        session=None) -> CommandResult:
     """Sell qty units at price_per_unit (holding currency), FIFO oldest-first.
 
     Legs (one txn): consume lots, shrink/delete the holding, book ONE income
     row for (net proceeds - consumed EUR basis). Raises CommandError on
-    oversell, non-positive price or a stale quote (>10% off the stored last
-    price when one exists).
+    oversell or non-positive price. A price more than 10% off the stored last
+    price (when one exists) needs ``confirmed``.
 
     Without ``reference``, a second sale of the same holding, day, quantity
     and price is a retry and changes nothing. A caller that detects retries
@@ -260,8 +262,8 @@ def sell_holding_units(user_id: int, holding_id: str, qty: float,
 
     qty = round(_finite_amount(qty, "Quantity"), 8)
     price = _finite_amount(price_per_unit, "Price")
-    if qty <= 0:
-        raise CommandError("quantity must be greater than 0")
+    if qty <= LOT_EPS:
+        raise CommandError("quantity must be greater than 0.000001")
     if price <= 0:
         raise CommandError("price must be greater than 0")
     day = sell_date or _date.today()
@@ -292,11 +294,10 @@ def sell_holding_units(user_id: int, holding_id: str, qty: float,
             raise CommandError("cannot sell " + str(qty)
                                + " - you hold " + str(round(held, 4)))
         last = float(h.last_price or 0.0)
-        if last > 0 and abs(price - last) / last > 0.10:
-            raise CommandError(
-                "stale price: your saved quote is "
-                + format(last, ",.4f") + " - refresh prices first or use "
-                "the current quote")
+        if last > 0 and abs(price - last) / last > 0.10 and not confirmed:
+            raise ConfirmationRequired(
+                f"The price {price:,.4f} is more than 10% away from the last "
+                f"known price {last:,.4f}.")
 
         _db.ensure_holding_lots_backfilled(user_id, session=s)
         lots = (s.query(HoldingLot)
