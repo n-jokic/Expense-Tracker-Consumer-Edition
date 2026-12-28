@@ -108,6 +108,41 @@
       },
       "q": "how much may I spend on groceries",
       "tool": "aggregate_spending"
+    },
+    {
+      "ambiguous": false,
+      "args": {
+        "month": 12,
+        "year": 2024
+      },
+      "q": "how much did I spend in December",
+      "tool": "aggregate_spending"
+    },
+    {
+      "q": "how much did I spend yesterday",
+      "tool": null
+    },
+    {
+      "q": "how much did I spend in 2024",
+      "tool": null
+    },
+    {
+      "q": "how much did I spend in the last 3 months",
+      "tool": null
+    },
+    {
+      "q": "how much did I spend since October",
+      "tool": null
+    },
+    {
+      "ambiguous": false,
+      "args": {
+        "month": 3,
+        "purchase_eur": 5000.0,
+        "year": 2026
+      },
+      "q": "can i afford a 50 euro purchase in March",
+      "tool": "purchase_scenario"
     }
   ],
   "meta": {

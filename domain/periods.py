@@ -158,21 +158,20 @@ def unlogged_templates(recurring_df: pd.DataFrame, expenses_df: pd.DataFrame,
 
 def compute_salary_cycle(today: _date, salary_day: int = 10,
                          latest_salary: _date | None = None) -> tuple[_date, _date]:
-    """Return (period_start, period_end) for a salary cycle."""
-    def _clamped(y, m):
-        return _date(y, m, min(salary_day, calendar.monthrange(y, m)[1]))
+    """Return (period_start, period_end) for a salary cycle.
 
-    if latest_salary is not None:
-        period_start = latest_salary
-    elif today.day >= salary_day:
-        period_start = _clamped(today.year, today.month)
-    elif today.month > 1:
-        period_start = _clamped(today.year, today.month - 1)
-    else:
-        period_start = _clamped(today.year - 1, 12)
+    The cycle starts on the salary day, in a short month on its last day. It
+    contains today, also when the next salary is not logged yet."""
+    day = latest_salary.day if latest_salary else salary_day
 
-    next_m  = period_start.month + 1 if period_start.month < 12 else 1
-    next_y  = period_start.year if period_start.month < 12 else period_start.year + 1
-    last_day = calendar.monthrange(next_y, next_m)[1]
-    period_end = _date(next_y, next_m, min(period_start.day, last_day)) - _td(days=1)
-    return period_start, period_end
+    def _starts(months):
+        year, month = divmod(months, 12)
+        return _date(year, month + 1,
+                     min(day, calendar.monthrange(year, month + 1)[1]))
+
+    months = today.year * 12 + today.month - 1
+    if today < _starts(months):
+        months -= 1
+    if latest_salary and latest_salary > today:
+        months = latest_salary.year * 12 + latest_salary.month - 1
+    return _starts(months), _starts(months + 1) - _td(days=1)
