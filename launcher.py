@@ -600,8 +600,12 @@ def _run_desktop(*, supervise: bool = True) -> None:
         url = f"http://127.0.0.1:{desktop_port}/#startup_secret={urllib.parse.quote(secret, safe='')}"
         webview.create_window("Expense Tracker", url, width=960, height=640,
                               min_size=(960, 640))
+        # Without this, pywebview cancels every file download.
+        webview.settings["ALLOW_DOWNLOADS"] = True
         if supervise:
+            from services import daily_jobs
             monitor_stop = threading.Event()
+            daily_jobs.start(monitor_stop)
             window_closed = threading.Event()
             monitor = threading.Thread(
                 target=_supervise_native_children,

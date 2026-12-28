@@ -9,6 +9,15 @@ import pytest
 import launcher
 
 
+@pytest.fixture(autouse=True)
+def daily_jobs_started(monkeypatch):
+    """The fake threads below run their target at once, and this loop has no end."""
+    from services import daily_jobs
+    started = []
+    monkeypatch.setattr(daily_jobs, "start", started.append)
+    return started
+
+
 def test_desktop_mode_requires_pywebview(monkeypatch):
     monkeypatch.setitem(sys.modules, "webview", None)
     with pytest.raises(RuntimeError, match="requires pywebview"):
@@ -140,6 +149,8 @@ def test_desktop_mode_starts_secret_url_and_stops_servers(monkeypatch, tmp_path)
             calls["join_timeout"] = timeout
 
     class Webview:
+        settings = {"ALLOW_DOWNLOADS": False}
+
         def create_window(self, title, url, **kwargs):
             calls["window"] = (title, url, kwargs)
 
@@ -192,6 +203,7 @@ def test_desktop_mode_starts_secret_url_and_stops_servers(monkeypatch, tmp_path)
     assert calls["secret"] in url
     assert options == {"width": 960, "height": 640, "min_size": (960, 640)}
     assert calls["thread_started"] and calls["webview_started"]
+    assert Webview.settings["ALLOW_DOWNLOADS"] is True
     assert calls["config"][1]["host"] == "127.0.0.1"
     assert calls["config"][1]["port"] == calls["port"]
     assert len(calls["sockets"]) == 1
@@ -556,7 +568,7 @@ def test_readiness_polling_never_transmits_or_consumes_the_startup_secret(monkey
         return object()
 
     monkeypatch.setitem(sys.modules, "webview", types.SimpleNamespace(
-        create_window=lambda *args, **kwargs: windows.append((args, kwargs)),
+        settings={}, create_window=lambda *args, **kwargs: windows.append((args, kwargs)),
         start=lambda: None))
     monkeypatch.setitem(sys.modules, "uvicorn", types.SimpleNamespace(
         Config=lambda app, **kwargs: (app, kwargs), Server=Server))
@@ -756,6 +768,7 @@ def test_native_readiness_polls_sync_child_until_ready_or_death(monkeypatch, tmp
         return False
 
     monkeypatch.setitem(sys.modules, "webview", types.SimpleNamespace(
+        settings={},
         create_window=lambda *args, **kwargs: window_calls.append((args, kwargs))))
     monkeypatch.setitem(sys.modules, "uvicorn", types.SimpleNamespace(
         Config=lambda app, **kwargs: (app, kwargs), Server=Server))

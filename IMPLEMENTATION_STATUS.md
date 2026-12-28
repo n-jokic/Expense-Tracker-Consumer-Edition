@@ -96,6 +96,21 @@ run `desktop_ui/e2e/account.e2e.ts`.
 | Revoke a phone | yes. No revision, because a sync changes the row and must not block a revoke |
 | Resolve a conflict with the phone or PC version | yes. Shows the PC record as it is now, and stops if it changed after the list was read |
 
+### NJO-14: export, backup and inbox settings
+
+Evidence: `tests/test_desktop_data.py`, `DataSection.test.tsx`, browser run
+`desktop_ui/e2e/account.e2e.ts`. Not proven: the save dialog in the packaged
+Windows app (`ALLOW_DOWNLOADS` in `launcher.py`), and a real GitHub upload.
+
+| Legacy action (`app_pages/settings.py` Data tab, `app.py`) | Desktop |
+|---|---|
+| Export everything (zip) or one table (xlsx) | yes. The inbox account is no longer exported, also on the legacy page |
+| Back up the database now | yes |
+| Automatic backup once a day, on this PC and on GitHub | yes, a background loop in the launcher (`services/daily_jobs.py`) |
+| GitHub backup settings, upload now, last result | yes. The token is write-only |
+| Inbox settings (IMAP) | yes. A new server needs the password again |
+| Read order emails from the inbox | no, part of Log expense |
+
 ## Accepted slices (pre-incident; work survives in the restored tree)
 
 Wave 0 audit + ledger (0.3/0.4); S1 golden regen; S2 concurrent-seed race fix

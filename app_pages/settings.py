@@ -492,9 +492,10 @@ with tab_data:
     _s = dict(st.session_state.settings)
     # Never export credentials: the settings sheet must not leak the SMTP
     # password ciphertext, user, the alert email address, the GitHub
-    # backup token, or the AI API key.
+    # backup token, the inbox account, or the AI API key.
     for _k in ("smtp_password_enc", "smtp_user", "alert_email", "smtp_host",
-               "smtp_port", "gh_token_enc", "ai_api_key_enc"):
+               "smtp_port", "gh_token_enc", "ai_api_key_enc", "imap_host",
+               "imap_user", "imap_app_password_enc"):
         _s.pop(_k, None)
     exports["settings"] = pd.DataFrame(
         [{k: (json.dumps(v, default=str) if isinstance(v, (list, dict)) else v)
