@@ -8,6 +8,8 @@ import secrets
 import threading
 import time
 
+SESSION_COOKIE = "expense_tracker_session"
+
 
 @dataclass(frozen=True)
 class SessionRecord:
@@ -87,9 +89,10 @@ class DesktopSessionStore:
             if token:
                 self._sessions.pop(token, None)
 
-    def revoke_user(self, user_id: int) -> None:
-        """End every session of one user."""
+    def revoke_user(self, user_id: int, keep: str | None = None) -> None:
+        """End every session of one user, except the one with token ``keep``."""
         with self._lock:
             self._sessions = {token: record for token, record
                               in self._sessions.items()
-                              if record.user_id != int(user_id)}
+                              if record.user_id != int(user_id)
+                              or token == keep}

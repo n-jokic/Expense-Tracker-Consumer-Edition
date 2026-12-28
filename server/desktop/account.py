@@ -16,7 +16,7 @@ from domain.errors import error_responses
 from services import account_commands, taxonomy_commands
 from .activity_mutations import MutationResponse
 from .plan_actions import _IF_MATCH, _KEY, _READ_ERRORS, _WRITE_ERRORS, _response
-from .sessions import DesktopSessionStore
+from .sessions import SESSION_COOKIE, DesktopSessionStore
 
 _Name = Annotated[str, StringConstraints(strip_whitespace=True, min_length=1,
                                          max_length=80)]
@@ -94,11 +94,16 @@ def register_account_routes(
 
     @router.post("/account/password", response_model=MutationResponse,
                  responses=_WRITE_ERRORS)
-    def change_password(body: PasswordInput, idempotency_key: str | None = _KEY,
+    def change_password(body: PasswordInput, request: Request,
+                        idempotency_key: str | None = _KEY,
                         user: dict[str, Any] = Depends(require_csrf)):
-        return _response(account_commands.change_password(
+        response = _response(account_commands.change_password(
             int(user["user_id"]), body.current_password, body.new_password,
             idempotency_key=idempotency_key))
+        # Also on a replay: the first response may have been lost before this.
+        sessions.revoke_user(int(user["user_id"]),
+                             keep=request.cookies.get(SESSION_COOKIE))
+        return response
 
     @router.post("/account/delete", responses=error_responses(
         401, 403, 404, 405, 422, 500))
