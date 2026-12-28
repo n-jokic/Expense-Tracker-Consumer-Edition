@@ -22,11 +22,11 @@ import pandas as pd
 from sqlalchemy import (
     create_engine, Column, Integer, String, Float, Boolean, JSON,
     DateTime, Date, ForeignKey, Text, event, UniqueConstraint, CheckConstraint,
-    text, func
+    text, func, or_
 )
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import (
-    declarative_base, sessionmaker, relationship, Session
+    declarative_base, deferred, sessionmaker, relationship, Session
 )
 from sqlalchemy.orm.attributes import flag_modified
 
@@ -899,6 +899,9 @@ class MlModel(Base):
     # Lifecycle revision, equal on every row of one (user_id, name): each
     # activate/deactivate/discard bumps them all, so a stale client conflicts.
     revision = Column(Integer, nullable=False, default=0, server_default=text("0"))
+    # What the version was trained on, so that it can be trained again and keep
+    # serving after the expenses change (NJO-62). Read only on demand: large.
+    training_rows = deferred(Column(JSON(none_as_null=True), nullable=True))
     __table_args__ = (UniqueConstraint("user_id", "name", "version", name="uq_ml_model_version"),)
 
 
@@ -1159,6 +1162,7 @@ def _migrate(engine):
         "dataset_revision": "VARCHAR",
         "promotion_reason": "VARCHAR",
         "revision": "INTEGER NOT NULL DEFAULT 0",
+        "training_rows": "JSON",
     })
     _add_missing_columns(engine, "income", {
         "updated_at": "TIMESTAMP",
@@ -2176,8 +2180,9 @@ def update_expense(user_id, expense_id, updates):
 
 
 @_ml_lifecycle
-def save_ml_model(user_id, info):
-    """Persist evaluated metadata only; assign the next per-user version."""
+def save_ml_model(user_id, info, training_rows=None):
+    """Persist evaluated metadata and the rows the model was trained on;
+    assign the next per-user version."""
     from ml.registry import ModelInfo
     from ml.artifacts import validate_artifact_metadata, validate_ml_identity
     removed_artifacts = []
@@ -2206,7 +2211,8 @@ def save_ml_model(user_id, info):
                       dataset_fingerprint=info.dataset_fingerprint, metrics=dict(info.metrics), active=False,
                       artifact_path=stored_artifact_path, artifact_sha256=info.artifact_sha256,
                       pipeline_version=info.pipeline_version, dataset_revision=info.dataset_revision,
-                      promotion_reason=info.promotion_reason, revision=revision)
+                      promotion_reason=info.promotion_reason, revision=revision,
+                      training_rows=training_rows)
         s.add(row)
         s.flush()
         keep = (s.query(MlModel).filter_by(user_id=user_id, name=info.name)
@@ -2214,9 +2220,11 @@ def save_ml_model(user_id, info):
         keep_ids = {r.id for r in keep}
         keep_ids.update(r.id for r in s.query(MlModel).filter_by(user_id=user_id, name=info.name)
                         .order_by(MlModel.version.desc()).limit(4).all())
-        for old in s.query(MlModel).filter_by(user_id=user_id, name=info.name).all():
-            if (old.id not in keep_ids and
-                    (old.artifact_path is not None or old.artifact_sha256 is not None)):
+        for old in (s.query(MlModel).filter_by(user_id=user_id, name=info.name)
+                    .filter(or_(MlModel.artifact_path.isnot(None),
+                                MlModel.artifact_sha256.isnot(None),
+                                MlModel.training_rows.isnot(None))).all()):
+            if old.id not in keep_ids:
                 if _safe_ml_artifact_path(user_id, old.name, old.version,
                                           old.artifact_path):
                     removed_artifacts.append((user_id, old.name, old.version))
@@ -2232,6 +2240,21 @@ def save_ml_model(user_id, info):
                      dict(info.metrics), stored_artifact_path, info.artifact_sha256,
                      info.pipeline_version, info.dataset_revision, info.promotion_reason,
                      revision)
+
+
+def get_ml_training_rows(user_id, name, version):
+    with get_session() as s:
+        return s.query(MlModel.training_rows).filter_by(
+            user_id=user_id, name=name, version=version).scalar()
+
+
+def add_missing_ml_training_rows(user_id, name, version, training_rows):
+    """For a version from before the rows were stored."""
+    with get_session() as s:
+        row = (s.query(MlModel).filter_by(user_id=user_id, name=name, version=version)
+               .filter(MlModel.training_rows.is_(None)).first())
+        if row:
+            row.training_rows = training_rows
 
 
 def list_ml_models(user_id, name=None):

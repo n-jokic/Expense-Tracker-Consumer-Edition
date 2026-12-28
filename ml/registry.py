@@ -44,7 +44,8 @@ def _validated_artifact_metadata(info: ModelInfo) -> None:
         raise ValueError("artifact metadata must include both path and sha256")
 
 
-def register_model(info: ModelInfo, user_id: int | None = None) -> ModelInfo:
+def register_model(info: ModelInfo, user_id: int | None = None,
+                   training_rows: list | None = None) -> ModelInfo:
     """Record a trained model. Does not activate it."""
     if not isinstance(info, ModelInfo):
         raise TypeError("info must be ModelInfo")
@@ -53,7 +54,7 @@ def register_model(info: ModelInfo, user_id: int | None = None) -> ModelInfo:
     _validated_artifact_metadata(info)
     if user_id is not None:
         from db import save_ml_model
-        return save_ml_model(user_id, info)
+        return save_ml_model(user_id, info, training_rows)
     _registry.append(info)
     return info
 
