@@ -6,6 +6,7 @@ from fastapi.testclient import TestClient
 import db
 from auth import hash_password
 from server.desktop.activity_mutations import register_activity_mutation_routes
+from services.plan_commands import row_revision
 
 
 def _user(suffix: str) -> int:
@@ -21,6 +22,13 @@ def _client(user_id: int) -> TestClient:
     principal = lambda: {"user_id": user_id}
     register_activity_mutation_routes(app, principal)
     return TestClient(app)
+
+
+def _rev(expense_id: str, **headers) -> dict:
+    """Headers with the current revision of an expense."""
+    with db.get_session() as session:
+        revision = row_revision(session.get(db.Expense, expense_id))
+    return {"If-Match": revision, **headers}
 
 
 def test_activity_mutations_use_commands_and_support_undo():
@@ -41,11 +49,13 @@ def test_activity_mutations_use_commands_and_support_undo():
             updated = client.patch(
                 f"/api/web/v1/activity/expenses/{expense_id}",
                 json={"description": "Tea", "amount_eur": 5.0},
+                headers=_rev(expense_id),
             )
             assert updated.status_code == 200
             assert updated.json()["changed"] is True
 
-            deleted = client.delete(f"/api/web/v1/activity/expenses/{expense_id}")
+            deleted = client.delete(f"/api/web/v1/activity/expenses/{expense_id}",
+                                    headers=_rev(expense_id))
             assert deleted.status_code == 200
             delete_body = deleted.json()
             assert delete_body["changed"] is True
@@ -109,7 +119,8 @@ def test_activity_idempotency_replays_and_rejects_key_reuse():
                                    json={"description": "Tea", "amount_eur": 4.5})
             deleted = client.delete(
                 f"/api/web/v1/activity/expenses/{first.json()['affected_ids'][0]}",
-                headers={"Idempotency-Key": "activity-delete-1"})
+                headers=_rev(first.json()["affected_ids"][0],
+                             **{"Idempotency-Key": "activity-delete-1"}))
             undo_headers = {"Idempotency-Key": "activity-undo-1"}
             undone = client.post(
                 "/api/web/v1/activity/undo", headers=undo_headers,
@@ -173,11 +184,11 @@ def test_activity_undo_reports_stale_conflict():
             expense_id = created["affected_ids"][0]
             edited = client.patch(
                 f"/api/web/v1/activity/expenses/{expense_id}",
-                json={"description": "Tea"},
+                json={"description": "Tea"}, headers=_rev(expense_id),
             ).json()
             client.patch(
                 f"/api/web/v1/activity/expenses/{expense_id}",
-                json={"description": "Newer tea"},
+                json={"description": "Newer tea"}, headers=_rev(expense_id),
             )
             stale = client.post("/api/web/v1/activity/undo",
                                 json={"token_id": edited["undo_token"]})
@@ -203,7 +214,7 @@ def test_non_eur_edit_undo_replays_revision_after_fx_change():
             expense_id = created.json()["affected_ids"][0]
             edited = client.patch(
                 f"/api/web/v1/activity/expenses/{expense_id}",
-                json={"amount": 22.0},
+                json={"amount": 22.0}, headers=_rev(expense_id),
             )
             token_id = edited.json()["undo_token"]
 
@@ -248,10 +259,10 @@ def test_activity_api_rejects_money_mismatch_and_unknown_currency():
             expense_id = valid.json()["affected_ids"][0]
             patch_mismatch = client.patch(
                 f"/api/web/v1/activity/expenses/{expense_id}",
-                json={"amount_eur": 9.0})
+                json={"amount_eur": 9.0}, headers=_rev(expense_id))
             patch_amount = client.patch(
                 f"/api/web/v1/activity/expenses/{expense_id}",
-                json={"amount": 22.0})
+                json={"amount": 22.0}, headers=_rev(expense_id))
 
         assert negative.status_code == 422
         assert unknown.status_code == 422

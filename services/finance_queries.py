@@ -354,6 +354,42 @@ def list_expenses(user_id: int, month: str = "current",
             "month_start": start, "month_end": end}
 
 
+def expense_history(user_id: int, *, search: str = "",
+                    categories: list[str] | None = None,
+                    currencies: list[str] | None = None,
+                    deleted: bool = False, limit: int = 50,
+                    offset: int = 0) -> dict:
+    """One page of all active (or all trashed) expenses, newest first. An
+    offset past the end gives the last page. ``search`` looks only in the
+    description, as on the legacy page."""
+    from db import Expense
+    from services.plan_commands import row_revision
+
+    needle = search.strip().lower()
+    with db.get_session() as session:
+        order = ((Expense.deleted_at.desc(),) if deleted
+                 else (Expense.date.desc(), Expense.created_at.desc()))
+        rows = [row for row in session.query(Expense)
+                .filter(Expense.user_id == int(user_id),
+                        Expense.is_deleted.is_(True) if deleted
+                        else Expense.is_deleted.isnot(True))
+                .order_by(*order, Expense.id)
+                if needle in (row.description or "").lower()
+                and (not categories or row.category in categories)
+                and (not currencies or (row.currency or "EUR") in currencies)]
+        offset = min(offset, max(len(rows) - 1, 0) // limit * limit)
+        items = [{
+            "id": row.id, "date": row.date, "category": row.category or "",
+            "subcategory": row.subcategory or "",
+            "description": row.description or "",
+            "amount": float(row.amount or 0.0),
+            "currency": row.currency or "EUR",
+            "amount_eur": round(float(row.amount_eur or 0.0), 2),
+            "notes": row.notes or "", "revision": row_revision(row),
+        } for row in rows[offset:offset + limit]]
+    return {"total": len(rows), "offset": offset, "items": items}
+
+
 def search_expenses(user_id: int, query: str, limit: int = 20) -> dict:
     q = (query or "").strip().lower()
     if not q:

@@ -1,7 +1,8 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LiveActivityPage } from './LiveActivityPage';
-import type { ActivityExpenses, ApiClient, ReceiptAnalyzeResponse } from '../api/client';
+import { todayIso } from './planActions';
+import type { ActivityExpenses, ApiClient, Bootstrap, ExpenseHistory, ReceiptAnalyzeResponse } from '../api/client';
 
 afterEach(cleanup);
 
@@ -15,28 +16,62 @@ const data: ActivityExpenses = {
   }],
 };
 
+const bootstrap = {
+  rates: { EUR: 1, USD: 1.1 },
+  taxonomy: {
+    categories: ['Groceries', 'Transport', 'Other'],
+    subcategories: { Groceries: ['Supermarket'], Transport: ['Bus'], Other: [] },
+  },
+} as unknown as Bootstrap;
+
+const history: ExpenseHistory = {
+  total: 2, offset: 0,
+  items: [{
+    id: 'expense-1', date: '2026-08-30', category: 'Other', subcategory: '', description: 'Coffee',
+    amount: 4.5, currency: 'EUR', amount_eur: 4.5, notes: '', revision: 'rev-1',
+  }, {
+    id: 'expense-2', date: '2026-08-29', category: 'Old category', subcategory: '', description: 'Museum',
+    amount: 11, currency: 'USD', amount_eur: 10, notes: 'two tickets', revision: 'rev-2',
+  }],
+};
+const deleted: ExpenseHistory = {
+  total: 1, offset: 0,
+  items: [{ ...history.items[0], id: 'expense-9', description: 'Old lunch', revision: 'rev-9' }],
+};
+
+const saved = { changed: true, revision: 2, affected_ids: ['expense-1'], undo_token: null, message: 'Done.' };
+
+function pageClient(overrides: Record<string, unknown> = {}): ApiClient {
+  return {
+    activityExpenses: vi.fn().mockResolvedValue(data),
+    bootstrap: vi.fn().mockResolvedValue(bootstrap),
+    expenseHistory: vi.fn(async (query: { deleted?: boolean }) => (query.deleted ? deleted : history)),
+    ...overrides,
+  } as unknown as ApiClient;
+}
+
 describe('LiveActivityPage', () => {
   it('adds an expense through the CSRF-protected client', async () => {
-    const client = {
-      activityExpenses: vi.fn().mockResolvedValue(data),
+    const client = pageClient({
       createExpense: vi.fn().mockResolvedValue({
         changed: true, revision: 2, affected_ids: ['expense-2'],
         undo_token: 'undo-2', message: 'Expense added.',
       }),
-    } as unknown as ApiClient;
+    });
     render(<LiveActivityPage client={client} live csrfToken="csrf-token" />);
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Activity' })).toBeInTheDocument());
     fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Lunch' } });
-    fireEvent.change(screen.getByLabelText('Amount (€)'), { target: { value: '12.50' } });
+    fireEvent.change(screen.getByLabelText('Amount (EUR)'), { target: { value: '12.50' } });
     fireEvent.submit(screen.getByRole('form', { name: 'Add expense' }));
     await waitFor(() => expect(client.createExpense).toHaveBeenCalledWith({
-      description: 'Lunch', amount_eur: 12.5, category: 'Other',
+      description: 'Lunch', amount: 12.5, currency: 'EUR', category: 'Other', subcategory: '',
+      date: todayIso(), notes: '', recurring: false, reject_duplicate: true,
     }, 'csrf-token', expect.any(String)));
     expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument();
   });
 
   it('renders edit and delete controls for existing activity', async () => {
-    const client = { activityExpenses: vi.fn().mockResolvedValue(data) } as unknown as ApiClient;
+    const client = pageClient();
     render(<LiveActivityPage client={client} live csrfToken="csrf-token" />);
     await waitFor(() => expect(screen.getByRole('button', { name: 'Edit Coffee' })).toBeInTheDocument());
     expect(screen.getByRole('button', { name: 'Delete Coffee' })).toBeInTheDocument();
@@ -49,14 +84,13 @@ describe('LiveActivityPage', () => {
         changed: true, revision: 2, affected_ids: ['expense-2'],
         undo_token: null, message: 'Expense added.',
       });
-    const client = {
-      activityExpenses: vi.fn().mockResolvedValue(data),
+    const client = pageClient({
       createExpense,
-    } as unknown as ApiClient;
+    });
     render(<LiveActivityPage client={client} live csrfToken="csrf-token" />);
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Activity' })).toBeInTheDocument());
     fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Lunch' } });
-    fireEvent.change(screen.getByLabelText('Amount (€)'), { target: { value: '12.50' } });
+    fireEvent.change(screen.getByLabelText('Amount (EUR)'), { target: { value: '12.50' } });
     fireEvent.submit(screen.getByRole('form', { name: 'Add expense' }));
     await waitFor(() => expect(screen.getByText('network')).toBeInTheDocument());
     fireEvent.submit(screen.getByRole('form', { name: 'Add expense' }));
@@ -65,8 +99,7 @@ describe('LiveActivityPage', () => {
   });
 
   it('keeps the undo action visible and shows a returned undo failure', async () => {
-    const client = {
-      activityExpenses: vi.fn().mockResolvedValue(data),
+    const client = pageClient({
       createExpense: vi.fn().mockResolvedValue({
         changed: true, revision: 2, affected_ids: ['expense-2'],
         undo_token: 'undo-2', message: 'Expense added.',
@@ -75,11 +108,11 @@ describe('LiveActivityPage', () => {
         changed: false, revision: null, affected_ids: [], undo_token: null,
         message: 'Undo rejected because the expense changed.',
       }),
-    } as unknown as ApiClient;
+    });
     render(<LiveActivityPage client={client} live csrfToken="csrf-token" />);
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Activity' })).toBeInTheDocument());
     fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Lunch' } });
-    fireEvent.change(screen.getByLabelText('Amount (€)'), { target: { value: '12.50' } });
+    fireEvent.change(screen.getByLabelText('Amount (EUR)'), { target: { value: '12.50' } });
     fireEvent.submit(screen.getByRole('form', { name: 'Add expense' }));
     await waitFor(() => expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument());
 
@@ -87,6 +120,100 @@ describe('LiveActivityPage', () => {
     await waitFor(() => expect(screen.getByText('Undo rejected because the expense changed.')).toBeInTheDocument());
     expect(client.undoExpense).toHaveBeenCalledWith('undo-2', 'csrf-token', expect.any(String));
     expect(screen.getByRole('button', { name: 'Undo' })).toBeInTheDocument();
+  });
+});
+
+describe('LiveActivityPage full log form and history', () => {
+  async function open(client: ApiClient) {
+    render(<LiveActivityPage client={client} live csrfToken="csrf-token" />);
+    await screen.findByText('Museum', { exact: false });
+    await screen.findByRole('option', { name: 'Transport' });
+  }
+
+  it('sends the date, currency, notes and recurring choice, and asks before a duplicate', async () => {
+    const createExpense = vi.fn()
+      .mockRejectedValueOnce(Object.assign(new Error('Taxi is already booked.'),
+        { status: 409, code: 'DUPLICATE_EXPENSE' }))
+      .mockResolvedValueOnce(saved);
+    const client = pageClient({ createExpense });
+    await open(client);
+    const form = within(screen.getByRole('form', { name: 'Add expense' }));
+    fireEvent.change(form.getByLabelText('Description'), { target: { value: 'Taxi' } });
+    fireEvent.change(form.getByLabelText('Date'), { target: { value: '2026-08-02' } });
+    fireEvent.change(form.getByLabelText('Currency'), { target: { value: 'USD' } });
+    fireEvent.change(form.getByLabelText('Amount (USD)'), { target: { value: '22' } });
+    fireEvent.change(form.getByLabelText('Category'), { target: { value: 'Transport' } });
+    fireEvent.change(form.getByLabelText('Subcategory'), { target: { value: 'Bus' } });
+    fireEvent.change(form.getByLabelText('Notes (optional)'), { target: { value: 'airport' } });
+    fireEvent.click(form.getByLabelText('Also save as recurring template'));
+    fireEvent.submit(screen.getByRole('form', { name: 'Add expense' }));
+    fireEvent.click(await form.findByRole('button', { name: 'Add it anyway' }));
+    await waitFor(() => expect(createExpense).toHaveBeenCalledTimes(2));
+    const body = {
+      description: 'Taxi', amount: 22, currency: 'USD', category: 'Transport', subcategory: 'Bus',
+      date: '2026-08-02', notes: 'airport', recurring: true,
+    };
+    expect(createExpense.mock.calls[0][0]).toEqual({ ...body, reject_duplicate: true });
+    expect(createExpense.mock.calls[1][0]).toEqual({ ...body, reject_duplicate: false });
+    expect(createExpense.mock.calls[1][2]).not.toBe(createExpense.mock.calls[0][2]);
+  });
+
+  it('edits only the changed fields, with the revision', async () => {
+    const updateExpense = vi.fn().mockResolvedValue({ ...saved, undo_token: 'undo-7' });
+    const client = pageClient({ updateExpense });
+    await open(client);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Museum' }));
+    const form = within(screen.getByRole('form', { name: 'Edit Museum' }));
+    expect(form.getByLabelText('Category')).toHaveValue('Old category');
+    fireEvent.change(form.getByLabelText('Notes'), { target: { value: 'three tickets' } });
+    fireEvent.click(form.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(updateExpense).toHaveBeenCalledWith(
+      'expense-2', { notes: 'three tickets' }, 'csrf-token', 'rev-2', expect.any(String)));
+    expect(await screen.findByRole('button', { name: 'Undo' })).toBeInTheDocument();
+  });
+
+  it('closes a stale edit, shows the reason and loads the list again', async () => {
+    const client = pageClient({
+      updateExpense: vi.fn().mockRejectedValue(Object.assign(new Error('This was changed elsewhere.'), { status: 409 })),
+    });
+    await open(client);
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Coffee' }));
+    fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '5' } });
+    const before = vi.mocked(client.expenseHistory).mock.calls.length;
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    expect(await screen.findByText('This was changed elsewhere.')).toBeInTheDocument();
+    await waitFor(() => expect(screen.queryByRole('form', { name: 'Edit Coffee' })).toBeNull());
+    await waitFor(() => expect(vi.mocked(client.expenseHistory).mock.calls.length).toBeGreaterThan(before));
+  });
+
+  it('filters, pages and goes back to the first page when a filter changes', async () => {
+    const expenseHistory = vi.fn(async (query: { deleted?: boolean; offset?: number }) => (
+      query.deleted ? deleted : { ...history, total: 120, offset: query.offset ?? 0 }));
+    await open(pageClient({ expenseHistory }));
+    fireEvent.click(screen.getByRole('button', { name: 'Older' }));
+    await screen.findByText('51–52 of 120');
+    fireEvent.click(within(screen.getByRole('group', { name: 'Filter categories', hidden: true })).getByLabelText('Transport'));
+    fireEvent.change(screen.getByLabelText('Search descriptions'), { target: { value: ' muse ' } });
+    fireEvent.submit(screen.getByRole('search'));
+    await waitFor(() => expect(expenseHistory).toHaveBeenLastCalledWith(
+      { search: 'muse', categories: ['Transport'], currencies: [], limit: 50, offset: 0 }));
+  });
+
+  it('moves the selected rows to the trash together and restores a deleted row', async () => {
+    const trashExpenses = vi.fn().mockResolvedValue(saved);
+    const restoreExpense = vi.fn().mockResolvedValue(saved);
+    await open(pageClient({ trashExpenses, restoreExpense }));
+    fireEvent.click(screen.getByLabelText('Select Coffee'));
+    fireEvent.click(screen.getByLabelText('Select Museum'));
+    fireEvent.click(screen.getByRole('button', { name: 'Move 2 selected to trash' }));
+    await waitFor(() => expect(trashExpenses).toHaveBeenCalledWith(
+      [{ id: 'expense-1', revision: 'rev-1' }, { id: 'expense-2', revision: 'rev-2' }],
+      'csrf-token', expect.any(String)));
+    await waitFor(() => expect(screen.queryByRole('button', { name: /selected to trash/ })).toBeNull());
+    fireEvent.click(screen.getByText('Recently deleted (1)'));
+    fireEvent.click(screen.getByRole('button', { name: 'Restore Old lunch' }));
+    await waitFor(() => expect(restoreExpense).toHaveBeenCalledWith(
+      'expense-9', 'csrf-token', 'rev-9', expect.any(String)));
   });
 });
 
@@ -130,14 +257,13 @@ async function openAndAnalyze(client: ApiClient) {
 
 describe('LiveActivityPage receipt review', () => {
   it('analyzes a receipt and saves the kept items with an idempotency key', async () => {
-    const client = {
-      activityExpenses: vi.fn().mockResolvedValue(data),
+    const client = pageClient({
       analyzeReceipt: vi.fn().mockResolvedValue(analyzed),
       saveReceiptItems: vi.fn().mockResolvedValue({
         changed: true, revision: 3, affected_ids: ['expense-3', 'expense-4'],
         message: 'Saved 2 items from this receipt.',
       }),
-    } as unknown as ApiClient;
+    });
     await openAndAnalyze(client);
 
     expect(client.analyzeReceipt).toHaveBeenCalledWith(expect.any(File), 'csrf-token');
@@ -172,14 +298,13 @@ describe('LiveActivityPage receipt review', () => {
       ],
       total_stated: 20,
     };
-    const client = {
-      activityExpenses: vi.fn().mockResolvedValue(data),
+    const client = pageClient({
       analyzeReceipt: vi.fn().mockResolvedValue(usdAnalyzed),
       saveReceiptItems: vi.fn().mockResolvedValue({
         changed: true, revision: 6, affected_ids: ['expense-6', 'expense-7'],
         message: 'Saved 2 items from this receipt.',
       }),
-    } as unknown as ApiClient;
+    });
     await openAndAnalyze(client);
 
     await waitFor(() => expect(screen.getByLabelText('Item description row 1')).toHaveValue('Coffee'));
@@ -204,11 +329,10 @@ describe('LiveActivityPage receipt review', () => {
         changed: true, revision: 4, affected_ids: ['expense-5'],
         message: 'Saved 2 items from this receipt.',
       });
-    const client = {
-      activityExpenses: vi.fn().mockResolvedValue(data),
+    const client = pageClient({
       analyzeReceipt: vi.fn().mockResolvedValue(mismatched),
       saveReceiptItems,
-    } as unknown as ApiClient;
+    });
     await openAndAnalyze(client);
 
     await waitFor(() => expect(screen.getByRole('alert', { name: /sum to 6.00 but the receipt says 10.00/ })).toBeInTheDocument());
@@ -228,11 +352,10 @@ describe('LiveActivityPage receipt review', () => {
         changed: true, revision: 5, affected_ids: ['expense-6'],
         message: 'Saved 2 items from this receipt.',
       });
-    const client = {
-      activityExpenses: vi.fn().mockResolvedValue(data),
+    const client = pageClient({
       analyzeReceipt: vi.fn().mockResolvedValue(mismatched),
       saveReceiptItems,
-    } as unknown as ApiClient;
+    });
     await openAndAnalyze(client);
 
     await waitFor(() => expect(screen.getByLabelText('Item description row 1')).toHaveValue('Milk'));
@@ -248,11 +371,10 @@ describe('LiveActivityPage receipt review', () => {
   });
 
   it('shows an OCR-unavailable state when analyze returns 503', async () => {
-    const client = {
-      activityExpenses: vi.fn().mockResolvedValue(data),
+    const client = pageClient({
       analyzeReceipt: vi.fn().mockRejectedValue(
         Object.assign(new Error('Receipt OCR is unavailable on this machine.'), { status: 503 })),
-    } as unknown as ApiClient;
+    });
     await openAndAnalyze(client);
 
     expect(await screen.findByText('OCR unavailable: Receipt OCR is unavailable on this machine.')).toBeInTheDocument();
@@ -260,8 +382,7 @@ describe('LiveActivityPage receipt review', () => {
   });
 
   it('fills category and subcategory from a confident suggestion', async () => {
-    const client = {
-      activityExpenses: vi.fn().mockResolvedValue(data),
+    const client = pageClient({
       suggestCategory: vi.fn().mockResolvedValue({
         description: 'Coop', source: 'classifier', category: 'Groceries', subcategory: 'Supermarket',
         confidence: 0.92, subcategory_source: null, subcategory_confidence: null, model_version: null,
@@ -270,7 +391,7 @@ describe('LiveActivityPage receipt review', () => {
         changed: true, revision: 2, affected_ids: ['expense-2'],
         undo_token: null, message: 'Expense added.',
       }),
-    } as unknown as ApiClient;
+    });
     render(<LiveActivityPage client={client} live csrfToken="csrf-token" />);
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Activity' })).toBeInTheDocument());
     fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'Coop' } });
@@ -280,10 +401,12 @@ describe('LiveActivityPage receipt review', () => {
     expect(screen.getByLabelText('Subcategory')).toHaveValue('Supermarket');
     expect(screen.getByText(/via classifier \(92% confidence\)/)).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText('Amount (€)'), { target: { value: '12.50' } });
+    fireEvent.change(screen.getByLabelText('Amount (EUR)'), { target: { value: '12.50' } });
     fireEvent.submit(screen.getByRole('form', { name: 'Add expense' }));
     await waitFor(() => expect(client.createExpense).toHaveBeenCalledWith({
-      description: 'Coop', amount_eur: 12.5, category: 'Groceries', subcategory: 'Supermarket',
+      description: 'Coop', amount: 12.5, currency: 'EUR', category: 'Groceries', subcategory: 'Supermarket',
+      date: todayIso(), notes: '', recurring: false, reject_duplicate: true,
+      suggestion: { source: 'classifier', category: 'Groceries', confidence: 0.92 },
     }, 'csrf-token', expect.any(String)));
   });
 });

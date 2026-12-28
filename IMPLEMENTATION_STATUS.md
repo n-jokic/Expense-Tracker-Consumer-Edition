@@ -36,7 +36,7 @@ claims below reflect pre-incident review state.
 | Legacy capability | New equivalent | Status (pre-incident reviews) |
 |---|---|---|
 | Dashboard (KPIs, attention, recent, charts) | Home route `/` | partial — KPIs/attention/recent + charts (5B); blockers: legacy writes, AI entries, custom panels, household view |
-| Log expense | Activity route `/activity` | near-full (5A) |
+| Log expense | Activity route `/activity` | near-full (5A, NJO-44: coverage table below) |
 | Bank import view | Import route `/import` (5A e2e-proven) | partial |
 | Budgets | Plan route `/plan` (5C mutations) | partial |
 | Savings | Plan route savings section (5D complete incl. verified rework) + terms & interest (5E complete: open/settle/archive/restore + monthly interest post; PlanPage term section; terms e2e) | goal, entry and term edits, trash, projections and charts @NJO-14 (coverage table below) |
@@ -181,6 +181,28 @@ If-Match.
 | Totals, gain in EUR and %, open lots, trade list | yes |
 | Charts: allocation, value over time | yes. A symbol that is removed and bought again starts a new history |
 | Values in the display currency | no, EUR like the rest of the page |
+
+### NJO-44: action coverage of the log expense page
+
+Evidence: `tests/test_desktop_activity_history.py`,
+`tests/test_desktop_activity_mutations.py`, `LiveActivityPage.test.tsx`,
+browser run `desktop_ui/e2e/activity.e2e.ts`. Every change takes an
+Idempotency-Key, and a change to an existing expense needs its `revision` as
+If-Match (428 without it, 409 when stale).
+
+| Legacy action (`app_pages/log_expense.py`) | Desktop |
+|---|---|
+| Add with date, currency, notes, category and subcategory | yes, the server converts to EUR |
+| Suggest a category and learn from the user's choice | yes |
+| Also save as a recurring template | yes, in the same transaction. An equal active template is reused; undo removes only the expense |
+| Prevent a duplicate (same day, description and EUR amount) | yes, with "Add it anyway"; legacy cannot add it |
+| Search descriptions, filter by category and currency, 25/50/100 rows, newer and older | yes, over all months. The search text is plain text; legacy reads it as a regular expression |
+| Edit all fields | yes, one row at a time; legacy saves several rows together. The EUR value changes only when the amount or currency changes |
+| Move several rows to the trash | yes, all or none |
+| Restore a trashed expense | yes, newest deletion first |
+| Scan a receipt | yes (5A) |
+| Download expenses.xlsx | not on this page yet |
+| Paste an order email, fetch unseen emails | not yet |
 
 ## Accepted slices (pre-incident; work survives in the restored tree)
 
