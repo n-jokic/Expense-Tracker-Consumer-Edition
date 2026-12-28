@@ -78,6 +78,8 @@ test('recurring: drag a template to another category with the mouse', async ({ p
     await expect(table).toContainText(name);
   }
   const row = (name: string) => table.getByRole('row').filter({ hasText: name });
+  // The row can be dragged only when the save and every reload have ended.
+  await expect(row('Streaming')).toHaveAttribute('draggable', 'true');
   // The lower half of the row: the template goes below it.
   await row('Streaming').dragTo(row('Vegetable box'), {
     sourcePosition: { x: 20, y: 10 }, targetPosition: { x: 20, y: 35 },

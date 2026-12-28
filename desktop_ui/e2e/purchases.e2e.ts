@@ -89,6 +89,8 @@ test('purchases: drag, and move and collapse a category, all kept after a reload
     .filter((name) => name !== 'Piano');
   const row = (name: string) => table.getByRole('row').filter({ hasText: name });
 
+  // The row can be dragged only when the save and every reload have ended.
+  await expect(row('Freezer')).toHaveAttribute('draggable', 'true');
   // The upper half of the row: the item goes above it.
   await row('Freezer').dragTo(row('Stove'), {
     sourcePosition: { x: 20, y: 10 }, targetPosition: { x: 20, y: 5 },
