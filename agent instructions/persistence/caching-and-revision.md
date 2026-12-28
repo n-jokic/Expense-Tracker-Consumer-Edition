@@ -107,9 +107,15 @@ def expenses(user_id: int, include_deleted=False):
 - **Cross-user isolation:** different `user_id` → different key (no leakage). **Cross-session invalidation:** different `version` → miss; same `user_id` in two tabs shares the *DB-backed* revision, so Tab B's next read misses Tab A's bump even though they have independent `st.session_state`.
 - Household propagation makes version bumps shared across member IDs too (distinct keys, but each member's key changes on any member's write).
 
-## 9. Write Path — Always Bump After Commit
+## 9. Write Path — Always Bump the Revision
 
-**Contract:** every mutation must `bump_db_version()` *after* `get_session()` commits. UI pages that call `db.add_*/update_*/soft_delete*` directly must follow with `queries.bump_db_version()`. Audit logging happens inside the session; bumping happens outside.
+**Contract:** every successful mutation bumps the data revision once. Who does it depends on the path:
+
+- **New code: a command in `services/`.** The command bumps the revision itself with `bump_data_revision`. Prefer `bump_data_revision(user_id, session=s)` in the transaction of the write, so that both are saved or neither is. A command that receives the caller's `session` leaves the bump to that caller. Desktop routes and the MCP server do not bump again.
+- **Legacy page that calls `db.add_*/update_*/soft_delete*` directly:** call `queries.bump_db_version()` *after* `get_session()` commits, as below.
+- **Legacy page that calls a command:** the revision is already bumped, but the page keeps its snapshot of the old revision until the next rerun. Call `st.rerun()` before you show the new data.
+
+Audit logging always happens inside the session of the write.
 
 ```
 with get_session() as s:
@@ -120,7 +126,7 @@ bump_db_version()  # ← queries wrapper, bumps DB + session_state
 ```
 
 - `bump_db_version` is safe pre-login (local counter) and post-login (DB-backed). Forgetting it is the #1 staleness bug — catch in code review.
-- `get_data_revision` / `bump_data_revision` use separate connections (not `get_session`) so they work even while another session holds a transaction (SQLite `busy_timeout=5000` + WAL).
+- `get_data_revision`, and `bump_data_revision` without `session`, use separate connections (not `get_session`) so they work even while another session holds a transaction (SQLite `busy_timeout=5000` + WAL).
 
 ## 10. Household — Experimental
 
@@ -164,7 +170,7 @@ def save_settings(user_id: int, updates: dict):
 
 **Gotchas:**
 
-- **Forgot to bump:** new mutation paths that write via `db.*` without `queries.bump_db_version()` stay stale until TTL — add bump or wrap via `queries.*` helpers; grep for `add_|update_|soft_delete|save_settings` without a nearby `bump` in review.
+- **Forgot to bump:** a new write path without a bump stays stale until TTL — put the write in a `services/` command that bumps, or, on a legacy page that writes via `db.*`, add `queries.bump_db_version()`; grep for `add_|update_|soft_delete|save_settings` without a nearby `bump` in review.
 - **Expire-on-commit:** `_get_session_factory(expire_on_commit=False)` — do not revert to `True`; `tests/test_db.py:test_expense_roundtrip_after_session_close` would raise `DetachedInstanceError`.
 - **WAL / busy_timeout:** `PRAGMA busy_timeout=5000` + `journal_mode=WAL` lets bump + cached read serialize under concurrent access (background thread + UI thread + sync API). Do not remove pragmas or switch off WAL.
 

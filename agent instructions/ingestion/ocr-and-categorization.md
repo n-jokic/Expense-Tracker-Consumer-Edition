@@ -275,7 +275,7 @@ Bank import carries its own telemetry per row (`_suggest_source/conf/cat/sub...`
 * **New keyword**: append to `KEYWORD_MAP` — order matters for overlapping substrings; put the more specific multi-word key first; re-run `test_bank_import` keyword tests.
 * **Training change** (vectorizer params, thresholds, model class): **bump** `CATEGORIZER_MODEL_VERSION` so old cached models are discarded; update the thresholds table above; add a version-migration test if needed.
 * **Tesseract path change**: add to `_find_tesseract` candidates or registry enumeration; never remove PATH-first check — it covers Docker/Linux where Registry doesn't exist.
-* **OCR timeout**: `_OCR_TIMEOUT_S` is 30; raising it increases worst-case Streamlit script-thread block time (only the worker is daemonised, the main thread still joins).
+* **OCR timeout**: `_OCR_TIMEOUT_S` is 30; the caller waits for the Tesseract process, so a higher value makes the page or request wait longer in the worst case. Keep the timeout argument: it stops the process.
 * **New total keyword language**: extend `_TOTAL_KEYS` and add an `extract_amounts` + `guess_total_amount` test.
 
 *Last verified on 2026-12-28 against `restore/main` at 617f525.*

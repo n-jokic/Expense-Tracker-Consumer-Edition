@@ -332,10 +332,10 @@ New code must add/extend tests when changing: reindex logic, gap handling, featu
 - [ ] Does any new month handling reindex with `period_range` and treat `isna()` as `None`? (No interpolation.)
 - [ ] Is the ETS `trend="add"` / `initialization_method="estimated"` unchanged without a test update?
 - [ ] Are `lower/upper` clamped (`max(lower,0)`) and is `raw_fc` checked for `finite && >=0`?
-- [ ] Does anomaly feature list still include all four (`amount_eur, dow, month, cat_code`) with `NaN->""` for categories?
+- [ ] Does `feature_cols` in the anomaly scan still hold its 13 features, without a numeric category code? (The category enters through `amount_vs_cat_median`.) Update this file and the tests when you change the list.
 - [ ] Is `contamination` left at `0.05` unless the caller explicitly overrides?
 - [ ] Are all new `sklearn`/`statsmodels` imports inside `try/except Exception`?
-- [ ] Does `forecast_next_month` still return `{total, lower, upper, by_category, fallback, history_months}` exactly?
+- [ ] Does `forecast_next_month` still return all ten keys: `total, lower, upper, by_category, fallback, history_months, selected_model, model_metrics, backtest_origins, selection_reason`? The legacy Forecast page and the desktop Insights route read them, so do not remove or rename one.
 - [ ] Are categorizer `model_version` / `fingerprint` changes reflected in the cache key?
 
 ---

@@ -113,7 +113,7 @@ Dependency direction is **acyclic** — see `architecture/dependency-map.md` for
 ## Global Invariants (must survive any change)
 
 1. **User-scoped every DB call** — no cross-user read except explicit household aggregate.
-2. **Bump on every write** — `q.bump_db_version()` after each mutation or caches lie.
+2. **Bump on every write** — commands in `services/` bump the revision themselves; a legacy page that calls `db.*` directly calls `q.bump_db_version()` after it, or caches lie.
 3. **Dual amount** — `amount+currency` + `amount_eur` (to_eur at write, fmt at read).
 4. **SQLCipher pragma on every connection** — WAL + foreign_keys ON + busy_timeout 5000.
 5. **Secret never uploaded** — `data/.secret_key` excluded from GitHub manifest/backups.
@@ -132,7 +132,7 @@ Details and enforcement sites in `architecture/invariants.md`.
 ## How to Use This System
 
 1. **Coordinator:** classify the task → look up the router row → preload listed docs into subagent context (README + 1 primary + supporting). Don't load the whole tree.
-2. **Specialist:** follow the standard schema in your owned doc (Purpose → … → Common tasks router). Keep invariants code-grounded; cross-ref instead of duplicate; use `file:line` refs.
+2. **Specialist:** follow the standard schema in your owned doc (Purpose → … → Common tasks router). Keep invariants code-grounded; cross-ref instead of duplicate; name the file and the symbol (`db.py`, `add_expense`), not a line number, because line numbers go out of date with every change. When you edit a section that still has line numbers, replace them.
 3. **After edits:** run the doc's listed tests (e.g., ledger → `tests/test_entry_editing.py`); bump version if you touched a write path; re-check invariants.
 4. **Adding a new domain:** add a doc, wire it in the dependency-map edges, and add router rows here.
 

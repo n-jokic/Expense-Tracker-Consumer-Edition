@@ -182,7 +182,7 @@ User table onboarding_complete Boolean default False. UserSettings defaults: def
 - Preserve username lower+strip in both register and login paths — mismatch breaks login after mixed-case signup.
 - Keep generic login error for both branches — do not reveal whether username exists.
 - Wizard must set both DB flag (set_onboarding_complete) and session flag; setting only one leaves inconsistent state across reruns.
-- First expense Save path must bump_db_version after add_expense; otherwise dashboard cache stale until next write.
+- Setup must save the opening position through create_opening_snapshot (desktop: services/setup_commands.py). It writes all rows, the audit entries and the onboarding flag in one transaction and bumps the revision; do not write these rows from the page.
 - Rate validation and sidebar must keep NaN guard (==self) alongside >0 — "NaN > 0" is False so bare >0 check alone would still error but differently; keep both for explicitness.
 
 ## 13. Common Tasks Router

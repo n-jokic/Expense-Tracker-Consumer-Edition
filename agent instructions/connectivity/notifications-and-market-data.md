@@ -298,7 +298,7 @@ Run gate: `pytest tests/test_notifications.py tests/test_alert_emails.py tests/t
 - Keep market refresh in background daemon + lock; never block UI thread on `urlopen`.
 - Use UTC for any price age comparison; never `date.today()` against a UTC timestamp.
 - After fixing marker or window logic, add a Monday-edge-case test (today vs today-6d vs today-7d).
-- Respect `DEFAULT_CURRENCY` (settings key `default_currency`), not any assumed display name.
+- Read the display currency from the settings key `default_currency`. There is no key `display_currency`.
 
 **Don't:**
 

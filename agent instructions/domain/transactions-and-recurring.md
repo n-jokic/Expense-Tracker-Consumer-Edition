@@ -209,7 +209,7 @@ Links: [currency-and-taxonomy](../domain/currency-and-taxonomy.md), [caching-and
 - **User-scoped every call:** all `add/update/delete/get` filter `user_id` — no cross-user access even via sync/MCP. Violated only if caller forgets the predicate (tests cover).
 - **Soft-delete only:** history rows are never hard-deleted; `is_deleted + deleted_at` + `include_deleted` flag on reads. Trash section restores via `is_deleted=False, deleted_at=None`.
 - **Audit inside transaction:** `log_audit(session, ...)` shares the same `get_session()` context as the mutation — atomic commit or both rolled back.
-- **Bump after every success:** `q.bump_db_version()` after each `add/update/delete/restore` and after salary settings save. Forgetting it leaves `st.cache_data` stale across sessions/household.
+- **Bump once for every success:** commands in `services/` bump the revision themselves; a legacy page that calls `db.*` directly calls `q.bump_db_version()` after each `add/update/delete/restore` and after salary settings save. Forgetting it leaves `st.cache_data` stale across sessions/household.
 - **Template immutability:** editing a `Recurring` row never mutates already-logged `expenses` — they hold their own snapshot (diagnostic in edit dialog caption guarantees this expectation).
 - **Orphan recycle:** recurring creation is not transactional with expense creation; on expense failure the orphan template is deactivated (`active:false`) rather than left dangling.
 - **Duplicate guard:** `date+description (case and spaces normalized)+amount_eur rounded 2dp` — prevents double-submit on rerun; income uses `date+income_type+actual_eur`.
@@ -233,9 +233,9 @@ Links: [currency-and-taxonomy](../domain/currency-and-taxonomy.md), [caching-and
 
 ## 12. Agent Modification Rules
 
-- **Preserve soft-delete contract:** never add hard-delete paths; always expose restore alongside delete; call `q.bump_db_version()` symmetrically on restore.
+- **Preserve soft-delete contract:** never add hard-delete paths; always expose restore alongside delete; a restore bumps the revision in the same way as the delete.
 - **Keep duplicate guards:** if adding fields that affect identity (e.g., currency), update the dedup predicate in both `log_expense.py:499` and `log_income.py:462`.
-- **Never bypass audit:** every mutation goes through `db.add/update/delete` helpers that call `log_audit` — don't write raw SQLAlchemy adds outside them.
+- **Never bypass audit:** new mutations go into a command in `services/`, which calls `log_audit` in the same session as the write, or calls a `db.add/update/delete` helper that does. Don't write rows from a page, a route or `mcp_server.py`.
 - **Use existing telemetry cols** for any suggestion-rating feature: cols `suggest_*` already exist (nullable); don't add new tables without removing legacy telemetry first.
 - **Respect sentinel:** subcategory "—" → `""` on save; round-trip must stay consistent or budgets/recurring queries break.
 - **Pagination state:** new filters must call `_reset_hist_page` and respect `exp_hist_page` clamping after deletions.
