@@ -39,6 +39,7 @@ def test_startup_secret_exchanges_once_and_login_sets_strict_cookie(monkeypatch)
     with TestClient(app) as client:
         response = client.post("/api/web/v1/session/exchange", json={"secret": "startup-secret"})
         assert response.status_code == 200 and response.json() == {"ready": True}
+        bootstrap = client.cookies.get("expense_tracker_bootstrap")
         login = client.post("/api/web/v1/session/login", json={"username": "a", "password": "x"}, headers={"Origin": "http://testserver"})
         assert login.status_code == 200
         assert login.json()["csrf_token"]
@@ -47,7 +48,42 @@ def test_startup_secret_exchanges_once_and_login_sets_strict_cookie(monkeypatch)
         session = client.get("/api/web/v1/session").json()
         assert session["authenticated"] is True
         assert session["csrf_token"] == login.json()["csrf_token"]
+        assert client.cookies.get("expense_tracker_bootstrap") not in (None, bootstrap)
+        client.cookies.clear()
+        client.cookies.set("expense_tracker_bootstrap", bootstrap)
         assert client.post("/api/web/v1/session/login", json={"username": "a", "password": "x"}, headers={"Origin": "http://testserver"}).status_code == 401
+
+
+def test_a_page_can_sign_in_at_any_time_after_the_start(monkeypatch):
+    clock = [1000.0]
+    monkeypatch.setattr("server.desktop.sessions.time.monotonic", lambda: clock[0])
+    store = DesktopSessionStore("startup-secret")
+    app = create_app(session_store=store)
+    monkeypatch.setattr(desktop_module, "get_household_by_member", lambda _uid: None)
+    monkeypatch.setattr(desktop_module, "get_session", _fake_session)
+    monkeypatch.setattr("auth.login_user", lambda *_args: (
+        True, {"id": 7, "username": "a", "email": "a@example.test",
+               "display_name": "A", "household_id": None}, "Welcome"))
+
+    def sign_in(client):
+        return client.post("/api/web/v1/session/login", json={"username": "a", "password": "x"},
+                           headers={"Origin": "http://testserver"}).status_code
+
+    with TestClient(app) as client:
+        started = client.post("/api/web/v1/session/exchange", json={"secret": "startup-secret"})
+        # The browser must not drop the cookie either.
+        assert "max-age" not in started.headers["set-cookie"].lower()
+        clock[0] += 24 * 60 * 60
+        assert sign_in(client) == 200
+        # The session ends by its time limit, without a sign-out.
+        clock[0] += store.session_ttl_seconds + 1
+        assert client.get("/api/web/v1/me").status_code == 401
+        assert sign_in(client) == 200
+        store.revoke_user(7)
+        assert client.get("/api/web/v1/me").status_code == 401
+        assert sign_in(client) == 200
+    with TestClient(app) as stranger:
+        assert sign_in(stranger) == 401
 
 
 def test_logout_requires_csrf(monkeypatch):
