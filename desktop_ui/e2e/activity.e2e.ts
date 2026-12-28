@@ -181,4 +181,20 @@ test('activity: foreign amount, duplicate warning, filters, trash and restore', 
   await page.getByText(/^Recently deleted/).click();
   await page.getByRole('button', { name: `Restore ${name}` }).first().click();
   await expect(list.locator('article')).toHaveCount(1);
+
+  const download = page.waitForEvent('download');
+  await page.getByRole('button', { name: 'Download all expenses (Excel)' }).click();
+  expect((await download).suggestedFilename()).toBe('expenses_export.xlsx');
+
+  // An order email books nothing until the user books an item.
+  await page.getByText('Order emails', { exact: true }).click();
+  await page.getByLabel('Email text').fill(
+    `Order confirmation\n\nThanks for your order on 2025-02-05.\n\n1 x ${name} lamp 24.90\nTotal 24.90\n`);
+  await page.getByRole('button', { name: 'Find items' }).click();
+  await expect(page.getByLabel('Email items').locator('article')).toHaveCount(1);
+  await expect(list.locator('article')).toHaveCount(1);
+  await page.getByRole('button', { name: /^Book / }).click();
+  await expect(page.getByLabel('Email items')).toHaveCount(0);
+  await expect(list.locator('article')).toHaveCount(2);
+  await expect(list).toContainText('€24.90');
 });

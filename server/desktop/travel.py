@@ -294,7 +294,8 @@ def register_travel_routes(
                         "planned_to_date_eur": per_day * elapsed,
                         "pace": trip_pace(status == "ACTIVE", spent, per_day,
                                           elapsed, envelope)}
-                    if elapsed > 0:
+                    # A stored trip can have any dates; no chart past 1000 days.
+                    if 0 < elapsed <= 1000:
                         spent_on = rows.groupby(
                             pd.to_datetime(rows["date"]))["amount_eur"].sum()
                         pacing["pace_series"] = [
