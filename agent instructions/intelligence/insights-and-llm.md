@@ -371,13 +371,14 @@ Any change to: sanitization length/limits, provider resolution, diagnostic wordi
 
 - [ ] New analytics helper: does it receive DataFrames/dicts from the caller, return `str/dict/DataFrame`, and never call `q.*` or write DB rows?
 - [ ] Budget input came from `settings` (or an explicit DF) and passed `math.isfinite` / `pd.isna` guards?
-- [ ] LLM prompt used `_sanitize_stat` on **every** free-text and numeric field, and capped history to last 4 turns × 200 chars?
+- [ ] Prompts in `llm.py` used `_sanitize_stat` on **every** free-text and numeric field?
+- [ ] Ask prompts in `ai/` used `sanitize_question` for the question and `sanitize_tool_result` for every tool result, and `orchestrate` still caps the history at the last 4 turns × 200 chars?
 - [ ] `resolve_provider` is checked before any `requests`/`llama_cpp` import or call?
 - [ ] `_get_local_model` cache key still includes `gpu_layers` and clears stale `_last_result` on entry?
 - [ ] `sys.frozen` branch covered — diagnostic wording has both “pip install … --extra-index-url …” and “Reinstall Expense Tracker”?
 - [ ] Failures leave the Ask transcript clean (no failed assistant message appended)?
-- [ ] `generate_*` / `answer_query` catch `Exception` and return `None` so the caller’s fallback renders?
-- [ ] `build_data_context` caps every list (`.nlargest(5)`, `.head(8)`, `.head(10)`) and sanitizes names?
+- [ ] `generate_*` in `llm.py` catch `Exception` and return `None`, and `orchestrate` returns `error` or `diagnostic`, so the caller’s fallback renders?
+- [ ] A new Ask tool is registered in `ai/tool_registry.py`, and its lists stay within `MAX_RESULT_ROWS`?
 
 ---
 

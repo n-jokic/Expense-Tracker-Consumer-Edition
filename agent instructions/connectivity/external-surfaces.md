@@ -273,12 +273,12 @@ Run combined: `pytest tests/test_mcp.py tests/test_github_backup.py -q --tb=shor
 **Do:**
 
 - Add new MCP read tools by copying the pattern: `_resolve_user` → scoped query → `_records` → `_clean` → `{"ok":true, ...}`; handle empty→`[]` not error.
-- Guard new MCP writes with the same validation tower: `MAX_AMOUNT`, `CATEGORIES`, `SUPPORTED_CURRENCIES`, `_parse_date`, amount finite checks, `bump_data_revision` + `log_audit(via:mcp)`.
+- Validate the input of a new MCP write with `domain/validation.py`, `known_taxonomy` and `domain.periods.parse_date`, then call a command in `services/` with `via="mcp"`. The command writes the audit entry and bumps the revision; do not do either in `mcp_server.py`.
 - For new GitHub-exposed settings, add the key to the export strip list in `app_pages/settings.py` Data tab.
 - Keep MCP HTTP bound to `127.0.0.1` — never `0.0.0.0` without an explicit auth layer.
 - Use fine-grained PAT scoped to single repo; rotate by re-saving `gh_token_enc` in Settings.
 - Verify `_resolve_config` shape check (`"/" in repo and all parts non-empty`) when adding new repo-like inputs.
-- After adding a new holding field, update `.snapshot.json` value precomputation so historic EUR values stay stable.
+- Save holding prices through `db.add_holding_price` with `quantity` and `rate`, so that the stored `value_eur` of a past day stays the same when the holding or the rates change.
 
 **Don't:**
 

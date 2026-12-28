@@ -149,7 +149,7 @@ Canonical defaults in `_SETTINGS_DEFAULTS` (`db.py:3865`):
 - *Update:* `update_expense/income/savings/savings_account/loan/holding/big_purchase/recurring/save_settings/atomic_update_setting_json/apply_record_fields/mark_custom_milestone_achieved/touch_device_sync/record_milestones`.
 - *Delete/restore:* `soft_delete_*/restore_* (+ goal variants), delete_budget/holding/loan/big_purchase/custom_milestone/revoke_device/delete_user_account/leave_household/resolve_sync_conflict`.
 - **Services:** the desktop app, the MCP server and newer legacy pages use `services/*_commands.py`, which pass one `session` to these helpers and call `bump_data_revision(..., session=...)` in the same transaction.
-- **Every mutator** calls `log_audit` and (via `queries.py` for UI paths) `bump_db_version` — cache invalidation is not optional.
+- **Every mutation** writes an audit entry and bumps the revision once: in the command for `services/`, or with `queries.bump_db_version` after a direct `db.*` call on a legacy page. Cache invalidation is not optional.
 
 **Additive migrations** (`_migrate` → `_add_missing_columns` via `ALTER TABLE ADD COLUMN` per missing column, Postgres + SQLite compatible):
 
