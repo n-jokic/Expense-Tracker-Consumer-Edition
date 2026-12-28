@@ -1,6 +1,4 @@
-streamlit==1.61.1
 pandas>=2.0.0
-plotly>=5.0.0
 sqlalchemy>=2.0.0
 bcrypt>=4.0.0
 openpyxl>=3.0.0

@@ -5,6 +5,7 @@ import json
 import os
 import threading
 import zipfile
+from datetime import datetime, timedelta, timezone
 
 import openpyxl
 import pytest
@@ -12,6 +13,7 @@ import pytest
 import db
 import github_backup
 import notifications
+import rates
 from crypto import decrypt_str
 from desktop_client import API, code, signed_in
 from services import daily_jobs
@@ -183,9 +185,34 @@ def test_daily_jobs_back_up_without_a_signed_in_user(desktop, monkeypatch):
     monkeypatch.setattr(github_backup, "maybe_auto_backup",
                         lambda user_id, settings: calls.append(
                             (user_id, settings["gh_repo"])))
+    monkeypatch.setattr(rates, "fetch_live_rates", lambda: None)
     save(desktop, "github", GITHUB)
     daily_jobs.run_due_jobs()
     assert calls[0] == "local" and (desktop.user_id, "me/backup") in calls
+
+
+def test_daily_jobs_refresh_old_exchange_rates(desktop, monkeypatch):
+    fetched = []
+    monkeypatch.setattr(db, "backup_db", lambda: None)
+    monkeypatch.setattr(rates, "fetch_live_rates",
+                        lambda: fetched.append(1) or {"EUR": 1.0, "RSD": 118.5})
+
+    def stored(updated_at):
+        fetched.clear()
+        db.save_settings(desktop.user_id, {
+            "currency_rates": {"RSD": 100.0, "USD": 1.5}, "rates_updated_at": updated_at})
+        daily_jobs.run_due_jobs()
+        return db.get_settings(desktop.user_id)["currency_rates"]
+
+    now = datetime.now(timezone.utc)
+    assert stored(now - timedelta(days=2)) == {"RSD": 100.0, "USD": 1.5}
+    old = now - timedelta(days=rates.RATES_MAX_AGE_DAYS)
+    assert stored(old) == {"EUR": 1.0, "RSD": 118.5, "USD": 1.5}
+    assert not rates.rates_are_stale(db.get_settings(desktop.user_id))
+    # Offline: the last known rates stay, and the next check tries again.
+    monkeypatch.setattr(rates, "fetch_live_rates", lambda: None)
+    assert stored(old) == {"RSD": 100.0, "USD": 1.5}
+    assert rates.rates_are_stale(db.get_settings(desktop.user_id))
 
 
 @pytest.mark.parametrize("path, body", [

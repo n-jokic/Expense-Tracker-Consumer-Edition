@@ -1,6 +1,6 @@
 """services/plan_layout.py — order and collapsed state of the category groups
-on the Plan page. It lives in user_settings.ui_layout (see ui/layout_state.py),
-so the legacy recurring page shows the same arrangement."""
+on the Plan page. It lives in user_settings.ui_layout, in the format of the
+old recurring page, so an arrangement that was made there still applies."""
 
 from __future__ import annotations
 

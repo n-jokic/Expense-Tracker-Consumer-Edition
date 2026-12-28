@@ -46,7 +46,7 @@ def _find_date(text: str) -> date | None:
 
 def _categorize(description: str) -> tuple[str, str]:
     try:
-        from bank_import import categorize_expense
+        from services.bank_import_commands import categorize_expense
         cat, sub = categorize_expense(str(description))
         return str(cat or "Other"), str(sub or "")
     except Exception:

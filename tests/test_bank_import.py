@@ -1,6 +1,6 @@
 """
 Tests for bank statement parsing, categorisation, currency handling, and the
-save path (bank_import.py): the EUR value must be recalculated from the EDITED
+save path: the EUR value must be recalculated from the EDITED
 amount/currency (never a stale pre-editor amount_eur), NaN rows must be
 rejected, rows duplicated within a single upload must be deduped, and
 empty-but-present currency columns must normalise to "" (never NaN).
@@ -12,14 +12,15 @@ import math
 import pandas as pd
 import pytest
 
-from bank_import import (
-    detect_bank_format, normalize_bank_csv, categorize_expense,
-    _clean_currency, _save_edited_rows, _to_eur_amount, _to_numeric_locale,
+from services import bank_import_commands
+from services.bank_import_commands import (
+    apply_bank_import, detect_bank_format, normalize_bank_csv, categorize_expense,
+    _clean_currency, _to_eur_amount, _to_numeric_locale,
 )
 from pdf_import import _parse_amount_token
 from db import (
     init_db, create_user, delete_user_account, get_expenses,
-    username_exists, get_user_by_username,
+    save_settings, username_exists, get_user_by_username,
 )
 from auth import hash_password
 
@@ -174,12 +175,22 @@ def test_clean_currency_never_produces_nan():
     assert list(_clean_currency(pd.Series([None, "", " rSd "])) ) == ["", "", "RSD"]
 
 
-# ── Save path (bank_import._save_edited_rows) ──────────────────────────────────
+# ── Save path (apply_bank_import) ──────────────────────────────────────────────
 
 TEST_USERNAME = "bankimport_test_user"
 TEST_EMAIL    = "bankimport_test@example.com"
 
-RATES = {"EUR": 1.0, "RSD": 117.0}
+RATES = {"EUR": 1.0, "RSD": 117.0}  # the default rates
+
+
+def _suggest(monkeypatch, category, source, confidence=None, version=None):
+    monkeypatch.setattr(
+        bank_import_commands, "_suggest_rows",
+        lambda descriptions, *_: [{
+            "category": category, "subcategory": None, "source": source,
+            "confidence": confidence, "model_version": version,
+            "subcategory_source": None, "subcategory_confidence": None,
+        } for _description in descriptions])
 
 
 @pytest.fixture()
@@ -204,11 +215,11 @@ def _row(**overrides):
         "subcategory": "Groceries",
     }
     base.update(overrides)
-    return pd.Series(base)
+    return base
 
 
 def _save(user_id, *rows):
-    return _save_edited_rows(user_id, pd.DataFrame(rows), RATES)["summary"]
+    return apply_bank_import(user_id, list(rows))["summary"]
 
 
 def test_edited_amount_and_currency_drive_eur(test_user):
@@ -265,14 +276,11 @@ def test_to_eur_amount_converts_known_currency():
     assert _to_eur_amount(50.0, "EUR", RATES) == pytest.approx(50.0)
 
 
-def test_suggestion_telemetry_recorded(test_user):
+def test_suggestion_telemetry_recorded(test_user, monkeypatch):
     """Measurement-first ML: the import must record the suggestion source,
     confidence, model version, normalized merchant, and acceptance."""
-    row = _row()
-    row["_suggest_source"] = "classifier"
-    row["_suggest_conf"] = 0.87
-    row["_suggest_cat"] = "Food & Dining"  # matches final category
-    assert _save(test_user, row)["imported"] == 1
+    _suggest(monkeypatch, "Food & Dining", "classifier", 0.87, 4)  # the final category
+    assert _save(test_user, _row())["imported"] == 1
     saved = get_expenses(test_user).iloc[0]
     assert saved["suggest_source"] == "classifier"
     assert saved["suggest_confidence"] == pytest.approx(0.87)
@@ -281,23 +289,18 @@ def test_suggestion_telemetry_recorded(test_user):
     assert saved["suggest_accepted"] == True  # noqa: E712 (numpy bool)
 
 
-def test_corrected_suggestion_recorded_as_not_accepted(test_user):
-    row = _row()
-    row["_suggest_source"] = "keywords"
-    row["_suggest_conf"] = None
-    row["_suggest_cat"] = "Transport"  # user corrected it to Food & Dining
-    assert _save(test_user, row)["imported"] == 1
+def test_corrected_suggestion_recorded_as_not_accepted(test_user, monkeypatch):
+    _suggest(monkeypatch, "Transport", "keywords")  # user corrected it to Food & Dining
+    assert _save(test_user, _row())["imported"] == 1
     saved = get_expenses(test_user).iloc[0]
     assert saved["suggest_source"] == "keywords"
     assert saved["suggest_accepted"] == False  # noqa: E712 (numpy bool)
     assert saved["suggest_model_version"] is None
 
 
-def test_review_preserves_suggestions_after_invalid_row(test_user):
-    invalid = _row(currency="XYZ", _suggest_cat="Transport")
-    valid = _row(_suggest_cat="Groceries", _suggest_source="keywords")
-    result = _save_edited_rows(test_user, pd.DataFrame([invalid, valid]), {"RSD": 125.0})
-    assert result["summary"] == {
+def test_the_import_uses_the_stored_rate_after_an_invalid_row(test_user):
+    save_settings(test_user, {"currency_rates": {"RSD": 125.0}})
+    assert _save(test_user, _row(currency="XYZ"), _row()) == {
         "imported": 1, "skipped_duplicate": 0, "skipped_invalid": 1, "failed": 0,
     }
     saved = get_expenses(test_user).iloc[0]
@@ -325,7 +328,7 @@ def test_review_rolls_back_expenses_and_audit_if_revision_fails(test_user, monke
 # ── FIX 1: NaN description cleared in the editor must not persist as 'nan' ───────
 
 def test_cleared_description_cell_skipped(test_user):
-    """A description cleared in st.data_editor arrives as float NaN; that must
+    """A cleared description can arrive as float NaN; that must
     be coerced to empty and the row skipped (not stored as literal 'nan')."""
     row = _row(description=float("nan"))
     assert _save(test_user, row)["skipped_invalid"] == 1
@@ -347,7 +350,7 @@ _PARITY_TOKENS = ["1.234", "-1.234", "1,234", "-1,234", "+1,234", "12.345.678"]
 @pytest.mark.parametrize("tok", _PARITY_TOKENS)
 def test_signed_thousands_parity_with_pdf_import(tok):
     """Every locale-aware amount token must parse identically through
-    bank_import._to_numeric_locale and pdf_import._parse_amount_token."""
+    _to_numeric_locale and pdf_import._parse_amount_token."""
     series = pd.Series([tok])
     bank_val = float(_to_numeric_locale(series).iloc[0])
     pdf_val = _parse_amount_token(tok)

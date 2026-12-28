@@ -1,13 +1,11 @@
 """
-Regression tests for the shared cache revision (db.bump_data_revision /
-queries.db_version): a write in one browser session must invalidate cached
-readers in every other session of the same user — and every household
-member's session — immediately, without waiting for cache TTLs.
+Regression tests for the shared data revision (db.bump_data_revision): a write
+must be visible to every other session of the same user and to every household
+member.
 """
 
 import pytest
 
-import queries as q
 from db import (
     init_db, create_user, delete_user_account, create_household,
     join_household, bump_data_revision, get_data_revision,
@@ -17,23 +15,6 @@ from auth import hash_password
 
 U1 = "revision_test_user1"
 U2 = "revision_test_user2"
-
-
-class _SessionState(dict):
-    """dict with attribute access — mimics st.session_state's interface."""
-
-    def __getattr__(self, key):
-        try:
-            return self[key]
-        except KeyError:
-            raise AttributeError(key)
-
-    def __setattr__(self, key, value):
-        self[key] = value
-
-
-def _ss(**values):
-    return _SessionState(values)
 
 
 @pytest.fixture()
@@ -70,24 +51,6 @@ def test_recreated_accounts_get_distinct_cache_namespaces():
         assert get_data_revision(second) != first_revision
     finally:
         delete_user_account(second)
-
-
-def test_second_session_sees_bump_immediately(two_users, monkeypatch):
-    """Session A bumps; session B (fresh st.session_state) reads the new
-    revision from the DB instead of its own stale counter."""
-    uid, _ = two_users
-    r0 = get_data_revision(uid)
-
-    monkeypatch.setattr(q.st, "session_state",
-                        _ss(user_id=uid, db_version=0))
-    assert q.db_version() == r0
-    q.bump_db_version()
-
-    # A brand-new session for the same user...
-    monkeypatch.setattr(q.st, "session_state",
-                        _ss(user_id=uid, db_version=0))
-    # ...sees the write immediately (no TTL wait).
-    assert q.db_version() == r0 + 1
 
 
 def test_household_member_bump_invalidates_all(two_users):

@@ -1,12 +1,10 @@
 """
 Regression tests for notifications.py: marker persistence must merge fresh
-DB state (never a stale snapshot), markers must be persisted only after
-confirmed delivery, the weekly summary must fire every Monday, and the email
-must use the user's currency (not a hardcoded EUR/117.0 rate).
+DB state (never a stale snapshot), and the email must use the user's currency
+(not a hardcoded EUR/117.0 rate). Which emails go out: test_alert_emails.py.
 """
 
 import ssl
-from datetime import date, timedelta
 from email.message import EmailMessage
 
 import pytest
@@ -62,131 +60,6 @@ def test_persist_marker_reads_fresh_db_state(test_user):
     # Same kind twice keeps both items.
     notifications._persist_marker(test_user, "bill", month, "row-2")
     assert set(_markers(test_user)[f"bill_{month}"]) == {"row-1", "row-2"}
-
-
-def test_marker_on_delivery_only_persists_on_success(test_user):
-    cb = notifications._marker_on_delivery(test_user, "loan", "2025_6", "loan-7")
-    cb(False, "SMTP timeout")
-    assert _markers(test_user) == {}
-    cb(True, "OK")
-    assert set(_markers(test_user)["loan_2025_6"]) == {"loan-7"}
-
-
-class _PinnedDate(date):
-    _today = date(2025, 6, 2)  # a Monday
-
-    @classmethod
-    def today(cls):
-        return cls._today
-
-
-def _weekly_settings(**overrides):
-    s = {
-        "weekly_summary": True,
-        "email_alerts": True,
-        "alert_email": "me@example.com",
-        "smtp_host": "smtp.example.com",
-        "smtp_user": "me@example.com",
-        "smtp_port": 587,
-        "default_currency": "EUR",
-    }
-    s.update(overrides)
-    return s
-
-
-def test_weekly_summary_sends_every_monday(monkeypatch, test_user):
-    """Regression: last week's send must NOT suppress this week's send."""
-    monkeypatch.setattr(notifications, "date", _PinnedDate)
-    monkeypatch.setattr(notifications.st, "session_state",
-                        {"display_name": "Tester"})
-    calls = []
-
-    def fake_send(*args, **kwargs):
-        calls.append(args)
-        on_done = kwargs.get("on_done")
-        if on_done:
-            on_done(True, "OK")
-
-    monkeypatch.setattr(notifications, "send_email_async", fake_send)
-
-    import pandas as pd
-    empty = pd.DataFrame()
-
-    # Sent LAST Monday (7 days ago) -> this Monday must still send.
-    notifications.check_and_send_weekly_summary(
-        test_user, empty,
-        _weekly_settings(weekly_summary_last_sent="2025-05-26"))
-    assert len(calls) == 1
-
-    # Sent THIS Monday already -> skip.
-    notifications.check_and_send_weekly_summary(
-        test_user, empty,
-        _weekly_settings(weekly_summary_last_sent="2025-06-02"))
-    assert len(calls) == 1
-
-    # And the "last sent" marker lands in the DB only after delivery.
-    assert (get_settings(test_user) or {}).get("weekly_summary_last_sent") == date(2025, 6, 2)
-
-
-def test_weekly_summary_uses_default_currency(monkeypatch, test_user):
-    """Regression: the checker read the non-existent `display_currency` key,
-    so every weekly email fell back to EUR. With default_currency=RSD the
-    email must be formatted in dinars."""
-    monkeypatch.setattr(notifications, "date", _PinnedDate)
-    monkeypatch.setattr(notifications.st, "session_state",
-                        {"display_name": "Tester"})
-    captured = {}
-
-    def fake_send(*args, **kwargs):
-        captured["args"] = args
-        kwargs["on_done"](True, "OK")
-
-    monkeypatch.setattr(notifications, "send_email_async", fake_send)
-    import pandas as pd
-    week = pd.DataFrame({"date": [pd.Timestamp(2025, 6, 1)],
-                         "category": ["Food & Dining"], "amount_eur": [100.0]})
-    notifications.check_and_send_weekly_summary(
-        test_user, week,
-        _weekly_settings(default_currency="RSD",
-                         currency_rates={"RSD": 117.0, "EUR": 1.0}))
-    html = captured["args"][-1]
-    assert "11,700 din" in html
-    assert "€100.00" not in html
-
-
-def test_weekly_summary_failed_send_not_marked(monkeypatch, test_user):
-    monkeypatch.setattr(notifications, "date", _PinnedDate)
-    monkeypatch.setattr(notifications.st, "session_state",
-                        {"display_name": "Tester"})
-
-    def fake_send(*args, **kwargs):
-        kwargs["on_done"](False, "boom")
-
-    monkeypatch.setattr(notifications, "send_email_async", fake_send)
-    import pandas as pd
-    notifications.check_and_send_weekly_summary(
-        test_user, pd.DataFrame(), _weekly_settings())
-    assert (get_settings(test_user) or {}).get("weekly_summary_last_sent") is None
-
-
-def test_weekly_summary_session_guard_prevents_resend(monkeypatch, test_user):
-    """Regression: reruns before the async SMTP delivery completes used to
-    re-send the weekly summary (the DB marker only lands on delivery)."""
-    monkeypatch.setattr(notifications, "date", _PinnedDate)
-    monkeypatch.setattr(notifications.st, "session_state",
-                        {"display_name": "Tester"})
-    calls = []
-
-    def fake_send(*args, **kwargs):
-        calls.append(args)   # on_done NOT fired: simulating slow delivery
-
-    monkeypatch.setattr(notifications, "send_email_async", fake_send)
-    import pandas as pd
-    settings = _weekly_settings()
-    notifications.check_and_send_weekly_summary(test_user, pd.DataFrame(), settings)
-    assert len(calls) == 1
-    notifications.check_and_send_weekly_summary(test_user, pd.DataFrame(), settings)
-    assert len(calls) == 1   # session guard suppresses the re-send
 
 
 def test_weekly_email_uses_user_currency():

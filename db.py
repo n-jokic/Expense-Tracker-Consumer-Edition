@@ -867,7 +867,8 @@ class UserSettings(Base):
     imap_host             = Column(String, nullable=True)
     imap_user             = Column(String, nullable=True)
     imap_app_password_enc = Column(String, nullable=True)   # Fernet-encrypted
-    # Persistent UI layout state (panel order/collapse) — see ui/layout_state.py
+    # Persistent UI layout state (folded parts, group order, saved charts) —
+    # see services/home_commands.py, plan_layout.py, dashboard_panels.py
     ui_layout            = Column(JSON, nullable=True)
     # C1: user-editable one-tap quick-add presets. List of
     # {id,label,amount,currency,category,subcategory,description}; empty/None

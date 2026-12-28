@@ -40,7 +40,7 @@ echo  ============================================================
 echo.
 
 rem Install dependencies if one is missing
-"%PYTHON%" -c "import streamlit, webview" >nul 2>nul
+"%PYTHON%" -c "import webview" >nul 2>nul
 if errorlevel 1 (
     echo Installing dependencies...
     where uv >nul 2>nul

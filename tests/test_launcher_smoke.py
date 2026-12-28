@@ -24,29 +24,30 @@ def launcher():
     return mod
 
 
-def test_smoke_passes_on_source_tree(launcher, monkeypatch):
-    """streamlit + sqlcipher3 importable and app.py present -> OK even when
-    the optional llama_cpp runtime is NOT installed (PKG-01: the old check
-    hard-required llama_cpp and failed every standard build)."""
-    monkeypatch.setattr(launcher, "_project_dir", lambda: REPO)
+def test_smoke_passes_on_source_tree(launcher, monkeypatch, tmp_path):
+    """The sync API, the database, every desktop route and OCR work, also when
+    the optional llama_cpp runtime is NOT installed (PKG-01)."""
+    (tmp_path / "api.py").write_text("")  # the child runs the real one
+    ui = tmp_path / "desktop_ui" / "dist"
+    ui.mkdir(parents=True)
+    (ui / "index.html").write_text("")
+    monkeypatch.setattr(launcher, "_project_dir", lambda: str(tmp_path))
     launcher._smoke_check()          # must not raise
 
 
-def test_smoke_requires_packaged_app_py(launcher, monkeypatch, tmp_path):
+def test_smoke_requires_the_desktop_pages(launcher, monkeypatch, tmp_path):
     monkeypatch.setattr(launcher, "_project_dir", lambda: str(tmp_path))
-    with pytest.raises(RuntimeError, match="app.py"):
+    with pytest.raises(RuntimeError, match="desktop_ui"):
         launcher._smoke_check()
 
 
 def test_bundled_first_party_packages_present():
     """When a PyInstaller build exists, every first-party package must be
-    shipped as loose files next to app.py (pages are executed from disk, so
-    their imports are invisible to PyInstaller analysis)."""
+    shipped as loose files (many imports happen inside functions)."""
     internal = os.path.join(REPO, "dist", "ExpenseTracker", "_internal")
     if not os.path.isdir(internal):
         pytest.skip("no PyInstaller build present (run ExpenseTracker.spec)")
-    for entry in ("app.py", "app_pages", ".streamlit",
-                  "services", "ai", "ingestion", "ml",
+    for entry in ("api.py", "server", "desktop_ui/dist", "services", "ai", "ingestion", "ml",
                   "domain", "ui", "infra"):
         assert os.path.exists(os.path.join(internal, entry)), \
             f"packaged bundle is missing {entry}"

@@ -1,5 +1,8 @@
 # Currency & Taxonomy — Domain Reference
 
+> **Note (2026-12-28):** the Streamlit app was removed (NJO-19, ADR-035). Passages below about `app.py`, `app_pages/`, `queries.py`,
+> `insights.py`, `st.*` or a rerun are history. `bank_import.py` is now `services/bank_import_commands.py`. The calculations, the rules and the "Desktop app" notes are current.
+
 > **Sources:** `domain/taxonomy.py`, `domain/money.py`, `domain/periods.py`, `ui/formatting.py`, `ui/styles.py`, `utils.py`, `rates.py`, `db.py` (`_migrate_taxonomy`, `_migrate_settings_taxonomy`, `_migrate_budgets_taxonomy`, `effective_taxonomy`), `sync_core.py` (`validate_fields`), tests: `test_taxonomy_migration.py`, `test_currency.py`, `test_rates.py`, `test_rate_validation.py`, `test_formula_injection.py`, `test_fun_travel.py`
 
 ---

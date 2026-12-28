@@ -46,10 +46,8 @@ tab's version-history select renders), the tab's stale badge condition
 (active fingerprint ≠ newest fingerprint → "your data changed since
 training"), the labelled-expense count (#23: rows carrying a category) and
 the ml_status_line composition. forecasting.ml_status_line is a PURE function
-(no Streamlit/session state — verified) so the desktop composes the SAME
-line from the SAME inputs; forecasting.py imports streamlit at module level,
-so it is imported lazily here (the desktop server must stay Streamlit-free
-at startup — the settings_commands deferred-import convention).
+(no session state) so the desktop composes the SAME line from the SAME inputs;
+forecasting.py is imported lazily here.
 """
 
 from __future__ import annotations

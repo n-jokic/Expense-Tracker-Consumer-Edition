@@ -238,16 +238,7 @@ def test_orchestrator_routes_by_api_kind(monkeypatch):
     assert isinstance(p2, OpenAICompatibleProvider)
 
 
-# ── Connection-test disclosure (settings UI) ────────────────────────────────
-
-def test_settings_disclose_what_leaves_the_device():
-    from pathlib import Path
-    src = Path(__file__).resolve().parents[1].joinpath(
-        "app_pages", "settings_ai.py").read_text(encoding="utf-8")
-    assert "What this test sends to the external" in src
-    assert "redacted first. Raw transactions never leave the device." in src
-    assert "Nothing leaves the device with the" in src
-
+# ── Address, model and key of the selected family ───────────────────────────
 
 @pytest.mark.parametrize("kind, host, model", [
     ("openai_compatible", "openrouter.ai", "google/gemma-3-12b-it"),

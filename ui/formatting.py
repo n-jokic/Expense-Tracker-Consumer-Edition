@@ -1,7 +1,4 @@
-"""
-ui/formatting.py — display formatting helpers (Streamlit-free except for fmt
-helpers that are pure functions).
-"""
+"""ui/formatting.py — display formatting helpers (pure functions)."""
 
 from __future__ import annotations
 

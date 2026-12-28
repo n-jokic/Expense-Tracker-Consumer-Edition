@@ -1,13 +1,11 @@
 """services/alert_emails.py — budget, bill, loan and weekly emails without a
-page open (the desktop side of notifications.py).
+click (notifications.py builds the texts and sends them).
 
 ``due_emails`` decides, ``send_due_emails`` sends. A marker is saved only after
-delivery, so a failed email is tried again on the next check. The markers are
-the ones of notifications.py, so the two apps do not repeat each other.
+delivery, so a failed email is tried again on the next check.
 
-Two rules differ from the legacy page on purpose. A bill reminder also goes
-out after its reminder day, because the app may have been closed that day. And
-"0 days before" means the due day (legacy turned 0 into 2)."""
+A bill reminder also goes out after its reminder day, because the app may have
+been closed that day. "0 days before" means the due day."""
 
 from __future__ import annotations
 

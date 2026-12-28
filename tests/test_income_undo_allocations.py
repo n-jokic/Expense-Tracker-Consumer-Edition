@@ -7,8 +7,7 @@ import db
 import services.commands as commands
 from services.finance_queries import unallocated_funds_eur
 from tests.test_desktop_income import (  # noqa: F401 (fixtures)
-    BASE, _client, _code, _field, _headers, _legacy_page, _log, _rules, _seed,
-    _state, client, legacy_user, user)
+    BASE, _code, _headers, _log, _rules, _seed, _state, client, user)
 
 
 def _split_income(client, user, **rules):
@@ -93,38 +92,3 @@ def test_undo_reopens_a_loan_that_the_payment_paid_off(client, user):
     entry = client.get(BASE).json()["entries"][0]
     assert _delete(client, entry, undo=True).status_code == 200
     assert db.get_loans(user).set_index("id").loc[loan_id, "status"] == "active"
-
-
-@pytest.mark.parametrize("undo", [False, True])
-def test_legacy_page_matches_the_desktop(user, legacy_user, undo):
-    entries = {}
-    for uid in (user, legacy_user):
-        with _client(uid) as c:
-            entries[uid] = _split_income(c, uid)[2]
-    at = _legacy_page(legacy_user)
-    # The opening income is also listed; the newest entry comes first.
-    box = _field(at.checkbox, "Also undo the 2")
-    assert box.value is False
-    if undo:
-        box.check()
-    _field(at.button, "Move to trash").click()
-    at.run()
-    assert not at.exception
-    with _client(user) as c:
-        assert _delete(c, entries[user], undo=undo).status_code == 200
-    assert _state(user) == _state(legacy_user)
-
-
-def test_income_logged_on_the_legacy_page_is_linked(legacy_user):
-    _rules(legacy_user, _seed(legacy_user))
-    at = _legacy_page(legacy_user)
-    at.selectbox(key="inc_type").set_value("Freelance")
-    at.run()
-    _field(at.number_input, "Actual (").set_value(1000.0)
-    _field(at.button, "Save income").click()
-    at.run()
-    with _client(legacy_user) as c:
-        entry = c.get(BASE).json()["entries"][0]
-        assert len(entry["allocations"]) == 2
-        assert _delete(c, entry, undo=True).status_code == 200
-    assert unallocated_funds_eur(legacy_user) == 5800.0

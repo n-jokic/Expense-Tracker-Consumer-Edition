@@ -73,7 +73,7 @@ AI, mail, GitHub backup and price services.
 
 ## Open items
 
-No legacy page is deletion-safe. These points are open:
+The Streamlit app is removed (ADR-035, section "Removal of the Streamlit app"). These points are open:
 
 | Item | Ticket |
 |---|---|
@@ -82,7 +82,7 @@ No legacy page is deletion-safe. These points are open:
 | Agent instruction files describe the app of August 2026 | NJO-63 |
 | Windows package, upgrade and recovery | NJO-17 |
 | Physical phone | NJO-18 |
-| Removal of the legacy app, and the release decision. The desktop app is the default since 2026-12-28 (ADR-034) | NJO-19 |
+| The release decision | NJO-19 |
 
 ## Earlier baseline (2026-09-08, post-restoration)
 
@@ -101,9 +101,36 @@ No legacy page is deletion-safe. These points are open:
   probes); code-reviewer "No Critical or Required findings"; independent bytecode
   re-verification 1.000 for all salvaged root-module pycs.
 
+## Removal of the Streamlit app (NJO-19, 2026-12-28)
+
+Rule: a legacy component may be deleted only after this ledger marks it
+deletion-safe with evidence (AGENTS.md). The owner decided on 2026-12-28 that the
+desktop app replaces the browser app without a fallback.
+
+| Legacy part | Replacement | Evidence |
+|---|---|---|
+| 19 pages of `app_pages/` | the routes in the ledger and the coverage tables below | deletion-safe = **yes**: each action has a "yes" or a listed deliberate difference |
+| `onboarding.py`, sign-in and sign-up forms | `/session/*`, `CreateAccountPage`, `SetupPage` | NJO-48, 49 |
+| Start of `app.py`: backup, GitHub backup, emails, milestones | `services/daily_jobs.py`, every hour | `tests/test_desktop_data.py`, `tests/test_desktop_rewards_actions.py`, NJO-14 |
+| Start of `app.py`: exchange rates older than 3 days | `services/daily_jobs.py`; was missing until this change | `tests/test_desktop_data.py` |
+| Start of `app.py`: price refresh | after the desktop sign-in | `server/desktop/app.py` |
+| Opening the app in a browser of another device; server hosting | none, removed on purpose | ADR-035 |
+
+Checked on Linux in a new environment without Streamlit: `pytest tests` in four
+parts 2,440 passed, 8 skipped, 0 failed; `desktop_ui` typecheck, unit tests and build
+clean, 23 browser tests passed. A data folder made and opened by the old app at a13834d
+was then opened with `launcher.py`: all rows and settings are equal, the key and the
+certificate are the same files, and the folded parts of Home, the category order of the
+bills, the one-tap buttons and the allocation rules still apply. Its phone must pair
+once more (NJO-76). The desktop window on Windows, `run_server.bat` and the package are
+not proven (NJO-17).
+
 ## Parity ledger (legacy Streamlit → new frontend)
 
-Legacy inventory: 19 modules in `app_pages/`. All rows deletion-safe = **no**.
+Legacy inventory: 19 modules in `app_pages/`, removed on 2026-12-28. All rows
+deletion-safe = **yes**, see "Removal of the Streamlit app". "The legacy page" below
+means the removed one. Some tests named as evidence compared with the running legacy
+page; they now hold the numbers of that page as fixed values.
 Post-restoration caveat: legacy pages were recovered from session-DB reads. Marks
 with a ticket number (@NJO-…) were checked in December 2026. Marks such as 5A, 5D
 or G2 are from the reviews of September and October 2026.

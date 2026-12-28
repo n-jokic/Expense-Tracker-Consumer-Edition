@@ -253,7 +253,7 @@ def _run_github_backup_locked(user_id: int, settings: dict | None) -> dict:
 
 
 def maybe_auto_backup(user_id: int, settings: dict) -> None:
-    """Daily automatic upload from app.py — best effort, never blocks the UI.
+    """Daily automatic upload from services/daily_jobs.py — best effort, never blocks the UI.
 
     Enabled when gh_backup_enabled is set and the last successful run is
     older than 24 hours (or never ran)."""

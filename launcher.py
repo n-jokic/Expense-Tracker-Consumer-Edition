@@ -14,11 +14,9 @@ import tempfile
 import time
 import urllib.request
 import urllib.parse
-import webbrowser
 import threading
 from ctypes import wintypes
 
-APP_PORT = 8501
 API_PORT = 8502
 API_PROTOCOL_VERSION = 4
 LAUNCHER_VERSION = "1.2.1"
@@ -59,23 +57,9 @@ def _configured_port(name: str, default: int) -> int:
     return port
 
 
-def _configured_ports() -> dict:
-    return {"streamlit": _configured_port("STREAMLIT_SERVER_PORT", APP_PORT),
-            "api": _configured_port("EXPENSE_TRACKER_API_PORT", API_PORT)}
-
-
-def _tls_enabled() -> bool:
-    return os.environ.get("EXPENSE_TRACKER_TLS") == "1"
-
-
 def _sync_tls_enabled() -> bool:
     """HTTPS is the default of the phone sync API (as in api.py)."""
     return os.environ.get("EXPENSE_TRACKER_TLS") != "0"
-
-
-def _local_url(port: int, path: str = "") -> str:
-    scheme = "https" if _tls_enabled() else "http"
-    return f"{scheme}://localhost:{port}{path}"
 
 
 def _valid_metadata(value) -> dict | None:
@@ -86,9 +70,9 @@ def _valid_metadata(value) -> dict | None:
     if not isinstance(value["version"], str) or not _VERSION.fullmatch(value["version"]):
         return None
     ports = value["ports"]
-    if not isinstance(ports, dict) or set(ports) - {"streamlit", "api"}:
+    if not isinstance(ports, dict) or set(ports) - {"desktop", "api"}:
         return None
-    if not _valid_port(ports.get("streamlit")):
+    if not _valid_port(ports.get("desktop")):
         return None
     if "api" in ports and not _valid_port(ports["api"]):
         return None
@@ -168,11 +152,10 @@ def _acquire_instance_guard(ports: dict, *, version: str = LAUNCHER_VERSION,
     port_match = port_match or (lambda recorded: recorded == ports)
     port_available = port_available or _port_available
     health_checks = health_checks or {
-        "streamlit": (_server_healthy, "Streamlit"),
-        **({"api": (_api_healthy, "API")} if "api" in ports else {}),
+        "desktop": (_desktop_healthy, "desktop API"),
+        "api": (_api_healthy, "paired Sync API"),
     }
-    foreground = foreground or (lambda record: webbrowser.open(
-        _local_url(record["ports"]["streamlit"])))
+    foreground = foreground or _foreground_existing_window
     handle, exists = (create_mutex or _create_mutex)(INSTANCE_MUTEX_NAME)
     if exists:
         _release_mutex(handle)
@@ -291,38 +274,6 @@ def _port_available(port: int) -> bool:
         return False
 
 
-def _start_services(project: str, state: str, *, ports: dict | None = None, isolated: bool = False) -> list:
-    ports = ports or {"streamlit": APP_PORT, "api": API_PORT}
-    if any(not _port_available(port) for port in ports.values()):
-        raise RuntimeError("A required service port is already occupied")
-    api_port = ports.get("api", API_PORT)
-    env = dict(os.environ, EXPENSE_TRACKER_DATA_DIR=state,
-               EXPENSE_TRACKER_STREAMLIT_PORT=str(ports["streamlit"]),
-               EXPENSE_TRACKER_API_PORT=str(api_port), EXPENSE_TRACKER_SYNC_PORT=str(api_port))
-    if isolated:
-        env.pop("DATABASE_URL", None)
-        env["DB_PATH"] = os.path.join(state, "expense_tracker.db")
-        env["BACKUP_DIR"] = os.path.join(state, "backups")
-    children = []
-    try:
-        children.append(subprocess.Popen(_mode_command("--streamlit"), cwd=project, env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)))
-        if "api" in ports and os.path.isfile(os.path.join(project, "api.py")):
-            children.append(subprocess.Popen(_mode_command("--api"), cwd=project, env=env, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)))
-    except Exception:
-        _cleanup_children(children)
-        raise
-    return children
-
-
-def _supervise_children(children: list, *, wait: bool = True) -> None:
-    while wait and children:
-        exited = [child for child in children if child.poll() is not None]
-        if exited:
-            codes = ", ".join(str(child.returncode) for child in exited)
-            raise RuntimeError(f"A service exited unexpectedly after startup (exit code(s): {codes})")
-        time.sleep(1)
-
-
 def _cleanup_children(children: list) -> None:
     for child in children:
         try:
@@ -345,56 +296,10 @@ def _cleanup_children(children: list) -> None:
                     pass
 
 
-def _ini_path() -> str:
-    side_by_side = os.path.join(os.path.dirname(sys.executable), "ExpenseTracker.ini")
-    try:
-        probe = side_by_side + ".test"
-        with open(probe, "w") as stream:
-            stream.write("")
-        os.remove(probe)
-        return side_by_side
-    except OSError:
-        return os.path.join(os.environ.get("APPDATA") or os.path.expanduser("~"), "ExpenseTracker", "ExpenseTracker.ini")
-
-
-def _saved_project() -> str | None:
-    try:
-        with open(_ini_path(), encoding="utf-8", errors="replace") as stream:
-            path = stream.read().strip()
-        return path if path and os.path.isfile(os.path.join(path, "app.py")) else None
-    except Exception:
-        return None
-
-
-def _save_project(path: str) -> None:
-    try:
-        ini = _ini_path(); os.makedirs(os.path.dirname(ini), exist_ok=True)
-        with open(ini, "w", encoding="utf-8") as stream:
-            stream.write(path)
-    except OSError:
-        pass
-
-
 def _project_dir() -> str:
-    candidates = [getattr(sys, "_MEIPASS", os.path.dirname(sys.executable)), os.path.dirname(os.path.abspath(__file__)), os.getcwd()]
     if getattr(sys, "frozen", False):
-        return candidates[0]
-    saved = _saved_project()
-    if saved:
-        candidates.insert(0, saved)
-    return next((path for path in candidates if os.path.isfile(os.path.join(path, "app.py"))), candidates[0])
-
-
-def _ask_for_project() -> str | None:
-    try:
-        import tkinter as tk
-        from tkinter import filedialog
-        root = tk.Tk(); root.withdraw(); root.attributes("-topmost", True)
-        path = filedialog.askdirectory(title="Select the Expense Tracker project folder (the one containing app.py)")
-        root.destroy()
-        return path or None
-    except Exception:
-        return None
+        return getattr(sys, "_MEIPASS", os.path.dirname(sys.executable))
+    return os.path.dirname(os.path.abspath(__file__))
 
 
 def _copy_tree_verified(source: str, destination: str) -> None:
@@ -420,19 +325,6 @@ def _mode_command(mode: str, *args: str) -> list[str]:
     return command + list(args)
 
 
-def _run_streamlit() -> None:
-    port = _configured_port("EXPENSE_TRACKER_STREAMLIT_PORT", APP_PORT)
-    from streamlit.web.cli import main as streamlit_main
-    sys.argv = [sys.argv[0], "run", os.path.join(_project_dir(), "app.py"),
-                "--server.address", "0.0.0.0", "--server.port", str(port),
-                "--server.headless", "true", "--global.developmentMode", "false"]
-    if _tls_enabled():
-        from make_cert import ensure_cert
-        cert, key = ensure_cert()
-        sys.argv.extend(["--server.sslCertFile", cert, "--server.sslKeyFile", key])
-    streamlit_main()
-
-
 def _windowed_api_log_config() -> dict:
     log_file = os.path.join(_state_dir(), "api.log"); os.makedirs(os.path.dirname(log_file), exist_ok=True)
     return {"version": 1, "disable_existing_loggers": False, "formatters": {"default": {"format": "%(asctime)s %(levelname)s %(message)s"}}, "handlers": {"file": {"class": "logging.handlers.RotatingFileHandler", "formatter": "default", "filename": log_file, "maxBytes": 5 * 1024 * 1024, "backupCount": 2, "encoding": "utf-8"}}, "loggers": {"uvicorn": {"handlers": ["file"], "level": "INFO", "propagate": False}, "uvicorn.error": {"level": "INFO"}, "uvicorn.access": {"handlers": ["file"], "level": "INFO", "propagate": False}}}
@@ -456,13 +348,17 @@ def _configured_sync_port() -> int:
     return _configured_port(name, API_PORT)
 
 
-def _start_sync_api(project: str, state: str, port: int):
+def _start_sync_api(project: str, state: str, port: int, *, isolated: bool = False):
     if not os.path.isfile(os.path.join(project, "api.py")):
         raise RuntimeError("The paired-device Sync API is missing (api.py)")
     env = dict(os.environ, EXPENSE_TRACKER_DATA_DIR=state,
                EXPENSE_TRACKER_API_PORT=str(port),
                EXPENSE_TRACKER_SYNC_PORT=str(port))
     env.pop("EXPENSE_TRACKER_DESKTOP_SECRET", None)
+    if isolated:
+        env.pop("DATABASE_URL", None)
+        env["DB_PATH"] = os.path.join(state, "expense_tracker.db")
+        env["BACKUP_DIR"] = os.path.join(state, "backups")
     return subprocess.Popen(_mode_command("--api"), cwd=project, env=env,
                             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
 
@@ -492,7 +388,7 @@ def _desktop_ready(port: int) -> bool:
 
 
 def _native_ports_match(recorded: dict, requested: dict) -> bool:
-    return (set(recorded) == {"streamlit", "api"}
+    return (set(recorded) == {"desktop", "api"}
             and recorded["api"] == requested["api"])
 
 
@@ -565,16 +461,11 @@ def _run_desktop(*, supervise: bool = True) -> None:
     try:
         listener = _bind_native_listener(sync_port)
         desktop_port = listener.getsockname()[1]
-        ports = {"streamlit": desktop_port, "api": sync_port}
+        ports = {"desktop": desktop_port, "api": sync_port}
         guard_acquired = _acquire_instance_guard(
             ports,
             port_match=lambda recorded: _native_ports_match(recorded, ports),
-            health_checks={
-                "streamlit": (_desktop_healthy, "desktop API"),
-                "api": (_api_healthy, "paired Sync API"),
-            },
             port_available=lambda port: port == desktop_port or _port_available(port),
-            foreground=_foreground_existing_window,
         )
         if not guard_acquired:
             return
@@ -689,6 +580,10 @@ def _database_smoke_check(state: str) -> None:
         db.init_db()
         with db.get_engine().connect() as connection:
             connection.exec_driver_sql("SELECT 1").scalar_one()
+        # Import every desktop route, so that a packaged copy with a missing
+        # module fails here and not at the first start.
+        from server.desktop.app import create_app
+        create_app()
     finally:
         for name, value in previous.items():
             if value is None:
@@ -724,21 +619,18 @@ def _assert_children_alive(children: list, phase: str) -> None:
 
 
 def _smoke_check() -> None:
-    import streamlit  # noqa: F401
+    import webview  # noqa: F401
     from notifications import _build_email_message
     _build_email_message("smoke@example.com", "smoke@example.com", "Smoke", "<p>OK</p>")
     project = _project_dir()
-    if not os.path.isfile(os.path.join(project, "app.py")): raise RuntimeError("Packaged app.py is missing")
-    ports = {"streamlit": _free_local_port()}
-    if os.path.isfile(os.path.join(project, "api.py")):
-        ports["api"] = _free_local_port()
-        while ports["api"] == ports["streamlit"]: ports["api"] = _free_local_port()
+    if not os.path.isfile(os.path.join(project, "desktop_ui", "dist", "index.html")):
+        raise RuntimeError("Native desktop UI assets are missing (desktop_ui/dist/index.html)")
+    port = _free_local_port()
     children = []
     with tempfile.TemporaryDirectory(prefix="expense-tracker-smoke-") as state:
         try:
-            children = _start_services(project, state, ports=ports, isolated=True)
-            _wait_for_health(_server_healthy, ports["streamlit"], children=children)
-            if len(children) > 1: _wait_for_health(_api_healthy, ports["api"], children=children)
+            children = [_start_sync_api(project, state, port, isolated=True)]
+            _wait_for_health(_api_healthy, port, children=children)
             _assert_children_alive(children, "service health checks")
             _run_database_smoke(state, children)
             _assert_children_alive(children, "database smoke check")
@@ -751,20 +643,6 @@ def _smoke_check() -> None:
 def _free_local_port() -> int:
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0)); return sock.getsockname()[1]
-
-
-def _server_healthy(port: int) -> bool:
-    try:
-        url = (f"https://127.0.0.1:{port}/_stcore/health" if _tls_enabled()
-               else f"http://127.0.0.1:{port}/_stcore/health")
-        kwargs = {"timeout": 2}
-        if url.startswith("https:"):
-            context = ssl.create_default_context()
-            context.check_hostname = False
-            context.verify_mode = ssl.CERT_NONE
-            kwargs["context"] = context
-        with urllib.request.urlopen(url, **kwargs) as response: return response.status == 200
-    except Exception: return False
 
 
 def _api_healthy(port: int) -> bool:
@@ -790,42 +668,13 @@ def _fail(message: str) -> None:
     raise SystemExit(1)
 
 
-def main(*, supervise: bool = True) -> None:
-    if len(sys.argv) == 2 and sys.argv[1] == "--streamlit": _run_streamlit(); return
+def main() -> None:
     if len(sys.argv) == 2 and sys.argv[1] == "--api": _run_api(); return
     if len(sys.argv) == 2 and sys.argv[1] == "--smoke": _smoke_check(); return
     if len(sys.argv) == 3 and sys.argv[1] == "--db-smoke": _database_smoke_check(sys.argv[2]); return
     if len(sys.argv) == 2 and sys.argv[1] == "--ocr-smoke": _ocr_smoke_check(); return
-    # The desktop app is the default. --desktop still works, for old shortcuts.
-    if sys.argv[1:] != ["--browser"]:
-        try: _run_desktop()
-        except Exception as exc: _fail(str(exc))
-        return
-    try:
-        configured = _configured_ports()
-    except Exception as exc:
-        _fail(str(exc)); return
-    project = _project_dir()
-    if not os.path.isfile(os.path.join(project, "app.py")):
-        chosen = _ask_for_project()
-        if chosen and os.path.isfile(os.path.join(chosen, "app.py")): project = chosen; _save_project(chosen)
-        else: _fail("Could not find app.py.\n\nSelect the Expense Tracker project folder (the one containing app.py) in the dialog.")
-    children = []
-    guard_acquired = False
-    try:
-        ports = {"streamlit": configured["streamlit"]}
-        if os.path.isfile(os.path.join(project, "api.py")): ports["api"] = configured["api"]
-        guard_acquired = _acquire_instance_guard(ports)
-        if not guard_acquired: return
-        children = _start_services(project, _prepare_state(project), ports=ports)
-        _wait_for_health(_server_healthy, ports["streamlit"], children=children)
-        if len(children) > 1: _wait_for_health(_api_healthy, ports["api"], children=children)
-        webbrowser.open(_local_url(ports["streamlit"])); _supervise_children(children, wait=supervise)
+    try: _run_desktop()
     except Exception as exc: _fail(str(exc))
-    finally:
-        _cleanup_children(children)
-        if guard_acquired: _remove_stale_metadata()
-        _release_instance_guard()
 
 
 if __name__ == "__main__": main()

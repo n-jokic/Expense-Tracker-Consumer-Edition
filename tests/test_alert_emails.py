@@ -2,7 +2,6 @@
 
 from datetime import date
 
-import pandas as pd
 import pytest
 
 import db
@@ -115,6 +114,16 @@ def test_the_weekly_summary_goes_out_once_with_the_right_weeks(user, outbox, mon
     assert (stats[0]["total_eur"], stats[0]["prev_week_eur"]) == (6.0, 1.0)
 
 
+def test_the_weekly_summary_uses_the_display_currency(user, monkeypatch):
+    import llm
+    monkeypatch.setattr(llm, "generate_summary", lambda *_: None)
+    db.save_settings(user.user_id, {"weekly_summary": True, "default_currency": "RSD",
+                                    "currency_rates": {"RSD": 117.0}})
+    user.expense(date=MONDAY, amount=100.0, amount_eur=100.0)
+    (email,) = alert_emails.due_emails(user.user_id, db.get_settings(user.user_id), MONDAY)
+    assert "11,700 din" in email.html and "€" not in email.html
+
+
 def test_a_failed_email_is_tried_again(user, outbox):
     bill(user, "Rent", 10)
     outbox.down = True
@@ -122,20 +131,6 @@ def test_a_failed_email_is_tried_again(user, outbox):
     assert not db.get_settings(user.user_id)["sent_markers"]
     outbox.down = False
     alert_emails.send_due_emails(user.user_id)
-    assert outbox == ["Bill Reminder: Rent"]
-
-
-def test_the_legacy_page_does_not_repeat_the_email(user, outbox, monkeypatch):
-    bill(user, "Rent", 17)
-    alert_emails.send_due_emails(user.user_id)
-    monkeypatch.setattr(notifications, "date", alert_emails.date)
-    monkeypatch.setattr(notifications.st, "session_state", {})
-    monkeypatch.setattr(notifications, "send_email_async",
-                        lambda *args, **kwargs: pytest.fail("sent twice"))
-    notifications.check_and_send_bill_reminders(
-        user.user_id, db.get_recurring(user.user_id), pd.DataFrame(
-            columns=["date", "description", "amount_eur"]).astype({"date": "datetime64[ns]"}),
-        db.get_settings(user.user_id))
     assert outbox == ["Bill Reminder: Rent"]
 
 

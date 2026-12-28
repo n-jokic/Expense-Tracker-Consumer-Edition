@@ -178,7 +178,6 @@ def _user_default_currency(user_id: int) -> str:
 
 
 def _user_settings(user_id: int) -> dict:
-    """Non-Streamlit settings read (db.get_settings, no queries.py cache)."""
     from db import get_settings
     return get_settings(user_id)
 

@@ -8,17 +8,12 @@ progress hints), the recent unlocks feed, the next-milestone hint, and the
 user's custom milestones. The writes at the end go through
 services/rewards_commands.py.
 
-Data source (documented choice): the legacy page builds its frames through
-queries.py (q.expenses/q.income/q.savings/q.budgets/q.loans), whose
-st.cache_data(ttl=300) wrappers are inert-but-hazardous outside a Streamlit
-runtime (the version key freezes at 0, so the desktop server would serve
-up-to-5-minute-stale windows right after a mutation — the documented
-precedent in server/desktop/audit_log.py). This module therefore reads the
-same storage truth DIRECTLY, like every desktop read module:
+Data source: this module reads the storage DIRECTLY, without a cache, like
+every desktop read module:
 db.get_expenses/get_income/get_savings/get_budgets/get_loans/get_settings/
 get_custom_milestones (dashboard_data.py:67 and wealth.py precedent). The
-persisted unlock dates come from the UserMilestone rows via the same inline
-session read app_pages/rewards.py:46-48 performs — db's
+persisted unlock dates come from the UserMilestone rows via an inline
+session read — db's
 get_earned_milestone_ids drops earned_at, which this page renders.
 
 All money values are EUR as stored (expenses sum amount_eur; fun_money and
