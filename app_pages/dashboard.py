@@ -824,7 +824,7 @@ else:
     # Household spending summary — no personal net balance or savings KPIs.
     hh_members = q.household_members(hh_id)
     hh_top     = (exp.groupby("category")["amount_eur"].sum().idxmax()
-                  if not exp.empty else None)
+                  if exp["category"].notna().any() else None)
     with kpi_slot:
         with st.container(horizontal=True):
             st.metric("Household spending", fmt(ee, DC, rates), border=True)

@@ -1054,6 +1054,25 @@ def test_the_overview_matches_the_legacy_page(users):
         for c in body["categories"]]
 
 
+def test_expenses_without_a_category_do_not_break_the_page(users):
+    """NJO-53: there is no "biggest spend" card then."""
+    today = date.today()
+    _expense(users[0], today, None, 40.0)
+    db.add_income(users[0], {"date": today, "income_type": None,
+                             "actual": 90.0, "actual_eur": 90.0})
+    with _client(users[0]) as client:
+        assert client.get(_INSIGHTS).status_code == 200
+        response = client.get(_INSIGHTS + "/overview")
+    assert response.status_code == 200, response.text
+    texts = [card["text"] for card in response.json()["cards"]]
+    assert any(text.startswith("You've spent **€40.00**") for text in texts)
+    assert not any("biggest spend" in text for text in texts)
+
+    page = _legacy_page(users[0], "insights_view.py")
+    shown = [item.value for item in page.markdown]
+    assert [text for text in shown if text in texts] == texts
+
+
 def test_the_overview_of_a_new_user_is_empty(users):
     with _client(users[0]) as client:
         assert client.get(_INSIGHTS + "/overview").json() == {

@@ -238,6 +238,8 @@ def top_category_this_month(expenses_df: pd.DataFrame, year: int, month: int):
     if m.empty:
         return None
     grp = m.groupby("category")["amount_eur"].sum()
+    if grp.empty:  # no expense of the month has a category
+        return None
     cat = grp.idxmax()
     return cat, float(grp.max())
 
