@@ -40,10 +40,26 @@ claims below reflect pre-incident review state.
 | Bank import view | Import route `/import` (5A e2e-proven) | partial |
 | Budgets | Plan route `/plan` (5C mutations) | partial |
 | Savings | Plan route savings section (5D complete incl. verified rework) + terms & interest (5E complete: open/settle/archive/restore + monthly interest post; PlanPage term section; terms e2e) | partial — remaining: legacy term-edit deliberately deferred (#37); Wealth-page term display = 5G |
-| Recurring/loans/big purchases | Plan route (read-only) | partial read-only |
+| Recurring/loans/big purchases | Plan route | recurring actions @NJO-13 (coverage table below); loans and big purchases read-only |
 | Travel / Portfolio+terms / Insights+forecast / Household / Settings+AI | respective routes | Portfolio+terms = wealth @G1 (Option A); Insights @G6; Household = full mutations @G2 (share prefs owner-only household-level, join-switch pinned; CAS waived decision 9); Settings = minimal @G3 (currency/rates/display-name; secrets-safe allowlist; CAS waived decision 10); travel/dashboard datasets → waves 6/7 |
 | ask, audit_log, rewards, log_income | ask @NJO-11 (`/ask`: read-only answers, budget proposals with idempotent, revision-checked apply; no chat history, charts or agent add/edit/undo cards); audit_log @G4 (GET /audit-log + AuditLogPage); rewards @G5 (read-only GET /rewards + RewardsPage; custom-milestone mutations deferred); log_income @NJO-12 (`/income`: log, edit, delete, undo, fixed salary, raises, income cards, auto-allocation rules; idempotent and revision-checked; totals compared with the legacy page in `tests/test_desktop_income.py`; no xlsx export or type filter; phone sync of income rows not yet checked) | audit_log ✅ (Optionals #52); rewards ✅ read-only (Optionals #55); ask partial; log_income near-full |
 | Dashboards (new 2.0 capability) | `/dashboards` full CRUD | never a deletion basis |
+
+### NJO-13: action coverage of the recurring page
+
+Every change runs in one transaction with an Idempotency-Key, and a change to
+an existing item needs its `revision` as If-Match.
+
+| Legacy action (`app_pages/recurring.py`) | Desktop |
+|---|---|
+| Add a template (a duplicate is prevented) | yes |
+| Monthly checklist: due, overdue, logged | yes |
+| Log now with the actual amount, once per month | yes |
+| Edit all fields, pause and resume | yes. The EUR value changes only when the amount or currency changes; legacy converts again on every save |
+| Remove (makes the template inactive) | yes. Removed templates stay in a list, so an edit can bring one back; legacy cannot |
+| Reorder inside a category, by mouse or keyboard | yes, with up and down buttons |
+| Drag a template to another category | through Edit |
+| Reorder and collapse the category groups | no, not yet approved as a deferral |
 
 ## Accepted slices (pre-incident; work survives in the restored tree)
 

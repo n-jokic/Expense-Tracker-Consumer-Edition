@@ -159,6 +159,18 @@ export type PlanResponse = {
   debt: { total_debt_eur: number; monthly_payments_eur: number; debt_free_date: string | null; active_loan_count: number };
   big_purchases: Array<{ id: string; name: string; category: string; price_eur: number; status: string; importance: string; funding_source: string }>;
 };
+// Plan recurring templates (NJO-13). Changes send `revision` as If-Match.
+export type RecurringInput = {
+  description: string; category: string; subcategory: string;
+  amount: number; currency: string; due_day: number | null;
+  start_month: string | null; notes: string; active: boolean;
+};
+export type RecurringTemplate = RecurringInput & {
+  id: string; amount_eur: number; due_date: string | null; sort_order: number;
+  state: 'due' | 'overdue' | 'logged' | 'upcoming' | 'inactive';
+  revision: string;
+};
+export type RecurringResponse = { items: RecurringTemplate[]; order_revision: string };
 // Pinned contracts for the Plan budget-mutation endpoints (Wave 5C-2).
 export type BudgetRow = {
   id: number; year: number; month: number;
@@ -753,6 +765,17 @@ export function createApiClient(baseUrl = '') {
       remove<MutationResponse>(`/api/web/v1/plan/budgets/${id}`, csrfToken, undefined, idempotencyKey),
     setOverallBudget: (body: OverallBudgetInput, csrfToken: string, idempotencyKey?: string) =>
       post<MutationResponse>('/api/web/v1/plan/budgets/overall', body, csrfToken, idempotencyKey),
+    recurring: () => get<RecurringResponse>('/api/web/v1/plan/recurring'),
+    createRecurring: (body: RecurringInput, csrfToken: string, idempotencyKey?: string) =>
+      post<MutationResponse>('/api/web/v1/plan/recurring', body, csrfToken, idempotencyKey),
+    updateRecurring: (id: string, body: RecurringInput, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      patch<MutationResponse>(`/api/web/v1/plan/recurring/${encodeURIComponent(id)}`, body, csrfToken, revision, idempotencyKey),
+    removeRecurring: (id: string, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      remove<MutationResponse>(`/api/web/v1/plan/recurring/${encodeURIComponent(id)}`, csrfToken, revision, idempotencyKey),
+    logRecurring: (id: string, body: { amount: number; date: string }, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      post<MutationResponse>(`/api/web/v1/plan/recurring/${encodeURIComponent(id)}/log`, body, csrfToken, idempotencyKey, revision),
+    reorderRecurring: (body: { category: string; ids: string[] }, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      post<MutationResponse>('/api/web/v1/plan/recurring/reorder', body, csrfToken, idempotencyKey, revision),
     savingsGoals: () => get<PlanSavingsGoalsResponse>('/api/web/v1/plan/savings/goals'),
     createSavingsGoal: (body: SavingsCreateInput, csrfToken: string, idempotencyKey?: string) =>
       post<MutationResponse>('/api/web/v1/plan/savings/goals', body, csrfToken, idempotencyKey),
