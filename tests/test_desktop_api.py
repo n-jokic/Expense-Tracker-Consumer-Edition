@@ -270,7 +270,7 @@ def test_openapi_contains_only_the_desktop_slice() -> None:
                 "/api/web/v1/dashboard-drafts",
                 "/api/web/v1/home/overview", "/api/web/v1/home/household",
                 "/api/web/v1/home/presets", "/api/web/v1/home/presets/{preset_id}/log",
-                "/api/web/v1/home/panels/{panel_id}",
+                "/api/web/v1/home/panels", "/api/web/v1/home/panels/{panel_id}",
                 "/api/web/v1/home/panels/{panel_id}/move",
                 "/api/web/v1/home", "/api/web/v1/home/charts", "/api/web/v1/activity/expenses",
                 "/api/web/v1/activity/expenses/{expense_id}", "/api/web/v1/activity/undo",

@@ -254,8 +254,8 @@ export function SettingsPage({ client, live, onAccountDeleted = () => {} }: { cl
   }
 
   // ML lifecycle actions (legacy tab_ml): only the states the legacy UI
-  // offers are offered here — a CANDIDATE can Activate/Discard, an ACTIVE
-  // model can Deactivate; server guard messages surface verbatim.
+  // offers are offered here — a CANDIDATE or an older version can
+  // Activate/Discard, an ACTIVE model can Deactivate; server guard messages surface verbatim.
   async function runMlAction(name: string, model: MlModelVersion, action: MlAction) {
     if (!csrfToken || busyScope !== null) return;
     // A key kept after a lost response must not be reused for another
@@ -557,6 +557,22 @@ export function SettingsPage({ client, live, onAccountDeleted = () => {} }: { cl
                   {(group.versions.length > 1 || !active) && (
                     <p className="muted">{`${group.name} version history: ${group.versions.map((v) => `v${v.version} — ${formatMetrics(v.metrics)} — ${v.trained_rows} rows${v.is_active ? ' · active' : ''}`).join(' | ')}`}</p>
                   )}
+                  {group.versions
+                    .filter((v) => !v.is_active && v.id !== candidate?.id)
+                    .map((v) => (
+                      <p className="activity-row" key={v.id}>
+                        <span>{`Older version v${v.version}`}</span>
+                        <span>
+                          <button type="button" aria-label={`Activate ${group.name} v${v.version}`}
+                                  onClick={() => void runMlAction('ml-activate', v, client.activateMlModel)}
+                                  disabled={!csrfToken || busyScope !== null}>Activate</button>
+                          <button type="button" aria-label={`Discard ${group.name} v${v.version}`}
+                                  title="Delete this non-active version."
+                                  onClick={() => void runMlAction('ml-discard', v, client.discardMlModel)}
+                                  disabled={!csrfToken || busyScope !== null}>Discard</button>
+                        </span>
+                      </p>
+                    ))}
                 </div>
               );
             })}

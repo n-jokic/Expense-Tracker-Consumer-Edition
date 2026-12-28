@@ -91,6 +91,8 @@ describe('ImportPage', () => {
     fireEvent.change(screen.getByLabelText('Amount for row 1'), { target: { value: '' } });
     expect(screen.getByRole('button', { name: 'Import 1 selected row' })).toBeDisabled();
     fireEvent.change(screen.getByLabelText('Amount for row 1'), { target: { value: '15.5' } });
+    fireEvent.change(screen.getByLabelText('Date for row 1'), { target: { value: '1026-08-31' } });
+    expect(screen.getByRole('button', { name: 'Import 1 selected row' })).toBeDisabled();
     fireEvent.change(screen.getByLabelText('Date for row 1'), { target: { value: '2026-08-31' } });
     fireEvent.change(screen.getByLabelText('Currency for row 1'), { target: { value: 'USD' } });
     expect(screen.getByText('Checked again on import')).toBeInTheDocument();

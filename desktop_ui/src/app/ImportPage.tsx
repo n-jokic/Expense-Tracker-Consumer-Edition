@@ -58,7 +58,7 @@ export function ImportPage({ client, live, csrfToken }: {
   if (!bootstrap) return <main className="page" id="main-content"><LoadingState message="Loading import settings…" /></main>;
 
   const includedRows = rows.filter((row) => row.include);
-  const incomplete = includedRows.some((row) => !row.date || !Number(row.amount));
+  const incomplete = includedRows.some((row) => row.date < '1900' || !Number(row.amount));
   const currencies = Object.keys(bootstrap.rates).sort();
 
   function categoryOptions(current: string): string[] {
@@ -285,7 +285,7 @@ export function ImportPage({ client, live, csrfToken }: {
             <button type="submit" disabled={!csrfToken || applying || includedRows.length === 0 || incomplete}>
               {applying ? 'Importing…' : `Import ${includedRows.length} selected row${includedRows.length === 1 ? '' : 's'}`}
             </button>
-            {incomplete && <p className="muted">Every selected row needs a date and an amount.</p>}
+            {incomplete && <p className="muted">Every selected row needs a date (1900 or later) and an amount.</p>}
           </form>
         </section>
       )}

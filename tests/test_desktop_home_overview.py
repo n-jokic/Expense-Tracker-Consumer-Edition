@@ -8,12 +8,10 @@ import db
 from desktop_client import code, signed_in
 from domain.periods import Period, custom_period, month_period, quarter_period, year_period
 from services import home_queries
-from services.dashboard_panels import save_dashboard_panel
 
 COFFEE = {"id": "p1", "label": "Coffee", "amount": 3, "currency": "EUR",
           "category": "Dining Out", "subcategory": "", "description": "Coffee"}
-CHART = {"recipe": "category_spending", "visualization": "pie",
-         "period_mode": "dashboard", "limit": 5}
+CHART = {"title": "One", "recipe": "category_spending", "visualization": "pie", "limit": 5}
 
 
 @pytest.mark.parametrize("period, before", [
@@ -153,9 +151,14 @@ def test_invalid_buttons_are_rejected(desktop, change):
 
 def test_saved_charts_follow_the_period_and_can_be_moved_and_removed(desktop):
     desktop.expense("Groceries", date=date(2026, 3, 5), amount_eur=10.0)
-    first = save_dashboard_panel(desktop.user_id, {**CHART, "title": "One"})["id"]
-    second = save_dashboard_panel(desktop.user_id, {
-        **CHART, "title": "Two", "recipe": "spending_trend", "visualization": "line"})["id"]
+    saved = desktop.post("/home/panels", CHART, key="add")
+    assert saved.status_code == 200, saved.text
+    assert desktop.post("/home/panels", CHART, key="add").json() == saved.json()
+    assert desktop.post("/home/panels", CHART).json()["changed"] is False
+    first = saved.json()["affected_ids"][0]
+    second = desktop.post("/home/panels", {
+        **CHART, "title": "Two", "recipe": "spending_trend",
+        "visualization": "line"}).json()["affected_ids"][0]
     view = desktop.get("/home/overview?period=2026-03")
     assert [p["rows"] for p in view["panels"]] == [
         [{"label": "Groceries", "amount_eur": 10}], [{"label": "2026-03", "amount_eur": 10}]]
@@ -177,10 +180,25 @@ def test_saved_charts_follow_the_period_and_can_be_moved_and_removed(desktop):
     assert [p["id"] for p in desktop.get("/home/overview")["panels"]] == [second]
 
 
+@pytest.mark.parametrize("change", [
+    {"recipe": "sql"}, {"visualization": "line"}, {"limit": 99},
+    {"title": "<b>x</b>"}, {"title": " "}])
+def test_only_known_charts_can_be_saved(desktop, change):
+    assert code(desktop.post("/home/panels", {**CHART, **change})) == (422, "MUTATION_REJECTED")
+    assert desktop.get("/home/overview")["panels"] == []
+
+
+def test_at_most_eight_charts(desktop):
+    for i in range(8):
+        assert desktop.post("/home/panels", {**CHART, "title": f"C{i}"}).json()["changed"]
+    assert code(desktop.post("/home/panels", CHART)) == (422, "MUTATION_REJECTED")
+
+
 def test_writes_need_the_csrf_token(desktop):
     desktop.csrf = "wrong"
     for path, body in (("/home/presets", {"presets": [COFFEE]}),
                        ("/home/presets/coffee/log", {}),
+                       ("/home/panels", CHART),
                        ("/home/panels/x/move", {"direction": "up"})):
         assert code(desktop.post(path, body, rev="x")) == (403, "CSRF_INVALID")
 

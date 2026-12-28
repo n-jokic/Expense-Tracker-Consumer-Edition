@@ -266,6 +266,29 @@ describe('SettingsPage', () => {
       .toBeInTheDocument();
   });
 
+  it('activates or discards an older version from the history', async () => {
+    const base = await baseClient().mlModels();
+    const [group] = base.models;
+    const older = { ...group.versions[0], id: 10, version: 0, revision: 4, is_active: false };
+    const activateMlModel = vi.fn().mockResolvedValue(mutationResult('activated'));
+    const discardMlModel = vi.fn().mockResolvedValue(mutationResult('discarded'));
+    const client = baseClient({
+      activateMlModel, discardMlModel,
+      mlModels: vi.fn().mockResolvedValue({
+        ...base, models: [{ ...group, versions: [older, ...group.versions] }],
+      }),
+    });
+    render(<SettingsPage client={client} live />);
+    fireEvent.click(await screen.findByRole('button', { name: 'Activate expense_categorizer v0' }));
+    await waitFor(() => expect(activateMlModel).toHaveBeenCalledExactlyOnceWith(
+      10, 4, 'csrf-token', expect.any(String)));
+    const discard = screen.getByRole('button', { name: 'Discard expense_categorizer v0' });
+    await waitFor(() => expect(discard).toBeEnabled());
+    fireEvent.click(discard);
+    await waitFor(() => expect(discardMlModel).toHaveBeenCalledExactlyOnceWith(
+      10, 4, 'csrf-token', expect.any(String)));
+  });
+
   it('hides Deactivate when nothing is active and shows the EMPTY state copy', async () => {
     const client = baseClient({
       mlModels: vi.fn().mockResolvedValue({
