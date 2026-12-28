@@ -1,23 +1,45 @@
 import { useEffect, useState } from 'react';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import type { ApiClient, RewardsResponse } from '../api/client';
+import { usePlanActions } from './planActions';
+import { FunMoneyForm, MilestoneForm } from './RewardsForms';
 
-// Legacy rewards page parity (app_pages/rewards.py), READ-ONLY: fun-money
+// Legacy rewards page parity (app_pages/rewards.py): fun-money
 // band with progress, streak metrics, the badge wall (earned dates + locked
 // progress hints), recent unlocks, the next-milestone hint, and the user's
-// custom milestones with their live metric values. The legacy create/delete
-// custom-milestone forms are mutations and are deliberately not wired here —
-// manage them on the legacy surface until the deferred mutation slice.
-export function RewardsPage({ client, live }: { client: ApiClient; live: boolean }) {
+// custom milestones with their live metric values. Opening the page first
+// awards what was reached, as every legacy page run does.
+export function RewardsPage({ client, live, csrfToken }: { client: ApiClient; live: boolean; csrfToken: string | null }) {
   const [rewards, setRewards] = useState<RewardsResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
 
+  const [awarded, setAwarded] = useState<Array<{ title: string; icon: string; reward_eur: number }>>([]);
+  const [deleting, setDeleting] = useState<string | null>(null);
+  const [formVersion, setFormVersion] = useState(0);
+
+  async function reload() {
+    try {
+      setRewards(await client.rewards());
+      setError(null);
+    } catch (reason) {
+      setError(reason instanceof Error ? reason.message : 'Could not load your rewards');
+    }
+  }
+
+  const { busy, error: actionError, message, run } = usePlanActions('rewards', reload);
+
   useEffect(() => {
     if (!live) return;
-    client.rewards()
-      .then(setRewards)
-      .catch((reason) => setError(reason instanceof Error ? reason.message : 'Could not load your rewards'));
-  }, [client, live]);
+    void (async () => {
+      if (csrfToken) {
+        try {
+          const result = await client.checkRewards(csrfToken);
+          if (result.awarded.length > 0) setAwarded(result.awarded);
+        } catch { /* the page still shows what was awarded before */ }
+      }
+      await reload();
+    })();
+  }, [client, live, csrfToken]);
 
   if (!live) return <main className="page" id="main-content"><p className="eyebrow">Expense Tracker 2.0</p><h1>Rewards</h1><EmptyState message="Rewards are ready for the next feature slice." /></main>;
   if (error) return <main className="page" id="main-content"><ErrorState message={error} /></main>;
@@ -31,6 +53,14 @@ export function RewardsPage({ client, live }: { client: ApiClient; live: boolean
       <p className="eyebrow">Expense Tracker 2.0</p>
       <h1>Rewards</h1>
       <p className="muted">Turn consistent money habits into milestones, badges, and fun-money bonuses.</p>
+      {awarded.length > 0 && (
+        <p className="state-card" role="status">
+          {`Unlocked: ${awarded.map((item) => `${item.icon} ${item.title}`).join(', ')}`}
+          {awarded.some((item) => item.reward_eur > 0) && ` · +€${awarded.reduce((sum, item) => sum + item.reward_eur, 0).toFixed(2)} fun money next month`}
+        </p>
+      )}
+      {actionError && <ErrorState message={actionError} />}
+      {message && <p className="state-card" role="status">{message}</p>}
 
       <section aria-labelledby="fun-money-heading">
         <h2 id="fun-money-heading">Fun money</h2>
@@ -53,11 +83,23 @@ export function RewardsPage({ client, live }: { client: ApiClient; live: boolean
             {`€${rewards.fun_money.spent_eur.toFixed(2)} of €${rewards.fun_money.allowance_eur.toFixed(2)} (${Math.round(rewards.fun_money.progress_ratio * 100)}%) spent this month${rewards.fun_money.bonus_eur > 0 ? ` · incl. +€${rewards.fun_money.bonus_eur.toFixed(2)} milestone bonus` : ''}`}
           </p>
         ) : (
-          <p className="muted">Set your monthly fun-money allowance in Settings to start tracking it.</p>
+          <p className="muted">Set your monthly fun-money allowance below to start tracking it.</p>
         )}
         {rewards.fun_money.allowance_eur > 0 && (
           <Progress ratio={rewards.fun_money.progress_ratio} label="Fun money spent this month" />
         )}
+        {rewards.fun_money.queued_bonuses.map((bonus) => (
+          <p className="muted" key={bonus.month}>{`🎁 Bonus for ${bonus.month}: +€${bonus.amount_eur.toFixed(2)} fun money`}</p>
+        ))}
+        <details>
+          <summary>Change fun money</summary>
+          <FunMoneyForm key={`${rewards.fun_money.revision}:${formVersion}`} funMoney={rewards.fun_money} disabled={!csrfToken || busy}
+            onSave={async (body) => {
+              if (!csrfToken) return;
+              const result = await run('fun-money', (key) => client.saveFunMoney(body, csrfToken, rewards.fun_money.revision, key));
+              if (result !== 'failed') setFormVersion((version) => version + 1);
+            }} />
+        </details>
       </section>
 
       <section aria-labelledby="streak-heading">
@@ -119,9 +161,12 @@ export function RewardsPage({ client, live }: { client: ApiClient; live: boolean
 
       <section aria-labelledby="custom-milestones-heading">
         <h2 id="custom-milestones-heading">My milestones</h2>
-        <p className="muted">Your own goals with a fun-money reward — created on the legacy Rewards page; the reward lands in next month&apos;s fun money, just like badge rewards.</p>
+        <p className="muted">Your own goals with a fun-money reward. Each one is won once, and the reward lands in next month&apos;s fun money.</p>
+        <MilestoneForm metrics={rewards.metrics} disabled={!csrfToken || busy}
+          onAdd={async (body) => csrfToken !== null
+            && await run('milestone-add', (key) => client.addMilestone(body, csrfToken, key)) === 'saved'} />
         {rewards.custom_milestones.length === 0 ? (
-          <EmptyState message="No custom milestones yet — create your first on the legacy Rewards page." />
+          <EmptyState message="No custom milestones yet — create your first above." />
         ) : (
           <div aria-label="Custom milestones">
             {rewards.custom_milestones.map((milestone) => (
@@ -140,6 +185,17 @@ export function RewardsPage({ client, live }: { client: ApiClient; live: boolean
                     if the live metric regresses below target (legacy
                     st.progress coalesces achieved to 1). */}
                 <Progress ratio={milestone.achieved ? 1 : milestone.progress} label={`${milestone.title} progress`} />
+                {deleting === milestone.id ? (
+                  <div className="activity-actions">
+                    <button type="button" disabled={!csrfToken || busy} onClick={async () => {
+                      if (!csrfToken) return;
+                      const result = await run(`milestone-delete:${milestone.id}`,
+                        (key) => client.deleteMilestone(milestone.id, csrfToken, milestone.revision, key));
+                      if (result !== 'failed') setDeleting(null);
+                    }}>Yes, delete {milestone.title}</button>
+                    <button type="button" onClick={() => setDeleting(null)}>Cancel</button>
+                  </div>
+                ) : <button type="button" disabled={busy} aria-label={`Delete ${milestone.title}`} onClick={() => setDeleting(milestone.id)}>Delete</button>}
               </div>
             ))}
           </div>

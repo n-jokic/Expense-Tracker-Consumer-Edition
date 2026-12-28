@@ -4778,7 +4778,7 @@ _CUSTOM_MS_COLS = ["id", "user_id", "title", "metric", "target", "reward",
                    "achieved_at", "created_at"]
 
 
-def add_custom_milestone(user_id, row):
+def add_custom_milestone(user_id, row, session=None):
     """Create a custom milestone. Validates metric, finite positive target,
     and a finite non-negative reward."""
     import math as _math
@@ -4795,7 +4795,7 @@ def add_custom_milestone(user_id, row):
     if not title:
         raise ValueError("title is required")
     ms_id = str(uuid.uuid4())
-    with get_session() as s:
+    with (nullcontext(session) if session is not None else get_session()) as s:
         s.add(CustomMilestone(id=ms_id, user_id=user_id, title=title[:200],
                               metric=metric, target=target, reward=reward))
         log_audit(s, user_id, "CREATE", "custom_milestones", ms_id,
@@ -4813,8 +4813,8 @@ def get_custom_milestones(user_id):
     return _parse_dates(df, ["achieved_at", "created_at"])
 
 
-def delete_custom_milestone(user_id, ms_id):
-    with get_session() as s:
+def delete_custom_milestone(user_id, ms_id, session=None):
+    with (nullcontext(session) if session is not None else get_session()) as s:
         obj = (s.query(CustomMilestone)
                .filter(CustomMilestone.id == ms_id,
                        CustomMilestone.user_id == user_id).first())
