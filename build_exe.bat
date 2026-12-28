@@ -79,6 +79,9 @@ dist\ExpenseTracker\ExpenseTracker.exe --smoke
 if errorlevel 1 goto :fail
 dist\ExpenseTracker\ExpenseTracker.exe --ocr-smoke
 if errorlevel 1 goto :fail
+rem The Inno Setup installer does not add itself to PATH.
+where iscc >nul 2>nul
+if errorlevel 1 set "PATH=%PATH%;%ProgramFiles(x86)%\Inno Setup 6"
 where iscc >nul 2>nul
 if errorlevel 1 goto :inno_missing
 iscc installer.iss
