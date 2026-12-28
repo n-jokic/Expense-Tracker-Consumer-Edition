@@ -2,14 +2,16 @@
 
 > **Scope:** Device sync protocol (`api.py` + `sync_core.py`), persistence (`Device`, `SyncConflict`, `Household`), household UI (`app_pages/household.py`), Settings → Sync tab. Covers pairing, push/pull, conflict lifecycle, and shared-household caching.
 
+> **Checked 2026-12-28 (NJO-16):** the protocol text below names Sync v4. The rules for the cursor, unknown fields and conflicts are in `mobile/sync-transport.md`, which wins where this file differs. File sizes, line numbers and test counts here are from August 2026 (NJO-63).
+
 ---
 
 ## 1. Purpose & Scope
 
-Device sync lets an offline phone PWA record expenses/income without the web app and later reconcile. Households let 2+ users share a combined budget view (not shared ownership — each row stays owned by one `user_id`). This doc is the contract for:
+Device sync lets an offline phone app record expenses/income without the web app and later reconcile. Households let 2+ users share a combined budget view (not shared ownership — each row stays owned by one `user_id`). This doc is the contract for:
 
 - Pairing a phone to a user (one-time code → bearer token).
-- Pushing client changes and pulling server snapshots (v2 cursor model).
+- Pushing client changes and pulling server snapshots (server-issued cursor).
 - Detecting, storing, and manually resolving conflicts in Settings → Sync.
 - Household create/join/leave, invite-code sharing, and combined reads.
 
@@ -19,7 +21,7 @@ Out of scope: receipt OCR, LLM, payment processing. Sync is labelled **EXPERIMEN
 
 | Component | File | Lines | Role |
 |---|---|---|---|
-| Sync API | `api.py` | 156 | FastAPI app, `/health`, `/api/pair`, `/api/sync` (v1 deprecated), `/api/v2/sync`, rate limit, `_auth`, `_bump_after_sync` |
+| Sync API | `api.py` | 156 | FastAPI app, `/health`, `/api/pair`, `/api/v2/sync`, `/api/v2/bootstrap`, `/api/v2/ask`, `/api/v2/ask/apply`, `/api/v2/conflicts`, rate limit, `_auth`, `_bump_after_sync` |
 | Sync core | `sync_core.py` | 329 | Validation, coercion, conflict check, atomic apply, snapshot |
 | DB models & helpers | `db.py` | ~1179 | `Device`, `SyncConflict`, `Household`, `User`, `UserMilestone`, `create_pairing_device`, `complete_pairing`, `device_by_token`, `touch_device_sync`, `get_devices`, `revoke_device`, `add_sync_conflict`, `get_sync_conflicts`, `resolve_sync_conflict`, `apply_record_fields`, `atomic_update_setting_json`, `bump_data_revision`, household CRUD, audit |
 | Household UI | `app_pages/household.py` | 158 | Create/join/leave, invite code display + regenerate, members list, combined donut + per-member table |
@@ -37,7 +39,7 @@ class Device(Base):  # devices
     token_hash       str | None   # sha256(token) — raw token never stored
     token_expires_at datetime | None
     created_at       datetime (utcnow)
-    last_sync_at     datetime | None  # cursor — updated by touch_device_sync on every v2 sync
+    last_sync_at     datetime | None  # cursor — updated by touch_device_sync when the last snapshot page is sent
 
 class SyncConflict(Base):  # sync_conflicts
     id           PK int autoincrement
@@ -63,9 +65,9 @@ class User(Base) (relevant fields):
 class UserMilestone — not sync-scoped, but household gamification reads it via get_earned_milestone_ids.
 ```
 
-**Syncable tables (`SYNC_MODELS`):** `expenses`, `income`, `savings`, `savings_accounts` — each row PK is a global uuid string.
+**Syncable tables (`SYNC_MODELS`):** `expenses`, `income`, `savings`, `savings_accounts`, `loans`, `holdings`, `recurring`, `trips`, `dashboards` — each row PK is a global uuid string.
 
-**Derived state:** `user_settings.sent_markers` is NOT used by sync; sync uses `Device.last_sync_at` as its cursor (v2).
+**Derived state:** `user_settings.sent_markers` is NOT used by sync; sync uses `Device.last_sync_at` as its cursor.
 
 ## 4. Flows (End-to-End)
 
@@ -88,15 +90,15 @@ Web app (Settings → Sync)                    Phone PWA                    API 
 
 Single-use code; second use of same code → 400. Code expiry enforced by comparing naive vs aware datetimes regression-tested in `tests/test_sync.py::test_pairing_flow_roundtrip`.
 
-### 4.2 Sync push + pull (v2 — current)
+### 4.2 Sync push + pull (current)
 
 ```
 Phone                          API /api/v2/sync (Bearer token)              sync_core
-  | POST {since?, changes[]}  // client since IGNORED in v2                  |
+  | POST {since?, changes[]}  // since is capped by the server cursor        |
   | Authorization: Bearer <token>                                             |
   |──> _auth(header) → device_by_token → dev {id, user_id, last_sync_at}     |
   |    init_db()                                                              |
-  |    since = parse_since(dev.last_sync_at)  // server-issued cursor        |
+  |    since = client cursor, never later than dev.last_sync_at              |
   |    result = apply_changes(user_id, changes, since) ─────────────────>    |
   |            for ch in changes[:MAX_CHANGES]:                               |
   |              validate_fields(table, fields) → clean/errors               |
@@ -107,15 +109,15 @@ Phone                          API /api/v2/sync (Bearer token)              sync
   |                   // else setattr + log_audit → updated:true             |
   |              if not found → create_record (scoped existence check, uuid remap if foreign id)
   |    _bump_after_sync(user_id, result) → bump_data_revision(include_household=True) if applied|conflicts
-  |    touch_device_sync(dev.id) → last_sync_at = now                        |
-  |    snapshot(user_id, since) → {expenses, income, savings, savings_accounts} filtered by updated_at > since, ordered, limit SNAPSHOT_LIMIT
+  |    on the last page: store the cursor for the device and return it       |
+  |    snapshot(user_id, since) → the 9 tables of SYNC_MODELS, filtered by updated_at > since, ordered, limit SNAPSHOT_LIMIT
   |<── {applied:[{id,table,status,(new_id)}], conflicts:[{id,table}], failed:[{id,table,error}], snapshot, truncated}
   | Phone merges snapshot, records new_ids for remapped creates               |
 ```
 
-### 4.3 Sync v1 (deprecated)
+### 4.3 Sync v1 (removed)
 
-`POST /api/sync` — identical except `since = parse_since(req.since)` (client-supplied). Left for compat; tests assert v2 uses server cursor regardless of client `since` (`tests/test_api.py::test_v2_uses_server_cursor_not_client_since`). Deprecation warning returned by FastAPI.
+`POST /api/sync` no longer exists. The path `/api/v2/sync` carries protocol version 4; another `schema_version` gets `426`.
 
 ### 4.4 Conflict resolution (Settings → Sync)
 
@@ -141,8 +143,7 @@ Reads:  household_members(hh_id), household_expenses(hh_id) — combined donut +
 |---|---|---|---|---|---|
 | `/health` | GET | none | — | `{"status":"ok"}` | — |
 | `/api/pair` | POST | none (IP rate limited) | `PairRequest{code: str max 20, device_name="Phone"}` | `{"token","user_id"}` | 400 invalid/expired code, 429 rate limited |
-| `/api/sync` | POST | Bearer | `SyncRequest{since?: str, changes: Change[] max 500}` | `{applied, conflicts, snapshot}` | 401 missing/invalid token |
-| `/api/v2/sync` | POST | Bearer | same (client `since` ignored) | `{applied, conflicts, failed, snapshot, truncated}` | 401, 422 if `>MAX_CHANGES` (pydantic max_length) |
+| `/api/v2/sync` | POST | Bearer | `SyncRequest`: `schema_version`, `since?`, `snapshot_page`, `changes` (max 500) | `{applied, conflicts, failed, snapshot, truncated, cursor}` | 401, 409 expired page session, 422 more than `MAX_CHANGES`, 426 other protocol version |
 
 `Change{ table: str, id: str, fields: dict }` — `fields` is validated per-table.
 
@@ -173,7 +174,7 @@ Reads:  household_members(hh_id), household_expenses(hh_id) — combined donut +
 | Boundary | Untrusted → Trusted | Threat | Mitigation |
 |---|---|---|---|
 | Internet → `/api/pair` | Anonymous IP can try codes | Brute-force enumeration of 6-char codes | Per-IP 5/10min limit, in-memory (+ capped at 1000 IPs). Short codes still brute-forceable locally — codes are random, not sequential. |
-| Internet → `/api/v2/sync` | Bearer token holder | Stolen token, forged `since` to skip conflict detection | Token hashed at rest; server-issued cursor (`dev.last_sync_at`) — client `since` ignored in v2. `parse_since` naive-UTC normalisation avoids tz oracle. |
+| Internet → `/api/v2/sync` | Bearer token holder | Stolen token, forged `since` to skip conflict detection | Token hashed at rest; server-issued cursor (`dev.last_sync_at`) — a client `since` later than the stored cursor has no effect. `parse_since` naive-UTC normalisation avoids tz oracle. |
 | Sync changes → DB rows | Arbitrary JSON fields | Mass assignment, column injection, cross-account read/update | Whitelist (`FIELD_SCHEMAS`) + `RESERVED_FIELDS` reject; unknown fields are stored apart from the columns, with size and depth caps; record lookup scoped to `(id, user_id)`; missing foreign row → `create_record` with id-remap (see below). |
 | Cross-account id probing | Attacker guesses another user's uuid | Existence oracle via error vs remap | `create_record` checks `existing = query(id==rid).first()`; if exists AND `user_id != caller` → fresh uuid, returns `new_id` to caller, never reveals existence nor crashes. Update path scopes to `user_id` — B cannot edit A's row (`tests/test_sync.py::test_cross_user_ids_*`). |
 | String bombs / NaN | Huge strings, `NaN/Inf` floats | DB bloat, JSON breakage | `STR_MAX 500`, `math.isfinite` reject, p1. |
@@ -225,7 +226,7 @@ Audit log (`audit_log` table) records every sync CREATE/UPDATE with `via:sync` f
 | Suite | Command | What it proves |
 |---|---|---|
 | `tests/test_sync.py` (22 tests) | `pytest tests/test_sync.py -v` | `parse_since`, `coerce_fields`, `fields_differ`, create/update/conflict/failed paths, legacy remap, cross-account isolation, conflict JSON safety, pairing roundtrip, validation rejects, id remap, snapshot truncation |
-| `tests/test_api.py` (8 tests) | `pytest tests/test_api.py -v` | health, pair success/single-use/junk, rate limit 429, 401 on missing/bogus/expired token, create+snapshot, v2 cursor ignores client `since`, payload cap 422, unknown field rejected |
+| `tests/test_api.py` (8 tests) | `pytest tests/test_api.py -v` | health, pair success/single-use/junk, rate limit 429, 401 on missing/bogus/expired token, create+snapshot, cursor handling, payload cap 422, protected field names rejected |
 | Household | `pytest tests/test_db.py -k household -v` | household create/join/leave/regenerate (via db layer) |
 | Manual | `python api.py & curl -H "Authorization: Bearer …" POST /api/v2/sync` | Live token + snapshot truncated flag |
 
@@ -240,11 +241,10 @@ Run full gate: `pytest tests/test_sync.py tests/test_api.py -q --tb=short`.
 - Scope every sync query to `user_id`; use `create_record` remap pattern for id collisions.
 - Call `bump_data_revision(include_household=True)` after any mutation that household reads depend on; include `q.bump_db_version()` in UI after household changes.
 - Use `json_safe` on any JSON field going into `SyncConflict` — dates crash JSON without ISO conversion.
-- Keep v1 endpoint deprecated but not removed until phone PWA ships v2-only.
 
 **Don't:**
 
-- Don't trust `req.since` in new code — v2 uses `dev.last_sync_at` only.
+- Don't trust `req.since` beyond the cursor that the server issued (`dev.last_sync_at`).
 - Don't drop unknown fields, and never write them to a column — `split_unknown_fields` separates them before validation.
 - Don't store raw bearer tokens in exports, logs, or session state.
 - Don't bump revision AFTER leaving household — other members become unreachable once `household_id` cleared.
@@ -257,4 +257,4 @@ Run full gate: `pytest tests/test_sync.py tests/test_api.py -q --tb=short`.
 - Invite codes are random but short — consider entropy audit if households become public.
 - Sync is not end-to-end encrypted — bearer tokens over plaintext HTTP leak if not behind TLS (require `EXPENSE_TRACKER_TLS` or Caddy).
 - `SyncConflict` has no expiry — long-lived unresolved conflicts accumulate; add prune or auto-resolve later.
-- Soft deletes (`is_deleted`) are synced as normal field updates — ensure phone PWA respects tombstone semantics.
+- Soft deletes (`is_deleted`) are synced as normal field updates — ensure the phone app respects tombstone semantics.

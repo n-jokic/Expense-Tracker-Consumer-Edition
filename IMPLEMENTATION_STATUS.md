@@ -6,11 +6,53 @@
 > the pre-incident ledger are summarized, not reproduced verbatim. Git history for
 > the program's commits (S1…5D) was also lost (never pushed); the restored tree
 > carries the work as two restoration commits (`03d7206`, `5b2e3b8`) on `restore/main`
-> over origin `9b84441`.
+> over origin `9b84441`. `restore/main` is on GitHub since 2026-12-27.
 
 Legend: `verified` (runtime evidence) · `partial` (gaps listed) · `unverified` · `missing`
 
-## Evidence baseline (2026-09-08, post-restoration)
+## Evidence baseline (2026-12-28, commit 2e49be3)
+
+Run in a new clone on Linux with Python 3.12.3 and Node 26.7.0, with the steps
+of README.md:
+
+| Check | Result |
+|---|---|
+| `pytest tests` (three parts at the same time) | 2,440 passed, 8 skipped, 0 failed |
+| `desktop_ui`: typecheck, unit tests, build | clean, 304 passed, built |
+| `desktop_ui`: browser tests | 19 passed |
+| `mobile`: types and core tests | 76 passed |
+| `mobile`: `expo export` and `expo prebuild` for Android | both finish, SQLCipher is switched on in the project |
+| Browser app and sync API from source | both start and answer their health check |
+| `launcher.py --smoke`, `--ocr-smoke` | both pass |
+| `launcher.py --desktop` | the servers start. No window, because the test machine has no display toolkit |
+
+Skipped: 6 need Tesseract, 1 needs a PyInstaller build, 1 is for Windows only.
+CI runs the same suites on Windows for each pull request.
+
+**Not proven here:** `run_server.bat`/`.ps1`, `build_exe.bat`, the installer and
+the desktop window (NJO-17), the Docker setup, a physical phone (NJO-18), and
+real AI, mail, GitHub backup and price services.
+
+## Open items
+
+No legacy page is deletion-safe. These points are open:
+
+| Item | Ticket |
+|---|---|
+| Plan page: reorder and collapse the category groups, drag an item to another category | NJO-13, waits for the owner's decision |
+| Home: collapse a panel, card with the AI and model status. Ask: AI bookings, edits and undo | NJO-14, waits for the owner's decision |
+| Security and regression check of the final commit | NJO-15 |
+| Revision checks on budget and savings actions | NJO-55, waits for the owner's decision |
+| Transport of the phone sync on the home network | NJO-56, waits for the owner's decision |
+| Optional items of the desktop API | NJO-61 |
+| An activated category model stops after the next new expense | NJO-62 |
+| A release build of the Android app would block sync over HTTP | NJO-64 |
+| Agent instruction files describe the app of August 2026 | NJO-63 |
+| Windows package, upgrade and recovery | NJO-17 |
+| Physical phone | NJO-18 |
+| Release decision and change of the default app | NJO-19 |
+
+## Earlier baseline (2026-09-08, post-restoration)
 
 - `.venv\Scripts\python.exe -m pytest tests -q` → **1,525 passed / 0 failed / 3 skipped**
   (~206s). Skips: `test_launcher_smoke` (no PyInstaller build — env-gated),
@@ -30,10 +72,11 @@ Legend: `verified` (runtime evidence) · `partial` (gaps listed) · `unverified`
 ## Parity ledger (legacy Streamlit → new frontend)
 
 Legacy inventory: 19 modules in `app_pages/`. All rows deletion-safe = **no**.
-Post-restoration caveat: legacy pages were recovered from session-DB reads; parity
-claims below reflect pre-incident review state.
+Post-restoration caveat: legacy pages were recovered from session-DB reads. Marks
+with a ticket number (@NJO-…) were checked in December 2026. Marks such as 5A, 5D
+or G2 are from the reviews of September and October 2026.
 
-| Legacy capability | New equivalent | Status (pre-incident reviews) |
+| Legacy capability | New equivalent | Status |
 |---|---|---|
 | Dashboard (KPIs, attention, recent, charts) | Home route `/` | KPIs/attention/recent + charts (5B); periods, household view, one-tap logging and saved charts @NJO-14 |
 | Log expense | Activity route `/activity` | near-full (5A, NJO-44: coverage table below) |
@@ -42,9 +85,33 @@ claims below reflect pre-incident review state.
 | Savings | Plan route savings section (5D complete incl. verified rework) + terms & interest (5E complete: open/settle/archive/restore + monthly interest post; PlanPage term section; terms e2e) | goal, entry and term edits, trash, projections and charts @NJO-14 (coverage table below) |
 | Recurring/loans/big purchases | Plan route | all actions @NJO-13 (coverage tables below) |
 | Travel | `/travel` | all actions @NJO-45 (coverage table below) |
-| Portfolio+terms / Insights+forecast / Household / Settings+AI | respective routes | Portfolio+terms = wealth @G1 (Option A), portfolio actions @NJO-14 (coverage table below); Insights @G6, all forecast actions @NJO-47 and the rest of the insights page @NJO-52 (coverage tables below); Household = full mutations @G2 (share prefs owner-only household-level, join-switch pinned; CAS waived decision 9); Settings = currency/rates/display-name @G3 (secrets-safe allowlist; CAS waived decision 10), the other tabs of the legacy page @NJO-14 (coverage tables below); travel/dashboard datasets → waves 6/7; ML versions: activate or discard any version from the history @NJO-14 |
-| ask, audit_log, rewards, log_income | ask @NJO-11 (`/ask`: read-only answers, budget proposals with idempotent, revision-checked apply; charts, saving a chart to Home and chat history @NJO-14; no agent add/edit/undo cards, see below); audit_log @G4 (GET /audit-log + AuditLogPage); rewards @G5 (GET /rewards + RewardsPage; writes @NJO-14); log_income @NJO-12 (`/income`: log, edit, delete, undo, fixed salary, raises, income cards, auto-allocation rules; idempotent and revision-checked; totals compared with the legacy page in `tests/test_desktop_income.py`; xlsx export and type filter @NJO-14; phone sync of income rows checked through the sync API, not on a physical phone) | audit_log ✅ (Optionals #52); rewards ✅ (Optionals #55); ask ✅ except agent bookings; log_income near-full |
+| Portfolio+terms / Insights+forecast / Household / Settings+AI | respective routes | Portfolio+terms = wealth @G1 (Option A), portfolio actions @NJO-14 (coverage table below); Insights @G6, all forecast actions @NJO-47 and the rest of the insights page @NJO-52 (coverage tables below); Household = full mutations @G2 (share prefs owner-only household-level, join-switch pinned; CAS waived decision 9); Settings = currency/rates/display-name @G3 (secrets-safe allowlist; If-Match since NJO-10, see #54), the AI assistant settings (Wave 8-B @4149759) and the other tabs of the legacy page @NJO-14 (coverage tables below); ML versions (Wave 8-A @cda111f): activate or discard any version from the history @NJO-14 |
+| ask, audit_log, rewards, log_income | ask @NJO-11 (`/ask`: read-only answers, budget proposals with idempotent, revision-checked apply; charts, saving a chart to Home and chat history @NJO-14; no agent add/edit/undo cards, see below); audit_log @G4 (GET /audit-log + AuditLogPage); rewards @G5 (GET /rewards + RewardsPage; writes @NJO-14); log_income @NJO-12 (`/income`: log, edit, delete, undo, fixed salary, raises, income cards, auto-allocation rules; idempotent and revision-checked; totals compared with the legacy page in `tests/test_desktop_income.py`; xlsx export and type filter @NJO-14; phone sync of income rows checked through the sync API, not on a physical phone) | audit_log ✅; rewards ✅ (Optionals #55); ask ✅ except agent bookings; log_income ✅, a physical phone is not proven |
 | Dashboards (new 2.0 capability) | `/dashboards` full CRUD | never a deletion basis |
+
+### Wave 8: AI and model settings
+
+Evidence: `tests/test_desktop_settings_ai.py`, `tests/test_desktop_ml.py`,
+`SettingsPage.test.tsx`, browser run `desktop_ui/e2e/settings.e2e.ts`. Not
+proven: a real API key and a real local model.
+
+| Legacy action (`app_pages/settings_ai.py`, `app_pages/settings.py` ML tab) | Desktop Settings |
+|---|---|
+| Choose the provider: off, local model, or API (OpenAI-compatible, Anthropic, Gemini) | yes |
+| Model file and GPU layers, or address, model and key | yes. The key is write-only |
+| Test summary, with a notice of what is sent | yes |
+| See the model versions with their metrics | yes |
+| Activate, deactivate, discard a version | yes, revision-checked @NJO-9. For an activated version see NJO-62 |
+
+### Household, bank import and audit log pages
+
+Checked against the code on 2026-12-28 (NJO-16).
+
+| Legacy action | Desktop | Evidence |
+|---|---|---|
+| Household: create, join, leave, remove a member, new invite code, sharing settings | yes (G2) | `tests/test_desktop_household.py`, `HouseholdPage.test.tsx`. No browser run |
+| Import: CSV and PDF, statement currency, inverted signs, review, skip duplicates | yes (5A, NJO-14) | `tests/test_desktop_activity_import.py`, `ImportPage.test.tsx`, `desktop_ui/e2e/import.e2e.ts` (CSV) |
+| Audit log: list, only changes by the agent | yes (G4), and a filter by action | `tests/test_desktop_audit_log.py`, `AuditLogPage.test.tsx`. No browser run |
 
 ### NJO-13: action coverage of the recurring, loan and big purchase pages
 
@@ -353,6 +420,10 @@ PASS, security-auditor 1 Required [R3 — now verified fixed]).
 
 ## Required findings backlog
 
+The backlog is from September and October 2026. On 2026-12-28 only rows 53, 54, 56,
+58(a), 58(g) and 58(h) were compared with the code again. An "Optional" row without
+RESOLVED may be fixed by a later pull request.
+
 | # | Finding | Severity | Status |
 |---|---|---|---|
 | 1 | dashboard_api direct DB writes (service-owned-writes law) | Required | RESOLVED pre-incident (dashboard_commands) |
@@ -384,10 +455,10 @@ PASS, security-auditor 1 Required [R3 — now verified fixed]).
 | 53 | **G2 revision ruling (decision 9, coordinator waiver)**: household's six mutating endpoints take Idempotency-Key but no client-supplied revision/If-Match — AGENTS.md law's CAS clause waived for this domain per dashboards-only precedent (only dashboard_api.py does If-Match; budget_commands.py:53 documents non-applicability; savings family bumps+exposes without client checks). Delegates bump `membership_revision` in-txn (probed 1→2→3); impact capped at undetected lost intent, no corruption (security 57/57 probes). **Trigger for follow-up CAS slice: household gains multi-writer pref editing or enters the sync matrix.** Also G2 Optionals: leave-with-no-household and join-while-already-in report `changed=True` (delegate truth; wire-reachable no-ops — consider changed=False); share-prefs dict lacks cardinality cap (#46 lesson, strings capped at 40); `_household_mutation_response` truncates affected_ids without the plan.py "N rows affected" wording; create caps name 120 vs response cap 160 (legacy >160-char name 500s GET — pre-existing exposure); household `request_hash` composition lacks a digest pin (savings family has one); `db.create_household` doesn't bump creator data_revision (legacy page compensates with q.bump_db_version; inert — unsynced surface); HouseholdPage busyScope single-slot allows concurrent per-member kicks (harmless); kickHouseholdMember skips encodeURIComponent (typed number, no behavior delta); non-owner invite regeneration = legacy parity nuisance-DoS inside trust boundary; last-member dissolution emits no `DELETE households` audit row | Required→waived (decision 9) / Optional | ruled + filed 2026-10-04 (G2 four-gate team; arch ruling accepted, security Required resolved by explicit waiver) |
 | 54 | **SUPERSEDED for both settings PATCHes by NJO-10 (2026-12-27)**: they now require If-Match with the revision of the last GET (428/409), and check, write and bump share one transaction, which also closes the "spans 3 txns" Optional below. rates-refresh keeps the waiver: it sends no client values. **G3 revision ruling (decision 10)**: settings PATCH + rates-refresh carry Idempotency-Key but no client CAS — decision-9 waiver EXTENDED to the settings surface (single-writer data, `data_revision` bumped server-side in the wrapper write flow, same family precedent; same follow-up trigger class). Also G3 Optionals from four gates: rates dict cardinality cap missing (bounded in practice — service rejects non-supported codes, ≤11); display_name response field intentionally UNcapped (good direction vs household #53 500 — pin the asymmetry with a comment); SettingsPage cleared-rate input falls to generic 422 (server truth still surfaces; client polish); over-projection-fails-loud property untested (one-line model_validate canary pin would lock it); pin `_SETTINGS_VIEW_KEYS ⊇ _BOOTSTRAP_KEYS` superset invariant (arch ruling: keep the explicit allowlist model, do NOT derive from _BOOTSTRAP_KEYS — would invert layering); SettingsPage self-fetches CSRF via client.session() instead of the shell csrfToken prop (only page with a second token source — stale after shell re-login); refresh merge lacks isfinite re-check (pathological provider Infinity could enter stored map via legacy filter; contained by _valid_rate/get_rates); settings.update spans 3 txns (save_settings → update_user_display_name → bump; mid-batch failure engine-safe via post-commit latch but partially applied — combined delegate would be atomic); rates key allowlist gap at projection (stored currency_rates keys merge into GET rates unvalidated — legacy/sync-planted "FOOBAR" reflects; filter to SUPPORTED_CURRENCIES at projection); no magnitude bound on manual rates (1e308 accepted, overflows own money views; legacy parity; sanity clamp); refresh-failure message drops legacy trailing "Check your internet connection and try again." (decision-7-pinned first sentence only); naive-UTC rates_updated_at without designator; openapi docstrings mention credential words in prose | Required→waived (decision 10) / Optional/Nit | ruled + filed 2026-10-04 (G3 four-gate team; code-reviewer Required #1 EUR-rates-defect FIXED + RESOLVED-confirmed pre-commit) |
 | 55 | G5 rewards: achieved custom-milestone progress bar renders un-coalesced live progress (legacy st.progress coalesces achieved→1.0 — client `ratio={achieved ? 1 : progress}` or server-side coalesce + pin); legacy standalone bonus banners unrendered ("🎁 Milestone bonus active this month" + queued-future-month caption — desktop shows only the inline "incl. +€X"); nits: test comment claims Z-suffix earned_at (SQLite strips tz — naive ISO, replace is a no-op), `tags=["rewards"]` cosmetic vs siblings, client.test.ts mock catalog_total 42 vs real 41; verifier-noted unpinned behaviors (next_hint exhaustion, best>current streak, custom fun_categories pool, saver_* % hints, cap-then-filter quirk, NaN fun_money guard) | Optional/Nit | achieved-progress coalescing RESOLVED @60c297a; bonus banners + nits still open; plus QA-4: 405 pin missing for PATCH on /rewards; was: filed 2026-10-04 (G5 verifier + code-reviewer) |
-| 56 | **Wave 3 formal security gate PASSED (2026-10-04; auditors A+B both "No Critical or Required findings")**. Auditor A (sessions/CSRF/transport): 50-path route matrix — 36/36 mutating route-methods carry auth+CSRF; 21 GETs authed; /health nonsecret; sessions 256-bit token_urlsafe + monotonic TTL + hmac compare; exchange single-use bootstrap consumed atomically post-credentials; bcrypt cost 12 + dummy-hash timing defense + 5/60s login throttle; static traversal 8-encoding-proof; no CORS surface; hard-bound 127.0.0.1 + SO_EXCLUSIVEADDRUSE. Auditor B (authz/secrets/envelope/idempotency/injection): 62 cross-user probes 0 failures (expense/budget/term/dashboard/undo/audit/rewards/import all principal-scoped); settings canaries (smtp/gh/ai/imap enc + alert_email) leak NOWHERE incl. mobile /api/v2/bootstrap; **old Wave-2.5 finding (api.py raw HTTPException) RESOLVED in current tree** — domain/errors.py handlers registered on both apps, drift-guarded by test_error_envelope.py; idempotency: unique (actor,operation,key), key caps re-verified, NaN walled at transport, garbage replay → 409 UNKNOWN, no forbidden delegate patterns in consumers; injection: no client-influenced SQL, safe_load only, linear regexes, no shell=True, OCR loopback-validated. Gate Optionals: (A1) public /openapi.json + /docs + /redoc disclose schema to local processes — disable or session-gate; (A2) dead bearer channel fails closed (Device.id UUID vs int-only principal() → 422 always; require_csrf bearer branch unreachable — remove or support UUIDs); (A3) Cache-Control: no-store missing on authed GETs beyond /session + /bootstrap; (A4) no Host-header allowlist (DNS-rebinding defense-in-depth; safe today via cookie host-scoping + nonsecret unauth surface); (A5) registration username/email enumeration via distinct messages (auth.py:132-135; generic message or throttle; **the desktop sign-up has both @NJO-49**, the legacy page is unchanged); (A6) password change doesn't invalidate live sessions (**RESOLVED for desktop sessions @NJO-48**; a legacy browser session still stays signed in); (B1) atomic_update_setting_json interpolates `column` into SQL — safe (4 hardcoded call sites) but add identifier allowlist; (B2) dashboard/import garbage stored replay → raw RuntimeError 500 vs siblings' typed 409 UNKNOWN (on_unknown=None documented); (B3) = #49 TERM_RESTORE_OPERATION naming (dup) | gate passed; Optionals filed 2026-10-04 (Wave 3 auditors A+B) |
+| 56 | **Wave 3 formal security gate PASSED (2026-10-04; auditors A+B both "No Critical or Required findings")**. Auditor A (sessions/CSRF/transport): 50-path route matrix — 36/36 mutating route-methods carry auth+CSRF; 21 GETs authed; /health nonsecret; sessions 256-bit token_urlsafe + monotonic TTL + hmac compare; exchange single-use bootstrap consumed atomically post-credentials; bcrypt cost 12 + dummy-hash timing defense + 5/60s login throttle; static traversal 8-encoding-proof; no CORS surface; hard-bound 127.0.0.1 + SO_EXCLUSIVEADDRUSE. Auditor B (authz/secrets/envelope/idempotency/injection): 62 cross-user probes 0 failures (expense/budget/term/dashboard/undo/audit/rewards/import all principal-scoped); settings canaries (smtp/gh/ai/imap enc + alert_email) leak NOWHERE incl. mobile /api/v2/bootstrap; **old Wave-2.5 finding (api.py raw HTTPException) RESOLVED in current tree** — domain/errors.py handlers registered on both apps, drift-guarded by test_error_envelope.py; idempotency: unique (actor,operation,key), key caps re-verified, NaN walled at transport, garbage replay → 409 UNKNOWN, no forbidden delegate patterns in consumers; injection: no client-influenced SQL, safe_load only, linear regexes, no shell=True, OCR loopback-validated. Gate Optionals: (A1) public /openapi.json + /docs + /redoc disclose schema to local processes — disable or session-gate; (A2) dead bearer channel fails closed (Device.id UUID vs int-only principal() → 422 always; require_csrf bearer branch unreachable — remove or support UUIDs); (A3) Cache-Control: no-store missing on authed GETs beyond /session + /bootstrap; (A4) no Host-header allowlist (DNS-rebinding defense-in-depth; safe today via cookie host-scoping + nonsecret unauth surface); (A5) registration username/email enumeration via distinct messages (auth.py:132-135; generic message or throttle; **RESOLVED for the desktop @NJO-49**); (A6) password change doesn't invalidate live sessions (**RESOLVED for the desktop @NJO-48**); (B1) atomic_update_setting_json interpolates `column` into SQL — safe (4 hardcoded call sites) but add identifier allowlist; (B2) dashboard/import garbage stored replay → raw RuntimeError 500 vs siblings' typed 409 UNKNOWN (on_unknown=None documented); (B3) = #49 TERM_RESTORE_OPERATION naming (dup) | gate passed; the open Optionals are in NJO-61 since 2026-12-28; the later routes are checked in NJO-15; was: filed 2026-10-04 (Wave 3 auditors A+B) |
 | 57 | **Wave 6 dashboard+travel pins regenerated @4d65f09 (62 tests); travel wire defects FIXED @99c2caf** ('nan' envelope_currency → 'EUR' via _currency() helper; totals now full-frame, limit caps rows only — legacy evidence app_pages/travel.py:161/179/193-198/215; RED-first, gate PASS). Remaining Wave-6 findings filed: dashboard created_at Z-suffix lost after PATCH (SQLite tz strip on reload; create keeps Python-side Z, updated_at re-set keeps Z — wire-shape inconsistency, candidate fix slice); dashboards have NO undo integration (services/undo.py zero dashboard refs; DELETE not undoable — design decision needed); drafts endpoint is STATELESS (generator only, no persistence/lifecycle — persisted-drafts would be a feature slice); drafts validate current_definition BEFORE the generator (broken layout 422s instead of reaching NEEDS_CLARIFICATION fallback — cosmetic); comparison/sort.direction exact-match enums while visualization/format accept aliases (frontend must send exact — flagged); test-file nits (unproven case-order comment, depth-comment arithmetic, _tmp_root vs tmp_path, 5× response.json()); _currency '' falsy-edge divergence vs dest_currency (unreachable today); >50-trip headline-vs-page paging note | Optional/Nit | created_at Z-suffix RESOLVED @1e05f3c (naive-UTC majority convention); dashboards-undo design + persisted-drafts feature + current_definition ordering + enum case asymmetry still open; was: filed 2026-10-04 (Wave 6 gates + fix gate) |
 
-| 58 | **2026-10-04/05 batch wave record**: P1 @4742a7a · P2 @60c297a · P3 @1e05f3c · mobile #44 @989b9b9 · W7-T trip mutations @969f238 · foundation pins @add1031. QA verification swarm (8 scoped agents, QA-1…8): ALL CLEAN — zero refuted claims against any committed slice (G2/G3/G4/G5/Wave-3/Wave-6/docs/cross-slice each independently re-verified incl. live probes). **New Optionals filed this wave**: (a) travel residual read-brick class — TravelTrip envelope_currency/dest_currency caps 12 vs sync accepting 500 (sync's currency vocab check fires only on literal `currency` field), TravelTrip.id cap 64 vs sync client-minted unlimited (probe-pinned 500-char dest_currency → GET 500; sync-input-hardening class); (b) foundation migration coverage gap — _migrate add-lists omit is_deleted/deleted_at (expenses/income/savings/savings_accounts), savings_accounts.updated_at, trips participants/checklist json for very-old installs (gate statically confirmed; runtime 'no such column' risk); (c) post_monthly_interest soft-deleted marker rows suppress their month's posting forever (already-check ignores is_deleted while posted_val excludes deleted rows); (d) live-settle pin family should pin unconditionally-future maturities (convention; one test fixed @4742a7a); (e) interest queries lack (user_id, goal_name, date) composite index (desktop-scale trivial); (f) travel verifier's 7 uncovered behaviors (update-path >200 service-guard wording, empty-update message pin, participants stored-not-rendered pin, checklist junk-drop pin, cached-replay-after-out-of-band-delete, limit×mutation, 409 UNKNOWN latch pin); (g) W7-T misc — create accepts envelope_amount/currency that sync PATTERN-01 silently reprices, TravelPage UTC-vs-local +30/+37 drift, dest_currency selectbox + geocode flow absent from desktop create form (parity delta), markdown asterisks rendered literally, operation-scoped key-reuse docstring, read/write cap-consistency assertion test; (h) Wave-3 gate Optionals A1-A6/B1-B2 remain open (openapi/docs exposure, dead bearer channel, Cache-Control, Host allowlist, registration enumeration, password-change session invalidation, atomic_update_setting_json identifier allowlist, dashboard/import garbage-replay 500) | record + Optional | filed 2026-10-05 (wave gates + QA swarm) |
+| 58 | **2026-10-04/05 batch wave record**: P1 @4742a7a · P2 @60c297a · P3 @1e05f3c · mobile #44 @989b9b9 · W7-T trip mutations @969f238 · foundation pins @add1031. QA verification swarm (8 scoped agents, QA-1…8): ALL CLEAN — zero refuted claims against any committed slice (G2/G3/G4/G5/Wave-3/Wave-6/docs/cross-slice each independently re-verified incl. live probes). **New Optionals filed this wave**: (a) travel residual read-brick class — TravelTrip envelope_currency/dest_currency caps 12 vs sync accepting 500 (sync's currency vocab check fires only on literal `currency` field), TravelTrip.id cap 64 vs sync client-minted unlimited (probe-pinned 500-char dest_currency → GET 500; sync-input-hardening class); (b) foundation migration coverage gap — _migrate add-lists omit is_deleted/deleted_at (expenses/income/savings/savings_accounts), savings_accounts.updated_at, trips participants/checklist json for very-old installs (gate statically confirmed; runtime 'no such column' risk); (c) post_monthly_interest soft-deleted marker rows suppress their month's posting forever (already-check ignores is_deleted while posted_val excludes deleted rows); (d) live-settle pin family should pin unconditionally-future maturities (convention; one test fixed @4742a7a); (e) interest queries lack (user_id, goal_name, date) composite index (desktop-scale trivial); (f) travel verifier's 7 uncovered behaviors (update-path >200 service-guard wording, empty-update message pin, participants stored-not-rendered pin, checklist junk-drop pin, cached-replay-after-out-of-band-delete, limit×mutation, 409 UNKNOWN latch pin); (g) W7-T misc — create accepts envelope_amount/currency that sync PATTERN-01 silently reprices, TravelPage UTC-vs-local +30/+37 drift, dest_currency selectbox + geocode flow absent from desktop create form (parity delta), markdown asterisks rendered literally, operation-scoped key-reuse docstring, read/write cap-consistency assertion test; (h) Wave-3 gate Optionals A1-A6/B1-B2 remain open (openapi/docs exposure, dead bearer channel, Cache-Control, Host allowlist, registration enumeration, password-change session invalidation, atomic_update_setting_json identifier allowlist, dashboard/import garbage-replay 500) | record + Optional | **Update 2026-12-28:** (a) the currency lengths are fixed by PR 41, the id length is in PR 47; (g) the currency choice and the place search are done @NJO-45; (h) see #56 and NJO-61. (b) to (f) were not checked again; was: filed 2026-10-05 (wave gates + QA swarm) |
 | 59 | **Sync evidence refreshed 2026-12-28 (NJO-8, NJO-22); replaces the earlier "sync matrix ALL-PASS" claim.** That claim missed three defects: unknown fields were rejected although the sync law requires forwarding; rows of a lost response were not sent again; stale edits after the first 500 queued changes overwrote PC edits. All three are fixed. The matrix, its limits (v3 is only simulated by its version number, no physical phone) and the recorded traffic are in `mobile/sync-transport.md` | Required (sync) | RESOLVED: `tests/test_sync_unknown_fields.py`, `tests/test_sync_cursor.py`, `protocol/golden/sync_matrix.json` + `mobile/core/test/sync.matrix.test.ts` |
 
 ## Pre-5D reviewer Optionals (filed pre-incident, still open)
@@ -404,5 +475,5 @@ in visible window; Volsnap shadow-copy deletions at 22:50; no admin access to
 investigate further. Salvage: `Temp\zcode_5d_salvage_full` (136 MB — disk survivors,
 3 rollout transcripts, session DB, artifacts). Recovery workspace:
 `Temp\zcode_5d_rebuild` (event extraction + reconstruction scripts + probes).
-**User action items: push `restore/main` to origin (auth pending); admin-level
-deleter investigation.**
+**User action items: push `restore/main` to origin (done 2026-12-27); admin-level
+deleter investigation (no recorded result).**

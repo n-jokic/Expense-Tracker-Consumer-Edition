@@ -1,12 +1,14 @@
 # Architecture Overview — Expense Tracker Consumer Edition
 
-> **Entry:** `app.py` (226) → `app_pages/*` (18 pages). **Persistence:** `db.py` (2586) + SQLCipher + `queries.py` versioned cache. **Domain:** `utils.py` (731), `finance.py`, `rates.py`. Read this first — one page to orient any agent.
+> **Entry:** `app.py` → `app_pages/*` for the Streamlit app, `launcher.py --desktop` → `server/desktop/app.py` + `desktop_ui/` for the desktop app. **Writes:** `services/`. **Persistence:** `db.py` + SQLCipher + `queries.py` versioned cache. **Domain:** `domain/`, `utils.py`, `finance.py`, `rates.py`. Read this first — one page to orient any agent.
+>
+> Sections 6 and 7 describe only the Streamlit app.
 
 ---
 
 ## 1. What This App Is
 
-Single-user-first **personal finance tracker** (Streamlit) that later grew household sharing and phone sync — but still runs as a **single-process monolith** on a home LAN or a small Docker+Caddy host. All data lives in one SQLite file (SQLCipher-encrypted by default); Streamlit renders the shell and 18 pages; a FastAPI sidecar and an MCP stdio server expose the same DB to phones and AI agents. No microservices, no message bus, no ORM migrations framework — plain SQLAlchemy declarative models with ad-hoc `init_db` migration.
+Single-user-first **personal finance tracker** (Streamlit) that later grew household sharing and phone sync — and runs on one PC in a home LAN or on a small Docker+Caddy host. All data lives in one SQLite file (SQLCipher-encrypted by default). Streamlit renders the default app; a React desktop app with a loopback API is in preview; a FastAPI service and an MCP server expose the same DB to phones and AI agents. No microservices, no message bus, no ORM migrations framework — plain SQLAlchemy declarative models with ad-hoc `init_db` migration.
 
 **Primary jobs:** log expenses/income, budgets & fun/travel pools, savings/loans/portfolio, bank/PDF/OCR import, forecasting & insights, notifications, phone sync, MCP & GitHub backup.
 
@@ -16,7 +18,8 @@ Single-user-first **personal finance tracker** (Streamlit) that later grew house
 
 ```text
 Browser ──► Streamlit :8501 (app.py + app_pages/*)
-Phone PWA ─► FastAPI  :8502 (api.py /api/v2/sync) ─┐
+Desktop window (pywebview) ─► server/desktop on 127.0.0.1, free port ─► services/
+Phone app (Expo) ─► FastAPI :8502 (api.py /api/v2/sync) ─┐
 OpenClaw  ─► MCP stdio (mcp_server.py)             ├─► same SQLite file
 Streamlit ─► market_data / github_backup threads ──┘
                                             │
@@ -33,11 +36,12 @@ Streamlit ─► market_data / github_backup threads ──┘
 | Layer | Files | Owns |
 |-------|-------|------|
 | **L0 Infra** | `Dockerfile, compose.yaml, Caddyfile, .streamlit/config.toml, requirements.txt` | Build, host, TLS |
-| **L1 Persistence** | `db.py, queries.py, crypto.py, app_paths.py` | 18 tables, SQLCipher+Fernet, WAL, `data_revision`, cache |
+| **L1 Persistence** | `db.py, queries.py, crypto.py, app_paths.py` | 30 tables, SQLCipher+Fernet, WAL, `data_revision`, cache |
 | **L2 Domain Core** | `utils.py, finance.py, rates.py, gamification.py, notifications.py` | Categories, currencies, math, rules |
-| **L3 Ingestion** | `bank_import.py, pdf_import.py, ocr.py` | Normalize → review → persist |
-| **L4 Intelligence** | `forecasting.py, insights.py, llm.py, market_data.py` | Forecast, anomalies, Ask |
-| **L5 UI** | `app_pages/*`, `app.py` | Forms, tables, navigation, sidebar |
+| **L2b Services** | `services/*`, `domain/*` | Every write: one transaction, audit, idempotency keys, revision checks |
+| **L3 Ingestion** | `bank_import.py, pdf_import.py, ingestion/*, ocr.py` | Normalize → review → persist |
+| **L4 Intelligence** | `forecasting.py, ml/*, ai/*, insights.py, llm.py, market_data.py` | Forecast, anomalies, Ask |
+| **L5 UI** | `app_pages/*`, `app.py`, `ui/*`; `desktop_ui/*` with `server/desktop/*` | Forms, tables, navigation |
 | **L6 Connectivity** | `api.py, sync_core.py`, household | Pairing, sync, sharing |
 | **L7 Surfaces** | `mcp_server.py, github_backup.py` | Agent & backup integrations |
 
