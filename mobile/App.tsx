@@ -5,7 +5,7 @@
  */
 import React, { useState } from "react";
 import {
-  Alert, Button, KeyboardAvoidingView, Modal, Platform, ScrollView,
+  Alert, KeyboardAvoidingView, Modal, Platform, ScrollView,
   StyleSheet, Text, TextInput, View,
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
@@ -20,11 +20,16 @@ import { monthBounds } from "./core/src/periods";
 import { expenseSummary } from "./core/src/summary";
 import { pyRound } from "./core/src/money";
 import { useThemeColors } from "./src/theme";
+import { Button, Panel, Row } from "./src/ui";
 
 const MONTH_NAMES = [
   "January", "February", "March", "April", "May", "June", "July",
   "August", "September", "October", "November", "December",
 ];
+const MODES = [
+  ["expense", "Expense"], ["income", "Income"], ["savings", "Savings"],
+  ["account", "Term"], ["loan", "Loan"], ["holding", "Asset"],
+] as const;
 function shiftMonth(iso: string, delta: number): string {
   let [y, m] = iso.split("-").map(Number);
   m += delta;
@@ -78,11 +83,6 @@ export default function App() {
     loans: loans.map((l) => ({ principal_eur: l.principalEur })),
     holdings: holdings.map((h) => ({ cost_eur: h.costEur })),
   });
-  const goalMap = new Map<string, number>();
-  for (const s of savings) {
-    goalMap.set(s.goalName, (goalMap.get(s.goalName) || 0) + s.amountEur);
-  }
-  const goalBalances = [...goalMap].map(([goal, balance]) => ({ goal, balance }));
   const inMonthIncomes = incomes.filter((i) => {
     const d = i.createdAt.slice(0, 10);
     return d >= bounds.start && d < bounds.end;
@@ -362,9 +362,7 @@ export default function App() {
       style={{ flex: 1 }}
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
-      <View style={[st.wrap, { backgroundColor: colors.background }]}>
-        <Text accessibilityRole="header" style={[st.h1, { color: colors.text }]}>Hi, {account.name}</Text>
-        <Text style={[st.muted, { color: colors.muted }]}>Offline-first ledger · PC sync ready</Text>
+      <ScrollView keyboardShouldPersistTaps="handled" style={{ backgroundColor: colors.background }} contentContainerStyle={st.wrap}>
         {error && <Text style={{ color: colors.danger }}>{error}</Text>}
 
         <View style={st.monthNav}>
@@ -372,56 +370,28 @@ export default function App() {
           <Text style={[st.month, { color: colors.text }]}>{monthLabel}</Text>
           <Button title="›" accessibilityLabel="Next month" onPress={() => setMonthCursor(shiftMonth(bounds.start.slice(0, 7), 1))} />
         </View>
-        <View style={[st.summary, { backgroundColor: colors.surface, borderColor: colors.border }]}>
-          <Text style={[st.summaryLine, { color: colors.text }]}>Spent €{summary.spent_eur.toFixed(2)}</Text>
-          <Text style={[st.summaryLine, { color: summary.net_eur >= 0 ? colors.success : colors.danger }]}>
-            Net {summary.net_eur >= 0 ? "+" : "−"}€{Math.abs(summary.net_eur).toFixed(2)}
-          </Text>
-          <Text style={[st.muted, { color: colors.muted }]}>Unallocated €{unallocated.unallocated_eur.toFixed(2)}</Text>
-          {goalBalances.length > 0 && (
-            <Text style={[st.muted, { color: colors.muted }]}>
-              Goals: {goalBalances.map((g) => `${g.goal} €${g.balance.toFixed(2)}`).join(" · ")}
+        <Panel>
+          <View style={st.monthNumbers}>
+            <Text style={[st.summaryLine, { color: colors.text }]}>Spent €{summary.spent_eur.toFixed(2)}</Text>
+            <Text style={[st.summaryLine, { color: summary.net_eur >= 0 ? colors.success : colors.danger }]}>
+              Net {summary.net_eur >= 0 ? "+" : "−"}€{Math.abs(summary.net_eur).toFixed(2)}
             </Text>
-          )}
-          {summary.top_category && (
-            <Text style={[st.muted, { color: colors.muted }]}>Top: {summary.top_category.category}{" "}
-              €{summary.top_category.amount_eur.toFixed(2)}</Text>
-          )}
+          </View>
+          <Text style={{ color: colors.muted }}>Unallocated €{unallocated.unallocated_eur.toFixed(2)}</Text>
           {(monthCursor !== null) && (
-            <Text accessibilityRole="button" accessibilityLabel="Back to current month" style={[st.muted, { color: colors.blue }]} onPress={() => setMonthCursor(null)}>Back to current month</Text>
+            <Text accessibilityRole="button" accessibilityLabel="Back to current month" style={{ color: colors.primary }} onPress={() => setMonthCursor(null)}>Back to current month</Text>
           )}
-        </View>
+        </Panel>
 
-        <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={st.modeRow}>
-          <Button
-            title={mode === "expense" ? "● Expense" : "Expense"}
-            onPress={() => setMode("expense")}
-          />
-          <Button
-            title={mode === "income" ? "● Income" : "Income"}
-            onPress={() => setMode("income")}
-          />
-          <Button
-            title={mode === "savings" ? "● Savings" : "Savings"}
-            onPress={() => setMode("savings")}
-          />
-          <Button
-            title={mode === "account" ? "● Term" : "Term"}
-            onPress={() => setMode("account")}
-          />
-          <Button
-            title={mode === "loan" ? "● Loan" : "Loan"}
-            onPress={() => setMode("loan")}
-          />
-          <Button
-            title={mode === "holding" ? "● Asset" : "Asset"}
-            onPress={() => setMode("holding")}
-          />
-        </ScrollView>
-        <View style={[st.form, { backgroundColor: colors.surface, borderColor: colors.border }]}>
+        <Panel title="Add an entry">
+          <View style={st.modeRow}>
+            {MODES.map(([value, label]) => (
+              <Button key={value} title={label} selected={mode === value} onPress={() => setMode(value)} />
+            ))}
+          </View>
           <TextInput
             accessibilityLabel="Amount in euros"
-            style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.background }]}
+            style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.field }]}
             placeholder={
               mode === "expense" ? "Amount (EUR)" :
               mode === "income" ? "Amount received (EUR)" :
@@ -440,7 +410,7 @@ export default function App() {
           ) : (
             <TextInput
               accessibilityLabel="Expense category"
-              style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.background }]}
+              style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.field }]}
               placeholder="Category"
               placeholderTextColor={colors.muted}
               value={category}
@@ -450,68 +420,69 @@ export default function App() {
           ))}
           <TextInput
             accessibilityLabel={mode === "expense" ? "Expense note" : mode === "income" ? "Income source" : mode === "holding" ? "Asset symbol" : mode === "loan" ? "Loan name" : "Goal or account name"}
-            style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.background }]}
+            style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.field }]}
             placeholder="Note (optional)"
             placeholderTextColor={colors.muted}
             value={note}
             onChangeText={setNote}
           />
-          <Button title={mode === "account" ? "Open" : mode === "loan" ? "Add loan" : mode === "holding" ? "Add asset" : mode === "savings" ? "Move" : mode === "income" ? "Log income" : "Log"} onPress={submitLedger} />
-        </View>
-        <ScrollView style={st.list}>
+          <Button kind="primary" title={mode === "account" ? "Open" : mode === "loan" ? "Add loan" : mode === "holding" ? "Add asset" : mode === "savings" ? "Move" : mode === "income" ? "Log income" : "Log"} onPress={submitLedger} />
+        </Panel>
+        <Panel title="Expenses">
           {inMonth.length === 0 && (
-            <Text style={[st.muted, { color: colors.muted }]}>Nothing logged this month.</Text>
+            <Text style={{ color: colors.muted }}>Nothing logged this month.</Text>
           )}
           {[...inMonth].reverse().map((e) => (
-            <Text key={e.id} accessibilityRole="button" style={[st.row, { color: colors.text, borderBottomColor: colors.border }]} onPress={() => openEditor("expense", e.id)}>
-              €{e.amountEur.toFixed(2)}{e.category ? ` · ${e.category}` : ""}
-              {e.note ? ` — ${e.note}` : ""}
+            <Row key={e.id} name={e.note || e.category || "Expense"} value={`€${e.amountEur.toFixed(2)}`}
+                 note={`${e.createdAt.slice(0, 10)}${e.note && e.category ? ` · ${e.category}` : ""}`}
+                 onPress={() => openEditor("expense", e.id)}>
               {rejected.filter((r) => r.table === "expenses" && r.id === e.id).map((r) => (
-                <Text key={r.id} style={{ color: colors.danger }}>{`\n`}Not accepted by the PC: {r.error}. Tap to correct.</Text>
+                <Text key={r.id} style={{ color: colors.danger }}>Not accepted by the PC: {r.error}. Tap to correct.</Text>
               ))}
-            </Text>
+            </Row>
           ))}
-          {inMonthIncomes.length > 0 && (
-            <Text style={[st.section, { color: colors.muted }]}>Income</Text>
-          )}
-          {[...inMonthIncomes].reverse().map((i) => (
-            <Text key={i.id} accessibilityRole="button" style={[st.row, { color: colors.success, borderBottomColor: colors.border }]} onPress={() => openEditor("income", i.id)}>
-              +€{i.amountEur.toFixed(2)} · {i.source}
-            </Text>
-          ))}
-          {accounts.length > 0 && (
-            <Text style={[st.section, { color: colors.muted }]}>Term accounts</Text>
-          )}
-          {[...accounts].reverse().map((a) => (
-            <Text key={a.id} accessibilityRole="button" style={[st.row, { color: colors.text, borderBottomColor: colors.border }, a.status === "closed" && st.closed]} onPress={() => openEditor("account", a.id)}>
-              €{a.amountEur.toFixed(2)} → {a.goalName}{a.status === "closed" ? " (closed)" : ""}
-            </Text>
-          ))}
-          {loans.length > 0 && (
-            <Text style={[st.section, { color: colors.muted }]}>Loans</Text>
-          )}
-          {loans.map((l) => (
-            <Text key={l.id} accessibilityRole="button" style={[st.row, { color: colors.danger, borderBottomColor: colors.border }]} onPress={() => openEditor("loan", l.id)}>
-              −€{l.principalEur.toFixed(2)} · {l.name}
-            </Text>
-          ))}
-          {holdings.length > 0 && (
-            <Text style={[st.section, { color: colors.muted }]}>Assets (cost basis)</Text>
-          )}
-          {holdings.map((h) => (
-            <Text key={h.id} accessibilityRole="button" style={[st.row, { color: colors.text, borderBottomColor: colors.border }]} onPress={() => openEditor("holding", h.id)}>
-              {h.symbol} · €{h.costEur.toFixed(2)}
-            </Text>
-          ))}
-          {inMonthSavings.length > 0 && (
-            <Text style={[st.section, { color: colors.muted }]}>Savings moves</Text>
-          )}
-          {[...inMonthSavings].reverse().map((s) => (
-            <Text key={s.id} accessibilityRole="button" style={[st.row, { color: colors.text, borderBottomColor: colors.border }]} onPress={() => openEditor("savings", s.id)}>
-              {s.amountEur >= 0 ? "+" : "−"}€{Math.abs(s.amountEur).toFixed(2)} → {s.goalName}
-            </Text>
-          ))}
-        </ScrollView>
+        </Panel>
+        {inMonthIncomes.length > 0 && (
+          <Panel title="Income">
+            {[...inMonthIncomes].reverse().map((i) => (
+              <Row key={i.id} name={i.source} note={i.createdAt.slice(0, 10)} value={`+€${i.amountEur.toFixed(2)}`} tone="success"
+                   onPress={() => openEditor("income", i.id)} />
+            ))}
+          </Panel>
+        )}
+        {inMonthSavings.length > 0 && (
+          <Panel title="Savings moves">
+            {[...inMonthSavings].reverse().map((s) => (
+              <Row key={s.id} name={s.goalName} note={s.createdAt.slice(0, 10)}
+                   value={`${s.amountEur >= 0 ? "+" : "−"}€${Math.abs(s.amountEur).toFixed(2)}`}
+                   onPress={() => openEditor("savings", s.id)} />
+            ))}
+          </Panel>
+        )}
+        {accounts.length > 0 && (
+          <Panel title="Term accounts">
+            {[...accounts].reverse().map((a) => (
+              <Row key={a.id} name={a.goalName} note={a.status === "closed" ? "closed" : undefined}
+                   value={`€${a.amountEur.toFixed(2)}`} tone={a.status === "closed" ? "muted" : undefined}
+                   onPress={() => openEditor("account", a.id)} />
+            ))}
+          </Panel>
+        )}
+        {loans.length > 0 && (
+          <Panel title="Loans">
+            {loans.map((l) => (
+              <Row key={l.id} name={l.name} value={`−€${l.principalEur.toFixed(2)}`} tone="danger"
+                   onPress={() => openEditor("loan", l.id)} />
+            ))}
+          </Panel>
+        )}
+        {holdings.length > 0 && (
+          <Panel title="Assets, cost basis">
+            {holdings.map((h) => (
+              <Row key={h.id} name={h.symbol} value={`€${h.costEur.toFixed(2)}`} onPress={() => openEditor("holding", h.id)} />
+            ))}
+          </Panel>
+        )}
 
         <Modal visible={editing !== null} transparent animationType="slide">
           <View style={st.sheetWrap}>
@@ -520,11 +491,11 @@ export default function App() {
                 Edit {editing?.kind === "expense" ? "expense" : editing?.kind === "income" ? "income" : editing?.kind === "savings" ? "savings move" : editing?.kind === "account" ? "term account" : editing?.kind}
               </Text>
               {editing?.kind === "holding" ? (
-                <Text style={[st.muted, { color: colors.muted }]}>Edit quantity and cost basis on desktop to preserve the original position and currency.</Text>
+                <Text style={{ color: colors.muted }}>Edit quantity and cost basis on desktop to preserve the original position and currency.</Text>
               ) : (
                 <TextInput
                   accessibilityLabel="Edit amount in euros"
-                  style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.background }]}
+                  style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.field }]}
                   placeholder="Amount (EUR)"
                   placeholderTextColor={colors.muted}
                   keyboardType="decimal-pad"
@@ -536,7 +507,7 @@ export default function App() {
                 <CategoryPicker label="Edit expense category" value={editLabel} categories={categories} onChange={setEditLabel} />
               ) : <TextInput
                 accessibilityLabel="Edit record label"
-                style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.background }]}
+                style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.field }]}
                 placeholder={editing?.kind === "expense" ? "Category" : editing?.kind === "income" ? "Source" : editing?.kind === "savings" ? "Goal" : editing?.kind === "holding" ? "Symbol" : editing?.kind === "loan" ? "Loan name" : "Goal / deposit name"}
                 placeholderTextColor={colors.muted}
                 value={editLabel}
@@ -546,7 +517,7 @@ export default function App() {
               {editing?.kind === "expense" && (
                 <TextInput
                   accessibilityLabel="Edit expense note"
-                  style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.background }]}
+                  style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.field }]}
                   placeholder="Note"
                   placeholderTextColor={colors.muted}
                   value={editNote}
@@ -554,38 +525,32 @@ export default function App() {
                 />
               )}
               <View style={st.actions}>
-                <Button title="Save" onPress={saveEdit} />
-                <Button title="Delete" color={colors.danger} onPress={confirmDelete} />
+                <Button kind="primary" title="Save" onPress={saveEdit} />
+                <Button title="Delete" kind="danger" onPress={confirmDelete} />
                 <Button title="Cancel" onPress={() => setEditing(null)} />
               </View>
             </View>
           </View>
         </Modal>
         <StatusBar style={colors.dark ? "light" : "dark"} />
-      </View>
+      </ScrollView>
     </KeyboardAvoidingView>
   );
 }
 
 const st = StyleSheet.create({
-  wrap: { flex: 1, padding: 16, gap: 8 },
-  h1: { fontSize: 22, fontWeight: "700" },
-  muted: { opacity: 0.6 },
+  wrap: { flexGrow: 1, padding: 16, paddingTop: 4, gap: 12 },
+  h1: { fontSize: 20, fontWeight: "600" },
   input: {
-    width: "100%", borderWidth: 1, borderRadius: 8,
-    paddingHorizontal: 10, paddingVertical: 8,
+    width: "100%", minHeight: 44, borderWidth: 1, borderRadius: 8,
+    paddingHorizontal: 12, paddingVertical: 8,
   },
-  form: { borderWidth: 1, borderRadius: 14, padding: 12, gap: 8 },
   actions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
-  list: { marginTop: 8 },
-  row: { paddingVertical: 9, fontSize: 16, borderBottomWidth: StyleSheet.hairlineWidth },
   monthNav: { flexDirection: "row", alignItems: "center", gap: 12 },
   month: { fontSize: 17, fontWeight: "600", flexGrow: 1, textAlign: "center" },
-  summary: { flexDirection: "column", gap: 4, borderWidth: 1, borderRadius: 14, padding: 12 },
-  summaryLine: { fontSize: 16, fontWeight: "500" },
-  modeRow: { flexDirection: "row", gap: 8, paddingRight: 16 },
-  section: { fontWeight: "700", marginTop: 8, opacity: 0.7 },
-  closed: { opacity: 0.45 },
+  monthNumbers: { flexDirection: "row", justifyContent: "space-between" },
+  summaryLine: { fontSize: 18, fontWeight: "600" },
+  modeRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   sheetWrap: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.4)" },
-  sheet: { backgroundColor: "white", padding: 20, gap: 10, borderTopLeftRadius: 16, borderTopRightRadius: 16 },
+  sheet: { padding: 20, gap: 10, borderTopLeftRadius: 16, borderTopRightRadius: 16 },
 });

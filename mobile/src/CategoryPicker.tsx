@@ -14,7 +14,7 @@ export function CategoryPicker({ label, value, categories, onChange }: {
   return (
     <View>
       <Pressable accessibilityRole="button" accessibilityLabel={`${label}: ${value || "not chosen"}`}
-                 style={[st.field, { borderColor: known ? colors.border : colors.danger, backgroundColor: colors.background }]}
+                 style={[st.field, { borderColor: known ? colors.border : colors.danger, backgroundColor: colors.field }]}
                  onPress={() => setOpen(true)}>
         <Text style={{ color: value ? colors.text : colors.muted }}>{value || "Choose a category"} ▾</Text>
       </Pressable>
@@ -30,7 +30,7 @@ export function CategoryPicker({ label, value, categories, onChange }: {
               </Pressable>
             ))}
           </ScrollView>
-          <Text accessibilityRole="button" style={[st.name, st.row, { color: colors.blue }]} onPress={() => setOpen(false)}>Cancel</Text>
+          <Text accessibilityRole="button" style={[st.name, st.row, { color: colors.primary }]} onPress={() => setOpen(false)}>Cancel</Text>
         </SafeAreaView>
       </Modal>
     </View>

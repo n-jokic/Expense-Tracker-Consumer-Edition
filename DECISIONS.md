@@ -202,7 +202,7 @@
 
 ## ADR-024 — Mobile keeps Expo/React Native and uses five task-oriented tabs
 
-**Decision:** Retain Expo SDK 57 / React Native and organize the companion as Home, Track, Plan, Insights, and Data. The root provider remains the sole owner of encrypted persistence and sync. New screens derive from existing local records and the validated bootstrap rather than adding route-owned databases or state libraries.
+**Decision:** Retain Expo SDK 57 / React Native and organize the companion as Home, Activity, Plan, Wealth, and Insights, the same names as the desktop menu, with sync and security under Settings (until 2026-12-28: Home, Track, Plan, Insights, and Data). The root provider remains the sole owner of encrypted persistence and sync. New screens derive from existing local records and the validated bootstrap rather than adding route-owned databases or state libraries.
 
 **Alternatives considered:** Rewrite in Flutter/native; retain the two-tab walking skeleton; mirror every desktop page one-for-one; add Redux or another global-state package.
 

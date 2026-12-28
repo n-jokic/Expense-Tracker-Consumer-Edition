@@ -2,7 +2,8 @@
 
 Offline-first companion of the PC app, built with Expo SDK 57 / React Native.
 It keeps an encrypted copy of the ledger on the phone, and syncs with the PC on
-the same network. It has five tabs: Home, Track, Plan, Insights and Data.
+the same network. It has five tabs: Home, Activity, Plan, Wealth and Insights.
+The gear at the top right opens Settings (sync and security).
 
 **State:** experimental. The shared core and the sync client have automatic
 tests. The app was not tested on a physical phone yet (NJO-18). Active tasks are
@@ -51,7 +52,7 @@ starts only the development server.
 1. Start the PC app, so that the sync API runs on port 8502. The phone must be
    in the same network.
 2. In the PC app, open Settings, then Sync, and create a pairing code.
-3. In the phone app, open the Data tab, scan the QR code and tap Pair with this PC.
+3. In the phone app, tap the gear (Settings), scan the QR code and tap Pair with this PC.
    Then tap Pull from PC to copy your entries.
 
 The sync uses HTTPS. The QR code holds the certificate fingerprint of the PC,

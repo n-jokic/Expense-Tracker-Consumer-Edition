@@ -1,23 +1,20 @@
 import { useColorScheme } from "react-native";
 
-const accent = {
-  primary: "#0F3460",
-  danger: "#E94560",
-  success: "#00B050",
-  warning: "#F4A261",
-  blue: "#457B9D",
-  teal: "#2A9D8F",
+// The same colors as desktop_ui/src/styles.css.
+const light = {
+  background: "#F1F4F9", surface: "#FFFFFF", field: "#F6F8FC", border: "#DBE2ED",
+  text: "#172033", muted: "#586579",
+  primary: "#24509E", soft: "#E4ECFA", onPrimary: "#FFFFFF",
+  success: "#147D4B", warning: "#A85B00", danger: "#B4233C",
+};
+const dark: typeof light = {
+  background: "#0E1526", surface: "#16203A", field: "#0E1526", border: "#2D3A55",
+  text: "#E8EDF5", muted: "#AAB7CC",
+  primary: "#7EA8FF", soft: "#22315A", onPrimary: "#0E1526",
+  success: "#64D69B", warning: "#FFB86C", danger: "#FF8FA0",
 };
 
 export function useThemeColors() {
-  const dark = useColorScheme() === "dark";
-  return {
-    ...accent,
-    dark,
-    background: dark ? "#0D1520" : "#F5F7FA",
-    surface: dark ? "#172333" : "#FFFFFF",
-    text: dark ? "#F6F8FA" : "#172033",
-    muted: dark ? "#A8B3C2" : "#667085",
-    border: dark ? "#334155" : "#D7DEE8",
-  };
+  const isDark = useColorScheme() === "dark";
+  return { ...(isDark ? dark : light), dark: isDark };
 }
