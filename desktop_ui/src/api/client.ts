@@ -162,7 +162,7 @@ export type PlanResponse = {
 // Settings categories (NJO-14). Changes send the list `revision` as If-Match.
 export type SettingsCategory = {
   name: string; subcategories: string[]; reserved: boolean;
-  expense_count: number; recurring_count: number; budget_count: number;
+  expense_count: number; recurring_count: number; budget_count: number; purchase_count: number;
 };
 // Paired phones and sync conflicts (NJO-14). A resolve sends the conflict's
 // `revision` as If-Match.
