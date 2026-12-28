@@ -64,3 +64,33 @@ test('AI settings: no receipt upload control, and a stale window conflicts', asy
   const view = await page.request.get('/api/web/v1/settings/ai');
   expect(await view.text()).not.toContain(API_KEY);
 });
+
+test('display currency: pages convert, records keep the typed amount', async ({ page }) => {
+  await page.goto(`/#startup_secret=${STARTUP_SECRET}`);
+  await page.locator('input[autocomplete="username"]').fill(USERNAME);
+  await page.locator('input[type="password"]').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
+  const seeded = page.getByRole('article').filter({ hasText: 'Lidl test purchase' }).first();
+  await page.getByRole('link', { name: 'Activity', exact: true }).click();
+  await expect(seeded).toContainText('€12.50');
+
+  await page.getByRole('link', { name: 'Settings', exact: true }).click();
+  await page.getByLabel('Default display currency').selectOption('RSD');
+  await page.getByLabel('1 EUR = ? RSD').fill('100');
+  await page.getByRole('button', { name: 'Save settings' }).click();
+  await expect(page.getByRole('button', { name: 'Save settings' })).toBeDisabled();
+
+  await page.getByRole('link', { name: 'Activity', exact: true }).click();
+  await expect(seeded).toContainText('1,250 din (12.50 EUR)');
+  // A new start of the app reads the currency before it shows a page.
+  await page.reload();
+  await expect(seeded).toContainText('1,250 din (12.50 EUR)');
+
+  await page.getByRole('link', { name: 'Settings', exact: true }).click();
+  await page.getByLabel('Default display currency').selectOption('EUR');
+  await page.getByRole('button', { name: 'Save settings' }).click();
+  await expect(page.getByRole('button', { name: 'Save settings' })).toBeDisabled();
+  await page.getByRole('link', { name: 'Activity', exact: true }).click();
+  await expect(seeded).toContainText('€12.50');
+});

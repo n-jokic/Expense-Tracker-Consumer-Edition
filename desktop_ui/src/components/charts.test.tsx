@@ -96,9 +96,10 @@ describe('BarChart', () => {
           { label: '2026-08', value: 12, tone: 'warn' },
           { label: '2026-09', value: 8 },
         ]}
+        format={(value) => `${value.toFixed(2)}%`}
       />,
     );
-    expect(screen.getByRole('img', { name: /Savings rate by month: 2026-07 5\.00, 2026-08 12\.00, 2026-09 8\.00/ })).toBeInTheDocument();
+    expect(screen.getByRole('img', { name: /Savings rate by month: 2026-07 5\.00%, 2026-08 12\.00%, 2026-09 8\.00%/ })).toBeInTheDocument();
     const rects = container.querySelectorAll('rect');
     expect(rects).toHaveLength(3);
     expect(rects[1]).toHaveAttribute('fill', CHART_TONE_COLORS.warn);
@@ -139,7 +140,7 @@ describe('BarChart', () => {
       />,
     );
     expect(screen.getByRole('img', { name: /Savings rate by month/ }))
-      .toHaveAttribute('aria-label', expect.stringContaining('-2.50'));
+      .toHaveAttribute('aria-label', expect.stringContaining('-€2.50'));
     const rects = container.querySelectorAll('rect');
     expect(rects).toHaveLength(3);
     const positiveY = Number(rects[0].getAttribute('y'));

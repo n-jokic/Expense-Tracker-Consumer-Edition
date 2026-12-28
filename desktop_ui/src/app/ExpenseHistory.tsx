@@ -4,12 +4,12 @@ import type {
 } from '../api/client';
 import { EmptyState, ErrorState } from '../components/States';
 import { usePlanActions, withCurrent } from './planActions';
+import { fromRecord } from './money';
 
 const NO_FILTERS = { search: '', categories: [] as string[], currencies: [] as string[] };
 
 function amountText(item: HistoryExpense): string {
-  return `€${item.amount_eur.toFixed(2)}`
-    + (item.currency === 'EUR' ? '' : ` (${item.amount.toFixed(2)} ${item.currency})`);
+  return fromRecord(item.amount_eur, item.amount, item.currency);
 }
 
 function Pager({ label, page, limit, onOffset }: {

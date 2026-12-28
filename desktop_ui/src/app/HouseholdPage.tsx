@@ -5,6 +5,7 @@ import {
   createOperationKeys, withOperationKey,
   type ApiClient, type HouseholdResponse, type ShareLevel,
 } from '../api/client';
+import { fromEur } from './money';
 
 // Legacy parity (app_pages/household.py): expenses are the ledger itself and
 // always stay editable — only the other areas are configurable.
@@ -232,14 +233,14 @@ export function HouseholdPage({ client, live, csrfToken }: {
         {household.spending_by_category.length === 0 ? <EmptyState message="No household expenses yet. Log some and they show up here." /> : (
           <>
             <DonutChart
-              ariaLabel={`Combined expenses: ${household.spending_by_category.map((row) => `${row.category} €${row.amount_eur.toFixed(2)}`).join('; ')}`}
+              ariaLabel={`Combined expenses: ${household.spending_by_category.map((row) => `${row.category} ${fromEur(row.amount_eur)}`).join('; ')}`}
               slices={household.spending_by_category.map((row) => ({ label: row.category, value: row.amount_eur }))}
             />
             <h3>Spending by member</h3>
             {household.spending_by_member.map((row) => (
               <p className="activity-row" key={row.member_id}>
                 <span>{household.members.find((member) => member.id === row.member_id)?.display_name}</span>
-                <strong>€{row.amount_eur.toFixed(2)}</strong>
+                <strong>{fromEur(row.amount_eur)}</strong>
               </p>
             ))}
           </>

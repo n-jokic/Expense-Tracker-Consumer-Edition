@@ -23,6 +23,7 @@ import { RewardsPage } from './RewardsPage';
 import { CreateAccountPage } from './CreateAccountPage';
 import { SetupPage } from './SetupPage';
 import '../styles.css';
+import { fromEur, setDisplayCurrency } from './money';
 
 const navItems = [
   { path: '/', label: 'Home', icon: Home },
@@ -67,11 +68,11 @@ function ActivityPage({ client, live }: { client: ReturnType<typeof createApiCli
     <main className="page" id="main-content">
       <p className="eyebrow">Expense Tracker 2.0</p>
       <h1>Activity</h1>
-      <p className="muted">{activity.period.start} – {activity.period.end_exclusive} · €{activity.total_eur.toFixed(2)} spent</p>
+      <p className="muted">{activity.period.start} – {activity.period.end_exclusive} · {fromEur(activity.total_eur)} spent</p>
       {activity.expenses.length === 0 ? <EmptyState message="No expenses in this period." /> : (
         <div aria-label="Expense list">
           {activity.expenses.map((expense) => (
-            <p className="activity-row" key={expense.id}><span>{expense.description || expense.category}<small className="muted">{` · ${expense.date}`}</small></span><strong>€{expense.amount_eur.toFixed(2)}</strong></p>
+            <p className="activity-row" key={expense.id}><span>{expense.description || expense.category}<small className="muted">{` · ${expense.date}`}</small></span><strong>{fromEur(expense.amount_eur)}</strong></p>
           ))}
         </div>
       )}
@@ -247,6 +248,17 @@ function DashboardsPage({ client, csrfToken, live }: { client: ReturnType<typeof
 function DesktopShell({ client, csrfToken, live, onSignedOut = () => {} }: { client: ReturnType<typeof createApiClient>; csrfToken: string | null; live: boolean; onSignedOut?: () => void }) {
   const [signOutError, setSignOutError] = useState<string | null>(null);
   const [chat, setChat] = useState<AskMessage[]>([]);
+  // The pages wait for the display currency, so no amount changes on screen.
+  // If it cannot be read, amounts are shown in EUR, as they are stored.
+  const [currencyReady, setCurrencyReady] = useState(!live);
+
+  useEffect(() => {
+    if (!live) return;
+    client.bootstrap()
+      .then(({ settings, rates }) => setDisplayCurrency(settings.default_currency, rates))
+      .catch(() => setDisplayCurrency('EUR', {}))
+      .finally(() => setCurrencyReady(true));
+  }, [client, live]);
 
   async function signOut() {
     if (!csrfToken) return;
@@ -275,13 +287,13 @@ function DesktopShell({ client, csrfToken, live, onSignedOut = () => {} }: { cli
           {live && <button type="button" onClick={() => void signOut()} disabled={!csrfToken}>Sign out</button>}
           {signOutError && <p className="form-error" role="alert">{signOutError}</p>}
         </nav>
-        <Routes>
+        {!currencyReady ? <main className="page" id="main-content"><LoadingState message="Loading your display currency…" /></main> : <Routes>
           <Route path="/" element={<HomePage client={client} live={live} csrfToken={csrfToken} />} />
           {navItems.slice(1).map(({ path, label }) => (
             <Route key={path} path={path} element={path === '/dashboards' ? <DashboardsPage client={client} csrfToken={csrfToken} live={live} /> : path === '/activity' ? (live ? <LiveActivityPage client={client} live csrfToken={csrfToken} /> : <ActivityPage client={client} live={live} />) : path === '/income' ? <IncomePage client={client} live={live} csrfToken={csrfToken} /> : path === '/import' ? (live ? <ImportPage client={client} csrfToken={csrfToken} live /> : <PlaceholderPage label="Import" />) : path === '/travel' ? <TravelPage client={client} live={live} csrfToken={csrfToken} /> : path === '/plan' ? <PlanPage client={client} live={live} csrfToken={csrfToken} /> : path === '/insights' ? <InsightsPage client={client} live={live} csrfToken={csrfToken} /> : path === '/ask' ? <AskPage client={client} csrfToken={csrfToken} live={live} chat={chat} onChat={setChat} /> : path === '/wealth' ? <WealthPage client={client} live={live} csrfToken={csrfToken} /> : path === '/household' ? <HouseholdPage client={client} live={live} csrfToken={csrfToken} /> : path === '/settings' ? <SettingsPage client={client} live={live} onAccountDeleted={onSignedOut} /> : path === '/audit-log' ? <AuditLogPage client={client} live={live} /> : path === '/rewards' ? <RewardsPage client={client} live={live} csrfToken={csrfToken} /> : <PlaceholderPage label={label} />} />
           ))}
           <Route path="*" element={<PlaceholderPage label="Page not found" />} />
-        </Routes>
+        </Routes>}
       </div>
     </BrowserRouter>
   );

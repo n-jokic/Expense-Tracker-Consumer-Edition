@@ -5,6 +5,7 @@ import {
   LineChart, Sparkline, type ChartTone,
 } from '../components/charts';
 import type { ApiClient, HomeChartsResponse } from '../api/client';
+import { displayCurrency, fromEur } from './money';
 
 const INCOME_COLOR = CHART_TONE_COLORS.positive;
 const EXPENSES_COLOR = CHART_TONE_COLORS.negative;
@@ -18,11 +19,10 @@ const STATUS_TONES: Record<HomeChartsResponse['budget_vs_actual'][number]['statu
   on_track: 'positive',
 };
 
-const eur = (value: number): string => `€${value.toFixed(2)}`;
 
 function sparklineLabel(kind: 'Income' | 'Expenses', points: number[]): string {
   if (points.length === 0) return `${kind} daily trend: no data`;
-  return `${kind} daily trend: ${points.length} points between ${eur(Math.min(...points))} and ${eur(Math.max(...points))}`;
+  return `${kind} daily trend: ${points.length} points between ${fromEur(Math.min(...points))} and ${fromEur(Math.max(...points))}`;
 }
 
 /**
@@ -82,7 +82,7 @@ export function HomeCharts({ client, period = 'current' }: { client: ApiClient; 
           <h2>Spending by category</h2>
           {charts.category_totals.length === 0 ? <EmptyState message="No expenses for this period." /> : (
             <DonutChart
-              ariaLabel={`Spending by category: ${charts.category_totals.map((row) => `${row.category} ${eur(row.amount_eur)}`).join('; ')}`}
+              ariaLabel={`Spending by category: ${charts.category_totals.map((row) => `${row.category} ${fromEur(row.amount_eur)}`).join('; ')}`}
               slices={charts.category_totals.map((row) => ({ label: row.category, value: row.amount_eur }))}
             />
           )}
@@ -91,7 +91,7 @@ export function HomeCharts({ client, period = 'current' }: { client: ApiClient; 
           <h2>Budget vs actual</h2>
           {charts.budget_vs_actual.length === 0 ? <EmptyState message="No budgets for this period." /> : (
             <GroupedBarsChart
-              ariaLabel={`Budget vs actual: ${charts.budget_vs_actual.map((row) => `${row.category} budget ${eur(row.budget_eur)}, actual ${eur(row.actual_eur)} (${row.status.replace('_', ' ')})`).join('; ')}`}
+              ariaLabel={`Budget vs actual: ${charts.budget_vs_actual.map((row) => `${row.category} budget ${fromEur(row.budget_eur)}, actual ${fromEur(row.actual_eur)} (${row.status.replace('_', ' ')})`).join('; ')}`}
               groups={charts.budget_vs_actual.map((row) => ({
                 label: row.category,
                 bars: [{ value: row.budget_eur, ghost: true }, { value: row.actual_eur, tone: STATUS_TONES[row.status] }],
@@ -114,7 +114,7 @@ export function HomeCharts({ client, period = 'current' }: { client: ApiClient; 
               />
               <h3>Cumulative net cash flow</h3>
               <LineChart
-                ariaLabel={`Cumulative net cash flow across ${cumulative.length} months, ending at ${eur(cumulative[cumulative.length - 1].value)}`}
+                ariaLabel={`Cumulative net cash flow across ${cumulative.length} months, ending at ${fromEur(cumulative[cumulative.length - 1].value)}`}
                 series={[{ label: 'Cumulative net', points: cumulative.map((row) => row.value), dashed: true }]}
                 xLabels={cumulative.map((row) => row.month)}
               />
@@ -128,6 +128,7 @@ export function HomeCharts({ client, period = 'current' }: { client: ApiClient; 
                     : row.value >= charts.savings_target_pct && charts.savings_target_pct > 0 ? 'warn' : 'neutral',
                 }))}
                 targetLines={targetLines}
+                format={(value) => `${value.toFixed(2)}%`}
               />
             </>
           )}
@@ -138,7 +139,7 @@ export function HomeCharts({ client, period = 'current' }: { client: ApiClient; 
             <section key={goal.goal}>
               <h3>{goal.goal}</h3>
               <LineChart
-                ariaLabel={`Savings balance for ${goal.goal}: ${goal.series.length} points, latest ${eur(goal.series[goal.series.length - 1]?.balance_eur ?? 0)}`}
+                ariaLabel={`Savings balance for ${goal.goal}: ${goal.series.length} points, latest ${fromEur(goal.series[goal.series.length - 1]?.balance_eur ?? 0)}`}
                 series={[{ label: goal.goal, points: goal.series.map((entry) => entry.balance_eur), color: BALANCE_COLOR }]}
                 xLabels={goal.series.map((entry) => entry.date)}
               />
@@ -149,7 +150,7 @@ export function HomeCharts({ client, period = 'current' }: { client: ApiClient; 
           <h2>Where it is allocated</h2>
           {charts.allocation.length === 0 ? <EmptyState message="No allocation data for this period." /> : (
             <DonutChart
-              ariaLabel={`Where it is allocated: ${charts.allocation.map((row) => `${row.label} ${eur(row.amount_eur)}`).join('; ')}`}
+              ariaLabel={`Where it is allocated: ${charts.allocation.map((row) => `${row.label} ${fromEur(row.amount_eur)}`).join('; ')}`}
               slices={charts.allocation.map((row) => ({ label: row.label, value: row.amount_eur }))}
             />
           )}
@@ -165,7 +166,7 @@ export function HomeCharts({ client, period = 'current' }: { client: ApiClient; 
                     <th scope="col">Description</th>
                     <th scope="col">Category</th>
                     <th scope="col">Amount</th>
-                    <th scope="col">EUR</th>
+                    <th scope="col">{displayCurrency()}</th>
                   </tr>
                 </thead>
                 <tbody>
@@ -175,7 +176,7 @@ export function HomeCharts({ client, period = 'current' }: { client: ApiClient; 
                       <td>{expense.description || expense.category}</td>
                       <td>{expense.category}</td>
                       <td>{expense.amount.toFixed(2)} {expense.currency}</td>
-                      <td>{eur(expense.amount_eur)}</td>
+                      <td>{fromEur(expense.amount_eur)}</td>
                     </tr>
                   ))}
                 </tbody>

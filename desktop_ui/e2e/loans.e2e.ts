@@ -22,7 +22,7 @@ test('loans: add, pay once, reject a stale window, repay early, reopen, delete',
   await form.getByLabel('Duration (months)').fill('12');
   await form.getByRole('button', { name: 'Save loan' }).click();
   const card = page.getByRole('article', { name: 'Car loan' });
-  await expect(card).toContainText('Remaining €1200.00');
+  await expect(card).toContainText('Remaining €1,200.00');
 
   const second = await context.newPage();
   await second.goto('/#startup_secret=e2e-secret');
@@ -32,17 +32,17 @@ test('loans: add, pay once, reject a stale window, repay early, reopen, delete',
   await page.getByRole('button', { name: 'Log payment for Car loan' }).click();
   await page.getByRole('form', { name: 'Log payment for Car loan' })
     .getByRole('button', { name: 'Log payment' }).click();
-  await expect(card).toContainText('Remaining €1100.00');
+  await expect(card).toContainText('Remaining €1,100.00');
 
   // The second window has not seen the payment, so it must not charge again.
   await second.getByRole('form', { name: 'Log payment for Car loan' })
     .getByRole('button', { name: 'Log payment' }).click();
   await expect(second.getByRole('alert')).toContainText('changed elsewhere');
-  await expect(second.getByRole('article', { name: 'Car loan' })).toContainText('Remaining €1100.00');
+  await expect(second.getByRole('article', { name: 'Car loan' })).toContainText('Remaining €1,100.00');
   await second.close();
 
   await page.reload();
-  await expect(card).toContainText('Remaining €1100.00');
+  await expect(card).toContainText('Remaining €1,100.00');
   await expect(card).toContainText('Payments (1)');
 
   await page.getByRole('button', { name: 'Repay Car loan early' }).click();

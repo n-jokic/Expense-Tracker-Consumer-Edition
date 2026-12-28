@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { PortfolioSection } from './PortfolioSection';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import type { ApiClient, PlanSavingsTermsResponse, WealthResponse } from '../api/client';
+import { fromEur } from './money';
 
 export function WealthPage({ client, live, csrfToken = null }: { client: ApiClient; live: boolean; csrfToken?: string | null }) {
   const [wealth, setWealth] = useState<WealthResponse | null>(null);
@@ -36,11 +37,11 @@ export function WealthPage({ client, live, csrfToken = null }: { client: ApiClie
       <h1>Wealth</h1>
       <p className="muted">{wealth.as_of} · your private balance sheet</p>
       <div className="kpi-grid">
-        <section className="state-card"><p className="muted">Net worth</p><strong className="kpi-value">€{wealth.net_worth_eur.toFixed(2)}</strong></section>
-        <section className="state-card"><p className="muted">Savings</p><strong className="kpi-value">€{wealth.savings_eur.toFixed(2)}</strong></section>
-        <section className="state-card"><p className="muted">Locked</p><strong className="kpi-value">€{wealth.locked_eur.toFixed(2)}</strong></section>
-        <section className="state-card"><p className="muted">Portfolio</p><strong className="kpi-value">€{wealth.portfolio_eur.toFixed(2)}</strong></section>
-        <section className="state-card"><p className="muted">Debt</p><strong className="kpi-value">€{wealth.debt_eur.toFixed(2)}</strong></section>
+        <section className="state-card"><p className="muted">Net worth</p><strong className="kpi-value">{fromEur(wealth.net_worth_eur)}</strong></section>
+        <section className="state-card"><p className="muted">Savings</p><strong className="kpi-value">{fromEur(wealth.savings_eur)}</strong></section>
+        <section className="state-card"><p className="muted">Locked</p><strong className="kpi-value">{fromEur(wealth.locked_eur)}</strong></section>
+        <section className="state-card"><p className="muted">Portfolio</p><strong className="kpi-value">{fromEur(wealth.portfolio_eur)}</strong></section>
+        <section className="state-card"><p className="muted">Debt</p><strong className="kpi-value">{fromEur(wealth.debt_eur)}</strong></section>
       </div>
       <PortfolioSection client={client} csrfToken={csrfToken} onChanged={reloadWealth} />
       <section>
@@ -59,8 +60,8 @@ export function WealthPage({ client, live, csrfToken = null }: { client: ApiClie
                   <tr>
                     <th scope="col">Goal</th>
                     <th scope="col">Name</th>
-                    <th scope="col">Current value (EUR)</th>
-                    <th scope="col">Maturity value (EUR)</th>
+                    <th scope="col">Current value</th>
+                    <th scope="col">Maturity value</th>
                     <th scope="col">Matures</th>
                     <th scope="col">Status</th>
                   </tr>
@@ -70,8 +71,8 @@ export function WealthPage({ client, live, csrfToken = null }: { client: ApiClie
                     <tr key={term.id}>
                       <td>{term.goal_name}</td>
                       <td>{term.name}</td>
-                      <td>€{term.current_value_eur.toFixed(2)}</td>
-                      <td>€{term.maturity_value_eur.toFixed(2)}</td>
+                      <td>{fromEur(term.current_value_eur)}</td>
+                      <td>{fromEur(term.maturity_value_eur)}</td>
                       <td>{maturityChip(term.days_left, term.matured)}</td>
                       <td>{term.status}</td>
                     </tr>

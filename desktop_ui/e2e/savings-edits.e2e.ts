@@ -48,7 +48,7 @@ test('savings: edit a term, a goal and an entry, then trash and restore', async 
   await goalForm.getByLabel('Goal rate (% per year)').fill('2');
   await goalForm.getByRole('button', { name: 'Save goal' }).click();
   const card = page.getByRole('article', { name: 'Sabbatical progress' });
-  await expect(card).toContainText('50% of €1200.00');
+  await expect(card).toContainText('50% of €1,200.00');
 
   await page.getByText(/^Savings entries \(/).click();
   await page.getByRole('button', { name: 'Edit Sabbatical entry of 2026-03-01, €600.00' }).click();

@@ -10,6 +10,7 @@ import { AccountSection } from './AccountSection';
 import { CategoriesSection } from './CategoriesSection';
 import { DataSection } from './DataSection';
 import { SyncSection } from './SyncSection';
+import { fromEur, setDisplayCurrency } from './money';
 
 // Legacy parity (app_pages/settings.py Currency tab): the editor lists every
 // supported currency with EUR first; rates are "1 EUR = ?" for the rest.
@@ -116,6 +117,7 @@ export function SettingsPage({ client, live, onAccountDeleted = () => {} }: { cl
   const operationKeys = useRef(createOperationKeys('settings')).current;
 
   function applySettings(view: SettingsView) {
+    setDisplayCurrency(view.default_currency, view.rates);
     setSettings(view);
     original.current = view;
     setDisplayName(view.display_name ?? '');
@@ -340,12 +342,12 @@ export function SettingsPage({ client, live, onAccountDeleted = () => {} }: { cl
   const bootSettings = bootstrap.settings;
   const rows: Array<{ label: string; value: string }> = [
     { label: 'Default currency', value: bootSettings.default_currency ?? '—' },
-    { label: 'Monthly budget', value: bootSettings.monthly_budget === null ? '—' : `€${bootSettings.monthly_budget.toFixed(2)}` },
-    { label: 'Fun money', value: bootSettings.fun_money === null ? '—' : `€${bootSettings.fun_money.toFixed(2)}` },
-    { label: 'Travel budget', value: bootSettings.travel_budget === null ? '—' : `€${bootSettings.travel_budget.toFixed(2)}` },
+    { label: 'Monthly budget', value: bootSettings.monthly_budget === null ? '—' : fromEur(bootSettings.monthly_budget) },
+    { label: 'Fun money', value: bootSettings.fun_money === null ? '—' : fromEur(bootSettings.fun_money) },
+    { label: 'Travel budget', value: bootSettings.travel_budget === null ? '—' : fromEur(bootSettings.travel_budget) },
     { label: 'Salary day', value: bootSettings.salary_day === null ? '—' : String(bootSettings.salary_day) },
     { label: 'Bill reminder days', value: bootSettings.bill_reminder_days === null ? '—' : String(bootSettings.bill_reminder_days) },
-    { label: 'Agent confirm threshold', value: bootSettings.agent_confirm_threshold_eur === null ? '—' : `€${bootSettings.agent_confirm_threshold_eur.toFixed(2)}` },
+    { label: 'Agent confirm threshold', value: bootSettings.agent_confirm_threshold_eur === null ? '—' : fromEur(bootSettings.agent_confirm_threshold_eur) },
   ];
   const options = currencyOptions(settings.rates);
   const view = original.current;

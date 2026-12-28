@@ -2,6 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import type { ApiClient, Bootstrap, RecurringResponse, RecurringTemplate } from '../api/client';
 import { EmptyState, ErrorState } from '../components/States';
 import { todayIso, usePlanActions, withCurrent } from './planActions';
+import { fromRecord } from './money';
 
 const STATE_LABELS: Record<RecurringTemplate['state'], string> = {
   due: 'Due', overdue: 'Overdue', logged: 'Logged this month',
@@ -216,7 +217,7 @@ export function RecurringSection({ client, csrfToken, bootstrap, onChanged }: {
                 <tr key={item.id}>
                   <td>{item.category}{item.subcategory && ` · ${item.subcategory}`}</td>
                   <td>{item.description}</td>
-                  <td>€{item.amount_eur.toFixed(2)}{item.currency !== 'EUR' && ` (${item.amount.toFixed(2)} ${item.currency})`}</td>
+                  <td>{fromRecord(item.amount_eur, item.amount, item.currency)}</td>
                   <td>{item.state === 'upcoming' ? `from ${item.start_month}` : item.due_date ?? '—'}</td>
                   <td>{STATE_LABELS[item.state]}</td>
                   <td>

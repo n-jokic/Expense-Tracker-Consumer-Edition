@@ -3,6 +3,7 @@ import type { ApiClient, TravelBudgetSettings, TravelOverviewResponse } from '..
 import { BarChart } from '../components/charts';
 import { ErrorState, LoadingState } from '../components/States';
 import { todayIso, usePlanActions } from './planActions';
+import { fromEur } from './money';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July',
   'August', 'September', 'October', 'November', 'December'];
@@ -143,15 +144,15 @@ export function TravelOverview({ client, csrfToken, onSaved }: {
       {overview && !loadError && (
         <>
           <div className="kpi-grid charts-sparklines">
-            <section className="state-card"><p className="muted">Spent · {label}</p><strong className="kpi-value">€{overview.spent_eur.toFixed(2)}</strong></section>
-            <section className="state-card"><p className="muted">Budget for period</p><strong className="kpi-value">€{overview.budget_eur.toFixed(2)}</strong></section>
-            <section className="state-card"><p className="muted">Balance vs budget</p><strong className="kpi-value">{left < 0 ? '−' : ''}€{Math.abs(left).toFixed(2)}</strong></section>
-            <section className="state-card"><p className="muted">Saved towards vacation</p><strong className="kpi-value">{overview.vacation_saved_eur === null ? '—' : `€${overview.vacation_saved_eur.toFixed(2)}`}</strong></section>
+            <section className="state-card"><p className="muted">Spent · {label}</p><strong className="kpi-value">{fromEur(overview.spent_eur)}</strong></section>
+            <section className="state-card"><p className="muted">Budget for period</p><strong className="kpi-value">{fromEur(overview.budget_eur)}</strong></section>
+            <section className="state-card"><p className="muted">Balance vs budget</p><strong className="kpi-value">{left < 0 ? '−' : ''}{fromEur(Math.abs(left))}</strong></section>
+            <section className="state-card"><p className="muted">Saved towards vacation</p><strong className="kpi-value">{overview.vacation_saved_eur === null ? '—' : fromEur(overview.vacation_saved_eur)}</strong></section>
           </div>
           <p>
             {used === null ? 'Set a yearly travel budget in the settings below.'
-              : left < 0 ? `${used}% used. The budget for this period is exceeded by €${(-left).toFixed(2)}.`
-                : `${used}% used. €${left.toFixed(2)} remains for this period.`}
+              : left < 0 ? `${used}% used. The budget for this period is exceeded by ${fromEur(-left)}.`
+                : `${used}% used. ${fromEur(left)} remains for this period.`}
           </p>
           {overview.vacation_saved_eur === null && (
             <p className="muted">Create a “Vacation / Travel” savings goal on the Plan page to save for trips.</p>
@@ -160,7 +161,7 @@ export function TravelOverview({ client, csrfToken, onSaved }: {
             ? <p className="muted">No travel spending logged for {label}.</p>
             : (
               <div className="travel-chart">
-                <BarChart ariaLabel="Travel spending per month in EUR"
+                <BarChart ariaLabel="Travel spending per month"
                           bars={overview.months.map((item) => ({ label: item.month, value: item.spent_eur }))} />
               </div>
             )}

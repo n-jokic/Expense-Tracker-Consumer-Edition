@@ -3,6 +3,7 @@ import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import type { ApiClient, RewardsResponse } from '../api/client';
 import { usePlanActions } from './planActions';
 import { FunMoneyForm, MilestoneForm } from './RewardsForms';
+import { fromEur } from './money';
 
 // Legacy rewards page parity (app_pages/rewards.py): fun-money
 // band with progress, streak metrics, the badge wall (earned dates + locked
@@ -56,7 +57,7 @@ export function RewardsPage({ client, live, csrfToken }: { client: ApiClient; li
       {awarded.length > 0 && (
         <p className="state-card" role="status">
           {`Unlocked: ${awarded.map((item) => `${item.icon} ${item.title}`).join(', ')}`}
-          {awarded.some((item) => item.reward_eur > 0) && ` · +€${awarded.reduce((sum, item) => sum + item.reward_eur, 0).toFixed(2)} fun money next month`}
+          {awarded.some((item) => item.reward_eur > 0) && ` · +${fromEur(awarded.reduce((sum, item) => sum + item.reward_eur, 0))} fun money next month`}
         </p>
       )}
       {actionError && <ErrorState message={actionError} />}
@@ -67,11 +68,11 @@ export function RewardsPage({ client, live, csrfToken }: { client: ApiClient; li
         <div className="kpi-grid">
           <section className="state-card">
             <p className="muted">Fun money spent</p>
-            <strong className="kpi-value">€{rewards.fun_money.spent_eur.toFixed(2)}</strong>
+            <strong className="kpi-value">{fromEur(rewards.fun_money.spent_eur)}</strong>
           </section>
           <section className="state-card">
             <p className="muted">Monthly allowance</p>
-            <strong className="kpi-value">€{rewards.fun_money.allowance_eur.toFixed(2)}</strong>
+            <strong className="kpi-value">{fromEur(rewards.fun_money.allowance_eur)}</strong>
           </section>
           <section className="state-card">
             <p className="muted">Badges earned</p>
@@ -80,7 +81,7 @@ export function RewardsPage({ client, live, csrfToken }: { client: ApiClient; li
         </div>
         {rewards.fun_money.allowance_eur > 0 ? (
           <p className="muted">
-            {`€${rewards.fun_money.spent_eur.toFixed(2)} of €${rewards.fun_money.allowance_eur.toFixed(2)} (${Math.round(rewards.fun_money.progress_ratio * 100)}%) spent this month${rewards.fun_money.bonus_eur > 0 ? ` · incl. +€${rewards.fun_money.bonus_eur.toFixed(2)} milestone bonus` : ''}`}
+            {`${fromEur(rewards.fun_money.spent_eur)} of ${fromEur(rewards.fun_money.allowance_eur)} (${Math.round(rewards.fun_money.progress_ratio * 100)}%) spent this month${rewards.fun_money.bonus_eur > 0 ? ` · incl. +${fromEur(rewards.fun_money.bonus_eur)} milestone bonus` : ''}`}
           </p>
         ) : (
           <p className="muted">Set your monthly fun-money allowance below to start tracking it.</p>
@@ -89,7 +90,7 @@ export function RewardsPage({ client, live, csrfToken }: { client: ApiClient; li
           <Progress ratio={rewards.fun_money.progress_ratio} label="Fun money spent this month" />
         )}
         {rewards.fun_money.queued_bonuses.map((bonus) => (
-          <p className="muted" key={bonus.month}>{`🎁 Bonus for ${bonus.month}: +€${bonus.amount_eur.toFixed(2)} fun money`}</p>
+          <p className="muted" key={bonus.month}>{`🎁 Bonus for ${bonus.month}: +${fromEur(bonus.amount_eur)} fun money`}</p>
         ))}
         <details>
           <summary>Change fun money</summary>
@@ -127,7 +128,7 @@ export function RewardsPage({ client, live, csrfToken }: { client: ApiClient; li
             {earnedBadges.map((badge) => (
               <p className="state-card" key={badge.id}>
                 <strong>{`${badge.icon} ${badge.title}`}</strong>
-                <span className="muted">{` · Earned ${formatDay(badge.earned_at)}${badge.reward_eur > 0 ? ` · +€${badge.reward_eur.toFixed(0)} fun money` : ''}`}</span>
+                <span className="muted">{` · Earned ${formatDay(badge.earned_at)}${badge.reward_eur > 0 ? ` · +${fromEur(badge.reward_eur)} fun money` : ''}`}</span>
               </p>
             ))}
           </div>
@@ -178,7 +179,7 @@ export function RewardsPage({ client, live, csrfToken }: { client: ApiClient; li
                   </p>
                 ) : (
                   <p className="muted">
-                    {`${milestone.metric_label}: ${milestone.value.toFixed(1)}/${milestone.target.toFixed(1)} · +€${milestone.reward_eur.toFixed(0)} fun money`}
+                    {`${milestone.metric_label}: ${milestone.value.toFixed(1)}/${milestone.target.toFixed(1)} · +${fromEur(milestone.reward_eur)} fun money`}
                   </p>
                 )}
                 {/* Legacy parity: an achieved milestone keeps a full bar even

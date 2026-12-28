@@ -12,6 +12,7 @@ import {
   type SavingsCreateInput, type SavingsDepositInput, type SavingsGoalRow,
   type SavingsTermOpenInput, type SavingsTermRow,
 } from '../api/client';
+import { fromEur } from './money';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December'] as const;
@@ -531,10 +532,10 @@ export function PlanPage({ client, live, csrfToken }: {
       <h1>Plan</h1>
       <p className="muted">{plan.period.start} – {plan.period.end_exclusive} · planned money and commitments</p>
       <div className="kpi-grid">
-        <section className="state-card"><p className="muted">Unallocated</p><strong className="kpi-value">€{plan.unallocated_eur.toFixed(2)}</strong></section>
-        <section className="state-card"><p className="muted">Budget remaining</p><strong className="kpi-value">€{plan.budget_remaining_eur.toFixed(2)}</strong></section>
-        <section className="state-card"><p className="muted">Debt</p><strong className="kpi-value">€{plan.debt.total_debt_eur.toFixed(2)}</strong></section>
-        <section className="state-card"><p className="muted">Recurring / month</p><strong className="kpi-value">€{plan.recurring_monthly_total_eur.toFixed(2)}</strong></section>
+        <section className="state-card"><p className="muted">Unallocated</p><strong className="kpi-value">{fromEur(plan.unallocated_eur)}</strong></section>
+        <section className="state-card"><p className="muted">Budget remaining</p><strong className="kpi-value">{fromEur(plan.budget_remaining_eur)}</strong></section>
+        <section className="state-card"><p className="muted">Debt</p><strong className="kpi-value">{fromEur(plan.debt.total_debt_eur)}</strong></section>
+        <section className="state-card"><p className="muted">Recurring / month</p><strong className="kpi-value">{fromEur(plan.recurring_monthly_total_eur)}</strong></section>
       </div>
       <form className="state-card activity-form" aria-label="Add or update budget" onSubmit={saveBudget}>
         <h2>Add or update budget</h2>
@@ -547,7 +548,7 @@ export function PlanPage({ client, live, csrfToken }: {
             <p className="muted">From your last 6 months with expenses. Nothing is saved until you save the form.</p>
             {suggestions.map((item) => (
               <p className="activity-row" key={item.category}>
-                <span>{item.category} · €{item.amount_eur.toFixed(2)}</span>
+                <span>{item.category} · {fromEur(item.amount_eur)}</span>
                 {categories.includes(item.category) && item.amount_eur > 0 && (
                   <button type="button" aria-label={`Use the suggestion for ${item.category}`}
                           onClick={() => applySuggestion(item)}>Use</button>
@@ -594,9 +595,9 @@ export function PlanPage({ client, live, csrfToken }: {
       <form className="state-card activity-form" aria-label="Overall monthly budget" onSubmit={saveOverallBudget}>
         <h2>Overall monthly budget</h2>
         {budgets && (overallBudget > 0 ? (
-          <p>€{monthSpent.toFixed(2)} of €{overallBudget.toFixed(2)} spent ({Math.round((monthSpent / overallBudget) * 100)}%). {monthSpent > overallBudget
-            ? `€${(monthSpent - overallBudget).toFixed(2)} over this month.`
-            : `€${(overallBudget - monthSpent).toFixed(2)} left this month.`}</p>
+          <p>{fromEur(monthSpent)} of {fromEur(overallBudget)} spent ({Math.round((monthSpent / overallBudget) * 100)}%). {monthSpent > overallBudget
+            ? `${fromEur(monthSpent - overallBudget)} over this month.`
+            : `${fromEur(overallBudget - monthSpent)} left this month.`}</p>
         ) : <p className="muted">No overall budget is set.</p>)}
         <label htmlFor="overall-budget-amount">Overall amount</label>
         <input id="overall-budget-amount" type="number" min="0" step="0.01" value={overallAmount} onChange={(event) => setOverallAmount(event.target.value)} required />
@@ -638,8 +639,8 @@ export function PlanPage({ client, live, csrfToken }: {
                     <td>{MONTHS[row.month - 1]}</td>
                     <td>{row.category}</td>
                     <td>{row.subcategory || 'Whole category'}</td>
-                    <td>{`€${row.budgeted_eur.toFixed(2)}`}</td>
-                    <td>{`€${row.spent_eur.toFixed(2)}`}{row.budgeted_eur > 0
+                    <td>{fromEur(row.budgeted_eur)}</td>
+                    <td>{fromEur(row.spent_eur)}{row.budgeted_eur > 0
                       && ` (${Math.round((row.spent_eur / row.budgeted_eur) * 100)}%)`}</td>
                     <td>
                       {confirmDeleteId === row.id ? (
@@ -670,8 +671,8 @@ export function PlanPage({ client, live, csrfToken }: {
         <h2>Savings goals</h2>
         {savings && (
           <div className="kpi-grid">
-            <section className="state-card"><p className="muted">Total saved</p><strong className="kpi-value">€{savings.total_balance_eur.toFixed(2)}</strong></section>
-            <section className="state-card"><p className="muted">Unallocated cash</p><strong className="kpi-value">€{savings.unallocated_eur.toFixed(2)}</strong></section>
+            <section className="state-card"><p className="muted">Total saved</p><strong className="kpi-value">{fromEur(savings.total_balance_eur)}</strong></section>
+            <section className="state-card"><p className="muted">Unallocated cash</p><strong className="kpi-value">{fromEur(savings.unallocated_eur)}</strong></section>
           </div>
         )}
         <form className="state-card activity-form" aria-label="New savings goal" onSubmit={createGoal}>
@@ -717,8 +718,8 @@ export function PlanPage({ client, live, csrfToken }: {
                 <thead>
                   <tr>
                     <th scope="col">Goal</th>
-                    <th scope="col">Balance (EUR)</th>
-                    <th scope="col">Target (EUR)</th>
+                    <th scope="col">Balance</th>
+                    <th scope="col">Target</th>
                     <th scope="col">Funded</th>
                     <th scope="col">Interest rate</th>
                     <th scope="col">Currency</th>
@@ -730,8 +731,8 @@ export function PlanPage({ client, live, csrfToken }: {
                     <Fragment key={goal.goal_name}>
                       <tr>
                         <td>{goal.goal_name}</td>
-                        <td>{`€${goal.balance_eur.toFixed(2)}`}</td>
-                        <td>{goal.target_eur > 0 ? `€${goal.target_eur.toFixed(2)}` : '—'}</td>
+                        <td>{fromEur(goal.balance_eur)}</td>
+                        <td>{goal.target_eur > 0 ? fromEur(goal.target_eur) : '—'}</td>
                         <td>{`${Math.round(goal.progress * 100)}%`}</td>
                         <td>{`${goal.interest_rate_pct}%`}</td>
                         <td>{goal.currency}</td>
@@ -833,7 +834,7 @@ export function PlanPage({ client, live, csrfToken }: {
         <h2>Term deposits</h2>
         {terms && (
           <div className="kpi-grid">
-            <section className="state-card"><p className="muted">Locked (term)</p><strong className="kpi-value">€{terms.locked_eur.toFixed(2)}</strong></section>
+            <section className="state-card"><p className="muted">Locked (term)</p><strong className="kpi-value">{fromEur(terms.locked_eur)}</strong></section>
           </div>
         )}
         <form className="state-card activity-form" aria-label="Open term deposit" onSubmit={openTerm}>
@@ -890,9 +891,9 @@ export function PlanPage({ client, live, csrfToken }: {
                   <tr>
                     <th scope="col">Goal</th>
                     <th scope="col">Name</th>
-                    <th scope="col">Deposited (EUR)</th>
-                    <th scope="col">Now (EUR)</th>
-                    <th scope="col">At maturity (EUR)</th>
+                    <th scope="col">Deposited</th>
+                    <th scope="col">Now</th>
+                    <th scope="col">At maturity</th>
                     <th scope="col">Rate</th>
                     <th scope="col">Matures</th>
                     <th scope="col">Status</th>
@@ -905,9 +906,9 @@ export function PlanPage({ client, live, csrfToken }: {
                     <tr>
                       <td>{term.goal_name}</td>
                       <td>{term.name}</td>
-                      <td>{`€${term.amount_eur.toFixed(2)}`}</td>
-                      <td>{`€${term.current_value_eur.toFixed(2)}`}</td>
-                      <td>{`€${term.maturity_value_eur.toFixed(2)}`}</td>
+                      <td>{fromEur(term.amount_eur)}</td>
+                      <td>{fromEur(term.current_value_eur)}</td>
+                      <td>{fromEur(term.maturity_value_eur)}</td>
                       <td>{`${term.annual_rate}%`}{term.early_annual_rate !== null && ` · early ${term.early_annual_rate}%`}</td>
                       <td>{term.maturity_date ?? '—'}</td>
                       <td>{term.status}</td>
@@ -973,7 +974,7 @@ export function PlanPage({ client, live, csrfToken }: {
           {plan.budgets.length === 0 ? <EmptyState message="No budgets for this period." /> : plan.budgets.map((item) => (
             <article className="activity-row" key={item.category}>
               <span>{item.category}<small className="muted">{' · '}{Math.round(item.utilization * 100)}% used</small></span>
-              <strong>€{item.remaining_eur.toFixed(2)} left</strong>
+              <strong>{fromEur(item.remaining_eur)} left</strong>
             </article>
           ))}
         </section>

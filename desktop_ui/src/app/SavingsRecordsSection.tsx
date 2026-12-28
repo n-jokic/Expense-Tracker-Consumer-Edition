@@ -5,6 +5,7 @@ import type {
 import { DateLineChart } from '../components/charts';
 import { ConfirmState, EmptyState, ErrorState } from '../components/States';
 import { todayIso, usePlanActions, withCurrent } from './planActions';
+import { fromEur, fromRecord } from './money';
 
 export function TermEditForm({ term, goals, currencies, client, csrfToken, onChanged, onClose }: {
   term: SavingsTermRow;
@@ -79,7 +80,6 @@ export function TermEditForm({ term, goals, currencies, client, csrfToken, onCha
   );
 }
 
-const eur = (value: number) => `${value < 0 ? '-' : ''}€${Math.abs(value).toFixed(2)}`;
 
 export function SavingsRecordsSection({ client, csrfToken, bootstrap, goals, terms, onChanged }: {
   client: ApiClient;
@@ -169,8 +169,8 @@ export function SavingsRecordsSection({ client, csrfToken, bootstrap, goals, ter
       {question && <ConfirmState question={question} />}
       {(error || message) && (error ? <ErrorState message={error} /> : <p className="state-card" role="status">{message}</p>)}
       <div className="kpi-grid">
-        <section className="state-card"><p className="muted">Saved this year</p><strong className="kpi-value">{eur(records.saved_this_year_eur)}</strong></section>
-        <section className="state-card"><p className="muted">Interest earned</p><strong className="kpi-value">{eur(records.interest_eur)}</strong></section>
+        <section className="state-card"><p className="muted">Saved this year</p><strong className="kpi-value">{fromEur(records.saved_this_year_eur)}</strong></section>
+        <section className="state-card"><p className="muted">Interest earned</p><strong className="kpi-value">{fromEur(records.interest_eur)}</strong></section>
       </div>
       {goals.map((goal) => {
         const progress = records.goals.find((row) => row.goal_name === goal.goal_name);
@@ -183,13 +183,13 @@ export function SavingsRecordsSection({ client, csrfToken, bootstrap, goals, ter
             {goal.target_eur > 0 ? (
               <>
                 <progress value={Math.min(Math.max(total / goal.target_eur, 0), 1)} aria-label={`${goal.goal_name} saved`} />
-                {' '}{Math.round((total / goal.target_eur) * 100)}% of {eur(goal.target_eur)}
+                {' '}{Math.round((total / goal.target_eur) * 100)}% of {fromEur(goal.target_eur)}
               </>
             ) : 'No target set'}
             {total < 0 && <strong> · Overdrawn: the balance is below zero</strong>}
             <p>
-              Balance {eur(goal.balance_eur)}{locked > 0 && ` + ${eur(locked)} locked`}
-              {progress && ` · Interest earned ${eur(progress.interest_eur)} · Average of the last 3 entries ${eur(progress.average_entry_eur)}`}
+              Balance {fromEur(goal.balance_eur)}{locked > 0 && ` + ${fromEur(locked)} locked`}
+              {progress && ` · Interest earned ${fromEur(progress.interest_eur)} · Average of the last 3 entries ${fromEur(progress.average_entry_eur)}`}
               {progress?.months_to_goal && progress.projected_date
                 ? ` · Goal in about ${progress.months_to_goal} months (${progress.projected_date.slice(0, 7)})` : ''}
             </p>
@@ -246,14 +246,14 @@ export function SavingsRecordsSection({ client, csrfToken, bootstrap, goals, ter
               </thead>
               <tbody>
                 {records.entries.map((row) => {
-                  const label = `${row.goal_name} entry of ${row.date ?? 'no date'}, ${eur(row.amount_eur)}`;
+                  const label = `${row.goal_name} entry of ${row.date ?? 'no date'}, ${fromEur(row.amount_eur)}`;
                   return (
                     <Fragment key={row.id}>
                       <tr>
                         <td>{row.date ?? '—'}</td>
                         <td>{row.goal_name}</td>
-                        <td>{eur(row.amount_eur)}{row.currency !== 'EUR' && <small className="muted">{` (${row.amount.toFixed(2)} ${row.currency})`}</small>}</td>
-                        <td>{eur(row.balance_eur)}</td>
+                        <td>{fromRecord(row.amount_eur, row.amount, row.currency)}</td>
+                        <td>{fromEur(row.balance_eur)}</td>
                         <td>{row.interest_rate}%</td>
                         <td>{row.notes}</td>
                         <td>
@@ -317,7 +317,7 @@ export function SavingsRecordsSection({ client, csrfToken, bootstrap, goals, ter
           <summary>Savings trash ({trashCount})</summary>
           {records.trash.map((row) => (
             <article className="activity-row" key={row.id}>
-              <span>{row.goal_name}<small className="muted">{` · ${row.date ?? 'no date'} · ${eur(row.amount_eur)}`}</small></span>
+              <span>{row.goal_name}<small className="muted">{` · ${row.date ?? 'no date'} · ${fromEur(row.amount_eur)}`}</small></span>
               {row.owner === null && (
                 <button type="button" disabled={busy} aria-label={`Restore ${row.goal_name} entry of ${row.date ?? 'no date'}`}
                         onClick={() => act(`restore:${row.id}`, (csrf, key, confirmed) => client.restoreSavingsRow(row.id, csrf, key, confirmed))}>Restore</button>
@@ -326,7 +326,7 @@ export function SavingsRecordsSection({ client, csrfToken, bootstrap, goals, ter
           ))}
           {records.term_trash.map((row) => (
             <article className="activity-row" key={row.id}>
-              <span>{row.name}<small className="muted">{` · term deposit of ${row.goal_name} · ${eur(row.amount_eur)}`}</small></span>
+              <span>{row.name}<small className="muted">{` · term deposit of ${row.goal_name} · ${fromEur(row.amount_eur)}`}</small></span>
               <button type="button" disabled={busy} aria-label={`Restore term deposit ${row.name}`}
                       onClick={() => act(`restore-term:${row.id}`, (csrf, key) => client.restoreSavingsTerm(row.id, csrf, key))}>Restore</button>
             </article>

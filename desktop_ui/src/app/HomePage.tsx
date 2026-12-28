@@ -8,6 +8,7 @@ import { HomeCharts } from './HomeCharts';
 import { OneTapSection } from './OneTapSection';
 import { PeriodPicker } from './PeriodPicker';
 import { usePlanActions } from './planActions';
+import { fromEur } from './money';
 
 const ASK_STARTERS = [
   'How much did I spend this month?',
@@ -15,7 +16,6 @@ const ASK_STARTERS = [
   'Can I afford a big purchase?',
 ];
 
-const eur = (value: number): string => `€${value.toFixed(2)}`;
 
 function change(current: number, previous: number): string | null {
   if (previous <= 0) return null;
@@ -37,7 +37,7 @@ function HouseholdView({ data }: { data: HomeHousehold }) {
   return (
     <>
       <div className="kpi-grid">
-        <Kpi label="Household spending" value={eur(data.spending_eur)} />
+        <Kpi label="Household spending" value={fromEur(data.spending_eur)} />
         <Kpi label="Members" value={String(data.member_count)} />
         <Kpi label="Top category" value={data.category_totals[0]?.category ?? '—'} />
       </div>
@@ -47,13 +47,13 @@ function HouseholdView({ data }: { data: HomeHousehold }) {
           <section>
             <h2>Spending by category</h2>
             <DonutChart
-              ariaLabel={`Household spending by category: ${data.category_totals.map((row) => `${row.category} ${eur(row.amount_eur)}`).join('; ')}`}
+              ariaLabel={`Household spending by category: ${data.category_totals.map((row) => `${row.category} ${fromEur(row.amount_eur)}`).join('; ')}`}
               slices={data.category_totals.map((row) => ({ label: row.category, value: row.amount_eur }))} />
           </section>
           <section>
             <h2>Top 10 largest expenses</h2>
             {data.top_expenses.map((row, index) => (
-              <p className="activity-row" key={index}><span>{row.description || row.category}<small className="muted">{` · ${row.date} · ${row.category}`}</small></span><strong>{eur(row.amount_eur)}</strong></p>
+              <p className="activity-row" key={index}><span>{row.description || row.category}<small className="muted">{` · ${row.date} · ${row.category}`}</small></span><strong>{fromEur(row.amount_eur)}</strong></p>
             ))}
           </section>
         </>
@@ -126,16 +126,16 @@ export function HomePage({ client, live, csrfToken }: { client: ApiClient; live:
             <div className="kpi-grid">
               {home.kpis.map((kpi) => (
                 <Kpi key={kpi.key} label={kpi.key.replaceAll('_', ' ')}
-                  value={kpi.key === 'plan_progress' ? `${Math.round(kpi.value * 100)}%` : eur(kpi.value)}
+                  value={kpi.key === 'plan_progress' ? `${Math.round(kpi.value * 100)}%` : fromEur(kpi.value)}
                   note={kpi.key === 'income' ? change(overview.income_eur, overview.previous_income_eur)
                     : kpi.key === 'expenditure' ? change(overview.expenses_eur, overview.previous_expenses_eur) : null} />
               ))}
-              <Kpi label="Saved" value={eur(overview.saved_eur)} />
-              <Kpi label="After goal funding" value={eur(overview.after_funding_eur)} />
+              <Kpi label="Saved" value={fromEur(overview.saved_eur)} />
+              <Kpi label="After goal funding" value={fromEur(overview.after_funding_eur)} />
               <Kpi label="Savings rate" value={`${overview.savings_rate_pct.toFixed(1)}%`} />
-              {overview.fixed_costs_eur > 0 && <Kpi label="Fixed costs this year" value={eur(overview.fixed_costs_eur)} note={`${overview.bill_count} bills`} />}
-              {overview.debt_eur > 0 && <Kpi label="Total debt" value={eur(overview.debt_eur)} note={overview.debt_free_date && `Debt-free by ${overview.debt_free_date.slice(0, 7)}`} />}
-              {overview.net_worth_eur !== 0 && <Kpi label="Net worth" value={eur(overview.net_worth_eur)} />}
+              {overview.fixed_costs_eur > 0 && <Kpi label="Fixed costs this year" value={fromEur(overview.fixed_costs_eur)} note={`${overview.bill_count} bills`} />}
+              {overview.debt_eur > 0 && <Kpi label="Total debt" value={fromEur(overview.debt_eur)} note={overview.debt_free_date && `Debt-free by ${overview.debt_free_date.slice(0, 7)}`} />}
+              {overview.net_worth_eur !== 0 && <Kpi label="Net worth" value={fromEur(overview.net_worth_eur)} />}
             </div>
             <div className="activity-actions" role="group" aria-label="Quick actions">
               <Link to="/activity">Log expense</Link>
@@ -146,31 +146,31 @@ export function HomePage({ client, live, csrfToken }: { client: ApiClient; live:
             <OneTapSection client={client} csrfToken={csrfToken} onLogged={() => setVersion((current) => current + 1)} />
             <section>
               <h2>Needs attention</h2>
-              {home.attention_items.length === 0 ? <EmptyState message="Nothing needs your attention right now." /> : home.attention_items.map((item) => <p className="state-card" key={`${item.category}-${item.message}`}>{item.message}: {item.category} · {eur(item.amount_eur)}</p>)}
+              {home.attention_items.length === 0 ? <EmptyState message="Nothing needs your attention right now." /> : home.attention_items.map((item) => <p className="state-card" key={`${item.category}-${item.message}`}>{item.message}: {item.category} · {fromEur(item.amount_eur)}</p>)}
             </section>
             {overview.upcoming_bills.length > 0 && (
               <section aria-label="Upcoming bills">
                 <h2>Upcoming bills</h2>
                 {overview.upcoming_bills.map((bill) => (
-                  <p className="activity-row" key={bill.id}><span>{bill.name}<small className="muted">{` · due ${bill.due}`}</small></span><strong>{eur(bill.amount_eur)}</strong></p>
+                  <p className="activity-row" key={bill.id}><span>{bill.name}<small className="muted">{` · due ${bill.due}`}</small></span><strong>{fromEur(bill.amount_eur)}</strong></p>
                 ))}
               </section>
             )}
             <section aria-label="Where your money goes">
               <h2>Where your money goes</h2>
-              <p>{`Received ${eur(overview.allocation.received_eur)} − spent ${eur(overview.allocation.spent_eur)} − allocated ${eur(overview.allocation.allocated_eur)} = unallocated ${eur(overview.allocation.unallocated_eur)}`}</p>
+              <p>{`Received ${fromEur(overview.allocation.received_eur)} − spent ${fromEur(overview.allocation.spent_eur)} − allocated ${fromEur(overview.allocation.allocated_eur)} = unallocated ${fromEur(overview.allocation.unallocated_eur)}`}</p>
               <p className="muted">All time. Received includes loan money. Allocated is savings, term deposits and holdings.</p>
               <h3>This month&apos;s plan</h3>
-              <p>{`Budgets ${eur(overview.month_plan.budgets_eur)}, ${eur(overview.month_plan.spent_eur)} spent · bills still to pay ${eur(overview.month_plan.reserve_eur)} (${overview.month_plan.unpaid_bills})`}</p>
+              <p>{`Budgets ${fromEur(overview.month_plan.budgets_eur)}, ${fromEur(overview.month_plan.spent_eur)} spent · bills still to pay ${fromEur(overview.month_plan.reserve_eur)} (${overview.month_plan.unpaid_bills})`}</p>
               {overview.fun_money.allowance_eur > 0 && (
-                <p>{`Fun money ${eur(overview.fun_money.spent_eur)} of ${eur(overview.fun_money.allowance_eur)}`}
-                  {overview.fun_money.bonus_eur > 0 && ` · incl. +${eur(overview.fun_money.bonus_eur)} milestone bonus`}</p>
+                <p>{`Fun money ${fromEur(overview.fun_money.spent_eur)} of ${fromEur(overview.fun_money.allowance_eur)}`}
+                  {overview.fun_money.bonus_eur > 0 && ` · incl. +${fromEur(overview.fun_money.bonus_eur)} milestone bonus`}</p>
               )}
               <p className="muted">Budgets, bills and fun money are plans. They do not change the unallocated balance.</p>
             </section>
             <section>
               <h2>Recent activity</h2>
-              {home.recent_activity.length === 0 ? <EmptyState message="No expenses in this period." /> : home.recent_activity.map((item) => <p className="activity-row" key={item.id}><span>{item.description || item.category}</span><strong>{eur(item.amount_eur)}</strong></p>)}
+              {home.recent_activity.length === 0 ? <EmptyState message="No expenses in this period." /> : home.recent_activity.map((item) => <p className="activity-row" key={item.id}><span>{item.description || item.category}</span><strong>{fromEur(item.amount_eur)}</strong></p>)}
             </section>
             <section aria-label="Ask your data">
               <h2>Ask your data</h2>

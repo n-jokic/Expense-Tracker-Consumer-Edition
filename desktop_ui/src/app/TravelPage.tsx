@@ -6,6 +6,7 @@ import {
 } from '../api/client';
 import { TravelOverview } from './TravelOverview';
 import { paceLabel, TripDetails } from './TripDetails';
+import { fromEur } from './money';
 
 // Legacy new-trip dialog defaults (app_pages/travel.py): start today+30,
 // end today+37.
@@ -160,7 +161,7 @@ export function TravelPage({ client, live, csrfToken }: {
     <main className="page" id="main-content">
       <p className="eyebrow">Expense Tracker 2.0</p>
       <h1>Travel</h1>
-      <p className="muted">{travel.as_of} · €{travel.total_envelope_eur.toFixed(2)} envelope · €{travel.total_spent_eur.toFixed(2)} spent</p>
+      <p className="muted">{travel.as_of} · {fromEur(travel.total_envelope_eur)} envelope · {fromEur(travel.total_spent_eur)} spent</p>
       {formError && <p role="alert" aria-label={formError}>{formError}</p>}
       {savedMessage && <p role="status" aria-label={savedMessage}>{savedMessage}</p>}
       <TravelOverview client={client} csrfToken={csrfToken} onSaved={refresh} />
@@ -205,9 +206,9 @@ export function TravelPage({ client, live, csrfToken }: {
                   <th scope="col">Trip</th>
                   <th scope="col">Destination</th>
                   <th scope="col">Dates</th>
-                  <th scope="col">Envelope (EUR)</th>
-                  <th scope="col">Spent (EUR)</th>
-                  <th scope="col">Remaining (EUR)</th>
+                  <th scope="col">Envelope</th>
+                  <th scope="col">Spent</th>
+                  <th scope="col">Remaining</th>
                   <th scope="col">Status</th>
                   <th scope="col">Pacing</th>
                   <th scope="col">Actions</th>
@@ -274,9 +275,9 @@ function FragmentRow({ trip, client, csrfToken, detailsOpen, onToggleDetails,
           <span className="muted"> · {trip.participants.length} people</span>)}</td>
         <td>{trip.destination}</td>
         <td>{trip.start_date ?? '—'} – {trip.end_date ?? '—'}</td>
-        <td>€{trip.envelope_eur.toFixed(2)}</td>
-        <td>€{trip.spent_eur.toFixed(2)}</td>
-        <td>€{trip.remaining_eur.toFixed(2)}</td>
+        <td>{fromEur(trip.envelope_eur)}</td>
+        <td>{fromEur(trip.spent_eur)}</td>
+        <td>{fromEur(trip.remaining_eur)}</td>
         <td>{trip.status}</td>
         <td>{paceLabel(trip)}</td>
         <td>
