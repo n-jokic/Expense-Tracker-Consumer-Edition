@@ -10,6 +10,7 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 import db
+from domain.periods import month_weights
 from services import finance_queries as finance
 from .contracts import ErrorResponse
 
@@ -220,11 +221,14 @@ def register_home_activity_routes(api, current_user: Callable[..., dict[str, Any
         selected = chart_period(period)
         expenses = finance._period_frame(db.get_expenses(uid), selected)
         income = finance._period_frame(db.get_income(uid), selected)
-        budgets = finance.budget_vs_actual_for_period(
-            db.get_budgets(uid), expenses, selected)
+        budget_rows = db.get_budgets(uid)
+        budgets = finance.budget_vs_actual_for_period(budget_rows, expenses, selected)
         spent = float(finance._sum_col(expenses, "amount_eur"))
-        budget = sum(row["budget_eur"] for row in budgets)
-        progress = round(spent / budget, 4) if budget > 0 else 0.0
+        months = sum(weight for _, _, weight in month_weights(selected))
+        budget, budget_spent = finance.budget_total_and_spent(
+            finance.effective_category_budgets_for_period(budget_rows, selected), expenses,
+            float(db.get_settings(uid).get("monthly_budget") or 0.0) * months)
+        progress = round(budget_spent / budget, 4) if budget > 0 else 0.0
         attention = [
             AttentionItem(
                 category=row["category"],

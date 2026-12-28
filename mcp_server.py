@@ -158,6 +158,7 @@ async def _expense_summary_impl(month: str) -> dict:
         "income_eur": result["income_eur"],
         "net_eur": result["net_eur"],
         "budget_total_eur": result["budget_total_eur"],
+        "budget_spent_eur": result["budget_spent_eur"],
         "budget_remaining_eur": result["budget_remaining_eur"],
         "top_category": result["top_category"],
         "fun_money_eur": result["fun_money_eur"],

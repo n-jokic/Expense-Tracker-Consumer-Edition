@@ -80,6 +80,19 @@ def effective_category_budgets_for_period(budgets: pd.DataFrame,
     return totals
 
 
+def budget_total_and_spent(category_budgets: dict[str, float], expenses: pd.DataFrame,
+                           overall_budget: float) -> tuple[float, float]:
+    """The budget of a period and the spending that counts against it.
+
+    An overall budget covers all spending. Without one, only the spending in
+    the budgeted categories counts, so that both numbers cover the same things.
+    """
+    if math.isfinite(overall_budget) and overall_budget > 0:
+        return overall_budget, float(_sum_col(expenses, "amount_eur"))
+    counted = expenses[expenses["category"].isin(list(category_budgets))]
+    return float(sum(category_budgets.values())), float(_sum_col(counted, "amount_eur"))
+
+
 # ── Canonical virtual unallocated-funds invariant (FIN-01) ───────────────────
 #
 # CLASSIFICATION OF CASH EFFECTS over the current schema. This is the
@@ -429,13 +442,13 @@ def get_expense_summary(user_id: int, month: str = "current") -> dict:
     income = _in_month(db.get_income(user_id), start, end)
     budgets = db.get_budgets(user_id)
     if not budgets.empty:
-        b = budgets[(budgets["year"] == start.year) & (budgets["month"] == start.month)]
-        budget_total = float(sum(_effective_category_budgets(b).values())) if not b.empty else 0.0
-    else:
-        budget_total = 0.0
+        budgets = budgets[(budgets["year"] == start.year) & (budgets["month"] == start.month)]
     spent = float(expenses["amount_eur"].fillna(0).sum()) if not expenses.empty else 0.0
     earned = float(income["actual_eur"].fillna(0).sum()) if not income.empty else 0.0
     settings = db.get_settings(user_id)
+    budget_total, budget_spent = budget_total_and_spent(
+        _effective_category_budgets(budgets), expenses,
+        float(settings.get("monthly_budget") or 0.0))
     top = top_category_this_month(expenses, start.year, start.month)
     return {
         "month": f"{start.year}-{start.month:02d}",
@@ -443,7 +456,8 @@ def get_expense_summary(user_id: int, month: str = "current") -> dict:
         "spent_eur": round(spent, 2), "income_eur": round(earned, 2),
         "net_eur": round(earned - spent, 2),
         "budget_total_eur": round(budget_total, 2),
-        "budget_remaining_eur": round(budget_total - spent, 2),
+        "budget_spent_eur": round(budget_spent, 2),
+        "budget_remaining_eur": round(budget_total - budget_spent, 2),
         "top_category": {"category": top[0], "amount_eur": round(top[1], 2)} if top else None,
         "fun_money_eur": settings.get("fun_money") or 0.0,
         "monthly_budget_eur": settings.get("monthly_budget") or 0.0,
