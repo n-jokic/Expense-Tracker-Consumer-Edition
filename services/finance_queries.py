@@ -455,7 +455,9 @@ def get_category_breakdown(user_id: int, year: int, month: int) -> dict:
     m = df[(df["date"].dt.year == year) & (df["date"].dt.month == month)] if not df.empty else df
     if m.empty:
         return {}
-    return m.groupby("category")["amount_eur"].sum().to_dict()
+    # groupby drops a missing category, and the total would be too low.
+    category = m["category"].fillna(db.TAXONOMY_RESERVED_CATEGORY)
+    return m.groupby(category)["amount_eur"].sum().to_dict()
 
 
 def get_merchant_breakdown(user_id: int, year: int, month: int, n: int = 5) -> list:
@@ -1016,7 +1018,8 @@ def category_totals_for_period(expenses: pd.DataFrame, period: Period) -> list[d
     frame = _period_frame(expenses, period)
     if frame is None or frame.empty or "category" not in frame.columns:
         return []
-    totals = frame.groupby("category")["amount_eur"].sum()
+    category = frame["category"].fillna(db.TAXONOMY_RESERVED_CATEGORY)
+    totals = frame.groupby(category)["amount_eur"].sum()
     ordered = sorted(totals.items(), key=lambda kv: (-float(kv[1]), str(kv[0])))
     return [{"category": str(cat), "amount_eur": round(float(value), 2)}
             for cat, value in ordered]

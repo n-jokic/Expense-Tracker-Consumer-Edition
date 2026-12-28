@@ -123,6 +123,22 @@ def test_deterministic_route_parses_explicit_and_relative_months():
     assert args == {"year": 2026, "month": 7}
 
 
+@pytest.mark.parametrize("question, route", [
+    ("Show my spending by category as a chart", "category_breakdown"),
+    ("Show my expenses by category as a chart", "category_breakdown"),
+    ("Plot how much I spent per category last month", "category_breakdown"),
+    ("Visualize my categories", "category_breakdown"),
+    ("Graph my spending by merchant", "merchant_breakdown"),
+    ("Show a chart of the shops where I spend most", "merchant_breakdown"),
+    ("Plot my spending trend", "__series__"),
+    ("Show my spending over time as a chart", "__series__"),
+    ("Plot the trend of my spending in all categories", "__series__"),
+    ("Chart my shopping", "__series__"),
+])
+def test_a_chart_question_gets_the_chart_that_it_names(question, route):
+    assert router.fast_route(question) == route
+
+
 def test_fast_route_handles_common_breakdown_and_comparison_questions():
     assert router.fast_route("What were my top merchants this month?") == "merchant_breakdown"
     assert router.fast_route("How does this month compare to last month?") == "compare_periods"
