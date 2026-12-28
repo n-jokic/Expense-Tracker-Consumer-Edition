@@ -61,6 +61,15 @@ def test_fixed_costs_count_from_the_start_month(desktop):
         db.get_recurring(desktop.user_id), date(2026, 5, 1)) == (1400.0, 3)
 
 
+@pytest.mark.parametrize("period", [
+    "0001", "0001-Q1", "0001-01", "1899-12", "0001-01-01..2026-12-28",
+    "1000-01-01..3000-01-01", "0001-01-01..9999-12-30", "1970-01-01..2026-12-28"])
+@pytest.mark.parametrize("path", ["/home", "/home/overview", "/home/charts"])
+def test_a_period_before_1900_or_over_50_years_is_refused(desktop, path, period):
+    response = desktop.send("GET", f"{path}?period={period}")
+    assert code(response) == (422, "PERIOD_INVALID")
+
+
 def test_overview_follows_the_period(desktop):
     desktop.expense(date=date(2026, 2, 5), amount_eur=40.0)
     desktop.expense(date=date(2026, 3, 5), amount_eur=10.0)
