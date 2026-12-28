@@ -1,0 +1,82 @@
+import { expect, test, type Page } from '@playwright/test';
+
+// Ask proposals (NJO-11): the change is applied only by the button, a retry
+// after a lost response replays the first result, and a window with an old
+// proposal gets a conflict.
+//
+// Must stay in sync with the constants in tools/e2e_server.py. This uses the
+// terms user because plan.e2e.ts expects the shared user to have no budgets.
+const STARTUP_SECRET = 'e2e-secret';
+const USERNAME = 'e2e_terms_user';
+const PASSWORD = 'e2e-terms-password-1234';
+const APPLY_PATH = '/api/web/v1/ask/apply';
+
+async function ask(page: Page, question: string) {
+  await page.getByLabel('Your question').fill(question);
+  await page.getByRole('button', { name: 'Ask', exact: true }).click();
+  await expect(page.getByRole('button', { name: 'Apply change' })).toBeVisible();
+}
+
+async function budgets(page: Page): Promise<number[]> {
+  const response = await page.request.get('/api/web/v1/plan/budgets');
+  expect(response.ok()).toBeTruthy();
+  const { rows } = await response.json() as { rows: { category: string; budgeted_eur: number }[] };
+  return rows.filter((row) => row.category === 'Dining Out').map((row) => row.budgeted_eur);
+}
+
+async function dataRevision(page: Page): Promise<number> {
+  return (await (await page.request.get('/api/web/v1/bootstrap')).json()).revision as number;
+}
+
+test('Ask: apply survives a lost response, and a stale proposal conflicts', async ({ page, context }) => {
+  await page.goto(`/#startup_secret=${STARTUP_SECRET}`);
+  await page.locator('input[autocomplete="username"]').fill(USERNAME);
+  await page.locator('input[type="password"]').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
+  await page.getByRole('link', { name: 'Ask', exact: true }).click();
+
+  await ask(page, 'Set my Dining Out budget to 350');
+  await expect(page.getByText(/Category: Dining Out · New budget: €350.00 · Period:/)).toBeVisible();
+  await expect(page.getByText('No budget is set for this category and period yet.')).toBeVisible();
+  expect(await budgets(page), 'a proposal writes nothing').toEqual([]);
+
+  // The server commits the first request, but the browser never sees it.
+  const keys: string[] = [];
+  let lose = true;
+  await page.route(`**${APPLY_PATH}`, async (route) => {
+    keys.push(route.request().headers()['idempotency-key']);
+    if (!lose) return route.continue();
+    lose = false;
+    expect((await route.fetch()).status()).toBe(200);
+    return route.abort('connectionreset');
+  });
+  await page.getByRole('button', { name: 'Apply change' }).click();
+  await expect(page.getByRole('alert')).toContainText('No answer from the server');
+  const revision = await dataRevision(page);
+  expect(await budgets(page)).toEqual([350]);
+
+  await page.getByRole('button', { name: 'Apply change' }).click();
+  await expect(page.getByRole('status', { name: `Budget updated — revision ${revision}.` })).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Apply change' })).toHaveCount(0);
+  expect(keys[0]).toBeTruthy();
+  expect(keys).toEqual([keys[0], keys[0]]);
+  expect(await dataRevision(page), 'the retry writes nothing').toBe(revision);
+
+  // Two windows hold a proposal for the same budget; the first one applies.
+  const second = await context.newPage();
+  await second.goto(`/#startup_secret=${STARTUP_SECRET}`);
+  await second.getByRole('link', { name: 'Ask', exact: true }).click();
+  await ask(second, 'Set my Dining Out budget to 500');
+  await expect(second.getByText('Replaces the current budget of €350.00.')).toBeVisible();
+  await ask(page, 'Set my Dining Out budget to 400');
+  await page.getByRole('button', { name: 'Apply change' }).click();
+  await expect(page.getByRole('status', { name: /Budget updated/ })).toBeVisible();
+
+  const stale = second.waitForResponse((response) => response.url().endsWith(APPLY_PATH));
+  await second.getByRole('button', { name: 'Apply change' }).click();
+  expect((await stale).status()).toBe(409);
+  await expect(second.getByRole('alert')).toContainText('changed after the proposal');
+  await expect(second.getByRole('button', { name: 'Apply change' })).toHaveCount(0);
+  expect(await budgets(page)).toEqual([400]);
+});

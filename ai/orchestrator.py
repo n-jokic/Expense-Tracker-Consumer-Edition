@@ -308,8 +308,12 @@ def orchestrate(
     question: str,
     settings: dict,
     history: list | None = None,
+    read_only: bool = False,
 ) -> dict:
-    """Run one advisor turn. Returns {answer, tool_calls, error, diagnostic, proposal}."""
+    """Run one advisor turn. Returns {answer, tool_calls, error, diagnostic, proposal}.
+
+    With ``read_only`` the planner cannot run a mutation tool, whatever
+    arguments the model sends."""
     from ai.safety import sanitize_question, check_mutation_proposal
 
     q_raw = question or ""
@@ -456,6 +460,7 @@ def orchestrate(
         try:
             from ai.providers.base import GenerationRequest
             from ai.router import parse_local_tool_json
+            from ai.tool_registry import MUTATION_TOOLS
 
             planner_user = P.planner_user_prompt(q, today, hist_block, prior_results)
             req = GenerationRequest(system=P.PLANNER_SYSTEM, user=planner_user,
@@ -549,7 +554,10 @@ def orchestrate(
             if any(tc.tool == tool and tc.arguments == args for tc in tool_calls):
                 break
 
-            result, exec_err = _execute_tool(tool, args, user_id)
+            if read_only and tool in MUTATION_TOOLS:
+                result, exec_err = None, f"tool not allowed: {tool}"
+            else:
+                result, exec_err = _execute_tool(tool, args, user_id)
             tc = AdvisorToolCall(tool=tool, arguments=args, result=result or {}, error=exec_err)
             tool_calls.append(tc)
             if exec_err:
