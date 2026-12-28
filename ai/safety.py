@@ -110,49 +110,108 @@ def validate_no_sql(text: str) -> tuple[bool, str | None]:
     return True, None
 
 
-def check_mutation_proposal(question: str) -> dict | None:
+# "1,200", "1.200,50", "1 200", "350.5". One separator before exactly three
+# digits is a thousands separator, because no budget has three decimals.
+_AMOUNT = re.compile(
+    r"(?:\d{1,3}(?:,\d{3})+(?:\.\d{1,2})?|\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?"
+    r"|\d{1,3}(?: \d{3})+(?:[.,]\d{1,2})?|\d+(?:[.,]\d{1,2})?)")
+
+
+def check_mutation_proposal(question: str, user_id: int | None = None) -> dict | None:
     """Detect if user is asking for a mutation (e.g. 'Set my Dining budget to €350').
 
     Returns a proposal dict with type/args for the UI confirm button, or None.
+    A request that cannot be read with certainty gives a "clarification" with
+    a message instead of a guess (NJO-25).
     The model never executes it — only the confirmation button calls
     budget_commands.set_budget etc. (A7 safety).
     """
+    from datetime import date
+
+    from ai.router import _MONTHS
+    from utils import SUPPORTED_CURRENCIES
+
     q = question.lower()
     # Budget change intent
-    m = re.search(r"set.*budget.*?(\d+(?:\.\d+)?)", q)
-    if m:
-        amount = m.group(1)
-        # Try to extract category
-        cats = [
-            "housing & utilities", "groceries", "dining out", "transport", "travel",
-            "entertainment", "shopping", "subscriptions & software", "fees & taxes",
-            "loans & debt", "health", "other",
-        ]
-        cat = None
-        for c in cats:
-            if c in q:
-                cat = c.title() if c != "housing & utilities" else "Housing & Utilities"
-                # Fix title casing for special categories
-                if c == "subscriptions & software":
-                    cat = "Subscriptions & Software"
-                elif c == "fees & taxes":
-                    cat = "Fees & Taxes"
-                elif c == "loans & debt":
-                    cat = "Loans & Debt"
-                break
-        return {
-            "type": "budget_change",
-            "category": cat,
-            "amount_eur": float(amount),
-            # Pin the period NOW so confirmation applies what was proposed,
-            # not whatever month happens to be current when clicked (L3).
-            "year": __import__("datetime").date.today().year,
-            "month": __import__("datetime").date.today().month,
-            "proposed": True,
-            "requires_confirmation": True,
-            "message": f"Proposed change: set {cat or 'category'} budget to €{amount} — confirm to apply.",
-        }
-    return None
+    if not re.search(r"set.*budget.*?\d", q):
+        return None
+
+    def clarify(message: str) -> dict:
+        return {"type": "clarification", "message": message}
+
+    if user_id is None:
+        from domain.taxonomy import CAT_LIST as categories
+    else:
+        from db import effective_taxonomy
+        categories = effective_taxonomy(int(user_id))[0]
+    category = None
+    # Longest first, so "Health Insurance" wins over "Health".
+    for name in sorted(categories, key=len, reverse=True):
+        found = re.search(rf"(?<!\w){re.escape(name.lower())}(?!\w)", q)
+        if found:
+            category = name
+            # A category name can hold a number or a month: do not read it again.
+            q = q[:found.start()] + " _ " + q[found.end():]
+            break
+
+    # Period. A match is removed from the text, so that only the amount is left.
+    today = date.today()
+    months: list[tuple[int | None, int]] = []
+    years: list[int] = []
+
+    def take_named(m: re.Match) -> str:
+        months.append((int(m[2]) if m[2] else None, _MONTHS[m[1]]))
+        return " _ "
+
+    def take_relative(m: re.Match) -> str:
+        shift = {"this": 0, "next": 1, "last": -1, "previous": -1}[m[1]]
+        index = today.year * 12 + today.month - 1 + shift
+        months.append((index // 12, index % 12 + 1))
+        return " _ "
+
+    def take_year(m: re.Match) -> str:
+        years.append(int(m[1]))
+        return " _ "
+
+    q = re.sub(rf"\b({'|'.join(_MONTHS)})\b(?:,? (20\d\d)\b)?", take_named, q)
+    q = re.sub(r"\b(this|next|last|previous) month\b", take_relative, q)
+    q = re.sub(r"\b(?:for|in) (20\d\d)\b", take_year, q)
+    if len(months) > 1 or len(years) > 1 or re.search(r"\b(next|last|previous) year\b", q) \
+            or (years and (not months or months[0][0] is not None)):
+        return clarify("Which month is this budget for? Please name one month "
+                       "and its year, for example \"for March 2027\".")
+    year, month = months[0] if months else (today.year, today.month)
+    if year is None:
+        # A month without a year is its next occurrence.
+        year = years[0] if years else today.year + (month < today.month)
+
+    amounts = re.findall(r"[^\s€]*\d(?:[^\s€]*\d| (?=\d{3}(?!\d)))*[^\s€]*", q)
+    amount_text = amounts[0].rstrip(".,!?;:") if len(amounts) == 1 else ""
+    amount_text = re.sub(r"(?:eur|euros?)$", "", amount_text)
+    other_currency = any(re.search(rf"\b{code.lower()}\b", q)
+                         for code in SUPPORTED_CURRENCIES if code != "EUR")
+    if not _AMOUNT.fullmatch(amount_text) or other_currency:
+        return clarify("I could not read the amount with certainty. Please "
+                       "write one amount in euros, for example \"to 1200\" "
+                       "or \"to 350.50\".")
+    amount_text = amount_text.replace(" ", "")
+    decimals = re.search(r"[.,](\d{1,2})$", amount_text)
+    whole = amount_text[:decimals.start()] if decimals else amount_text
+    amount = float(re.sub(r"[.,]", "", whole) + "." + (decimals[1] if decimals else "0"))
+
+    return {
+        "type": "budget_change",
+        "category": category,
+        "amount_eur": amount,
+        # Pin the period NOW so confirmation applies what was proposed,
+        # not whatever month happens to be current when clicked (L3).
+        "year": year,
+        "month": month,
+        "proposed": True,
+        "requires_confirmation": True,
+        "message": f"Proposed change: set {category or 'category'} budget to "
+                   f"€{amount:,.2f} for {year}-{month:02d} — confirm to apply.",
+    }
 
 
 def tool_result_with_provenance_check(result: dict) -> bool:

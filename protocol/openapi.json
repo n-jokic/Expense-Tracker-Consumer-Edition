@@ -454,9 +454,41 @@
     },
     "/api/v2/ask/apply": {
       "post": {
-        "description": "Execute one CONFIRMED advisor proposal from the phone.\n\nMirrors the desktop confirm-card contract: rate-capped at\nMAX_AGENT_MUTATIONS_PER_DAY per rolling 24h; amounts above the user's\nconfirm threshold require confirmed=true (the phone shows its own\ncard first). Every field is re-validated in services.commands.",
+        "description": "Execute one CONFIRMED advisor proposal from the phone.\n\nMirrors the desktop confirm-card contract: rate-capped at\nMAX_AGENT_MUTATIONS_PER_DAY per rolling 24h; amounts above the user's\nconfirm threshold require confirmed=true (the phone shows its own\ncard first). Every field is re-validated in services.commands.\n\nIdempotency-Key makes a retry return the first result. If-Match is the\nproposal's revision: a budget that changed since then is a 409. Older\nphones send neither and keep the unchecked behavior.",
         "operationId": "apply_proposal_api_v2_ask_apply_post",
         "parameters": [
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          },
           {
             "in": "header",
             "name": "authorization",
@@ -512,6 +544,16 @@
               }
             },
             "description": "Unauthorized"
+          },
+          "409": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Conflict"
           },
           "422": {
             "content": {

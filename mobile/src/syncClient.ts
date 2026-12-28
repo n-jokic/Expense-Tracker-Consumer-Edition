@@ -238,6 +238,9 @@ export type AskProposalJson = {
   month?: number | null;
   requires_confirmation?: boolean;
   message?: string;
+  /** Budget before the change, and its revision. Absent on older servers. */
+  current_eur?: number | null;
+  revision?: string;
   [key: string]: unknown;
 };
 
@@ -283,18 +286,29 @@ export type ApplyOutcome =
   | { kind: "applied"; revision: number | null; affectedIds: string[] }
   | { kind: "needs_confirmation"; thresholdEur: number }
   | { kind: "rejected"; detail: string }
+  | { kind: "conflict"; detail: string }
   | { kind: "rate_limited"; detail: string };
 
-/** Confirm-card apply over /api/v2/ask/apply (threshold/rate-cap aware). */
+/**
+ * Confirm-card apply over /api/v2/ask/apply (threshold/rate-cap aware).
+ * Create one idempotencyKey per confirmed proposal and send the same key on
+ * a retry, so that a lost response cannot apply the change twice.
+ */
 export async function applyProposal(
   baseUrl: string,
   token: string,
   proposal: AskProposalJson,
   confirmed: boolean,
+  idempotencyKey: string,
 ): Promise<ApplyOutcome> {
   const res = await fetch(normalizeUrl(baseUrl) + "/api/v2/ask/apply", {
     method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+      "Idempotency-Key": idempotencyKey,
+      ...(proposal.revision ? { "If-Match": proposal.revision } : {}),
+    },
     body: JSON.stringify({
       type: String(proposal.type ?? ""),
       category: proposal.category ?? null,
@@ -307,6 +321,10 @@ export async function applyProposal(
   if (res.status === 429) {
     const e = await readError(res);
     return { kind: "rate_limited", detail: `${e.code}: ${e.message}` };
+  }
+  if (res.status === 409) {
+    const e = await readError(res);
+    return { kind: "conflict", detail: `${e.code}: ${e.message}` };
   }
   if (res.status === 400) {
     const e = await readError(res);

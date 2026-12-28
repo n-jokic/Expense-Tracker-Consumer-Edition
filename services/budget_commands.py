@@ -431,7 +431,8 @@ def apply_budget_proposal(user_id: int, *, category: str | None,
                           amount_eur: float | None, year: int | None,
                           month: int | None, confirmed: bool,
                           if_match: str | None,
-                          idempotency_key: str | None = None
+                          idempotency_key: str | None = None,
+                          require_revision: bool = True
                           ) -> BudgetSaveOutcome | None:
     """Apply one Ask proposal exactly once per Idempotency-Key.
 
@@ -439,7 +440,10 @@ def apply_budget_proposal(user_id: int, *, category: str | None,
 
     A committed key replays before every other check, so a retry still
     succeeds after the write moved the revision or reached the agent cap.
-    Any rejection rolls the claim back, so the same key can try again."""
+    Any rejection rolls the claim back, so the same key can try again.
+
+    ``require_revision=False`` is for phones that do not send a revision yet:
+    without one, the change is applied unchecked."""
     import db as db_module
     from services import commands
 
@@ -470,7 +474,7 @@ def apply_budget_proposal(user_id: int, *, category: str | None,
     if not confirmed and commands.mutation_requires_confirmation(
             int(user_id), amount):
         return None
-    if if_match is None:
+    if if_match is None and require_revision:
         raise ProposalRevisionRequired({
             "code": "PROPOSAL_REVISION_REQUIRED",
             "message": "If-Match revision is required"})
@@ -485,7 +489,8 @@ def apply_budget_proposal(user_id: int, *, category: str | None,
         revision = db_module.bump_data_revision(int(user_id), session=session)
         _current, target_revision = budget_target(
             user_id, category=cat, year=yr, month=mo, session=session)
-        if if_match.strip().strip('"') != target_revision:
+        if (if_match is not None
+                and if_match.strip().strip('"') != target_revision):
             raise ProposalRevisionConflict({
                 "code": "PROPOSAL_REVISION_CONFLICT",
                 "message": "This budget was changed after the proposal was "

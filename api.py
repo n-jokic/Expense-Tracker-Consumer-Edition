@@ -23,7 +23,7 @@ import os
 import time
 import threading
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 from typing import Optional
 
 from fastapi import FastAPI, HTTPException, Header, Request
@@ -361,6 +361,12 @@ def ask_question(req: AskIn,
                 "error": None, "requires_local_model": True,
                 "protocol_version": sync_core.PROTOCOL_VERSION}
     result.setdefault("proposal", None)
+    proposal = result["proposal"]
+    if proposal and proposal["category"]:
+        from services.budget_commands import budget_target
+        proposal["current_eur"], proposal["revision"] = budget_target(
+            dev["user_id"], category=proposal["category"],
+            year=proposal["year"], month=proposal["month"])
     result["requires_local_model"] = False
     result["protocol_version"] = sync_core.PROTOCOL_VERSION
     return result
@@ -378,44 +384,48 @@ class ApplyProposalIn(BaseModel):
     confirmed: bool = False
 
 
-@app.post("/api/v2/ask/apply", responses=_error_responses(400, 401, 422, 429, 500))
+@app.post("/api/v2/ask/apply", responses=_error_responses(400, 401, 409, 422, 429, 500))
 def apply_proposal(req: ApplyProposalIn,
+                   idempotency_key: Optional[str] = Header(
+                       default=None, alias="Idempotency-Key"),
+                   if_match: Optional[str] = Header(
+                       default=None, alias="If-Match"),
                    authorization: Optional[str] = Header(default=None)):
     """Execute one CONFIRMED advisor proposal from the phone.
 
     Mirrors the desktop confirm-card contract: rate-capped at
     MAX_AGENT_MUTATIONS_PER_DAY per rolling 24h; amounts above the user's
     confirm threshold require confirmed=true (the phone shows its own
-    card first). Every field is re-validated in services.commands."""
+    card first). Every field is re-validated in services.commands.
+
+    Idempotency-Key makes a retry return the first result. If-Match is the
+    proposal's revision: a budget that changed since then is a 409. Older
+    phones send neither and keep the unchecked behavior."""
     init_db()
     dev = _auth(authorization)
     uid = dev["user_id"]
-    from services import commands as _cmd
-    if _cmd.mutation_rate_limited(uid):
-        raise HTTPException(status_code=429, detail={
-            "code": "AGENT_MUTATION_RATE_LIMITED",
-            "message": (f"agent mutation cap reached "
-                        f"({_cmd.MAX_AGENT_MUTATIONS_PER_DAY}/24h)")})
+    from services import budget_commands
+    from services.commands import confirm_threshold_eur
     if req.type != "budget_change":
         raise HTTPException(status_code=422, detail={
             "code": "UNSUPPORTED_PROPOSAL_TYPE",
             "message": "unsupported proposal type"})
-    amount = float(req.amount_eur or 0)
-    if not req.confirmed and _cmd.mutation_requires_confirmation(uid, amount):
+    today = date.today()
+    try:
+        outcome = budget_commands.apply_budget_proposal(
+            uid, category=req.category, amount_eur=req.amount_eur,
+            year=req.year or today.year, month=req.month or today.month,
+            confirmed=req.confirmed, if_match=if_match,
+            idempotency_key=idempotency_key, require_revision=False)
+    except budget_commands.BudgetCommandError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
+    if outcome is None:
         return {"applied": False,
                 "requires_confirmation": True,
-                "threshold_eur": _cmd.confirm_threshold_eur(uid)}
-    try:
-        res = _cmd.set_budget(uid, str(req.category or ""),
-                              float(req.amount_eur or 0),
-                              year=req.year, month=req.month)
-    except _cmd.CommandError as exc:
-        raise HTTPException(status_code=400, detail={
-            "code": "PROPOSAL_INVALID", "message": str(exc)})
-    _cmd.record_agent_mutation(uid)
+                "threshold_eur": confirm_threshold_eur(uid)}
     return {"applied": True, "requires_confirmation": False,
-            "revision": res.revision,
-            "affected_ids": list(res.affected_ids)}
+            "revision": outcome.revision,
+            "affected_ids": list(outcome.affected_ids)}
 
 
 class ResolveRequest(BaseModel):

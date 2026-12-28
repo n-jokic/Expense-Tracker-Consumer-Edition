@@ -209,7 +209,7 @@ def test_orchestrator_empty_question():
 
 
 def test_orchestrator_mutation_proposal():
-    res = orch.orchestrate(1, "Set my Dining budget to 350", {})
+    res = orch.orchestrate(None, "Set my Dining budget to 350", {})
     assert res.get("proposal") is not None
     assert res["proposal"]["requires_confirmation"] is True
     # Must not have auto-executed a tool

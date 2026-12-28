@@ -8,16 +8,16 @@ Two providers, one engine:
     Gemma 2 2B Q4 (~1.6 GB) is the alternative. See the README for download
     links and install commands (llama-cpp-python is OPTIONAL — imported
     lazily, the rest of the app never needs it).
-  • "api"   — any OpenAI-compatible chat-completions endpoint (OpenRouter,
-    Groq, Together, ...) with an API key from settings.
+  • "api"   — the external API family saved in settings (OpenAI-compatible,
+    Anthropic or Gemini), through its adapter in ai/providers.
 
 Every public call returns None on ANY failure, so callers always fall back
 to their existing rule-based text and email sending can never be blocked or
 broken by the LLM. Model output is treated as untrusted: callers must
 HTML-escape it before embedding.
 
-AI-01 privacy boundary: ``_api_chat`` is the single point where a request
-leaves the machine, and it passes every outbound prompt through
+AI-01 privacy boundary: a request leaves the machine only in ``_api_chat``
+or in a native adapter, and each passes every outbound prompt through
 ``ai.safety.sanitize_outbound_text`` (credentials, home/workspace paths, and
 emails redacted; counts logged at DEBUG, never values). The local path
 (``_local_chat``) keeps the user's own context on-device but still strips
@@ -311,7 +311,15 @@ def _generate(settings: dict, system: str, user: str, max_tokens: int = 256) -> 
     if provider == "local":
         return _local_chat(settings, system, user, max_tokens)
     if provider == "api":
-        return _api_chat(settings, system, user, max_tokens)
+        # The adapter of the saved API family, as in the Ask assistant.
+        from ai.orchestrator import _get_provider
+        from ai.providers.base import GenerationRequest
+
+        global _last_result
+        res = _get_provider(settings).generate(
+            GenerationRequest(system=system, user=user, max_tokens=max_tokens))
+        _last_result = LocalResult(res.text, res.diagnostic)
+        return _last_result
     return LocalResult(None, "")
 
 
