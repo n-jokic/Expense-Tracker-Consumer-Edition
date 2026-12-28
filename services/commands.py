@@ -1959,6 +1959,7 @@ def apply_auto_allocations(user_id: int, *, income_amount_eur: float,
     import pandas as _pd
     import finance as fin
     from services import finance_queries as fq
+    from services.savings_commands import _goal_target_and_rate
     summary = {"enabled": False, "applied": [], "skipped": [],
                "errors": [], "scaled": False}
     rules = db.get_settings(user_id).get("auto_alloc_rules") or {}
@@ -1980,9 +1981,13 @@ def apply_auto_allocations(user_id: int, *, income_amount_eur: float,
         amount = float(entry["amount_eur"])
         try:
             if ttype == "goal":
+                # The newest deposit defines the goal's target and rate, so a
+                # deposit without them would reset both to 0.
+                target, rate = _goal_target_and_rate(user_id, tref)
                 res = deposit_to_goal(user_id, goal_name=tref,
                                       amount_eur=amount,
-                                      entry_date=income_date)
+                                      entry_date=income_date,
+                                      target_eur=target, interest_rate=rate)
                 if not getattr(res, "changed", True):
                     raise CommandError("deposit was not applied")
                 entry["detail"] = "deposited to goal"

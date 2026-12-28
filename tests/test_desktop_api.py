@@ -304,6 +304,13 @@ def test_openapi_contains_only_the_desktop_slice() -> None:
                 "/api/web/v1/account/password", "/api/web/v1/account/delete",
                 "/api/web/v1/settings/categories", "/api/web/v1/settings/categories/edit",
                 "/api/web/v1/settings/categories/reorder", "/api/web/v1/settings/categories/delete",
+                "/api/web/v1/income", "/api/web/v1/income/setup",
+                "/api/web/v1/income/entries",
+                "/api/web/v1/income/entries/{income_id}",
+                "/api/web/v1/income/entries/{income_id}/restore",
+                "/api/web/v1/income/salary", "/api/web/v1/income/raises",
+                "/api/web/v1/income/cards", "/api/web/v1/income/cards/{card_id}",
+                "/api/web/v1/income/allocation",
         }
     for path, operation in ((path, operation) for path, item in paths.items() for operation in item.values() if isinstance(operation, dict)):
         if path.startswith("/api/web/v1/dashboard"):

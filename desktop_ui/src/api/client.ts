@@ -523,6 +523,50 @@ export type ReceiptSaveResponse = {
   changed: boolean; revision: number | null; affected_ids: string[]; message: string | null;
 };
 
+export type IncomeEntry = {
+  id: string; date: string | null; source: string; income_type: string;
+  hours: number | null; rate: number | null; budgeted: number; actual: number;
+  currency: string; budgeted_eur: number; actual_eur: number; notes: string;
+  // read_only: the entry belongs to another money flow, such as term interest.
+  read_only: boolean; revision: string;
+};
+export type IncomeResponse = {
+  start: string; end_exclusive: string; entries: IncomeEntry[]; total_eur: number;
+  deleted: IncomeEntry[]; unallocated_eur: number;
+};
+export type IncomeCard = {
+  id: string; description: string; income_type: string; amount: number; currency: string;
+  due_day: number | null; logged_this_month: boolean; from_salary: boolean; revision: string;
+};
+export type AllocationTarget = { type: string; ref: string; pct: number };
+export type IncomeSetup = {
+  salary: { amount: number; currency: string; day: number; active: boolean; revision: string };
+  raises: { id: string; amount: number; currency: string; amount_eur: number; effective_date: string | null; note: string }[];
+  cards: IncomeCard[];
+  allocation: { enabled: boolean; targets: AllocationTarget[]; revision: string };
+  goals: string[]; loans: { id: string; name: string }[];
+};
+export type IncomeCreateInput = {
+  income_type?: string; amount?: number; currency?: string; date?: string;
+  hours?: number; rate?: number; budgeted?: number; notes?: string;
+  use_fixed_salary?: boolean; record_raise?: boolean; card_id?: string;
+};
+export type IncomePatchInput = {
+  date?: string; income_type?: string; actual?: number; budgeted?: number;
+  currency?: string; notes?: string;
+};
+export type IncomeCardInput = {
+  description: string; income_type: string; amount: number; currency: string; due_day: number | null;
+};
+export type AllocationResult = AllocationTarget & { amount_eur: number; detail: string | null; error: string | null };
+export type IncomeMutationResponse = {
+  changed: boolean; revision: number | null; affected_ids: string[]; message: string | null;
+  allocation: {
+    enabled: boolean; scaled: boolean; applied: AllocationResult[];
+    skipped: AllocationResult[]; errors: AllocationResult[];
+  } | null;
+};
+
 type ApiError = Error & { status?: number; code?: string };
 
 // Caller-managed idempotency keys for pages, shared with the dashboard
@@ -762,6 +806,29 @@ export function createApiClient(baseUrl = '') {
       post<MutationResponse>(`/api/web/v1/plan/savings/terms/${encodeURIComponent(termId)}/restore`, {}, csrfToken, idempotencyKey),
     postSavingsInterest: (body: SavingsInterestPostInput, csrfToken: string, idempotencyKey?: string) =>
       post<MutationResponse>('/api/web/v1/plan/savings/interest/post', body, csrfToken, idempotencyKey),
+    income: (period = 'current') =>
+      get<IncomeResponse>(`/api/web/v1/income?${new URLSearchParams({ period }).toString()}`),
+    incomeSetup: () => get<IncomeSetup>('/api/web/v1/income/setup'),
+    logIncome: (body: IncomeCreateInput, csrfToken: string, idempotencyKey?: string) =>
+      post<IncomeMutationResponse>('/api/web/v1/income/entries', body, csrfToken, idempotencyKey),
+    updateIncome: (id: string, body: IncomePatchInput, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      patch<IncomeMutationResponse>(`/api/web/v1/income/entries/${encodeURIComponent(id)}`, body, csrfToken, revision, idempotencyKey),
+    deleteIncome: (id: string, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      remove<IncomeMutationResponse>(`/api/web/v1/income/entries/${encodeURIComponent(id)}`, csrfToken, revision, idempotencyKey),
+    restoreIncome: (id: string, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      post<IncomeMutationResponse>(`/api/web/v1/income/entries/${encodeURIComponent(id)}/restore`, {}, csrfToken, idempotencyKey, revision),
+    saveSalary: (body: { amount: number; currency: string; day: number; active: boolean }, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      patch<IncomeMutationResponse>('/api/web/v1/income/salary', body, csrfToken, revision, idempotencyKey),
+    recordRaise: (body: { amount: number; currency: string; effective_date: string; note: string }, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      post<IncomeMutationResponse>('/api/web/v1/income/raises', body, csrfToken, idempotencyKey, revision),
+    addIncomeCard: (body: IncomeCardInput, csrfToken: string, idempotencyKey?: string) =>
+      post<IncomeMutationResponse>('/api/web/v1/income/cards', body, csrfToken, idempotencyKey),
+    updateIncomeCard: (id: string, body: IncomeCardInput, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      patch<IncomeMutationResponse>(`/api/web/v1/income/cards/${encodeURIComponent(id)}`, body, csrfToken, revision, idempotencyKey),
+    deleteIncomeCard: (id: string, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      remove<IncomeMutationResponse>(`/api/web/v1/income/cards/${encodeURIComponent(id)}`, csrfToken, revision, idempotencyKey),
+    saveAllocation: (body: { enabled: boolean; targets: AllocationTarget[] }, csrfToken: string, revision: string, idempotencyKey?: string) =>
+      patch<IncomeMutationResponse>('/api/web/v1/income/allocation', body, csrfToken, revision, idempotencyKey),
     insights: (period = 'current', limit = 5) => {
       const params = new URLSearchParams({ period, limit: String(limit) });
       return get<InsightsResponse>('/api/web/v1/insights?' + params.toString());

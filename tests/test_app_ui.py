@@ -16,7 +16,7 @@ from db import (
     init_db, create_user, delete_user_account, username_exists,
     get_user_by_username, create_household, get_household_by_member,
     add_expense, add_income, add_loan, add_trip, bump_data_revision,
-    save_settings,
+    save_settings, get_settings,
 )
 from auth import hash_password
 
@@ -384,3 +384,58 @@ def test_settings_page_renders_ai_section(ui_user):
     text = (_main_text(at, "markdown") + " " + _main_text(at, "caption")
             + " " + _main_text(at, "subheader"))
     assert "AI assistant (optional)" in text
+
+
+def _ai_settings_page(uid):
+    at = _authenticated(uid)
+    at.switch_page(os.path.join(APP_DIR, "app_pages", "settings.py"))
+    at.run()
+    assert not at.exception, at.exception
+    return at
+
+
+def _widget(widgets, label):
+    return next(w for w in widgets if w.label == label)
+
+
+def test_api_family_shows_its_own_address_and_model(ui_user):
+    """NJO-29: the family change replaces defaults, never typed values."""
+    save_settings(ui_user, {"ai_provider": "api"})
+    at = _ai_settings_page(ui_user)
+    assert _widget(at.text_input, "API base URL").value == "https://openrouter.ai/api/v1"
+
+    _widget(at.selectbox, "API family").select("anthropic").run()
+    assert _widget(at.text_input, "API base URL").value == "https://api.anthropic.com"
+    assert _widget(at.text_input, "Model name").value == "claude-haiku-5-5"
+
+    _widget(at.text_input, "Model name").input("my-model").run()
+    _widget(at.selectbox, "API family").select("gemini").run()
+    assert (_widget(at.text_input, "API base URL").value
+            == "https://generativelanguage.googleapis.com/v1beta")
+    assert _widget(at.text_input, "Model name").value == "my-model"
+
+    _widget(at.button, "Save AI settings").click().run()
+    assert not at.exception
+    saved = get_settings(ui_user)
+    assert saved["ai_api_kind"] == "gemini"
+    assert saved["ai_api_base"] == "https://generativelanguage.googleapis.com/v1beta"
+    assert saved["ai_api_model"] == "my-model"
+
+
+@pytest.mark.parametrize("button", ["Save AI settings", "Test summary"])
+def test_api_family_change_needs_a_new_key(ui_user, button, monkeypatch):
+    """NJO-29: the stored key must not go to the provider of another family."""
+    import requests
+    from crypto import encrypt_str
+
+    calls = []
+    monkeypatch.setattr(requests, "post", lambda *a, **k: calls.append(a))
+    save_settings(ui_user, {"ai_provider": "api",
+                            "ai_api_key_enc": encrypt_str("test-key")})
+    at = _ai_settings_page(ui_user)
+    _widget(at.selectbox, "API family").select("anthropic").run()
+    _widget(at.button, button).click().run()
+    assert not at.exception
+    assert any("API key" in e.value for e in at.error)
+    assert calls == []
+    assert get_settings(ui_user)["ai_api_kind"] is None

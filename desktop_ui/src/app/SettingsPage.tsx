@@ -16,10 +16,22 @@ function currencyOptions(rates: Record<string, number>): string[] {
 }
 
 // Legacy parity (app_pages/settings_ai.py): the defaults the legacy form
-// pre-fills (llm.DEFAULT_API_BASE / llm.DEFAULT_API_MODEL) and the verbatim
+// pre-fills (API_DEFAULTS in ai/providers/base.py) and the verbatim
 // AI-04/#22 disclosure copy — the parity bar, pinned by tests on both sides.
-const AI_DEFAULT_API_BASE = 'https://openrouter.ai/api/v1';
-const AI_DEFAULT_API_MODEL = 'google/gemma-3-12b-it';
+const AI_API_DEFAULTS: Record<string, { base: string; model: string }> = {
+  openai_compatible: { base: 'https://openrouter.ai/api/v1', model: 'google/gemma-3-12b-it' },
+  anthropic: { base: 'https://api.anthropic.com', model: 'claude-haiku-5-5' },
+  gemini: {
+    base: 'https://generativelanguage.googleapis.com/v1beta', model: 'gemini-3.5-flash-lite',
+  },
+};
+
+// A blank value or a default of another API family becomes this family's
+// default; anything else was typed by the user and stays.
+function aiApiValue(kind: string, field: 'base' | 'model', value: string): string {
+  const isDefault = Object.values(AI_API_DEFAULTS).some((entry) => entry[field] === value.trim());
+  return !value.trim() || isDefault ? AI_API_DEFAULTS[kind][field] : value;
+}
 const AI_SECTION_CAPTION =
   'A lightweight local Gemma model (< 4 GB VRAM, via llama.cpp) or an external API key writes the weekly summary paragraph and the Insights narrative. Without it, everything falls back to the built-in templates — see the README for model downloads and setup.';
 const AI_DISCLOSURE_API =
@@ -93,8 +105,8 @@ export function SettingsPage({ client, live, onAccountDeleted = () => {} }: { cl
   const [aiTestSummary, setAiTestSummary] = useState<string | null>(null);
   const [aiProvider, setAiProvider] = useState<'none' | 'local' | 'api'>('none');
   const [aiApiKind, setAiApiKind] = useState('openai_compatible');
-  const [aiApiBase, setAiApiBase] = useState(AI_DEFAULT_API_BASE);
-  const [aiApiModel, setAiApiModel] = useState(AI_DEFAULT_API_MODEL);
+  const [aiApiBase, setAiApiBase] = useState(AI_API_DEFAULTS.openai_compatible.base);
+  const [aiApiModel, setAiApiModel] = useState(AI_API_DEFAULTS.openai_compatible.model);
   const [aiLocalModel, setAiLocalModel] = useState('');
   const [aiLocalGpu, setAiLocalGpu] = useState('-1');
   const [aiKey, setAiKey] = useState('');
@@ -156,9 +168,10 @@ export function SettingsPage({ client, live, onAccountDeleted = () => {} }: { cl
     setAi(view);
     setAiProvider((view.ai_provider === 'local' || view.ai_provider === 'api')
       ? view.ai_provider : 'none');
-    setAiApiKind(view.ai_api_kind ?? 'openai_compatible');
-    setAiApiBase(view.ai_api_base ?? AI_DEFAULT_API_BASE);
-    setAiApiModel(view.ai_api_model ?? AI_DEFAULT_API_MODEL);
+    const kind = view.ai_api_kind || 'openai_compatible';
+    setAiApiKind(kind);
+    setAiApiBase(aiApiValue(kind, 'base', view.ai_api_base ?? ''));
+    setAiApiModel(aiApiValue(kind, 'model', view.ai_api_model ?? ''));
     setAiLocalModel(view.ai_local_model ?? '');
     setAiLocalGpu(String(view.ai_local_gpu_layers ?? -1));
     setAiKey('');
@@ -413,7 +426,12 @@ export function SettingsPage({ client, live, onAccountDeleted = () => {} }: { cl
               <p className="activity-row">
                 <label htmlFor="ai-api-kind">API family</label>
                 <select id="ai-api-kind" value={aiApiKind}
-                        onChange={(event) => setAiApiKind(event.target.value)}>
+                        onChange={(event) => {
+                          const kind = event.target.value;
+                          setAiApiKind(kind);
+                          setAiApiBase(aiApiValue(kind, 'base', aiApiBase));
+                          setAiApiModel(aiApiValue(kind, 'model', aiApiModel));
+                        }}>
                   <option value="openai_compatible">OpenAI-compatible (OpenRouter, OpenAI, …)</option>
                   <option value="anthropic">Anthropic Claude (native)</option>
                   <option value="gemini">Google Gemini (AI Studio key)</option>

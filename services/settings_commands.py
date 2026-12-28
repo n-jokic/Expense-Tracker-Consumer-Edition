@@ -506,6 +506,8 @@ AI_API_KEY_MAX = 4096
 # Legacy wording (app_pages/settings_ai.py): the save toast, the "no provider"
 # fallback warning, and the defensive unexpected-failure template.
 AI_SAVED_MESSAGE = "AI settings saved."
+AI_NEW_KEY_MESSAGE = ("The stored API key belongs to the previous API family. "
+                      "Enter the API key for the new one.")
 TEST_SUMMARY_FALLBACK_MESSAGE = ("No summary generated — check the provider, "
                                  "the model path, or the API key, then try "
                                  "again.")
@@ -645,6 +647,10 @@ def ai_update(user_id: int, *, ai_provider: str | None = None,
                     f"{', '.join(AI_API_KINDS)}.")
             if kind != (current.get("ai_api_kind") or ""):
                 clean["ai_api_kind"] = kind
+                # The stored key belongs to the previous family's provider.
+                if (kind != (current.get("ai_api_kind") or "openai_compatible")
+                        and current.get("ai_api_key_enc") and not ai_api_key):
+                    raise _reject(AI_NEW_KEY_MESSAGE)
         if ai_api_base is not None:
             base = str(ai_api_base).strip()
             if len(base) > AI_API_BASE_MAX:
