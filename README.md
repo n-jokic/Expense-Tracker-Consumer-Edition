@@ -301,7 +301,7 @@ own encrypted copy of your entries, works offline, and syncs with the PC:
    the PC.
 2. On the PC, open **Settings**, then **Sync**, and create a pairing code.
 3. On the phone, tap the gear (**Settings**), scan the QR code and tap **Pair with this
-   PC**. Then tap **Pull from PC** to copy your entries.
+   PC**. Then tap **Sync now** to copy your entries.
 
 The sync uses HTTPS with a certificate that the PC makes once (see
 [sync transport](./mobile/sync-transport.md)). The PC pages themselves are only

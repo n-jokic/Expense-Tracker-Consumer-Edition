@@ -5,17 +5,26 @@ import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useApp } from "../../src/AppProvider";
 import { formatConflictFields } from "../../src/conflictPresentation";
+import { useEditSheet } from "../../src/editSheet";
 import { parsePairingPayload } from "../../src/pairing";
+import { useSyncStatus } from "../../src/SyncStatus";
+import { describeChange, syncAction } from "../../src/syncText";
 import { useThemeColors } from "../../src/theme";
 import { Button } from "../../src/ui";
 
 export default function SyncSecurityScreen() {
   const colors = useThemeColors();
   const {
-    biometricAvailable, biometricEnabled, bootstrap, conflicts, expenses, lastSyncAt, pair, pendingCount,
-    pull, pullInfo, push, rejected, resolveConflict, setSyncCode, setSyncUrl, syncCode,
-    syncBusy, syncError, syncInfo, syncToken, syncUrl, toggleBiometric,
+    biometricAvailable, biometricEnabled, bootstrap, conflicts, pair, pending,
+    pullInfo, rejected, resolveConflict, setSyncCode, setSyncUrl, sync, syncCode,
+    syncBusy, syncError, syncInfo, syncToken, syncUrl, toggleBiometric, ...ledger
   } = useApp();
+  const { openEditor, editSheet } = useEditSheet();
+  const status = useSyncStatus();
+  const [pairingOpen, setPairingOpen] = useState(false);
+  const waiting = pending.filter((change) => !rejected.some((entry) => entry.table === change.table && entry.id === change.id));
+  // The part after "#" is the certificate fingerprint. It is kept, but not shown.
+  const [address, ...fingerprint] = syncUrl.split("#");
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const [scannerOpen, setScannerOpen] = useState(false);
   const [localMessage, setLocalMessage] = useState<string | null>(null);
@@ -28,120 +37,45 @@ export default function SyncSecurityScreen() {
   return (
     <ScrollView contentContainerStyle={[styles.page, { backgroundColor: colors.background }]}>
       <View style={card}>
-        <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]}>Device security</Text>
-        <Text style={{ color: colors.muted }}>
-          {biometricEnabled
-            ? "Biometric lock is on. The database key remains separate so enrollment changes cannot strand your data."
-            : biometricAvailable
-              ? "Require biometrics or your device passcode whenever the app opens."
-              : "Enroll biometrics in device settings to enable app locking."}
-        </Text>
-        {biometricAvailable && (
-          <Button
-            title={biometricEnabled ? "Turn off biometric lock" : "Turn on biometric lock"}
-            onPress={() => {
-              setLocalMessage(null);
-              void toggleBiometric(!biometricEnabled).then((changed) => {
-                setLocalMessage(changed
-                  ? `Biometric lock turned ${biometricEnabled ? "off" : "on"}.`
-                  : "Security setting was not changed.");
-              });
-            }}
-          />
-        )}
-        {localMessage && <Text style={{ color: colors.muted }}>{localMessage}</Text>}
-      </View>
-
-      <View style={card}>
         <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]}>PC sync</Text>
-        <Text style={{ color: colors.muted }}>
-          The phone and the PC must be in the same network: use the same Wi-Fi, not mobile
-          data. Away from home, connect both with Tailscale. Scan the QR code: it also
-          holds the certificate of your PC. Local logging works without a PC.
-        </Text>
-        <TextInput
-          accessibilityLabel="Sync API URL"
-          style={input}
-          placeholder="Address (scan the QR code)"
-          placeholderTextColor={colors.muted}
-          value={syncUrl}
-          onChangeText={setSyncUrl}
-          autoCapitalize="none"
-          autoCorrect={false}
-        />
-        <Button kind="primary" title="Scan PC pairing QR" onPress={() => {
-          setLocalMessage(null);
-          const open = (granted: boolean) => {
-            if (!granted) {
-              setLocalMessage("Camera permission is required to scan the pairing QR code.");
-              return;
-            }
-            scanningRef.current = false;
-            setScanned(null);
-            setScannerOpen(true);
-          };
-          if (cameraPermission?.granted) open(true);
-          else void requestCameraPermission().then((permission) => open(permission.granted));
-        }} />
-        <TextInput
-          accessibilityLabel="Pairing code"
-          style={input}
-          placeholder="Pairing code"
-          placeholderTextColor={colors.muted}
-          value={syncCode}
-          onChangeText={setSyncCode}
-          autoCapitalize="characters"
-        />
-        <Button
-          title={syncBusy ? "Connecting…" : syncToken ? "Pair again" : "Pair"}
-          disabled={syncBusy || !syncUrl.trim() || syncCode.trim().length < 4}
-          onPress={() => { void pair(); }}
-        />
+        <Text style={[styles.subtitle, { color: status.tone === "muted" ? colors.text : colors[status.tone] }]}>{status.title}</Text>
+        {status.detail !== "" && <Text style={{ color: colors.muted }}>{status.detail}</Text>}
+        {syncError && <Text style={{ color: colors.danger }}>{syncError}</Text>}
         {syncInfo && <Text style={{ color: colors.success }}>{syncInfo}</Text>}
-        {syncToken && (
-          <View style={styles.actions}>
-            <Button title={syncBusy ? "Syncing…" : "Pull from PC"}
-                    disabled={syncBusy} onPress={() => { void pull(); }} />
-            <Button
-              title={`Push ${pendingCount} pending`}
-              disabled={pendingCount === 0 || syncBusy}
-              onPress={() => { void push(); }}
-            />
-          </View>
-        )}
-        {syncToken && bootstrap && (
-          <View style={[styles.context, { borderColor: colors.border }]}>
-            <Text style={[styles.subtitle, { color: colors.text }]}>PC data context</Text>
-            <Text style={{ color: colors.muted }}>
-              Revision {bootstrap.revision} · {bootstrap.taxonomy.categories.length} categories · {Object.keys(bootstrap.rates).length} exchange rates
-            </Text>
-            <Text style={{ color: colors.muted }}>
-              Default currency {String(bootstrap.settings.default_currency ?? "EUR")} · server {new Date(bootstrap.server_time).toLocaleString()}
-            </Text>
-          </View>
-        )}
         {pullInfo && <Text style={{ color: colors.muted }}>{pullInfo}</Text>}
-        {lastSyncAt && (
+        {syncToken && (
+          <>
+            <Button kind="primary" title={syncBusy ? "Syncing…" : "Sync now"} disabled={syncBusy} onPress={() => { void sync(); }} />
+            <Text style={{ color: colors.muted }}>
+              {syncAction(pending.length)}{" "}
+              {biometricEnabled
+                ? "With the biometric lock on, the app syncs only when you tap this button."
+                : "The app also does this by itself when you come back to it."}
+            </Text>
+          </>
+        )}
+        {!syncToken && pending.length > 0 && (
           <Text style={{ color: colors.muted }}>
-            Last successful sync {new Date(lastSyncAt).toLocaleString()}. Sync also runs when the app returns to the foreground.
+            Changes made on this phone: {pending.length}. The first sync after pairing sends them to the PC.
           </Text>
         )}
-        {syncError && <Text style={{ color: colors.danger }}>{syncError}</Text>}
 
         {rejected.length > 0 && (
           <View style={[styles.conflict, { borderColor: colors.danger }]}>
             <Text style={[styles.subtitle, { color: colors.text }]}>Not accepted by the PC</Text>
             <Text style={{ color: colors.muted }}>
-              These entries are still only on the phone. Correct them in the Activity tab, then sync again.
+              The PC does not have these changes. Correct them, then sync again.
             </Text>
             {rejected.map((entry) => {
-              const expense = entry.table === "expenses" ? expenses.find((e) => e.id === entry.id) : undefined;
+              const { text, kind } = describeChange(
+                pending.find((change) => change.table === entry.table && change.id === entry.id) ?? { ...entry, fields: {} }, ledger);
               return (
-                <Text key={`${entry.table}-${entry.id}`} style={{ color: colors.text }}>
-                  {expense
-                    ? `€${expense.amountEur.toFixed(2)} · ${expense.category || "no category"}${expense.note ? ` · ${expense.note}` : ""}`
-                    : `${entry.table} · ${entry.id}`}: <Text style={{ color: colors.danger }}>{entry.error}</Text>
-                </Text>
+                <View key={`${entry.table}-${entry.id}`} style={styles.entry}>
+                  <Text style={{ color: colors.text }}>
+                    {text}: <Text style={{ color: colors.danger }}>{entry.error}</Text>
+                  </Text>
+                  {kind && <Button title="Correct" accessibilityLabel={`Correct ${text}`} onPress={() => openEditor(kind, entry.id)} />}
+                </View>
               );
             })}
           </View>
@@ -152,7 +86,7 @@ export default function SyncSecurityScreen() {
           return (
           <View key={String(conflict.id)} style={[styles.conflict, { borderColor: colors.warning }]}>
             <Text style={{ color: colors.text }}>
-              Conflict on {conflict.table_name} · {conflict.record_id}
+              {describeChange({ table: conflict.table_name, id: conflict.record_id, fields: conflict.device_value ?? {} }, ledger).text} was changed on the phone and on the PC. Choose the version to keep.
             </Text>
             {fields.map((field, index) => (
               <View key={`${field.key}-${index}`} style={[styles.conflictField, { borderColor: colors.border }]}>
@@ -183,8 +117,109 @@ export default function SyncSecurityScreen() {
           </View>
           );
         })}
+
+        {syncToken && waiting.length > 0 && (
+          <View style={[styles.context, { borderColor: colors.border }]}>
+            <Text style={[styles.subtitle, { color: colors.text }]}>Not sent to the PC</Text>
+            {waiting.slice(0, 10).map((change) => (
+              <Text key={`${change.table}-${change.id}`} style={{ color: colors.text }}>{describeChange(change, ledger).text}</Text>
+            ))}
+            {waiting.length > 10 && <Text style={{ color: colors.muted }}>and {waiting.length - 10} more</Text>}
+          </View>
+        )}
       </View>
 
+      <View style={card}>
+        <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]}>{syncToken ? "Connection" : "Pair with the PC"}</Text>
+        {syncToken && bootstrap && (
+          <View style={[styles.context, { borderColor: colors.border }]}>
+            <Text style={[styles.subtitle, { color: colors.text }]}>PC data context</Text>
+            <Text style={{ color: colors.muted }}>
+              Revision {bootstrap.revision} · {bootstrap.taxonomy.categories.length} categories · {Object.keys(bootstrap.rates).length} exchange rates
+            </Text>
+            <Text style={{ color: colors.muted }}>
+              Default currency {String(bootstrap.settings.default_currency ?? "EUR")} · server {new Date(bootstrap.server_time).toLocaleString()}
+            </Text>
+          </View>
+        )}
+        {syncToken && (
+          <Button title={pairingOpen ? "Hide pairing" : "Pair again"} onPress={() => setPairingOpen(!pairingOpen)} />
+        )}
+        {(!syncToken || pairingOpen) && (
+          <>
+            <Text style={{ color: colors.muted }}>
+              The phone and the PC must be in the same network: use the same Wi-Fi, not mobile
+              data. Away from home, connect both with Tailscale. Scan the QR code: it also
+              holds the certificate of your PC. Local logging works without a PC.
+            </Text>
+            <TextInput
+              accessibilityLabel="Sync API URL"
+              style={input}
+              placeholder="Address (scan the QR code)"
+              placeholderTextColor={colors.muted}
+              value={address}
+              onChangeText={(text) => setSyncUrl([text, ...fingerprint].join("#"))}
+              autoCapitalize="none"
+              autoCorrect={false}
+            />
+            <Button kind="primary" title="Scan PC pairing QR" onPress={() => {
+              setLocalMessage(null);
+              const open = (granted: boolean) => {
+                if (!granted) {
+                  setLocalMessage("Camera permission is required to scan the pairing QR code.");
+                  return;
+                }
+                scanningRef.current = false;
+                setScanned(null);
+                setScannerOpen(true);
+              };
+              if (cameraPermission?.granted) open(true);
+              else void requestCameraPermission().then((permission) => open(permission.granted));
+            }} />
+            <TextInput
+              accessibilityLabel="Pairing code"
+              style={input}
+              placeholder="Pairing code"
+              placeholderTextColor={colors.muted}
+              value={syncCode}
+              onChangeText={setSyncCode}
+              autoCapitalize="characters"
+            />
+            <Button
+              title={syncBusy ? "Connecting…" : "Pair"}
+              disabled={syncBusy || !syncUrl.trim() || syncCode.trim().length < 4}
+              onPress={() => { void pair(); }}
+            />
+          </>
+        )}
+      </View>
+
+      <View style={card}>
+        <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]}>Device security</Text>
+        <Text style={{ color: colors.muted }}>
+          {biometricEnabled
+            ? "Biometric lock is on. The database key remains separate so enrollment changes cannot strand your data."
+            : biometricAvailable
+              ? "Require biometrics or your device passcode whenever the app opens."
+              : "Enroll biometrics in device settings to enable app locking."}
+        </Text>
+        {biometricAvailable && (
+          <Button
+            title={biometricEnabled ? "Turn off biometric lock" : "Turn on biometric lock"}
+            onPress={() => {
+              setLocalMessage(null);
+              void toggleBiometric(!biometricEnabled).then((changed) => {
+                setLocalMessage(changed
+                  ? `Biometric lock turned ${biometricEnabled ? "off" : "on"}.`
+                  : "Security setting was not changed.");
+              });
+            }}
+          />
+        )}
+        {localMessage && <Text style={{ color: colors.muted }}>{localMessage}</Text>}
+      </View>
+
+      {editSheet}
       <Modal visible={scannerOpen} animationType="slide">
         <SafeAreaView style={[styles.scanner, { backgroundColor: colors.background }]}>
           <Text style={[styles.title, { color: colors.text }]}>Scan the QR code shown on your PC</Text>
@@ -244,6 +279,7 @@ const styles = StyleSheet.create({
   conflictField: { borderWidth: 1, borderRadius: 8, padding: 8, gap: 3 },
   conflictFieldName: { fontWeight: "700" },
   conflictValue: { lineHeight: 20 },
+  entry: { gap: 6 },
   context: { borderWidth: 1, borderRadius: 10, padding: 12, gap: 6 },
   scanner: { flex: 1, padding: 16, gap: 12 },
   camera: { flex: 1, borderRadius: 16, overflow: "hidden" },

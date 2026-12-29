@@ -6,6 +6,7 @@ import { unallocatedBreakdown } from "../../core/src/invariant.ts";
 import { expenseSummary } from "../../core/src/summary.ts";
 import { useEditSheet } from "../../src/editSheet";
 import { newestFirst } from "../../src/expenseHistory";
+import { SyncMark, SyncStatus } from "../../src/SyncStatus";
 import { useThemeColors } from "../../src/theme";
 import { Bar, Panel, Row } from "../../src/ui";
 
@@ -48,6 +49,7 @@ export default function HomeScreen() {
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
       <ScrollView contentContainerStyle={styles.page}>
+        <SyncStatus />
         <Panel title={!hasBudget ? "Spent this month" : left < 0 ? "Over budget this month" : "Left to spend this month"}>
           <Text style={[styles.hero, { color: hasBudget && left < 0 ? colors.danger : colors.text }]}>
             €{(hasBudget ? Math.abs(left) : summary.spent_eur).toFixed(2)}
@@ -80,14 +82,11 @@ export default function HomeScreen() {
           {recent.map((row) => (
             <Row key={row.id} name={row.note || row.category || "Expense"} value={`€${row.amountEur.toFixed(2)}`}
                  note={`${row.createdAt.slice(0, 10)}${row.note && row.category ? ` · ${row.category}` : ""}`}
-                 onPress={() => openEditor("expense", row.id)} />
+                 onPress={() => openEditor("expense", row.id)}>
+              <SyncMark table="expenses" id={row.id} />
+            </Row>
           ))}
         </Panel>
-        {!bootstrap && (
-          <Panel title="Local mode">
-            <Text style={{ color: colors.muted }}>Everything works offline. Pair with the PC in Settings when you want settings, taxonomy, rates, and sync.</Text>
-          </Panel>
-        )}
       </ScrollView>
       {editSheet}
       <Pressable accessibilityRole="button" accessibilityLabel="Add an entry"

@@ -21,6 +21,7 @@ import { expenseToFields, incomeToFields, loanToFields, newHoldingFields, saving
   termAccountToFields } from "./core/src/pushmap";
 import { dayLabel, monthBounds, monthLabel, parseDate, shiftMonth } from "./core/src/periods";
 import { expenseSummary } from "./core/src/summary";
+import { SyncMark, SyncStatus } from "./src/SyncStatus";
 import { useThemeColors } from "./src/theme";
 import { Button, Panel, Row } from "./src/ui";
 
@@ -35,7 +36,7 @@ const FORMS: Record<EntryMode, { title: string; amount: string; note: string; su
 
 export default function App() {
   const colors = useThemeColors();
-  const { store, account, error, expenses, incomes, savings, accounts, loans, holdings, refreshLedger, saveNew, bootstrap, rejected } = useApp();
+  const { store, account, error, expenses, incomes, savings, accounts, loans, holdings, refreshLedger, saveNew, bootstrap } = useApp();
   // The PC's list. Before the first pairing it is unknown, so the category is free text.
   const categories = bootstrap?.taxonomy.categories ?? [];
   const [mode, setMode] = useState<EntryMode>("expense");
@@ -207,6 +208,7 @@ export default function App() {
     >
       <ScrollView ref={pageRef} keyboardShouldPersistTaps="handled" style={{ backgroundColor: colors.background }} contentContainerStyle={st.wrap}>
         {error && <Text style={{ color: colors.danger }}>{error}</Text>}
+        <SyncStatus onlyIfNeeded />
 
         <View style={st.monthNav}>
           <Button title="‹" accessibilityLabel="Previous month" onPress={() => setMonthCursor(shiftMonth(shownMonth, -1))} />
@@ -288,14 +290,16 @@ export default function App() {
           )}
         </Panel>
         <View onLayout={(event) => { historyTop.current = event.nativeEvent.layout.y; }}>
-          <ExpenseHistoryPanel expenses={expenses} rejected={rejected} month={shownMonth} searchRef={searchRef}
+          <ExpenseHistoryPanel expenses={expenses} month={shownMonth} searchRef={searchRef}
                                onOpen={(id) => openEditor("expense", id)} onCurrentMonth={() => setMonthCursor(null)} />
         </View>
         {inMonthIncomes.length > 0 && (
           <Panel title="Income">
             {[...inMonthIncomes].reverse().map((i) => (
               <Row key={i.id} name={i.source} note={i.createdAt.slice(0, 10)} value={`+€${i.amountEur.toFixed(2)}`} tone="success"
-                   onPress={() => openEditor("income", i.id)} />
+                   onPress={() => openEditor("income", i.id)}>
+                <SyncMark table="income" id={i.id} />
+              </Row>
             ))}
           </Panel>
         )}
@@ -304,7 +308,9 @@ export default function App() {
             {[...inMonthSavings].reverse().map((s) => (
               <Row key={s.id} name={s.goalName} note={s.createdAt.slice(0, 10)}
                    value={`${s.amountEur >= 0 ? "+" : "−"}€${Math.abs(s.amountEur).toFixed(2)}`}
-                   onPress={() => openEditor("savings", s.id)} />
+                   onPress={() => openEditor("savings", s.id)}>
+                <SyncMark table="savings" id={s.id} />
+              </Row>
             ))}
           </Panel>
         )}
@@ -313,7 +319,9 @@ export default function App() {
             {[...accounts].reverse().map((a) => (
               <Row key={a.id} name={a.goalName} note={a.status === "closed" ? "closed" : undefined}
                    value={`€${a.amountEur.toFixed(2)}`} tone={a.status === "closed" ? "muted" : undefined}
-                   onPress={() => openEditor("account", a.id)} />
+                   onPress={() => openEditor("account", a.id)}>
+                <SyncMark table="savings_accounts" id={a.id} />
+              </Row>
             ))}
           </Panel>
         )}
@@ -321,14 +329,18 @@ export default function App() {
           <Panel title="Loans">
             {loans.map((l) => (
               <Row key={l.id} name={l.name} value={`−€${l.principalEur.toFixed(2)}`} tone="danger"
-                   onPress={() => openEditor("loan", l.id)} />
+                   onPress={() => openEditor("loan", l.id)}>
+                <SyncMark table="loans" id={l.id} />
+              </Row>
             ))}
           </Panel>
         )}
         {holdings.length > 0 && (
           <Panel title="Assets, cost basis">
             {holdings.map((h) => (
-              <Row key={h.id} name={h.symbol} value={`€${h.costEur.toFixed(2)}`} onPress={() => openEditor("holding", h.id)} />
+              <Row key={h.id} name={h.symbol} value={`€${h.costEur.toFixed(2)}`} onPress={() => openEditor("holding", h.id)}>
+                <SyncMark table="holdings" id={h.id} />
+              </Row>
             ))}
           </Panel>
         )}
