@@ -60,6 +60,15 @@ test("subcategory spending is unknown while one expense of the month has an unkn
   assert.deepEqual(parts("2026-05-20").map((p) => p.spentEur), [45.2, 90]);
 });
 
+test("a subcategory budget that is exactly used is not over", () => {
+  const spent = [1, 2, 3].map((day) => expense(`2026-06-0${day}`, "Dining", 20.1, "Takeaway"));
+  // The PC rounds both numbers too. A budget that was typed in another currency has more decimals.
+  for (const typed of [60.3, 60.2991]) {
+    const { rows } = budgetMonth({ ...old, budgets: [budget(2026, 6, "Dining", typed, "Takeaway")] }, spent, "2026-06", "2026-06");
+    assert.deepEqual(rows[0]!.parts, [{ subcategory: "Takeaway", budgetEur: 60.3, spentEur: 60.3 }]);
+  }
+});
+
 test("the overall budget is only for the current month, with the same number as Home", () => {
   const bootstrap = { ...old, budgets, settings: { monthly_budget: 1500 } };
   const now = budgetMonth(bootstrap, expenses, "2026-06", "2026-06").total;

@@ -103,8 +103,8 @@ export function budgetMonth(
       return {
         ...row,
         parts: parts.map((b) => ({
-          subcategory: b.subcategory, budgetEur: b.budgeted_eur,
-          spentEur: known ? spent.filter((e) => e.subcategory === b.subcategory).reduce((sum, e) => sum + e.amount_eur, 0) : null,
+          subcategory: b.subcategory, budgetEur: pyRound(b.budgeted_eur, 2),
+          spentEur: known ? pyRound(spent.filter((e) => e.subcategory === b.subcategory).reduce((sum, e) => sum + e.amount_eur, 0), 2) : null,
         })).sort((a, b) => a.subcategory < b.subcategory ? -1 : 1),
         unusedEur: parts.length > 0 ? own.find((b) => b.subcategory.trim() === "")?.budgeted_eur ?? null : null,
       };
