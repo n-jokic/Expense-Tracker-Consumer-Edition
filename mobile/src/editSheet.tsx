@@ -1,5 +1,6 @@
 import { useState } from "react";
 import { AccessibilityInfo, Alert, KeyboardAvoidingView, Modal, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 
 import { changedFields, deletionFields, expenseToFields, holdingDeletionFields,
   incomeToFields, loanDeletionFields, loanToFields, savingsEntryToFields,
@@ -218,25 +219,27 @@ export function useEditSheet() {
   const missingRate = newMoney && conversion.eur === null;
   const editedDay = editing?.kind === "expense" ? expenses.find((x) => x.id === editing.id)?.createdAt.slice(0, 10) : undefined;
   const amountLabel = kind === "expense" ? `Amount (${editCurrency})` : FORMS[kind].amount;
+  const labelName = kind === "expense" ? "Expense category" : FORMS[kind].text;
+  const editTitle = kind === "savings" ? "savings move" : kind === "account" ? "term account" : kind;
   const editSheet = (
     <Modal visible={editing !== null} transparent animationType="slide" onRequestClose={() => setEditing(null)}>
       <KeyboardAvoidingView behavior="padding" style={st.sheetWrap}>
-        <View accessibilityViewIsModal style={[st.sheet, { backgroundColor: colors.surface }]}>
-          <Text accessibilityRole="header" style={[st.h1, { color: colors.text }]}>
-            Edit {editing?.kind === "expense" ? "expense" : editing?.kind === "income" ? "income" : editing?.kind === "savings" ? "savings move" : editing?.kind === "account" ? "term account" : editing?.kind}
-          </Text>
-          {editedDay ? <Text style={{ color: colors.muted }}>{dayLabel(editedDay)}</Text> : null}
+        <SafeAreaView edges={["bottom", "left", "right"]} accessibilityViewIsModal style={[st.sheet, { backgroundColor: colors.surface }]}>
           {/* The buttons stay visible when the fields need more space than the screen has. */}
-          <ScrollView style={{ flexGrow: 0 }} contentContainerStyle={{ gap: 10 }} keyboardShouldPersistTaps="handled">
+          <ScrollView style={st.scroll} contentContainerStyle={st.content} keyboardShouldPersistTaps="handled">
+            <View style={st.field}>
+              <Text accessibilityRole="header" style={[st.h1, { color: colors.text }]}>Edit {editTitle}</Text>
+              {editedDay && <Text style={[st.date, { color: colors.muted }]}>{dayLabel(editedDay)}</Text>}
+            </View>
             {editing?.kind === "holding" ? (
               <Text style={{ color: colors.muted }}>Edit quantity and cost basis on desktop to preserve the original position and currency.</Text>
             ) : editing?.kind === "expense" && opened?.amount == null ? null : (
-              <View style={{ gap: 4 }}>
-                <Text style={{ color: colors.text }}>{amountLabel}</Text>
+              <View style={st.field}>
+                <Text style={[st.label, { color: colors.text }]}>{amountLabel}</Text>
                 <TextInput
                   accessibilityLabel={amountLabel}
                   accessibilityHint={amountError}
-                  style={[st.input, { borderColor: amountError ? colors.danger : colors.border, color: colors.text, backgroundColor: colors.field }]}
+                  style={[st.input, st.amount, { borderColor: amountError ? colors.danger : colors.border, color: colors.text, backgroundColor: colors.field }]}
                   // On Android only "numeric" offers the minus key.
                   keyboardType={kind === "savings" ? "numeric" : "decimal-pad"}
                   value={editAmount}
@@ -245,20 +248,20 @@ export function useEditSheet() {
               </View>
             )}
             {editing?.kind === "expense" && opened?.amount != null && (
-              <View style={{ gap: 4 }}>
-                <Text style={{ color: colors.text }}>Currency</Text>
+              <View style={st.field}>
+                <Text style={[st.label, { color: colors.text }]}>Currency</Text>
                 <CategoryPicker label="Edit expense currency" title="Choose a currency" value={editCurrency}
                                 categories={Object.keys(SUPPORTED_CURRENCIES)} onChange={setEditCurrency} />
               </View>
             )}
             {note && <Text style={{ color: missingRate ? colors.danger : colors.muted }}>{note}</Text>}
-            <View style={{ gap: 4 }}>
-              <Text style={{ color: colors.text }}>{kind === "expense" ? "Expense category" : FORMS[kind].text}</Text>
+            <View style={st.field}>
+              <Text style={[st.label, { color: colors.text }]}>{labelName}</Text>
               {editing?.kind === "expense" && categories.length > 0 ? (
                 <CategoryPicker label="Edit expense category" value={editLabel} categories={categories}
                                 onChange={(category) => { if (category !== editLabel) setEditSubcategory(""); setEditLabel(category); }} />
               ) : <TextInput
-                accessibilityLabel={kind === "expense" ? "Expense category" : FORMS[kind].text}
+                accessibilityLabel={labelName}
                 style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.field }]}
                 value={editLabel}
                 onChangeText={setEditLabel}
@@ -271,20 +274,22 @@ export function useEditSheet() {
                   <SubcategoryPicker label="Edit expense subcategory" value={editSubcategory} choices={bootstrap?.taxonomy.subcategories[editLabel]}
                                      onChange={setEditSubcategory} />
                 )}
-                <Text style={{ color: colors.text }}>Description (optional)</Text>
-                <TextInput
-                  accessibilityLabel="Edit expense description"
-                  style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.field }]}
-                  value={editDescription}
-                  onChangeText={setEditDescription}
-                  // A longer text from the PC must not be cut.
-                  maxLength={Math.max(MAX_TEXT, opened.description.length)}
-                />
+                <View style={st.field}>
+                  <Text style={[st.label, { color: colors.text }]}>Description (optional)</Text>
+                  <TextInput
+                    accessibilityLabel="Edit expense description"
+                    style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.field }]}
+                    value={editDescription}
+                    onChangeText={setEditDescription}
+                    // A longer text from the PC must not be cut.
+                    maxLength={Math.max(MAX_TEXT, opened.description.length)}
+                  />
+                </View>
                 {opened.notes == null ? (
                   <Text style={{ color: colors.muted }}>The subcategory and the notes of this expense are not on this phone yet. Sync with the PC to see and change them.</Text>
                 ) : (
-                  <>
-                    <Text style={{ color: colors.text }}>Notes (optional)</Text>
+                  <View style={st.field}>
+                    <Text style={[st.label, { color: colors.text }]}>Notes (optional)</Text>
                     <TextInput
                       accessibilityLabel="Edit expense notes"
                       style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.field }]}
@@ -293,19 +298,22 @@ export function useEditSheet() {
                       maxLength={Math.max(MAX_TEXT, opened.notes.length)}
                       multiline
                     />
-                  </>
+                  </View>
                 )}
               </>
             )}
           </ScrollView>
-          {/* Next to the buttons, because an open keyboard can hide the amount field. */}
-          {amountError && <Text style={{ color: colors.danger }}>{amountError}</Text>}
-          <View style={st.actions}>
-            <Button kind="primary" title="Save" onPress={saveEdit} />
-            <Button title="Delete" kind="danger" onPress={confirmDelete} />
-            <Button title="Cancel" onPress={() => setEditing(null)} />
+          <View style={[st.footer, { borderTopColor: colors.border }]}>
+            {amountError && <Text style={{ color: colors.danger }}>{amountError}</Text>}
+            <View style={st.actions}>
+              <Button title="Delete" kind="danger" onPress={confirmDelete} />
+              <View style={st.mainActions}>
+                <Button title="Cancel" onPress={() => setEditing(null)} />
+                <Button kind="primary" title="Save" onPress={saveEdit} />
+              </View>
+            </View>
           </View>
-        </View>
+        </SafeAreaView>
       </KeyboardAvoidingView>
     </Modal>
   );
@@ -313,12 +321,20 @@ export function useEditSheet() {
 }
 
 const st = StyleSheet.create({
-  h1: { fontSize: 20, fontWeight: "600" },
+  h1: { fontSize: 21, fontWeight: "700" },
+  date: { fontSize: 14 },
+  field: { gap: 4 },
+  label: { fontSize: 13, fontWeight: "600" },
   input: {
     width: "100%", minHeight: 44, borderWidth: 1, borderRadius: 8,
     paddingHorizontal: 12, paddingVertical: 8,
   },
-  actions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  amount: { fontSize: 18, fontWeight: "600", fontVariant: ["tabular-nums"] },
+  actions: { flexDirection: "row", justifyContent: "space-between", flexWrap: "wrap", gap: 8 },
+  mainActions: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  scroll: { flexGrow: 0, flexShrink: 1 },
+  content: { gap: 10, padding: 16 },
+  footer: { borderTopWidth: StyleSheet.hairlineWidth, padding: 12, gap: 6 },
   sheetWrap: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.4)" },
-  sheet: { maxHeight: "90%", padding: 20, gap: 10, borderTopLeftRadius: 16, borderTopRightRadius: 16 },
+  sheet: { maxHeight: "92%", borderTopLeftRadius: 18, borderTopRightRadius: 18 },
 });

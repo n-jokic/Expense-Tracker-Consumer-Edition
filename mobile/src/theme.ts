@@ -2,16 +2,18 @@ import { useColorScheme } from "react-native";
 
 // The same colors as desktop_ui/src/styles.css.
 const light = {
-  background: "#F1F4F9", surface: "#FFFFFF", field: "#F6F8FC", border: "#DBE2ED",
-  text: "#172033", muted: "#586579",
-  primary: "#24509E", soft: "#E4ECFA", onPrimary: "#FFFFFF",
-  success: "#147D4B", warning: "#A85B00", danger: "#B4233C",
+  background: "#F5F5F3", surface: "#FFFFFF", field: "#F8F8F6", border: "#DFE3E1",
+  text: "#202323", muted: "#606968",
+  primary: "#AB410C", soft: "#FEECDF", onPrimary: "#FFFFFF",
+  success: "#087555", warning: "#965000", danger: "#B32637",
+  orange: "#E46A2E", teal: "#008577", purple: "#8063CB", blue: "#437ABE",
 };
 const dark: typeof light = {
-  background: "#0E1526", surface: "#16203A", field: "#0E1526", border: "#2D3A55",
-  text: "#E8EDF5", muted: "#AAB7CC",
-  primary: "#7EA8FF", soft: "#22315A", onPrimary: "#0E1526",
-  success: "#64D69B", warning: "#FFB86C", danger: "#FF8FA0",
+  background: "#111415", surface: "#1B1F20", field: "#15191A", border: "#343B3C",
+  text: "#F3F4EF", muted: "#A1ADAE",
+  primary: "#FFAB71", soft: "#432B1F", onPrimary: "#21160E",
+  success: "#68D6AD", warning: "#F8BF64", danger: "#FF9188",
+  orange: "#FF9351", teal: "#55CEBA", purple: "#AC99F5", blue: "#7DB4FF",
 };
 
 export function useThemeColors() {

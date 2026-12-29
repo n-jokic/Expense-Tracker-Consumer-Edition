@@ -1,10 +1,11 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import {
   BarChart, CHART_PALETTE, CHART_TONE_COLORS, DonutChart,
   LineChart, Sparkline,
 } from '../components/charts';
 import type { ApiClient, HomeChartsResponse } from '../api/client';
+import { SpendingMix } from './SpendingMix';
 import { displayCurrency, fromEur } from './money';
 import { coveredDates } from './period';
 
@@ -18,11 +19,9 @@ function sparklineLabel(kind: 'Income' | 'Expenses', points: number[]): string {
   return `${kind} daily trend: ${points.length} points between ${fromEur(Math.min(...points))} and ${fromEur(Math.max(...points))}`;
 }
 
-/**
- * Home charts section (Wave 5B-2). Fetches the pinned homeCharts contract and
- * renders hand-rolled SVG charts; purely additive to the Home view.
- */
-export function HomeCharts({ client, period = 'current' }: { client: ApiClient; period?: string }) {
+export function HomeCharts({ client, period = 'current', cashFlow, monthPlan }: {
+  client: ApiClient; period?: string; cashFlow?: ReactNode; monthPlan?: ReactNode;
+}) {
   const [charts, setCharts] = useState<HomeChartsResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
 
@@ -36,9 +35,63 @@ export function HomeCharts({ client, period = 'current' }: { client: ApiClient; 
     return () => { active = false; };
   }, [client, period]);
 
-  if (error) return <ErrorState message={error} />;
-  if (!charts) return <LoadingState message="Loading charts…" />;
+  return (
+    <section aria-label="Home charts">
+      {charts && <p className="muted">Spending by category and budgets for {coveredDates(charts.period)}</p>}
+      <div className="home-plots">
+        {cashFlow}
+        {error ? <ErrorState message={error} /> : charts
+          ? <SpendingMix rows={charts.category_totals} />
+          : <LoadingState message="Loading charts…" />}
+      </div>
+      <div className="home-plots home-budgets">
+        {monthPlan}
+        {charts && <Budgets rows={charts.budget_vs_actual} monthCount={charts.monthly_trend.length} />}
+      </div>
+      {charts && <ChartDetails charts={charts} />}
+    </section>
+  );
+}
 
+function Budgets({ rows, monthCount }: { rows: HomeChartsResponse['budget_vs_actual']; monthCount: number }) {
+  const planned = rows.filter(row => row.budget_eur > 0);
+  const outside = rows.filter(row => row.budget_eur <= 0);
+  const outsideTotal = outside.reduce((sum, row) => sum + row.actual_eur, 0);
+  return (
+    <section className="panel">
+      <h2>Budgets</h2>
+      {!rows.length && <EmptyState message="No budgets for this period." />}
+      {planned.length > 0 && (
+        <ul className="budget-bars">
+          {planned.map(row => (
+            <li key={row.category} data-status={row.status}>
+              <span>{row.category}</span>
+              <span className="bar" aria-hidden="true">
+                <i style={{ width: Math.max(0, Math.min(100, row.actual_eur / row.budget_eur * 100)) + '%' }} />
+              </span>
+              <span className="muted">
+                {fromEur(row.actual_eur)} of {fromEur(row.budget_eur)}
+                {row.budget_months < monthCount && (
+                  <><br /><small>{`${row.budget_months} of ${monthCount} months ${row.budget_months === 1 ? 'has' : 'have'} a budget`}</small></>
+                )}
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
+      {outside.length > 0 && (
+        <details className="outside-budget">
+          <summary>{fromEur(outsideTotal)} in {outside.length} {outside.length === 1 ? 'category' : 'categories'} without a budget</summary>
+          {outside.map(row => (
+            <p key={row.category} className="activity-row"><span>{row.category}</span><strong>{fromEur(row.actual_eur)}</strong></p>
+          ))}
+        </details>
+      )}
+    </section>
+  );
+}
+
+function ChartDetails({ charts }: { charts: HomeChartsResponse }) {
   const trend = charts.monthly_trend; // one row for each month of the period
   // Client-derived: cumulative net cash flow = running (income − expenses − savings).
   const cumulative = trend.reduce<Array<{ month: string; value: number }>>((acc, row) => {
@@ -57,42 +110,8 @@ export function HomeCharts({ client, period = 'current' }: { client: ApiClient; 
   const hasSparklines = charts.sparklines.income.length > 0 || charts.sparklines.expenses.length > 0;
 
   return (
-    <section aria-label="Home charts">
-      <p className="muted">Budgets and charts for {coveredDates(charts.period)}</p>
-      <div className="panel-grid">
-        <section className="panel">
-          <h2>Budgets</h2>
-          {charts.budget_vs_actual.length === 0 ? <EmptyState message="No budgets for this period." /> : (
-            <ul className="budget-bars">
-              {charts.budget_vs_actual.map((row) => (
-                <li key={row.category} data-status={row.status}>
-                  <span>{row.category}</span>
-                  <span className="bar" aria-hidden="true">
-                    <i style={{ width: `${row.budget_eur > 0 ? Math.min(100, row.actual_eur / row.budget_eur * 100) : 0}%` }} />
-                  </span>
-                  <span className="muted">
-                    {row.budget_eur > 0 ? `${fromEur(row.actual_eur)} of ${fromEur(row.budget_eur)}` : `${fromEur(row.actual_eur)}, no budget`}
-                    {row.budget_eur > 0 && row.budget_months < trend.length && (
-                      <><br /><small>{`${row.budget_months} of ${trend.length} months ${row.budget_months === 1 ? 'has' : 'have'} a budget`}</small></>
-                    )}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          )}
-        </section>
-        <section className="panel">
-          <h2>Spending by category</h2>
-          {charts.category_totals.length === 0 ? <EmptyState message="No expenses for this period." /> : (
-            <DonutChart
-              ariaLabel={`Spending by category: ${charts.category_totals.map((row) => `${row.category} ${fromEur(row.amount_eur)}`).join('; ')}`}
-              slices={charts.category_totals.map((row) => ({ label: row.category, value: row.amount_eur }))}
-            />
-          )}
-        </section>
-      </div>
-      <details className="panel more-charts">
-        <summary>More charts</summary>
+    <details className="panel more-charts">
+      <summary>More charts</summary>
       {hasSparklines ? (
         <div className="kpi-grid charts-sparklines">
           <section className="state-card">
@@ -193,7 +212,6 @@ export function HomeCharts({ client, period = 'current' }: { client: ApiClient; 
           )}
         </section>
       </div>
-      </details>
-    </section>
+    </details>
   );
 }

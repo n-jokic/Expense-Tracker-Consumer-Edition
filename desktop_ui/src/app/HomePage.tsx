@@ -1,11 +1,13 @@
 import { useEffect, useState, type ReactNode } from 'react';
 import { Link } from 'react-router-dom';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
-import { ChevronDown, ChevronRight } from 'lucide-react';
+import { ChevronDown, ChevronRight, ArrowDownLeft, ArrowUpRight, PiggyBank, Wallet } from 'lucide-react';
 import { DonutChart } from '../components/charts';
-import type { ApiClient, HomeChartsResponse, HomeHousehold, HomeLayout, HomeOverview, HomeResponse, PlanBudgetsResponse } from '../api/client';
+import type { ApiClient, HomeHousehold, HomeLayout, HomeOverview, HomeResponse, PlanBudgetsResponse } from '../api/client';
+import { CashFlowChart } from './CashFlowChart';
 import { ChartView } from './ChartView';
 import { HomeCharts } from './HomeCharts';
+import { Metric } from './Metric';
 import { OneTapSection } from './OneTapSection';
 import { PeriodPicker } from './PeriodPicker';
 import { todayIso, usePlanActions } from './planActions';
@@ -20,18 +22,8 @@ const ASK_STARTERS = [
 
 function change(current: number, previous: number): string | null {
   if (previous <= 0) return null;
-  const percent = Math.round((current - previous) / previous * 100);
+  const percent = Number(((current - previous) / previous * 100).toFixed(1));
   return `${percent >= 0 ? '+' : ''}${percent}% vs previous period`;
-}
-
-function Kpi({ label, value, note }: { label: string; value: string; note?: string | null }) {
-  return (
-    <section className="state-card">
-      <p className="muted">{label}</p>
-      <strong className="kpi-value">{value}</strong>
-      {note && <small className="muted">{note}</small>}
-    </section>
-  );
 }
 
 function FoldablePart({ title, folded, disabled, onFold, card = false, children }: {
@@ -85,52 +77,10 @@ function LeftToSpend({ plan, budgets }: { plan: HomeOverview['month_plan']; budg
         <svg role="img" aria-label={`${used}% of the budget is spent`} viewBox="0 0 120 120" width="120" height="120">
           <circle className="ring-track" cx="60" cy="60" r="50" />
           <circle className={left < 0 ? 'ring-value ring-over' : 'ring-value'} cx="60" cy="60" r="50" pathLength={100}
-            strokeDasharray={`${Math.min(used, 100)} 100`} transform="rotate(-90 60 60)" />
+            strokeDasharray={`${Math.max(0, Math.min(used, 100))} 100`} transform="rotate(-90 60 60)" />
           <text x="60" y="68" textAnchor="middle">{used}%</text>
         </svg>
       )}
-    </section>
-  );
-}
-
-/** Income and spending of the last six months, whatever period Home shows. */
-function SixMonths({ client, version }: { client: ApiClient; version: number }) {
-  const [trend, setTrend] = useState<HomeChartsResponse['monthly_trend'] | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    let active = true;
-    const today = todayIso();
-    const [year, month] = today.split('-').map(Number);
-    const first = year * 12 + month - 1 - 5;
-    const from = `${Math.floor(first / 12)}-${String(first % 12 + 1).padStart(2, '0')}-01`;
-    client.homeCharts(`${from}..${today}`)
-      .then((data) => { if (active) { setTrend(data.monthly_trend); setError(null); } })
-      .catch((reason) => { if (active) setError(reason instanceof Error ? reason.message : 'Could not load the last six months'); });
-    return () => { active = false; };
-  }, [client, version]);
-
-  const top = Math.max(1, ...(trend ?? []).flatMap((row) => [row.income_eur, row.expenses_eur]));
-  return (
-    <section className="panel six-months" aria-label="Income and spending, last six months">
-      <h2>Income and spending, last six months</h2>
-      {error ? <ErrorState message={error} /> : trend === null ? <p className="muted" role="status">Loading…</p>
-        : trend.length === 0 ? <p className="muted">No income or expenses in the last six months.</p> : (
-          <>
-            <ul>
-              {trend.map((row) => (
-                <li key={row.month} title={`Income ${fromEur(row.income_eur)}, spending ${fromEur(row.expenses_eur)}`}>
-                  <span className="columns" role="img" aria-label={`${row.month}: income ${fromEur(row.income_eur)}, spending ${fromEur(row.expenses_eur)}`}>
-                    <i style={{ height: `${Math.max(row.income_eur, 0) / top * 100}%` }} />
-                    <i style={{ height: `${Math.max(row.expenses_eur, 0) / top * 100}%` }} />
-                  </span>
-                  <span className="muted">{new Date(`${row.month}-01T00:00`).toLocaleString('en', { month: 'short' })}</span>
-                </li>
-              ))}
-            </ul>
-            <p className="chart-caption"><span><i className="chart-swatch" />Income</span><span><i className="chart-swatch" />Spending</span></p>
-          </>
-        )}
     </section>
   );
 }
@@ -139,9 +89,9 @@ function HouseholdView({ data }: { data: HomeHousehold }) {
   return (
     <>
       <div className="kpi-grid">
-        <Kpi label="Household spending" value={fromEur(data.spending_eur)} />
-        <Kpi label="Members" value={String(data.member_count)} />
-        <Kpi label="Top category" value={data.category_totals[0]?.category ?? '—'} />
+        <Metric label="Household spending" value={fromEur(data.spending_eur)} />
+        <Metric label="Members" value={String(data.member_count)} />
+        <Metric label="Top category" value={data.category_totals[0]?.category ?? '—'} />
       </div>
       <p className="muted">Income, savings, budgets, loans and fun money are personal. Switch to My data to see them.</p>
       {data.category_totals.length === 0 ? <EmptyState message="No household expenses in this period." /> : (
@@ -241,7 +191,7 @@ export function HomePage({ client, live, csrfToken }: { client: ApiClient; live:
   const waiting = loaded[showHousehold ? 'household' : 'personal'] !== period;
   const inHousehold = overview?.in_household ?? showHousehold;
   return (
-    <main className="page" id="main-content">
+    <main className="page home-page" id="main-content">
       <header className="page-head">
         <h1>Home</h1>
         {inHousehold && (
@@ -263,26 +213,26 @@ export function HomePage({ client, live, csrfToken }: { client: ApiClient; live:
         ? (household ? <HouseholdView data={household} /> : !error && <LoadingState message="Loading household…" />)
         : (!home || !overview || !layout ? !error && <LoadingState message="Loading your overview…" /> : (
           <>
-            <div className="kpi-grid">
-              <Kpi label="Income" value={fromEur(overview.income_eur)} note={change(overview.income_eur, overview.previous_income_eur)} />
-              <Kpi label="Spending" value={fromEur(overview.expenses_eur)} note={change(overview.expenses_eur, overview.previous_expenses_eur)} />
-              <Kpi label="Saved" value={fromEur(overview.saved_eur)} note={`${overview.savings_rate_pct.toFixed(1)}% of income`} />
-            </div>
             {home.attention_items.length > 0 && (
               <section className="notice" aria-label="Needs attention">
                 {home.attention_items.map((item) => <p key={`${item.category}-${item.message}`}>{item.message}: {item.category} · {fromEur(item.amount_eur)}</p>)}
               </section>
             )}
-            <div className="panel-grid home-top">
-              <LeftToSpend plan={overview.month_plan} budgets={budgets} />
-              <SixMonths client={client} version={version} />
+            <div className="kpi-grid metric-strip">
+              <Metric icon={ArrowDownLeft} label="Income" value={fromEur(overview.income_eur)} note={change(overview.income_eur, overview.previous_income_eur) ?? 'Selected period'} />
+              <Metric icon={ArrowUpRight} label="Spending" value={fromEur(overview.expenses_eur)} note={change(overview.expenses_eur, overview.previous_expenses_eur)} />
+              <Metric icon={PiggyBank} label="Saved" value={fromEur(overview.saved_eur)} note={overview.income_eur > 0 ? `${overview.savings_rate_pct.toFixed(1)}% of income` : 'No income recorded'} />
+              <Metric icon={Wallet} label="Unallocated" value={fromEur(overview.allocation.unallocated_eur)} note="All time · no assigned goal" />
             </div>
-            <div className="kpi-grid">
-              <Kpi label="Unallocated" value={fromEur(overview.allocation.unallocated_eur)} note="Money without a goal, all time" />
-              {overview.net_worth_eur !== 0 && <Kpi label="Net worth" value={fromEur(overview.net_worth_eur)} note="Today" />}
-              {overview.debt_eur > 0 && <Kpi label="Total debt" value={fromEur(overview.debt_eur)} note={overview.debt_free_date ? `Today · debt-free by ${overview.debt_free_date.slice(0, 7)}` : 'Today'} />}
-            </div>
-            <HomeCharts key={`${period}:${version}`} client={client} period={period} />
+            <HomeCharts key={`${loaded.personal}:${version}`} client={client} period={loaded.personal}
+              cashFlow={<CashFlowChart client={client} version={version} />}
+              monthPlan={<LeftToSpend plan={overview.month_plan} budgets={budgets} />} />
+            {(overview.net_worth_eur !== 0 || overview.debt_eur > 0) && (
+              <div className="kpi-grid">
+                {overview.net_worth_eur !== 0 && <Metric label="Net worth" value={fromEur(overview.net_worth_eur)} note="Today" />}
+                {overview.debt_eur > 0 && <Metric label="Total debt" value={fromEur(overview.debt_eur)} note={overview.debt_free_date ? `Today · debt-free by ${overview.debt_free_date.slice(0, 7)}` : 'Today'} />}
+              </div>
+            )}
             <div className="panel-grid">
               <div className="stack">
                 <FoldablePart {...foldable('dash_recent', 'Recent activity')}>

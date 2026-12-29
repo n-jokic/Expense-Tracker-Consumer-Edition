@@ -57,7 +57,7 @@ describe('HomeCharts', () => {
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Spending by category' })).toBeInTheDocument());
     expect(mock).toHaveBeenCalledWith('current');
 
-    expect(screen.getByText('Budgets and charts for 1 Sep 2026 – 30 Sep 2026')).toBeInTheDocument();
+    expect(screen.getByText('Spending by category and budgets for 1 Sep 2026 – 30 Sep 2026')).toBeInTheDocument();
     // Sparkline KPI cards (income green, expenses red).
     expect(screen.getByRole('img', { name: 'Income daily trend: 3 points between €80.00 and €120.00' })).toBeInTheDocument();
     expect(screen.getByRole('img', { name: 'Expenses daily trend: 3 points between €20.00 and €60.00' })).toBeInTheDocument();
@@ -90,6 +90,16 @@ describe('HomeCharts', () => {
     expect(table.querySelectorAll('tbody tr')).toHaveLength(2);
     expect(screen.getByText('45.00 EUR')).toBeInTheDocument();
     expect(screen.getByText('€11.25')).toBeInTheDocument();
+  });
+
+  it('reports spending outside a budget without drawing empty progress bars', async () => {
+    const mock = vi.fn().mockResolvedValue({ ...emptyData, budget_vs_actual: [
+      { category: 'Health', actual_eur: 20, budget_eur: 0, status: 'on_track', budget_months: 0 },
+      { category: 'Travel', actual_eur: 85, budget_eur: 0, status: 'on_track', budget_months: 0 },
+    ] });
+    const { container } = render(<HomeCharts client={clientWith(mock)} />);
+    expect(await screen.findByText('€105.00 in 2 categories without a budget')).toBeInTheDocument();
+    expect(container.querySelectorAll('.budget-bars .bar')).toHaveLength(0);
   });
 
   it('says how many months have a budget when some have none', async () => {

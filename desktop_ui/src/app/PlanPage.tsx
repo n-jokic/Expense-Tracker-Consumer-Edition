@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useMemo, useState, type FormEvent } from 'react';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { LoansSection } from './LoansSection';
+import { PlanOverview } from './PlanOverview';
 import { PurchasesSection } from './PurchasesSection';
 import { RecurringSection } from './RecurringSection';
 import { SavingsRecordsSection, TermEditForm } from './SavingsRecordsSection';
@@ -13,7 +14,7 @@ import {
   type SavingsTermOpenInput, type SavingsTermRow,
 } from '../api/client';
 import { fromEur } from './money';
-import { coveredDates } from './period';
+import './plan.css';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December'] as const;
@@ -197,6 +198,14 @@ export function PlanPage({ client, live, csrfToken }: {
     void refreshSavingsTerms();
     return () => { active = false; };
   }, [client, live]);
+
+  const planReady = live && plan !== null;
+  useEffect(() => {
+    const fragment = window.location.hash;
+    if (planReady && fragment.startsWith('#plan-')) {
+      document.getElementById(fragment.slice(1))?.scrollIntoView?.();
+    }
+  }, [planReady]);
 
   if (!live) return <main className="page" id="main-content"><h1>Plan</h1><EmptyState message="Plan is ready for the next feature slice." /></main>;
   if (error && !plan) return <main className="page" id="main-content"><ErrorState message={error} /></main>;
@@ -549,161 +558,161 @@ export function PlanPage({ client, live, csrfToken }: {
   }
 
   return (
-    <main className="page" id="main-content">
-      <h1>Plan</h1>
-      <p className="muted">{coveredDates(plan.period)} · planned money and commitments</p>
-      <div className="kpi-grid">
-        <section className="state-card"><p className="muted">Unallocated</p><strong className="kpi-value">{fromEur(plan.unallocated_eur)}</strong><small className="muted">All time</small></section>
-        <section className="state-card"><p className="muted">Budget remaining</p><strong className="kpi-value">{fromEur(plan.budget_remaining_eur)}</strong><small className="muted">{plan.budget_total_eur <= 0 ? 'No budget for this month' : !budgets ? 'This month' : overallBudget > 0 ? 'This month, overall budget' : 'This month, budgeted categories'}</small></section>
-        <section className="state-card"><p className="muted">Debt</p><strong className="kpi-value">{fromEur(plan.debt.total_debt_eur)}</strong><small className="muted">Today</small></section>
-        <section className="state-card"><p className="muted">Recurring / month</p><strong className="kpi-value">{fromEur(plan.recurring_monthly_total_eur)}</strong></section>
-      </div>
+    <main className="page plan-page" id="main-content">
+      <PlanOverview plan={plan} budgetScope={!budgets ? 'This month' : overallBudget > 0 ? 'This month, overall budget' : 'This month, budgeted categories'} savings={savings} terms={terms} allocationUnavailable={Boolean(savingsError || termsError)} />
       {formError && <ErrorState message={formError} />}
       {savedMessage && <p className="state-card" role="status">{savedMessage}</p>}
-      <div className="split">
-        <div className="split-side">
-          <form className="state-card activity-form" aria-label="Add or update budget" onSubmit={saveBudget}>
+      <div className="plan-edit-grid" id="plan-budget-tools" tabIndex={-1}>
+        <form className="panel activity-form plan-editor" aria-label="Add or update budget" onSubmit={saveBudget}>
+          <div className="plan-editor-head">
             <h2>Add or update budget</h2>
             <button type="button" onClick={() => void suggestBudgets()}>Suggest from my history</button>
-            {suggestions?.length === 0 && (
-              <p role="status">Not enough history yet. Suggestions need 3 months with expenses.</p>
-            )}
-            {suggestions && suggestions.length > 0 && (
-              <div role="group" aria-label="Suggested monthly budgets">
-                <p className="muted">From your last 6 months with expenses. Nothing is saved until you save the form.</p>
-                {suggestions.map((item) => (
-                  <p className="activity-row" key={item.category}>
-                    <span>{item.category} · {fromEur(item.amount_eur)}</span>
-                    {categories.includes(item.category) && item.amount_eur > 0 && (
-                      <button type="button" aria-label={`Use the suggestion for ${item.category}`}
-                              onClick={() => applySuggestion(item)}>Use</button>
-                    )}
-                  </p>
-                ))}
-                <button type="button" onClick={() => setSuggestions(null)}>Clear suggestions</button>
-              </div>
-            )}
-            <div className="inline-form">
-              <div>
-                <label htmlFor="budget-year">Year</label>
-                <input id="budget-year" type="number" min="2000" max="2100" value={year} onChange={(event) => setYear(event.target.value)} required />
-              </div>
-              <div>
-                <label htmlFor="budget-month">Month</label>
-                <select id="budget-month" value={month} onChange={(event) => setMonth(event.target.value)}>
-                  {MONTHS.map((name, index) => <option key={name} value={String(index + 1)}>{name}</option>)}
-                </select>
-              </div>
+          </div>
+          {suggestions?.length === 0 && (
+            <p role="status">Not enough history yet. Suggestions need 3 months with expenses.</p>
+          )}
+          {suggestions && suggestions.length > 0 && (
+            <div role="group" aria-label="Suggested monthly budgets">
+              <p className="muted">From your last 6 months with expenses. Nothing is saved until you save the form.</p>
+              {suggestions.map((item) => (
+                <p className="activity-row" key={item.category}>
+                  <span>{item.category} · {fromEur(item.amount_eur)}</span>
+                  {categories.includes(item.category) && item.amount_eur > 0 && (
+                    <button type="button" aria-label={`Use the suggestion for ${item.category}`}
+                            onClick={() => applySuggestion(item)}>Use</button>
+                  )}
+                </p>
+              ))}
+              <button type="button" onClick={() => setSuggestions(null)}>Clear suggestions</button>
             </div>
-            <label htmlFor="budget-category">Category</label>
-            <select
-              id="budget-category" value={category} required
-              onChange={(event) => { setCategory(event.target.value); setSubcategory(''); }}
-            >
-              {categories.map((option) => <option key={option} value={option}>{option}</option>)}
-            </select>
-            <label htmlFor="budget-subcategory">Subcategory</label>
-            <select id="budget-subcategory" value={subcategory} onChange={(event) => setSubcategory(event.target.value)}>
-              <option value="">Whole category</option>
-              {subcategoryOptions.map((option) => <option key={option} value={option}>{option}</option>)}
-            </select>
-            <label htmlFor="budget-amount">Budget amount</label>
-            <input id="budget-amount" type="number" min="0.01" step="0.01" value={amount} onChange={(event) => setAmount(event.target.value)} required />
-            <label htmlFor="budget-currency">Budget currency</label>
-            <select id="budget-currency" value={currency} onChange={(event) => setCurrency(event.target.value)}>
-              {currencyOptions(currency).map((option) => <option key={option} value={option}>{option}</option>)}
-            </select>
-            <button type="submit" disabled={!csrfToken || !budgets || busy || !category || !(Number(amount) > 0)}>
-              {busy ? 'Saving…' : 'Save budget'}
-            </button>
-          </form>
-          <form className="state-card activity-form" aria-label="Overall monthly budget" onSubmit={saveOverallBudget}>
-            <h2>Overall monthly budget</h2>
-            {budgets && (overallBudget > 0 ? (
-              <p>{fromEur(monthSpent)} of {fromEur(overallBudget)} spent ({Math.round((monthSpent / overallBudget) * 100)}%). {monthSpent > overallBudget
-                ? `${fromEur(monthSpent - overallBudget)} over this month.`
-                : `${fromEur(overallBudget - monthSpent)} left this month.`}</p>
-            ) : <p className="muted">No overall budget is set.</p>)}
-            <label htmlFor="overall-budget-amount">Overall amount</label>
-            <input id="overall-budget-amount" type="number" min="0" step="0.01" value={overallAmount} onChange={(event) => setOverallAmount(event.target.value)} required />
-            <p className="muted">0 clears the overall budget.</p>
-            <label htmlFor="overall-budget-currency">Overall currency</label>
-            <select id="overall-budget-currency" value={overallCurrency} onChange={(event) => setOverallCurrency(event.target.value)}>
-              {currencyOptions(overallCurrency).map((option) => <option key={option} value={option}>{option}</option>)}
-            </select>
-            <button
-              type="submit"
-              disabled={!csrfToken || !budgets || overallBusy || overallAmount.trim() === '' || !(Number(overallAmount) >= 0)}
-            >
-              {overallBusy ? 'Saving…' : 'Save overall budget'}
-            </button>
-          </form>
-        </div>
-        <div className="split-main">
-          <section className="panel">
-            <h2>Budgets</h2>
-            {plan.budgets.length === 0 ? <EmptyState message="No budgets for this period." /> : plan.budgets.map((item) => (
-              <article className="activity-row" key={item.category}>
-                <span>{item.category}<small className="muted">{' · '}{Math.round(item.utilization * 100)}% used</small></span>
-                <strong>{fromEur(item.remaining_eur)} left</strong>
-              </article>
-            ))}
-          </section>
-          <section className="panel">
-            <h2>All budget rows</h2>
-            {budgetsError && <ErrorState message={budgetsError} />}
-            {budgetRows.length === 0 && !budgetsError ? <EmptyState message="No budget rows yet." /> : (
-              <div className="table-scroll">
-                <table aria-label="Budget rows" className="import-table">
-                  <thead>
-                    <tr>
-                      <th scope="col">Year</th>
-                      <th scope="col">Month</th>
-                      <th scope="col">Category</th>
-                      <th scope="col">Subcategory</th>
-                      <th scope="col">Amount</th>
-                      <th scope="col">Spent</th>
-                      <th scope="col">Actions</th>
-                    </tr>
-                  </thead>
-                  <tbody>
-                    {budgetRows.map((row) => (
-                      <tr key={row.id}>
-                        <td>{row.year}</td>
-                        <td>{MONTHS[row.month - 1]}</td>
-                        <td>{row.category}</td>
-                        <td>{row.subcategory || 'Whole category'}</td>
-                        <td>{fromEur(row.budgeted_eur)}</td>
-                        <td>{fromEur(row.spent_eur)}{row.budgeted_eur > 0
-                          && ` (${Math.round((row.spent_eur / row.budgeted_eur) * 100)}%)`}</td>
-                        <td>
-                          {confirmDeleteId === row.id ? (
-                            <>
-                              <button
-                                type="button" disabled={deletingId === row.id}
-                                onClick={() => void deleteBudgetRow(row)}
-                                aria-label={`Confirm: delete ${budgetName(row)}`}
-                              >
-                                {deletingId === row.id ? 'Deleting…' : 'Confirm delete'}
-                              </button>
-                              <button type="button" disabled={deletingId === row.id}
-                                      onClick={() => setConfirmDeleteId(null)}>Cancel</button>
-                            </>
-                          ) : (
-                            <button type="button" onClick={() => setConfirmDeleteId(row.id)}
-                                    aria-label={`Delete ${budgetName(row)}`}>Delete</button>
-                          )}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </section>
-        </div>
+          )}
+          <div className="inline-form">
+            <div>
+              <label htmlFor="budget-year">Year</label>
+              <input id="budget-year" type="number" min="2000" max="2100" value={year} onChange={(event) => setYear(event.target.value)} required />
+            </div>
+            <div>
+              <label htmlFor="budget-month">Month</label>
+              <select id="budget-month" value={month} onChange={(event) => setMonth(event.target.value)}>
+                {MONTHS.map((name, index) => <option key={name} value={String(index + 1)}>{name}</option>)}
+              </select>
+            </div>
+          </div>
+          <div className="inline-form">
+            <div>
+              <label htmlFor="budget-category">Category</label>
+              <select
+                id="budget-category" value={category} required
+                onChange={(event) => { setCategory(event.target.value); setSubcategory(''); }}
+              >
+                {categories.map((option) => <option key={option} value={option}>{option}</option>)}
+              </select>
+            </div>
+            <div>
+              <label htmlFor="budget-subcategory">Subcategory</label>
+              <select id="budget-subcategory" value={subcategory} onChange={(event) => setSubcategory(event.target.value)}>
+                <option value="">Whole category</option>
+                {subcategoryOptions.map((option) => <option key={option} value={option}>{option}</option>)}
+              </select>
+            </div>
+          </div>
+          <div className="inline-form">
+            <div>
+              <label htmlFor="budget-amount">Budget amount</label>
+              <input id="budget-amount" type="number" min="0.01" step="0.01" value={amount} onChange={(event) => setAmount(event.target.value)} required />
+            </div>
+            <div>
+              <label htmlFor="budget-currency">Budget currency</label>
+              <select id="budget-currency" value={currency} onChange={(event) => setCurrency(event.target.value)}>
+                {currencyOptions(currency).map((option) => <option key={option} value={option}>{option}</option>)}
+              </select>
+            </div>
+          </div>
+          <button type="submit" disabled={!csrfToken || !budgets || busy || !category || !(Number(amount) > 0)}>
+            {busy ? 'Saving…' : 'Save budget'}
+          </button>
+        </form>
+        <form className="panel activity-form plan-editor" aria-label="Overall monthly budget" onSubmit={saveOverallBudget}>
+          <h2>Overall monthly budget</h2>
+          {budgets && (overallBudget > 0 ? (
+            <p>{fromEur(monthSpent)} of {fromEur(overallBudget)} spent ({Math.round((monthSpent / overallBudget) * 100)}%). {monthSpent > overallBudget
+              ? `${fromEur(monthSpent - overallBudget)} over this month.`
+              : `${fromEur(overallBudget - monthSpent)} left this month.`}</p>
+          ) : <p className="muted">No overall budget is set.</p>)}
+          <div className="inline-form">
+            <div>
+              <label htmlFor="overall-budget-amount">Overall amount</label>
+              <input id="overall-budget-amount" type="number" min="0" step="0.01" value={overallAmount} onChange={(event) => setOverallAmount(event.target.value)} required />
+            </div>
+            <div>
+              <label htmlFor="overall-budget-currency">Overall currency</label>
+              <select id="overall-budget-currency" value={overallCurrency} onChange={(event) => setOverallCurrency(event.target.value)}>
+                {currencyOptions(overallCurrency).map((option) => <option key={option} value={option}>{option}</option>)}
+              </select>
+            </div>
+          </div>
+          <p className="muted">0 clears the overall budget.</p>
+          <button
+            type="submit"
+            disabled={!csrfToken || !budgets || overallBusy || overallAmount.trim() === '' || !(Number(overallAmount) >= 0)}
+          >
+            {overallBusy ? 'Saving…' : 'Save overall budget'}
+          </button>
+        </form>
       </div>
-      <section className="panel">
+      <section className="panel" id="plan-budget-rows" tabIndex={-1}>
+        <h2>All budget rows</h2>
+        {budgetsError && <ErrorState message={budgetsError} />}
+        {budgetRows.length === 0 && !budgetsError ? <EmptyState message="No budget rows yet." /> : (
+          <div className="table-scroll">
+            <table aria-label="Budget rows" className="import-table">
+              <thead>
+                <tr>
+                  <th scope="col">Year</th>
+                  <th scope="col">Month</th>
+                  <th scope="col">Category</th>
+                  <th scope="col">Subcategory</th>
+                  <th scope="col">Amount</th>
+                  <th scope="col">Spent</th>
+                  <th scope="col">Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {budgetRows.map((row) => (
+                  <tr key={row.id}>
+                    <td>{row.year}</td>
+                    <td>{MONTHS[row.month - 1]}</td>
+                    <td>{row.category}</td>
+                    <td>{row.subcategory || 'Whole category'}</td>
+                    <td>{fromEur(row.budgeted_eur)}</td>
+                    <td>{fromEur(row.spent_eur)}{row.budgeted_eur > 0
+                      && ` (${Math.round((row.spent_eur / row.budgeted_eur) * 100)}%)`}</td>
+                    <td>
+                      {confirmDeleteId === row.id ? (
+                        <>
+                          <button
+                            type="button" disabled={deletingId === row.id}
+                            onClick={() => void deleteBudgetRow(row)}
+                            aria-label={`Confirm: delete ${budgetName(row)}`}
+                          >
+                            {deletingId === row.id ? 'Deleting…' : 'Confirm delete'}
+                          </button>
+                          <button type="button" disabled={deletingId === row.id}
+                                  onClick={() => setConfirmDeleteId(null)}>Cancel</button>
+                        </>
+                      ) : (
+                        <button type="button" onClick={() => setConfirmDeleteId(row.id)}
+                                aria-label={`Delete ${budgetName(row)}`}>Delete</button>
+                      )}
+                    </td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+      <section className="panel" id="plan-savings" tabIndex={-1}>
         <h2>Savings goals</h2>
         {savings && (
           <div className="kpi-grid">
@@ -868,8 +877,8 @@ export function PlanPage({ client, live, csrfToken }: {
           </form>
         </details>
       </section>
-      <section className="panel">
-        <h2>Term deposits</h2>
+      <section className="panel" id="plan-terms" tabIndex={-1} aria-labelledby="plan-terms-heading">
+        <h2 id="plan-terms-heading">Term deposits</h2>
         {terms && (
           <div className="kpi-grid">
             <section className="state-card"><p className="muted">Locked (term)</p><strong className="kpi-value">{fromEur(terms.locked_eur)}</strong></section>
@@ -1004,12 +1013,18 @@ export function PlanPage({ client, live, csrfToken }: {
         <SavingsRecordsSection client={client} csrfToken={csrfToken} bootstrap={bootstrap}
                                goals={savings.goals} terms={terms.terms} onChanged={refreshSavings} />
       )}
-      <RecurringSection client={client} csrfToken={csrfToken} bootstrap={bootstrap}
-                        onChanged={refreshPlanSummary} />
-      <LoansSection client={client} csrfToken={csrfToken} bootstrap={bootstrap}
-                    debt={plan.debt} onChanged={refreshPlanSummary} />
-      <PurchasesSection client={client} csrfToken={csrfToken} bootstrap={bootstrap}
-                        onChanged={refreshPlanSummary} />
+      <div className="plan-tool-target" id="plan-recurring" tabIndex={-1}>
+        <RecurringSection client={client} csrfToken={csrfToken} bootstrap={bootstrap}
+                          onChanged={refreshPlanSummary} />
+      </div>
+      <div className="plan-tool-target" id="plan-loans" tabIndex={-1}>
+        <LoansSection client={client} csrfToken={csrfToken} bootstrap={bootstrap}
+                      debt={plan.debt} onChanged={refreshPlanSummary} />
+      </div>
+      <div className="plan-tool-target" id="plan-purchases" tabIndex={-1}>
+        <PurchasesSection client={client} csrfToken={csrfToken} bootstrap={bootstrap}
+                          onChanged={refreshPlanSummary} />
+      </div>
     </main>
   );
 }
