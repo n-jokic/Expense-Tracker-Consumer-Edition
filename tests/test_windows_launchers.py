@@ -99,10 +99,10 @@ def test_current_pages_are_not_built_again(tmp_path, monkeypatch):
 
 def test_pages_older_than_their_source_are_built(tmp_path, monkeypatch):
     ui, commands = _desktop_ui_tree(tmp_path, monkeypatch)
-    os.utime(ui / "src" / "App.tsx")
+    os.utime(ui / "src" / "App.tsx", (time.time(),) * 2)  # the clock of conftest.py
     assert build_desktop_ui.main() == 0
     assert commands == ["run"]
-    os.utime(ui / "package-lock.json")
+    os.utime(ui / "package-lock.json", (time.time(),) * 2)
     assert build_desktop_ui.main() == 0
     assert commands == ["run", "ci", "run"]
 
