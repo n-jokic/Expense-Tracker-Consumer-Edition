@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent } from 'react';
-import { EmptyState, ErrorState, LoadingState } from '../components/States';
+import { EmptyState, ErrorState } from '../components/States';
 import { createOperationKeys, withOperationKey,
          type AiSettingsView, type ApiClient, type AskApplyInput, type AskChange,
          type AskMessage, type AskProposal, type AskResponse } from '../api/client';
@@ -19,7 +19,7 @@ const AI_DISCLOSURE_API =
 const AI_DISCLOSURE_LOCAL =
   'Nothing leaves the device with the local model — generation runs entirely on this PC.';
 const NO_PROVIDER_NOTE =
-  'No AI provider is configured. Common questions still work using deterministic finance services; configure an AI provider in Settings → AI assistant for complex questions.';
+  'No AI provider is set up. Common questions still work. For other questions, set one up in Settings → AI assistant.';
 
 // Legacy SUGGESTIONS + panel-recipe starters (app_pages/ask.py:80-95).
 // Clicking fills the input (a prompt, not a free-form generator); the panel
@@ -37,11 +37,10 @@ const PANEL_STARTERS = [
   'Show my top merchant breakdown chart',
 ];
 
-// Legacy caption (app_pages/ask.py:22-26) + the proposal caption (:251-252).
 const PAGE_CAPTION =
-  'Chat with your own financial data. Answers are computed by canonical finance services (desktop web, MCP and AI share the same code) and every number carries provenance — nothing is guessed.';
+  'Ask about your own money. Open Sources under an answer to see how it was computed.';
 const PROPOSAL_CAPTION =
-  'Proposals are never auto-executed — Apply calls one audited command (single transaction, single audit record).';
+  'Nothing is saved until you press Apply change.';
 
 const CHANGE_CAPTION =
   'Nothing is saved until you press Confirm. The assistant offers one change at a time.';
@@ -95,6 +94,37 @@ function proposalPeriod({ year, month }: AskProposal): string {
     .toLocaleDateString('en', { month: 'long', year: 'numeric' });
 }
 
+// Plain names for the calculations of ai/tool_registry.py. A name that is not
+// here is shown as it is.
+const SOURCE_LABELS: Record<string, string> = {
+  search_transactions: 'Matching transactions',
+  aggregate_spending: 'Monthly spending',
+  spending_series: 'Spending by month',
+  compare_periods: 'Period comparison',
+  category_breakdown: 'Spending by category',
+  merchant_breakdown: 'Spending by merchant',
+  budget_status: 'Budgets',
+  budget_runway: 'Budget runway',
+  cashflow_summary: 'Income and spending',
+  fun_money_status: 'Fun money',
+  savings_status: 'Savings',
+  project_savings: 'Savings projection',
+  debt_summary: 'Debt',
+  loan_scenario: 'Loan scenario',
+  recurring_costs: 'Recurring bills',
+  subscription_changes: 'Subscription price changes',
+  anomalies: 'Unusual expenses',
+  forecast: 'Forecast',
+  purchase_scenario: 'Purchase check',
+};
+
+// An answer cites a source as [calculation]. Only the citation of a tool that
+// ran for this answer gets its plain name; all other text stays as it is.
+function withSourceLabels(text: string, sources: string[]): string {
+  return sources.reduce((shown, name) =>
+    SOURCE_LABELS[name] ? shown.replaceAll(`[${name}]`, `[${SOURCE_LABELS[name]}]`) : shown, text);
+}
+
 function provenanceLine(result: Record<string, unknown>): string | null {
   const prov = result._provenance as Record<string, unknown> | undefined;
   if (!prov) return null;
@@ -106,6 +136,9 @@ function provenanceLine(result: Record<string, unknown>): string | null {
   return parts.length > 0 ? parts.join(' · ') : null;
 }
 
+// The tools behind an answer stay on this page; only the message is sent.
+type ChatEntry = AskMessage & { sources?: string[] };
+
 // Answer and provenance strings render as TEXT (React escapes) — the same
 // guarantee the legacy page gets from Streamlit's default escaping; the
 // server-side ai.safety pass already collapsed newlines and redacted
@@ -114,7 +147,7 @@ export function AskPage({ client, csrfToken, live, chat, onChat }: {
   client: ApiClient; csrfToken: string | null; live: boolean;
   // Kept by the app shell, so the chat survives a visit to another page and
   // ends at sign-out. It is never stored.
-  chat: AskMessage[]; onChat: (chat: AskMessage[]) => void;
+  chat: ChatEntry[]; onChat: (chat: ChatEntry[]) => void;
 }) {
   const [ai, setAi] = useState<AiSettingsView | null>(null);
   const [aiError, setAiError] = useState<string | null>(null);
@@ -160,11 +193,11 @@ export function AskPage({ client, csrfToken, live, chat, onChat }: {
     try {
       const text = question.trim();
       const result = await client.ask(text, csrfToken, chat.slice(-4).map(
-        (message) => ({ ...message, content: message.content.slice(0, 2000) })));
+        ({ role, content }) => ({ role, content: content.slice(0, 2000) })));
       setAnswer(result);
       if (result.change) setOffer({ change: result.change, state: 'open', undo: null, tried: false });
       setAsked(text);
-      if (result.answer) onChat([...chat, { role: 'user', content: text }, { role: 'assistant', content: result.answer }]);
+      if (result.answer) onChat([...chat, { role: 'user', content: text }, { role: 'assistant', content: result.answer, sources: result.tool_calls.map((call) => call.tool) }]);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'The assistant could not answer this time.');
     } finally {
@@ -234,13 +267,14 @@ export function AskPage({ client, csrfToken, live, chat, onChat }: {
 
   // The newest exchange is shown in full below, with its charts and sources.
   const earlier = answer?.answer ? chat.slice(0, -2) : chat;
+  const reply = answer?.requires_local_model ? answer.message ?? 'This question needs an AI model.'
+    : answer?.answer ? withSourceLabels(answer.answer, answer.tool_calls.map((call) => call.tool)) : null;
 
   return (
     <main className="page" id="main-content">
       <h1>Ask</h1>
       <p className="muted">{PAGE_CAPTION}</p>
       {aiError && <p className="muted">{`AI assistant unavailable: ${aiError}`}</p>}
-      <ProviderBanner ai={ai} />
       <form className="inline-form" aria-label="Ask your data" onSubmit={(event) => void submit(event)}>
         <label htmlFor="ask-question">Your question</label>
         <input id="ask-question" value={question} maxLength={2000}
@@ -250,124 +284,128 @@ export function AskPage({ client, csrfToken, live, chat, onChat }: {
           {busy === 'ask' ? 'Thinking…' : 'Ask'}
         </button>
       </form>
-      {busy === 'ask' && <LoadingState message="Thinking…" />}
-      <section className="panel" aria-label="Try asking">
-        <h2>Try asking</h2>
-        <div className="link-row">
-          {SUGGESTIONS.map((suggestion) => (
-            <button type="button" key={suggestion} onClick={() => setQuestion(suggestion)}>{suggestion}</button>
-          ))}
-        </div>
-      </section>
-      <section className="panel" aria-label="Build a dashboard panel">
-        <h2>Build a dashboard panel</h2>
-        <p className="muted">Pick a validated recipe to preview it here, then save it to Home if it fits.</p>
-        <div className="link-row">
-          {PANEL_STARTERS.map((starter) => (
-            <button type="button" key={starter} onClick={() => setQuestion(starter)}>{starter}</button>
-          ))}
-        </div>
-      </section>
+      {/* The result comes right after the question, so it is on screen without
+          a scroll or a focus change that could disturb the next question. */}
       {error && <ErrorState message={error} />}
+      <section aria-label={answer ? 'Assistant answer' : undefined}>
+        {answer && <p><strong>You:</strong> {asked}</p>}
+        {/* Always on the page, so a screen reader reads each new text once. */}
+        <div role="status">
+          {busy === 'ask' ? <p className="state-card">Thinking…</p> : reply && <p className="state-card">{reply}</p>}
+        </div>
+        {answer && !answer.requires_local_model && (
+          <>
+            {answer.error && <ErrorState message={answer.error} />}
+            {answer.tool_calls.map((call, index) => call.chart && (
+              <article className="state-card" key={index}>
+                <h3>{call.chart.title}</h3>
+                <ChartView title={call.chart.title} type={call.chart.type} rows={call.chart.rows} />
+                {call.chart.recipe && call.chart.limit && (
+                  <button type="button" disabled={!csrfToken || saving} onClick={() => saveChart(call.chart)}>Save chart to Home</button>
+                )}
+              </article>
+            ))}
+            {savedFrom === answer && saveError && <ErrorState message={saveError} />}
+            {savedFrom === answer && saved && <p role="status">{saved}</p>}
+            {offer && (
+              <div className="state-card" role="group" aria-label="Offered change">
+                <strong>{offer.change.title}</strong>
+                <ul>
+                  {offer.change.fields.map(({ label, value, was }) => (
+                    <li key={label}>{label}: {was !== null && <><del>{was}</del>{' → '}</>}{was === null ? value : <strong>{value}</strong>}</li>
+                  ))}
+                </ul>
+                {offer.change.note && <p className="muted">{offer.change.note}</p>}
+                {offer.state === 'open' && (
+                  <>
+                    <p className="muted">{CHANGE_CAPTION}</p>
+                    <button type="button" disabled={!csrfToken || changes.busy} onClick={() => void confirmChange()}>{changes.busy ? 'Saving…' : 'Confirm'}</button>
+                    <button type="button" disabled={changes.busy} onClick={() => setOffer({ ...offer, state: 'closed' })}>Dismiss</button>
+                  </>
+                )}
+                {offer.undo && <button type="button" disabled={!csrfToken || changes.busy} onClick={() => void undoChange()}>Undo</button>}
+                {offer.state === 'closed' && <p className="muted">This card is closed. Ask again if you still want the change.</p>}
+                {offer.state === 'saved' && changes.message && <p role="status">{changes.message}</p>}
+                {offer.tried && changes.error && <ErrorState message={changes.error} />}
+              </div>
+            )}
+            {answer.proposal && (
+              <div className="state-card" aria-label="Proposed change">
+                <strong>{answer.proposal.message || 'Proposed change requires confirmation.'}</strong>
+                {answer.proposal.revision ? (
+                  <>
+                    <p>{`Category: ${answer.proposal.category} · New budget: €${(answer.proposal.amount_eur ?? 0).toFixed(2)} · Period: ${proposalPeriod(answer.proposal)}`}</p>
+                    <p className="muted">{answer.proposal.current_eur == null
+                      ? 'No budget is set for this category and period yet.'
+                      : `Replaces the current budget of €${answer.proposal.current_eur.toFixed(2)}.`}</p>
+                    <p className="muted">{PROPOSAL_CAPTION}</p>
+                    {!applied && <button type="button" onClick={() => void applyProposal()} disabled={!csrfToken || busy !== null}>{busy === 'apply' ? 'Applying…' : 'Apply change'}</button>}
+                  </>
+                ) : <p className="muted">No budget category was found in your question, so there is nothing to apply. Name the category and ask again.</p>}
+                {applied && <p role="status" aria-label={applied}>{applied}</p>}
+              </div>
+            )}
+            {answer.tool_calls.length > 0 && (
+              <details className="state-card" aria-label="Sources — how this answer was computed">
+                <summary>Sources — how this answer was computed</summary>
+                {answer.tool_calls.map((call, index) => {
+                  const line = provenanceLine(call.result);
+                  const rows = (Array.isArray(call.result.expenses) ? call.result.expenses : []) as Array<Record<string, unknown>>;
+                  return (
+                    <div key={index}><p>
+                      <strong>{SOURCE_LABELS[call.tool] ?? call.tool}</strong>
+                      {line && <span className="muted">{` · ${line}`}</span>}
+                      {call.error && <span className="muted">{` · error: ${call.error}`}</span>}
+                    </p>
+                    {rows.length > 0 && (
+                      <details>
+                        <summary>Source transactions</summary>
+                        <div className="table-scroll"><table>
+                          <thead><tr>{Object.keys(rows[0]).map((name) => <th scope="col" key={name}>{name}</th>)}</tr></thead>
+                          <tbody>{rows.map((row, position) => <tr key={position}>{Object.keys(rows[0]).map((name) => <td key={name}>{String(row[name] ?? '')}</td>)}</tr>)}</tbody>
+                        </table></div>
+                      </details>
+                    )}
+                    <p><code>{JSON.stringify(call.result).slice(0, 900)}</code></p></div>
+                  );
+                })}
+              </details>
+            )}
+          </>
+        )}
+      </section>
       {earlier.length > 0 && (
-        <section className="panel" aria-label="Earlier in this chat">
-          <h2>Earlier in this chat</h2>
-          {earlier.map((message, index) => (
-            <p key={index} className={message.role === 'user' ? undefined : 'state-card'}><strong>{message.role === 'user' ? 'You' : 'Assistant'}:</strong> {message.content}</p>
-          ))}
+        <section aria-label="Earlier in this chat">
+          <details className="fold">
+            <summary>Earlier in this chat</summary>
+            {earlier.map((message, index) => (
+              <p key={index} className={message.role === 'user' ? undefined : 'state-card'}><strong>{message.role === 'user' ? 'You' : 'Assistant'}:</strong> {withSourceLabels(message.content, message.sources ?? [])}</p>
+            ))}
+          </details>
         </section>
       )}
       {chat.length > 0 && <button type="button" disabled={busy !== null || changes.busy} onClick={() => { onChat([]); setAnswer(null); setOffer(null); setApplied(null); }}>Clear chat</button>}
-      {answer && (
-        <section aria-label="Assistant answer">
-          <p><strong>You:</strong> {asked}</p>
-          {answer.requires_local_model ? (
-            <p role="status" aria-label={answer.message ?? 'This question needs an AI model.'}>
-              {answer.message ?? 'This question needs an AI model.'}
-            </p>
-          ) : (
-            <>
-              {answer.error && <ErrorState message={answer.error} />}
-              {answer.answer && <p className="state-card">{answer.answer}</p>}
-              {answer.tool_calls.map((call, index) => call.chart && (
-                <article className="state-card" key={index}>
-                  <h3>{call.chart.title}</h3>
-                  <ChartView title={call.chart.title} type={call.chart.type} rows={call.chart.rows} />
-                  {call.chart.recipe && call.chart.limit && (
-                    <button type="button" disabled={!csrfToken || saving} onClick={() => saveChart(call.chart)}>Save chart to Home</button>
-                  )}
-                </article>
-              ))}
-              {savedFrom === answer && saveError && <ErrorState message={saveError} />}
-              {savedFrom === answer && saved && <p role="status">{saved}</p>}
-              {offer && (
-                <div className="state-card" role="group" aria-label="Offered change">
-                  <strong>{offer.change.title}</strong>
-                  <ul>
-                    {offer.change.fields.map(({ label, value, was }) => (
-                      <li key={label}>{label}: {was !== null && <><del>{was}</del>{' → '}</>}{was === null ? value : <strong>{value}</strong>}</li>
-                    ))}
-                  </ul>
-                  {offer.change.note && <p className="muted">{offer.change.note}</p>}
-                  {offer.state === 'open' && (
-                    <>
-                      <p className="muted">{CHANGE_CAPTION}</p>
-                      <button type="button" disabled={!csrfToken || changes.busy} onClick={() => void confirmChange()}>{changes.busy ? 'Saving…' : 'Confirm'}</button>
-                      <button type="button" disabled={changes.busy} onClick={() => setOffer({ ...offer, state: 'closed' })}>Dismiss</button>
-                    </>
-                  )}
-                  {offer.undo && <button type="button" disabled={!csrfToken || changes.busy} onClick={() => void undoChange()}>Undo</button>}
-                  {offer.state === 'closed' && <p className="muted">This card is closed. Ask again if you still want the change.</p>}
-                  {offer.state === 'saved' && changes.message && <p role="status">{changes.message}</p>}
-                  {offer.tried && changes.error && <ErrorState message={changes.error} />}
-                </div>
-              )}
-              {answer.proposal && (
-                <div className="state-card" aria-label="Proposed change">
-                  <strong>{answer.proposal.message || 'Proposed change requires confirmation.'}</strong>
-                  {answer.proposal.revision ? (
-                    <>
-                      <p>{`Category: ${answer.proposal.category} · New budget: €${(answer.proposal.amount_eur ?? 0).toFixed(2)} · Period: ${proposalPeriod(answer.proposal)}`}</p>
-                      <p className="muted">{answer.proposal.current_eur == null
-                        ? 'No budget is set for this category and period yet.'
-                        : `Replaces the current budget of €${answer.proposal.current_eur.toFixed(2)}.`}</p>
-                      <p className="muted">{PROPOSAL_CAPTION}</p>
-                      {!applied && <button type="button" onClick={() => void applyProposal()} disabled={!csrfToken || busy !== null}>{busy === 'apply' ? 'Applying…' : 'Apply change'}</button>}
-                    </>
-                  ) : <p className="muted">No budget category was found in your question, so there is nothing to apply. Name the category and ask again.</p>}
-                  {applied && <p role="status" aria-label={applied}>{applied}</p>}
-                </div>
-              )}
-              {answer.tool_calls.length > 0 && (
-                <details className="state-card" aria-label="Sources — how this answer was computed">
-                  <summary>Sources — how this answer was computed</summary>
-                  {answer.tool_calls.map((call, index) => {
-                    const line = provenanceLine(call.result);
-                    const rows = (Array.isArray(call.result.expenses) ? call.result.expenses : []) as Array<Record<string, unknown>>;
-                    return (
-                      <div key={index}><p>
-                        <strong>{call.tool}</strong>
-                        {line && <span className="muted">{` · ${line}`}</span>}
-                        {call.error && <span className="muted">{` · error: ${call.error}`}</span>}
-                      </p>
-                      {rows.length > 0 && (
-                        <details>
-                          <summary>Source transactions</summary>
-                          <div className="table-scroll"><table>
-                            <thead><tr>{Object.keys(rows[0]).map((name) => <th scope="col" key={name}>{name}</th>)}</tr></thead>
-                            <tbody>{rows.map((row, position) => <tr key={position}>{Object.keys(rows[0]).map((name) => <td key={name}>{String(row[name] ?? '')}</td>)}</tr>)}</tbody>
-                          </table></div>
-                        </details>
-                      )}
-                      <p><code>{JSON.stringify(call.result).slice(0, 900)}</code></p></div>
-                    );
-                  })}
-                </details>
-              )}
-            </>
-          )}
+      <ProviderBanner ai={ai} />
+      <details className="fold" open={chat.length === 0 && !answer}>
+        <summary>Suggestions</summary>
+        <section className="panel" aria-label="Try asking">
+          <h2>Try asking</h2>
+          <div className="link-row">
+            {SUGGESTIONS.map((suggestion) => (
+              <button type="button" key={suggestion} onClick={() => setQuestion(suggestion)}>{suggestion}</button>
+            ))}
+          </div>
         </section>
-      )}
+        <section className="panel" aria-label="Build a dashboard panel">
+          <h2>Build a dashboard panel</h2>
+          <p className="muted">Pick a chart to see it here, then save it to Home.</p>
+          <div className="link-row">
+            {PANEL_STARTERS.map((starter) => (
+              <button type="button" key={starter} onClick={() => setQuestion(starter)}>{starter}</button>
+            ))}
+          </div>
+        </section>
+      </details>
     </main>
   );
 }

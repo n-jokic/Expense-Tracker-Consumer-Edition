@@ -433,7 +433,7 @@ Evidence: `tests/test_desktop_ask.py`, `AskPage.test.tsx`, browser run
 | Chart of the answer | yes, from the rows of the tool, checked by `ai/charts.py` |
 | Save the chart | yes, the same three charts as before; it appears on Home |
 | Chat history, clear chat | yes. It lives until sign-out and is never stored. A model gets the last 4 messages, redacted first |
-| Sources with transactions and raw result, budget proposal | yes |
+| Sources with transactions and raw result, budget proposal | yes. The newest answer or error is directly under the question; earlier messages and the suggestions are closed after the first answer (NJO-82) |
 | Let the model add an expense, income or recurring bill, and change or delete an expense or recurring bill | yes, approved by the owner on 2026-12-28. The model only offers the change (`ai/changes.py`). A card shows the values, and the Confirm button sends it to the endpoint of the normal form, with an Idempotency-Key and, for an edit or a delete, the revision. The old page saves an entry up to the threshold without a question; desktop always asks. If the model answers about a change without an offer, the answer starts with "No entry was changed." |
 | Undo | yes for expenses. Income and recurring bills can be changed on their own pages |
 | Let the model link a planned purchase to a goal | no. No tool shows the purchases to the model, so it could not name one on the old page either. The Plan page has this link |
