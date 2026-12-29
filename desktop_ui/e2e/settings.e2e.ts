@@ -80,7 +80,7 @@ test('display currency: pages convert, records keep the typed amount', async ({ 
   await page.locator('summary', { hasText: 'Rates (1 EUR' }).click();
   await page.getByLabel('1 EUR = ? RSD').fill('100');
   await page.getByRole('button', { name: 'Save settings' }).click();
-  await expect(page.getByRole('button', { name: 'Save settings' })).toBeDisabled();
+  await expect(page.getByRole('status', { name: /^Saved/ })).toBeVisible();
 
   await page.getByRole('link', { name: 'Activity', exact: true }).click();
   await expect(seeded).toContainText('1,250 din (12.50 EUR)');
@@ -91,7 +91,40 @@ test('display currency: pages convert, records keep the typed amount', async ({ 
   await page.getByRole('link', { name: 'Settings', exact: true }).click();
   await page.getByLabel('Default display currency').selectOption('EUR');
   await page.getByRole('button', { name: 'Save settings' }).click();
-  await expect(page.getByRole('button', { name: 'Save settings' })).toBeDisabled();
+  await expect(page.getByRole('status', { name: /^Saved/ })).toBeVisible();
   await page.getByRole('link', { name: 'Activity', exact: true }).click();
   await expect(seeded).toContainText('€12.50');
+});
+
+test('display currency: a page opened during the save changes when the save ends', async ({ page }) => {
+  await page.goto(`/#startup_secret=${STARTUP_SECRET}`);
+  await page.locator('input[autocomplete="username"]').fill(USERNAME);
+  await page.locator('input[type="password"]').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
+  await page.getByRole('link', { name: 'Settings', exact: true }).click();
+  await page.getByLabel('Default display currency').selectOption('RSD');
+  await page.locator('summary', { hasText: 'Rates (1 EUR' }).click();
+  await page.getByLabel('1 EUR = ? RSD').fill('100');
+
+  // The save request waits until Activity is open and has typed text.
+  let release = () => {};
+  const held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route('**/api/web/v1/settings', async (route) => {
+    if (route.request().method() === 'PATCH') await held;
+    await route.continue();
+  });
+  await page.getByRole('button', { name: 'Save settings' }).click();
+  await page.getByRole('link', { name: 'Activity', exact: true }).click();
+  const seeded = page.getByRole('article').filter({ hasText: 'Lidl test purchase' }).first();
+  await expect(seeded).toContainText('€12.50');
+  await page.getByLabel('Description', { exact: true }).fill('Typed during the save');
+  release();
+  await expect(seeded).toContainText('1,250 din (12.50 EUR)');
+  await expect(page.getByLabel('Description', { exact: true })).toHaveValue('Typed during the save');
+
+  await page.getByRole('link', { name: 'Settings', exact: true }).click();
+  await page.getByLabel('Default display currency').selectOption('EUR');
+  await page.getByRole('button', { name: 'Save settings' }).click();
+  await expect(page.getByRole('status', { name: /^Saved/ })).toBeVisible();
 });

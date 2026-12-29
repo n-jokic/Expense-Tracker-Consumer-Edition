@@ -517,6 +517,8 @@ converts them for display on every page, with the rates of `GET /bootstrap`
 and the rounding of the legacy `fmt` (`ui/formatting.py`). A record in another
 currency shows the typed amount in brackets. If the typed currency is the
 display currency, only the typed amount is shown, as in legacy `fmt_row`.
+Since NJO-121 an open page is drawn again when the display currency changes, so a
+page opened while Settings still saves shows the new currency when the save ends.
 
 These stay in EUR and say so: input fields for EUR values, the "In EUR" column
 of the import preview, the budget proposal on Ask, setup, error messages of the

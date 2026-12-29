@@ -20,7 +20,7 @@ import { RewardsPage } from './RewardsPage';
 import { CreateAccountPage } from './CreateAccountPage';
 import { SetupPage } from './SetupPage';
 import '../styles.css';
-import { fromEur, setDisplayCurrency } from './money';
+import { fromEur, setDisplayCurrency, useDisplayCurrency } from './money';
 
 // The menu: a section with several pages shows them in a second row. The last
 // one, Settings, is at the right.
@@ -272,6 +272,8 @@ function DesktopShell({ client, csrfToken, live, onSignedOut = () => {} }: { cli
   // The pages wait for the display currency, so no amount changes on screen.
   // If it cannot be read, amounts are shown in EUR, as they are stored.
   const [currencyReady, setCurrencyReady] = useState(!live);
+  // A save in Settings can end after the user has opened another page.
+  useDisplayCurrency();
 
   useEffect(() => {
     if (!live) return;
