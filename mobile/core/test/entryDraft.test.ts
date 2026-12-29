@@ -32,11 +32,13 @@ test("only savings accepts a negative amount", () => {
 });
 
 test("a save clears the saved text and keeps text typed after it started", () => {
-  const saved = { amount: "12", note: "Lunch", category: "Food", date: "2026-11-05" };
-  const empty = { ...EMPTY_DRAFTS.expense, amountError: undefined, date: undefined };
+  const saved = { amount: "12", text: "Lunch", category: "Food", date: "2026-11-05", subcategory: "Bakery", notes: "a" };
+  const empty = { ...EMPTY_DRAFTS.expense, amountError: undefined, date: undefined, subcategory: undefined, notes: undefined };
   assert.deepEqual(clearSaved(saved, saved), empty);
-  assert.deepEqual(clearSaved({ ...saved, note: "Taxi" }, saved), { ...empty, note: "Taxi" });
+  assert.deepEqual(clearSaved({ ...saved, text: "Taxi" }, saved), { ...empty, text: "Taxi" });
   assert.deepEqual(clearSaved({ ...saved, date: "2026-11-06" }, saved), { ...empty, date: "2026-11-06" });
+  assert.deepEqual(clearSaved({ ...saved, notes: "b" }, saved), { ...empty, notes: "b" });
+  assert.deepEqual(clearSaved({ ...saved, category: "Travel" }, saved), { ...empty, category: "Travel", subcategory: "Bakery" });
 });
 
 test("a new expense gets today only in the month of today; in another month the user must choose", () => {

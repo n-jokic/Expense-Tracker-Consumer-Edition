@@ -80,7 +80,7 @@ export function describeChange({ table, id, fields }: ChangeInput, ledger: Ledge
     ({ text: [`${tableName(table)} ${eur < 0 ? "−" : ""}€${Math.abs(eur).toFixed(2)}`, ...parts.filter(Boolean)].join(" · "), kind });
   if (table === "expenses") {
     const row = ledger.expenses.find((x) => x.id === id);
-    if (row) return line("expense", row.amountEur, row.category, row.note, row.createdAt.slice(0, 10));
+    if (row) return line("expense", row.amountEur, row.category, row.description, row.createdAt.slice(0, 10));
   } else if (table === "income") {
     const row = ledger.incomes.find((x) => x.id === id);
     if (row) return line("income", row.amountEur, row.source, row.createdAt.slice(0, 10));

@@ -44,9 +44,9 @@ export function ExpenseHistoryPanel({ expenses, month, searchRef, onOpen, onCurr
     <Panel title="Expenses">
       <TextInput
         ref={searchRef}
-        accessibilityLabel="Search expenses by note or category"
+        accessibilityLabel="Search expenses by description, notes or category"
         style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.field }]}
-        placeholder="Search note or category"
+        placeholder="Search description, notes, category"
         placeholderTextColor={colors.muted}
         returnKeyType="search"
         autoCorrect={false}
@@ -65,8 +65,8 @@ export function ExpenseHistoryPanel({ expenses, month, searchRef, onOpen, onCurr
       </View>
       <Text style={{ color: colors.muted }}>{result}</Text>
       {found.slice(0, limit).map((e) => (
-        <Row key={e.id} name={e.note || e.category || "Expense"} value={`€${e.amountEur.toFixed(2)}`}
-             note={`${e.createdAt.slice(0, 10)}${e.note && e.category ? ` · ${e.category}` : ""}`}
+        <Row key={e.id} name={e.description || e.category || "Expense"} value={`€${e.amountEur.toFixed(2)}`}
+             note={`${e.createdAt.slice(0, 10)}${e.description && e.category ? ` · ${e.category}` : ""}`}
              onPress={() => onOpen(e.id)}>
           <SyncMark table="expenses" id={e.id} />
         </Row>

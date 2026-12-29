@@ -244,13 +244,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
     finally { syncBusyRef.current = false; setSyncBusy(false); }
   }, [rememberBootstrap, syncCode, syncUrl]);
 
-  const applySnapshot = useCallback(async (snapshot: Record<string, unknown>, newIdMap: Array<{ table: string; from: string; to: string }>, preserve: ChangeInput[] = []) => {
+  const applySnapshot = useCallback(async (snapshot: Record<string, unknown>, newIdMap: Array<{ table: string; from: string; to: string }>, preserve: ChangeInput[], complete: boolean) => {
     // Throw, so that the cursor of a snapshot that was not stored is not saved.
     if (!store || unlockStateRef.current !== "unlocked") throw new Error("Sync paused because the app locked");
     for (const m of newIdMap) await store.remapSyncedId(m.table as Parameters<LocalStore["remapSyncedId"]>[0], m.from, m.to);
     await applySnapshotRows(store, snapshot as SyncSnapshot, preserve);
+    if (complete) await store.settleExpenseDetails();
     await refreshLedger();
   }, [refreshLedger, store]);
+
+  /** The cursor to sync from. null asks for everything: at the first sync, and
+   *  once after an app update that added fields the stored expenses do not have. */
+  const syncFrom = useCallback(async () => {
+    const rows = await store?.listExpenses() ?? [];
+    return rows.some((row) => row.notes == null) ? null : cursorRef.current;
+  }, [store]);
 
   const rememberCursor = useCallback(async (cursor: string | null) => {
     if (!cursor) return; // an older PC app sends no cursor
@@ -260,15 +268,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const push = useCallback(async () => {
     if (unlockStateRef.current !== "unlocked" || !syncToken || !syncUrl.trim()) return;
-    await runSync(async () => { const drained = outboxRef.current.drain(MAX_CHANGES); const result = await pushChanges(syncUrl, syncToken, drained, cursorRef.current); const complete = await completeSnapshotPages(syncUrl, syncToken, result); await applySnapshot(complete.snapshot, complete.newIdMap, outboxRef.current.pendingAfter(drained, result.newIdMap)); await rememberBootstrap(await getBootstrap(syncUrl, syncToken)); if (unlockStateRef.current !== "unlocked") return; outboxRef.current.ack(result.appliedEntries, drained, result.newIdMap, complete.cursor, result.conflictEntries); setPending(outboxRef.current.toJSON()); setRejected(result.failedEntries); if (dbRef.current) await saveOutbox(dbRef.current, outboxRef.current); await rememberCursor(complete.cursor); setPullInfo(syncResult(result.applied, result.conflicts, result.failed)); if (result.conflicts) { const nextConflicts = await listConflicts(syncUrl, syncToken); if (unlockStateRef.current === "unlocked") setConflicts(nextConflicts); } });
-  }, [applySnapshot, rememberBootstrap, rememberCursor, runSync, syncToken, syncUrl]);
+    await runSync(async () => { const from = await syncFrom(); const drained = outboxRef.current.drain(MAX_CHANGES); const result = await pushChanges(syncUrl, syncToken, drained, from); const complete = await completeSnapshotPages(syncUrl, syncToken, result); await applySnapshot(complete.snapshot, complete.newIdMap, outboxRef.current.pendingAfter(drained, result.newIdMap), from === null); await rememberBootstrap(await getBootstrap(syncUrl, syncToken)); if (unlockStateRef.current !== "unlocked") return; outboxRef.current.ack(result.appliedEntries, drained, result.newIdMap, complete.cursor, result.conflictEntries); setPending(outboxRef.current.toJSON()); setRejected(result.failedEntries); if (dbRef.current) await saveOutbox(dbRef.current, outboxRef.current); await rememberCursor(complete.cursor); setPullInfo(syncResult(result.applied, result.conflicts, result.failed)); if (result.conflicts) { const nextConflicts = await listConflicts(syncUrl, syncToken); if (unlockStateRef.current === "unlocked") setConflicts(nextConflicts); } });
+  }, [applySnapshot, rememberBootstrap, rememberCursor, runSync, syncFrom, syncToken, syncUrl]);
 
   const pull = useCallback(async () => {
     if (unlockStateRef.current !== "unlocked" || !syncToken || !syncUrl.trim()) return;
     // Queued edits go first, so that one sync both sends and receives.
     if (outboxRef.current.size > 0) return push();
-    await runSync(async () => { const result = await pullAll(syncUrl, syncToken, cursorRef.current); await applySnapshot(result.snapshot, result.newIdMap, outboxRef.current.pendingAfter([])); await rememberBootstrap(await getBootstrap(syncUrl, syncToken)); await rememberCursor(result.cursor); if (unlockStateRef.current !== "unlocked") return; setPullInfo(syncResult(0, 0, 0)); });
-  }, [applySnapshot, push, rememberBootstrap, rememberCursor, runSync, syncToken, syncUrl]);
+    await runSync(async () => { const from = await syncFrom(); const result = await pullAll(syncUrl, syncToken, from); await applySnapshot(result.snapshot, result.newIdMap, outboxRef.current.pendingAfter([]), from === null); await rememberBootstrap(await getBootstrap(syncUrl, syncToken)); await rememberCursor(result.cursor); if (unlockStateRef.current !== "unlocked") return; setPullInfo(syncResult(0, 0, 0)); });
+  }, [applySnapshot, push, rememberBootstrap, rememberCursor, runSync, syncFrom, syncToken, syncUrl]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (state) => {

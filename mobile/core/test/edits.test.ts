@@ -28,8 +28,8 @@ for (const c of cases) {
 }
 
 test("offline create, edits and restart keep one entry with every field", () => {
-  const created = { amountEur: 10, category: "Groceries", note: "a", createdAt: "2026-01-10", tripId: "t1" };
-  const noted = { ...created, note: "b" };
+  const created = { amountEur: 10, category: "Groceries", description: "a", createdAt: "2026-01-10", tripId: "t1" };
+  const noted = { ...created, description: "b" };
   const repriced = { ...noted, amountEur: 12 };
   let outbox = new Outbox();
   outbox.push("expenses", "e1", expenseToFields(created));

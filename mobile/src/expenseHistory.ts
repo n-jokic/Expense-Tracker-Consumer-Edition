@@ -17,12 +17,12 @@ export function categoryNames(expenses: Expense[], chosen: string): string[] {
   return [...new Set([ALL_CATEGORIES, NO_CATEGORY, ...names])];
 }
 
-/** The expenses with this text in the note or the category, in every month. */
+/** The expenses with this text in the description, notes, category or subcategory, in every month. */
 export function findExpenses(expenses: Expense[], text: string, category: string): Expense[] {
   const wanted = text.trim().toLowerCase();
   return newestFirst(expenses.filter((row) =>
     (category === ALL_CATEGORIES || (row.category || NO_CATEGORY) === category)
-    && (row.note.toLowerCase().includes(wanted) || row.category.toLowerCase().includes(wanted))));
+    && [row.description, row.notes, row.category, row.subcategory].some((value) => (value ?? "").toLowerCase().includes(wanted))));
 }
 
 export const inMonth = (expenses: Expense[], month: string) => expenses.filter((row) => row.createdAt.startsWith(month));
