@@ -1,9 +1,13 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render as renderBare, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { ReactElement } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { IncomePage } from './IncomePage';
 import type { ApiClient, IncomeEntry, IncomeResponse, IncomeSetup } from '../api/client';
 
 afterEach(cleanup);
+
+const render = (page: ReactElement) => renderBare(page, { wrapper: MemoryRouter });
 
 const entry: IncomeEntry = {
   id: 'inc-1', date: '2026-10-05', source: 'Freelance', income_type: 'Freelance',
@@ -38,6 +42,16 @@ async function open(overrides: Record<string, unknown> = {}) {
 }
 
 describe('IncomePage', () => {
+  it('links to every section, and to the savings goals on Plan if there is nothing to split into', async () => {
+    await open({ incomeSetup: vi.fn().mockResolvedValue({ ...setup, goals: [], loans: [] }) });
+    const index = screen.getByRole('navigation', { name: 'Income sections' });
+    for (const link of within(index).getAllByRole('link')) {
+      const heading = screen.getByRole('heading', { name: link.textContent!, level: 2 });
+      expect(link).toHaveAttribute('href', `/#${heading.id.replace('-heading', '')}`);
+    }
+    expect(screen.getByRole('link', { name: 'Create a savings goal' })).toHaveAttribute('href', '/plan#savings');
+  });
+
   it('logs the fixed salary without sending an amount', async () => {
     const client = await open();
     fireEvent.click(screen.getByRole('button', { name: 'Save income' }));
