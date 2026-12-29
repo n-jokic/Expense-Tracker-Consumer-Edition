@@ -8,10 +8,11 @@ import { changedFields, deletionFields, expenseToFields, holdingDeletionFields,
 import { estimateEur, isEstimated, originalAmount } from "../core/src/conversion";
 import { formatAmount } from "../core/src/displayMoney";
 import { SUPPORTED_CURRENCIES } from "../core/src/money";
-import { dayLabel, parseDate } from "../core/src/periods";
+import { dayLabel, monthLabel, parseDate } from "../core/src/periods";
 import { useApp } from "./AppProvider";
 import { CategoryPicker, SubcategoryPicker } from "./CategoryPicker";
-import { FORMS, MAX_TEXT, readAmount, readEditedAmount } from "./entryDraft";
+import { DatePicker } from "./DatePicker";
+import { DATED, FORMS, MAX_TEXT, readAmount, readEditedAmount } from "./entryDraft";
 import { takeNewer, type Shown } from "./newerValues";
 import type { Expense } from "./store";
 import { useThemeColors } from "./theme";
@@ -39,6 +40,7 @@ export function useEditSheet() {
   const [saveError, setSaveError] = useState<string>();
   const savingRef = useRef(false);
   const [editCurrency, setEditCurrency] = useState("EUR");
+  const [editDate, setEditDate] = useState("");
   const [editLabel, setEditLabel] = useState(""); // category / source / goal
   /** The stored expense behind `shown`. */
   const [opened, setOpened] = useState<Expense | null>(null);
@@ -48,17 +50,17 @@ export function useEditSheet() {
 
   /** The values of a stored entry that the sheet shows. */
   const readStored = (kind: keyof typeof TABLES, id: string): { values: Shown; expense?: Expense } | undefined => {
-    const values = (amount: number, label: string): Shown => ({ amount, label, currency: "EUR", subcategory: "", description: "", notes: "" });
+    const values = (amount: number, label: string, date = ""): Shown => ({ amount, label, date: date.slice(0, 10), currency: "EUR", subcategory: "", description: "", notes: "" });
     if (kind === "expense") {
       const e = expenses.find((x) => x.id === id);
-      return e && { expense: e, values: { amount: e.amount ?? e.amountEur, currency: e.currency, label: e.category,
+      return e && { expense: e, values: { amount: e.amount ?? e.amountEur, date: e.createdAt.slice(0, 10), currency: e.currency, label: e.category,
         subcategory: e.subcategory ?? "", description: e.description, notes: e.notes ?? "" } };
     } else if (kind === "income") {
       const i = incomes.find((x) => x.id === id);
-      return i && { values: values(i.amountEur, i.source) };
+      return i && { values: values(i.amountEur, i.source, i.createdAt) };
     } else if (kind === "savings") {
       const s = savings.find((x) => x.id === id);
-      return s && { values: values(s.amountEur, s.goalName) };
+      return s && { values: values(s.amountEur, s.goalName, s.createdAt) };
     } else if (kind === "account") {
       const a = accounts.find((x) => x.id === id);
       return a && { values: values(a.amountEur, a.goalName) };
@@ -73,6 +75,7 @@ export function useEditSheet() {
     setShown(stored.values);
     setOpened(stored.expense ?? null);
     setEditAmount(inputs.amount);
+    setEditDate(inputs.date);
     setEditCurrency(inputs.currency);
     setEditLabel(inputs.label);
     setEditSubcategory(inputs.subcategory);
@@ -100,7 +103,7 @@ export function useEditSheet() {
   useEffect(() => {
     const current = id === undefined ? undefined : readStored(kind, id);
     if (!current || !shown) return;
-    const result = takeNewer(shown, current.values, { amount: editAmount, currency: editCurrency, label: editLabel,
+    const result = takeNewer(shown, current.values, { amount: editAmount, date: editDate, currency: editCurrency, label: editLabel,
       subcategory: editSubcategory, description: editDescription, notes: editNotes }, labelName.replace(" (optional)", ""), newer);
     show(current, result.typed);
     setNewer(result.newer);
@@ -153,6 +156,8 @@ export function useEditSheet() {
     // An input the user did not touch must keep its exact stored value.
     const amountOr = (old: number) => amount === openedAmount ? old : amount;
     const labelOr = (old: string, fallback: string) => editLabel === old ? old : editLabel.trim() || fallback;
+    // The stored day can be a full timestamp, so it changes only with the day.
+    const dayOr = (old: string) => editDate === shown?.date ? old : editDate;
     const failed = "Not saved, and not sent to the PC. Your change is still here, so you can try again.";
     const saveFields = (table: string, id: string, before: Record<string, unknown>, after: Record<string, unknown>,
                         write: Parameters<typeof saveChange>[3]) => {
@@ -170,7 +175,7 @@ export function useEditSheet() {
       const moved = editLabel !== opened.category || editSubcategory !== (opened.subcategory ?? "");
       const ue = {
         ...e, ...(newMoney && conversion.eur !== null ? { amount, currency: editCurrency, amountEur: conversion.eur } : {}),
-        category: moved ? editLabel.trim() : e.category, subcategory: moved ? editSubcategory : e.subcategory,
+        createdAt: dayOr(e.createdAt), category: moved ? editLabel.trim() : e.category, subcategory: moved ? editSubcategory : e.subcategory,
         description: editDescription === opened.description ? e.description : editDescription.trim(),
         notes: editNotes === (opened.notes ?? "") ? e.notes : editNotes.trim(),
       };
@@ -178,12 +183,12 @@ export function useEditSheet() {
     } else if (editing.kind === "income") {
       const i = incomes.find((x) => x.id === id);
       if (!i) return;
-      const ui = { ...i, amountEur: amountOr(i.amountEur), source: labelOr(i.source, "Income") };
+      const ui = { ...i, amountEur: amountOr(i.amountEur), source: labelOr(i.source, "Income"), createdAt: dayOr(i.createdAt) };
       saveFields("income", i.id, incomeToFields(i), incomeToFields(ui), (s) => s.updateIncome(ui));
     } else if (editing.kind === "savings") {
       const s = savings.find((x) => x.id === id);
       if (!s) return;
-      const us = { ...s, amountEur: amountOr(s.amountEur), goalName: labelOr(s.goalName, "Goal") };
+      const us = { ...s, amountEur: amountOr(s.amountEur), goalName: labelOr(s.goalName, "Goal"), createdAt: dayOr(s.createdAt) };
       saveFields("savings", s.id, savingsEntryToFields(s), savingsEntryToFields(us), (s) => s.updateSavings(us));
     } else if (editing.kind === "account") {
       const a = accounts.find((x) => x.id === id);
@@ -256,7 +261,12 @@ export function useEditSheet() {
   };
   const note = valueNote();
   const missingRate = newMoney && conversion.eur === null;
-  const editedDay = editing?.kind === "expense" ? expenses.find((x) => x.id === id)?.createdAt.slice(0, 10) : undefined;
+  // The PC also refuses another day for a move between a goal and its term deposit.
+  const fixedDay = kind === "savings" && savings.some((x) => x.id === id && x.termTransfer);
+  const newMonth = shown && editDate.slice(0, 7) !== shown.date.slice(0, 7);
+  const dayNote = fixedDay ? "This move belongs to a term deposit, so its day cannot be changed."
+    : newMonth ? `This ${DATED[kind]} moves from ${monthLabel(shown.date)} to ${monthLabel(editDate)}.${
+      kind === "expense" && opened?.recTemplateId ? " It pays a recurring bill, so the bill then counts as paid in the new month." : ""}` : null;
   const amountLabel = kind === "expense" ? `Amount (${editCurrency})` : FORMS[kind].amount;
   const editTitle = kind === "savings" ? "savings move" : kind === "account" ? "term account" : kind;
   const editSheet = (
@@ -267,8 +277,17 @@ export function useEditSheet() {
           <ScrollView style={st.scroll} contentContainerStyle={st.content} keyboardShouldPersistTaps="handled">
             <View style={st.field}>
               <Text accessibilityRole="header" style={[st.h1, { color: colors.text }]}>Edit {editTitle}</Text>
-              {editedDay && <Text style={[st.date, { color: colors.muted }]}>{dayLabel(editedDay)}</Text>}
             </View>
+            {DATED[kind] && editDate !== "" && (
+              <View style={st.field}>
+                <Text style={[st.label, { color: colors.text }]}>Date</Text>
+                {fixedDay ? <Text style={{ color: colors.text }}>{dayLabel(editDate)}</Text> : (
+                  <DatePicker label={`Edit ${editTitle} date`} value={editDate} month={editDate.slice(0, 7)} today={parseDate("today")}
+                              invalid={false} onChange={setEditDate} />
+                )}
+                {dayNote && <Text style={{ color: colors.muted }}>{dayNote}</Text>}
+              </View>
+            )}
             {editing?.kind === "holding" ? (
               <Text style={{ color: colors.muted }}>Edit quantity and cost basis on desktop to preserve the original position and currency.</Text>
             ) : editing?.kind === "expense" && opened?.amount == null ? null : (
@@ -361,7 +380,6 @@ export function useEditSheet() {
 
 const st = StyleSheet.create({
   h1: { fontSize: 21, fontWeight: "700" },
-  date: { fontSize: 14 },
   field: { gap: 4 },
   label: { fontSize: 13, fontWeight: "600" },
   input: {

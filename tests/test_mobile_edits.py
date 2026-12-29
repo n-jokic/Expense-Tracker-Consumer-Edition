@@ -5,6 +5,7 @@ builds; mobile/core/test/edits.test.ts pins that side.
 """
 
 import json
+from datetime import date
 from pathlib import Path
 
 import pytest
@@ -68,13 +69,15 @@ def test_edit_changes_only_the_edited_fields(phone, case):
             if k.endswith("_eur"):
                 setattr(obj, k, v)
     before = _row(uid, table, "edit-1")
+    changed = {k: date.fromisoformat(v) if k == "date" else v
+               for k, v in case["changed"].items()}
     sync()
 
     change = {"table": table, "id": "edit-1", "fields": case["fields"]}
     sync(change)
-    assert _row(uid, table, "edit-1") == {**before, **case["changed"]}
+    assert _row(uid, table, "edit-1") == {**before, **changed}
     sync(change)  # the phone retries when the first response was lost
-    assert _row(uid, table, "edit-1") == {**before, **case["changed"]}
+    assert _row(uid, table, "edit-1") == {**before, **changed}
 
 
 def test_retried_offline_create_with_edits_makes_one_row(phone):

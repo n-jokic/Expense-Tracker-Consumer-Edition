@@ -1,7 +1,8 @@
 import { originalAmount } from "../core/src/conversion.ts";
+import { dayLabel } from "../core/src/periods.ts";
 
-/** The values of a stored entry that the edit sheet shows. */
-export type Shown = { amount: number; currency: string; label: string; subcategory: string; description: string; notes: string };
+/** The values of a stored entry that the edit sheet shows. `date` is a day (YYYY-MM-DD), or "" for an entry type without one. */
+export type Shown = { amount: number; date: string; currency: string; label: string; subcategory: string; description: string; notes: string };
 /** What the inputs of the sheet contain. */
 export type Typed = Omit<Shown, "amount"> & { amount: string };
 
@@ -23,6 +24,7 @@ export function takeNewer(opened: Shown, stored: Shown, typed: Typed, labelName:
     else if (!typedIs(stored)) newer[name] = value;
   };
   merge(["amount", "currency"], "Amount", originalAmount(stored.amount, stored.currency));
+  merge(["date"], "Date", stored.date && dayLabel(stored.date));
   merge(["label", "subcategory"], labelName, quote([stored.label, stored.subcategory].filter(Boolean).join(", ")));
   merge(["description"], "Description", quote(stored.description));
   merge(["notes"], "Notes", quote(stored.notes));

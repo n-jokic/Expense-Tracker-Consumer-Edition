@@ -82,6 +82,30 @@
       "changed": {"category": "Travel", "subcategory": ""}
     },
     {
+      "name": "expense day only, linked row",
+      "table": "expenses",
+      "row": {"date": "2026-01-10", "category": "Groceries", "subcategory": "Groceries", "description": "old", "amount": 100.0, "currency": "USD", "amount_eur": 85.0, "notes": "keep", "trip_id": "TRIP", "recurring": true, "rec_template_id": "tpl-1", "loan_id": "loan-1"},
+      "edit": {"createdAt": "2025-12-31"},
+      "fields": {"date": "2025-12-31"},
+      "changed": {"date": "2025-12-31"}
+    },
+    {
+      "name": "income day only",
+      "table": "income",
+      "row": {"date": "2026-01-25", "source": "Old job", "income_type": "Salary", "budgeted": 200.0, "actual": 100.0, "currency": "USD", "budgeted_eur": 170.0, "actual_eur": 85.0, "notes": "keep"},
+      "edit": {"createdAt": "2025-12-31"},
+      "fields": {"date": "2025-12-31"},
+      "changed": {"date": "2025-12-31"}
+    },
+    {
+      "name": "savings day only",
+      "table": "savings",
+      "row": {"date": "2026-01-05", "goal_name": "Old", "target_eur": 1000.0, "deposited": 100.0, "currency": "USD", "deposited_eur": 85.0, "interest_rate": 2.0, "notes": "keep"},
+      "edit": {"createdAt": "2025-12-31"},
+      "fields": {"date": "2025-12-31"},
+      "changed": {"date": "2025-12-31"}
+    },
+    {
       "name": "income source only",
       "table": "income",
       "row": {"date": "2026-01-25", "source": "Old job", "income_type": "Salary", "budgeted": 200.0, "actual": 100.0, "currency": "USD", "budgeted_eur": 170.0, "actual_eur": 85.0, "notes": "keep"},

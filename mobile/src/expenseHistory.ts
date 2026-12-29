@@ -4,11 +4,11 @@ import type { Expense } from "./store";
 export const ALL_CATEGORIES = "All categories";
 export const NO_CATEGORY = "No category";
 
-const day = (row: Expense) => row.createdAt.slice(0, 10);
+const day = (row: { createdAt: string }) => row.createdAt.slice(0, 10);
 
-/** The latest day first. Within one day, the expense that was added last is first. */
-export function newestFirst(expenses: Expense[]): Expense[] {
-  return [...expenses].reverse().sort((a, b) => day(a) < day(b) ? 1 : day(a) > day(b) ? -1 : 0);
+/** The latest day first. Within one day, the entry that was added last is first. */
+export function newestFirst<T extends { createdAt: string }>(entries: T[]): T[] {
+  return [...entries].reverse().sort((a, b) => day(a) < day(b) ? 1 : day(a) > day(b) ? -1 : 0);
 }
 
 /** The names in the category filter. They come from the stored expenses, so it also works before pairing.
