@@ -19,6 +19,7 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from datetime import date
 from typing import Any
 
@@ -189,6 +190,19 @@ def _amount_list(amounts: dict) -> str:
                      in sorted(amounts.items(), key=lambda item: -item[1]))
 
 
+def _goal_in_question(question: str, user_id: int) -> str:
+    """The savings goal that the question names, or "" for all goals."""
+    from services.finance_queries import get_savings_summary
+
+    q = question.casefold()
+    named = [goal["goal_name"] for goal in get_savings_summary(user_id)["goals"]
+             if goal["goal_name"].strip() and re.search(
+                 rf"(?<!\w){re.escape(goal['goal_name'].strip().casefold())}(?!\w)", q)]
+    longest = max(named, key=len, default="")
+    # "Trip Japan" also contains the goal "Trip". Two different goals mean all.
+    return longest if all(name.strip().casefold() in longest.casefold() for name in named) else ""
+
+
 def _deterministic_answer(tool: str, result: dict) -> str:
     """Fallback plain-text answer when LLM unavailable — no invented numbers."""
     prov = result.get("_provenance", {})
@@ -237,9 +251,71 @@ def _deterministic_answer(tool: str, result: dict) -> str:
         return (f"A purchase of €{result['purchase_eur']:.2f} {fits} into the income minus "
                 f"spending of {result['month']} (€{result['projected_free_cash_before_purchase']:.2f}). "
                 f"Savings: €{result['savings_balance_eur']:.2f} [{calc}].")
-    if tool in ("anomalies", "subscription_changes") and not result.get("count"):
-        found = "unusual expenses" if tool == "anomalies" else "subscription price changes"
-        return f"No {found} found [{calc}]."
+    if tool == "anomalies":
+        rows = result.get("expenses") or []
+        if not rows:
+            return f"No unusual expenses found [{calc}]."
+        shown = []
+        for row in rows[:10]:
+            text = (f"{str(row.get('date') or 'no date')[:10]} {row.get('description') or 'no description'} "
+                    f"€{float(row.get('amount_eur') or 0):.2f}")
+            # "unusual amount … (score …)" adds nothing to the answer.
+            reason = next((r for r in row["reasons"] if not r.startswith("unusual")), None)
+            shown.append(f"{text} ({reason})" if reason else text)
+        return f"Unusual expenses, the most unusual first [{calc}]: {'; '.join(shown)}."
+    if tool == "subscription_changes":
+        rows = result.get("subscriptions") or []
+        if not rows:
+            return f"No regular payments found, so no price changes [{calc}]."
+        # The records hold every regular payment, also those with the same price.
+        changed = []
+        for row in rows:
+            old, new = float(row.get("old_median") or 0), float(row.get("new_median") or 0)
+            if abs(new - old) > 0.01 * old:
+                changed.append(f"{row['description']} from €{old:.2f} to €{new:.2f}")
+        compared = "comparing the typical price of the older and the newer half of the payments"
+        if not changed:
+            return (f"No price change above 1% in {len(rows)} regular "
+                    f"payment{'' if len(rows) == 1 else 's'}, {compared} [{calc}].")
+        return f"Price changes, {compared} [{calc}]: {'; '.join(changed)}."
+    if tool == "budget_runway":
+        total, left, days = result["total_budget_eur"], result["remaining_eur"], result["days_remaining"]
+        if total <= 0:
+            return f"No budget is set for this month [{calc}]."
+        if left <= 0:
+            return f"The budget is used up: €{result['spent_eur']:.2f} spent of €{total:.2f} [{calc}]."
+        if days is None:
+            return f"€{left:.2f} left of €{total:.2f}. Nothing is spent yet, so there is no estimate [{calc}]."
+        lasts = "less than one more day" if days == 0 else f"about {days} more day{'' if days == 1 else 's'}"
+        return (f"€{left:.2f} left of €{total:.2f}. At your average spending since "
+                f"{result['period_start']}, this lasts {lasts} [{calc}].")
+    if tool == "project_savings":
+        parts = []
+        for goal in result["goals"]:
+            text = f"{goal['goal_name']}: €{goal['current_balance']:.2f}"
+            if goal["target"] <= 0:
+                parts.append(f"{text} saved, no target is set")
+                continue
+            months = goal["months_to_goal"]
+            if months is None:
+                when = "not reached in the next 50 years at your recent deposits"
+            elif months == 0:
+                when = "goal reached"
+            else:
+                when = (f"reached in about {months} month{'' if months == 1 else 's'} "
+                        f"({goal['projected_date'][:7]}) at your recent deposits")
+            parts.append(f"{text} of €{goal['target']:.2f}, {when}")
+        if not parts:
+            name = prov.get("filters", {}).get("goal_name")
+            return f"No savings goal{f' with the name {name}' if name else ''} found [{calc}]."
+        return f"{'; '.join(parts)} [{calc}]."
+    if tool == "loan_scenario":
+        text = f"€{result['monthly_payment']:.2f} per month for {result['term_months']} months"
+        if "monthly_with_extra" in result:
+            text += (f". With €{result['extra_monthly_eur']:.2f} more per month: "
+                     f"{result['months_needed_with_extra']} months and "
+                     f"€{result['interest_saved_eur']:.2f} less interest")
+        return f"{text} [{calc}]."
     if tool == "fun_money_status" and result["allowance_eur"] <= 0:
         return (f"No fun money allowance is set. You spent €{result['spent_eur']:.2f} "
                 f"on fun categories this month [{calc}].")
@@ -273,9 +349,7 @@ def _deterministic_answer(tool: str, result: dict) -> str:
             return (f"Monthly spending from {first.get('month')} to "
                     f"{last.get('month')}: latest month €{last.get('amount_eur', 0):.2f} "
                     f"[{calc}] ({len(rows)} months).")
-    # Generic
-    summary = json.dumps(result, default=str)[:700]
-    return f"Based on your data ({calc}): {summary}"
+    return f"There is data for this question, but no text for it [{calc}]."
 
 
 def _compose_answer(
@@ -447,6 +521,8 @@ def orchestrate(
 
             if fast in TOOLS:
                 args = infer_deterministic_args(fast, q, today)
+                if fast == "project_savings":
+                    args["goal_name"] = _goal_in_question(q, user_id)
                 # Validate before execution
                 ok, err = validate_tool_call(fast, args)
                 if not ok:
