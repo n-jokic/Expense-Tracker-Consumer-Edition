@@ -61,6 +61,7 @@
 }
 
 * { box-sizing: border-box; }
+html { scrollbar-gutter: stable; }
 body { margin: 0; min-width: 20rem; }
 .skip-link { position: absolute; left: var(--space-4); top: var(--space-4); padding: var(--space-2) var(--space-3); color: var(--on-accent); background: var(--accent); z-index: 1; transform: translateY(-200%); }
 .skip-link:focus-visible { transform: translateY(0); }
@@ -70,8 +71,16 @@ a { color: var(--accent); }
 .nav-link, .subnav a, .nav-add { display: flex; align-items: center; gap: var(--space-2); min-height: 2.25rem; padding: 0 var(--space-3); color: var(--muted); text-decoration: none; border-radius: 0.5rem; }
 .nav-link:hover, .subnav a:hover { color: inherit; background: var(--surface); }
 .nav-link[aria-current], .subnav a[aria-current] { color: var(--text); background: var(--accent-soft); font-weight: 600; }
-.nav-end { margin-left: auto; }
-.nav-add { min-height: 2.5rem; margin-left: var(--space-2); color: var(--on-accent); background: var(--accent); font-weight: 600; }
+/* Keeps room for the bold name, so the other items do not move. */
+.nav-link span::after { content: attr(data-label); display: block; height: 0; overflow: hidden; visibility: hidden; font-weight: 600; }
+.nav-end { display: flex; align-items: center; gap: var(--space-1); margin-left: auto; }
+.nav-add { min-height: 2.5rem; color: var(--on-accent); background: var(--accent); font-weight: 600; }
+/* The menu stays in one row down to 47rem: first smaller gaps (the default
+   window), then no icons (125% zoom). Below that, Add expense and Settings
+   always have their own row, so the menu is the same on every page. */
+@media (max-width: 64rem) { .brand { margin-right: var(--space-2); } .topbar .nav-link, .nav-add { gap: var(--space-1); padding: 0 var(--space-2); } }
+@media (max-width: 54rem) { .topbar { gap: 0; } .topbar .nav-link svg { display: none; } }
+@media (max-width: 47rem) { .brand { display: none; } .nav-end { flex-basis: 100%; min-height: 2.5rem; justify-content: flex-end; } }
 .subnav { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); padding: 0 var(--gutter); }
 .subnav button { margin-left: auto; }
 .page { margin: 0 auto; padding: var(--space-4) var(--gutter) 3rem; max-width: 90rem; width: 100%; }
