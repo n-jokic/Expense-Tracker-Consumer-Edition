@@ -49,7 +49,7 @@ function fakeDb() {
         }
         // The app was never paired in these tests, so the old rows have empty details.
         if (stmt.startsWith("UPDATE expenses SET subcategory")) {
-          for (const row of table("expenses").rows) { row.subcategory ??= ""; row.notes ??= ""; }
+          for (const row of table("expenses").rows) { row.subcategory ??= ""; row.notes ??= ""; row.rec_template_id ??= ""; }
           continue;
         }
         const stamped = stmt.match(/^PRAGMA user_version = (\d+)$/);
@@ -147,10 +147,10 @@ test("v1 store migrates additively: existing rows read back with tripId null", a
   );
 
   await initializeEncryptedDatabase(db, "a".repeat(64));
-  assert.equal(db.userVersion(), 6);
+  assert.equal(db.userVersion(), 7);
   assert.deepEqual(
     (await db.getAllAsync<{ name: string }>("PRAGMA table_info(expenses);")).map((c) => c.name),
-    ["id", "amount_eur", "currency", "category", "note", "created_at", "trip_id", "subcategory", "notes", "amount"],
+    ["id", "amount_eur", "currency", "category", "note", "created_at", "trip_id", "subcategory", "notes", "amount", "rec_template_id", "recurring"],
   );
 
   const store = new SQLiteStore(db);
@@ -165,7 +165,7 @@ test("v1 store migrates additively: existing rows read back with tripId null", a
   });
   await initializeEncryptedDatabase(db, "a".repeat(64));
   assert.equal((await store.listExpenses()).find((e) => e.id === "exp-new")?.tripId, "trip-2");
-  assert.equal(db.userVersion(), 6);
+  assert.equal(db.userVersion(), 7);
 });
 
 test("a move into a term deposit keeps its mark, also in a migrated store", async () => {

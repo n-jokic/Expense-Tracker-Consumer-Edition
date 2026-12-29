@@ -242,7 +242,7 @@ export default function App() {
     }
     if (!expenseDay) return;
     const expense = { id: String(Date.now()), amount, amountEur: eur, currency, category,
-      subcategory: draft.subcategory ?? "", description: text, notes: (draft.notes ?? "").trim(), createdAt: expenseDay };
+      subcategory: draft.subcategory ?? "", description: text, notes: (draft.notes ?? "").trim(), createdAt: expenseDay, recTemplateId: "" };
     add("expenses", expense.id, expenseToFields(expense), (s) => s.addExpense(expense));
   };
 
