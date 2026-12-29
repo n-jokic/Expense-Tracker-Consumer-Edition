@@ -5,13 +5,14 @@
  */
 import React, { useState } from "react";
 import {
-  Alert, KeyboardAvoidingView, Modal, Platform, ScrollView,
+  AccessibilityInfo, Alert, KeyboardAvoidingView, Modal, Platform, ScrollView,
   StyleSheet, Text, TextInput, View,
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
 
 import { useApp } from "./src/AppProvider";
 import { CategoryPicker } from "./src/CategoryPicker";
+import { clearSaved, EMPTY_DRAFTS, readAmount, type EntryDraft, type EntryMode } from "./src/entryDraft";
 import { unallocatedBreakdown } from "./core/src/invariant";
 import { changedFields, deletionFields, expenseToFields, holdingDeletionFields,
   incomeToFields, loanDeletionFields, loanToFields, newHoldingFields, savingsEntryToFields,
@@ -26,10 +27,14 @@ const MONTH_NAMES = [
   "January", "February", "March", "April", "May", "June", "July",
   "August", "September", "October", "November", "December",
 ];
-const MODES = [
-  ["expense", "Expense"], ["income", "Income"], ["savings", "Savings"],
-  ["account", "Term"], ["loan", "Loan"], ["holding", "Asset"],
-] as const;
+const FORMS: Record<EntryMode, { title: string; amount: string; note: string; submit: string }> = {
+  expense: { title: "Expense", amount: "Amount (EUR)", note: "Expense note (optional)", submit: "Log" },
+  income: { title: "Income", amount: "Amount received (EUR)", note: "Income source (optional)", submit: "Log income" },
+  savings: { title: "Savings", amount: "Deposit, or withdrawal with a minus (EUR)", note: "Goal name (optional)", submit: "Move" },
+  account: { title: "Term", amount: "Locked principal (EUR)", note: "Goal or deposit name (optional)", submit: "Open" },
+  loan: { title: "Loan", amount: "Principal (EUR)", note: "Loan name (optional)", submit: "Add loan" },
+  holding: { title: "Asset", amount: "Cost basis (EUR)", note: "Asset symbol (optional)", submit: "Add asset" },
+};
 function shiftMonth(iso: string, delta: number): string {
   let [y, m] = iso.split("-").map(Number);
   m += delta;
@@ -43,12 +48,12 @@ export default function App() {
   const { store, account, error, expenses, incomes, savings, accounts, loans, holdings, refreshLedger, queue, bootstrap, rejected } = useApp();
   // The PC's list. Before the first pairing it is unknown, so the category is free text.
   const categories = bootstrap?.taxonomy.categories ?? [];
-  const [mode, setMode] = useState<
-    "expense" | "income" | "savings" | "account" | "loan" | "holding"
-  >("expense");
-  const [amount, setAmount] = useState("");
-  const [note, setNote] = useState("");
-  const [category, setCategory] = useState("");
+  const [mode, setMode] = useState<EntryMode>("expense");
+  const [drafts, setDrafts] = useState(EMPTY_DRAFTS);
+  const draft = drafts[mode];
+  const form = FORMS[mode];
+  const editDraft = (change: Partial<EntryDraft>) =>
+    setDrafts((all) => ({ ...all, [mode]: { ...all[mode], ...change } }));
   const [monthCursor, setMonthCursor] = useState<string | null>(null); // null = current
   const [editing, setEditing] = useState<
     { kind: "expense" | "income" | "savings" | "account" | "loan" | "holding"; id: string } | null
@@ -239,122 +244,99 @@ export default function App() {
     " " + bounds.start.slice(0, 4);
 
   const submitLedger = () => {
+    const { eur, error: amountError } = readAmount(draft.amount, mode);
+    if (eur === undefined) {
+      editDraft({ amountError });
+      AccessibilityInfo.announceForAccessibility(amountError);
+      return;
+    }
+    const note = draft.note.trim();
+    const category = draft.category.trim();
+    // The user can change the type, or type again, before the save ends.
+    const saved = () => {
+      setDrafts((all) => ({ ...all, [mode]: clearSaved(all[mode], draft) }));
+      refreshLedger();
+    };
     if (mode === "loan") {
-      const eur = Number(amount.replace(",", "."));
-      if (!Number.isFinite(eur) || eur <= 0) return;
       const loanId = String(Date.now());
       queue("loans", loanId,
-        loanToFields({ name: note.trim() || "Loan", principalEur: pyRound(eur, 2) }));
+        loanToFields({ name: note || "Loan", principalEur: eur }));
       store
         .addLoan({
           id: loanId,
-          name: note.trim() || "Loan",
-          principalEur: pyRound(eur, 2),
+          name: note || "Loan",
+          principalEur: eur,
         })
-        .then(() => {
-          setAmount("");
-          setNote("");
-          refreshLedger();
-        });
+        .then(saved);
       return;
     }
     if (mode === "holding") {
-      const eur = Number(amount.replace(",", "."));
-      if (!Number.isFinite(eur) || eur <= 0) return;
       const holdingId = String(Date.now());
       const holding = {
         id: holdingId,
-        symbol: note.trim().toUpperCase() || "ASSET",
-        costEur: pyRound(eur, 2),
+        symbol: note.toUpperCase() || "ASSET",
+        costEur: eur,
       };
       queue("holdings", holdingId, { ...newHoldingFields(holding), quantity: 1 });
       store.addHolding(holding)
-        .then(() => {
-          setAmount("");
-          setNote("");
-          refreshLedger();
-        });
+        .then(saved);
       return;
     }
     if (mode === "account") {
-      const eur = Number(amount.replace(",", "."));
-      if (!Number.isFinite(eur) || eur <= 0) return;
       const acctId = String(Date.now());
       queue("savings_accounts", acctId,
-        termAccountToFields({ goalName: note.trim() || "Deposit", amountEur: pyRound(eur, 2), status: "active" }));
+        termAccountToFields({ goalName: note || "Deposit", amountEur: eur, status: "active" }));
       store
         .addAccount({
           id: acctId,
-          goalName: note.trim() || "Deposit",
-          amountEur: pyRound(eur, 2),
+          goalName: note || "Deposit",
+          amountEur: eur,
           status: "active",
         })
-        .then(() => {
-          setAmount("");
-          setNote("");
-          refreshLedger();
-        });
+        .then(saved);
       return;
     }
     if (mode === "savings") {
-      const eur = Number(amount.replace(",", "."));
-      if (!Number.isFinite(eur) || eur === 0) return;
       const savId = String(Date.now());
       queue("savings", savId,
-        savingsEntryToFields({ goalName: note.trim() || "Goal", amountEur: pyRound(eur, 2), createdAt: new Date().toISOString().slice(0, 10) }));
+        savingsEntryToFields({ goalName: note || "Goal", amountEur: eur, createdAt: new Date().toISOString().slice(0, 10) }));
       store
         .addSavings({
           id: savId,
-          goalName: note.trim() || "Goal",
-          amountEur: pyRound(eur, 2),
+          goalName: note || "Goal",
+          amountEur: eur,
           createdAt: new Date().toISOString(),
         })
-        .then(() => {
-          setAmount("");
-          setNote("");
-          refreshLedger();
-        });
+        .then(saved);
       return;
     }
     if (mode === "income") {
-      const eur = Number(amount.replace(",", "."));
-      if (!Number.isFinite(eur) || eur <= 0) return;
       const incId = String(Date.now());
       queue("income", incId,
-        incomeToFields({ source: note.trim() || "Income", amountEur: pyRound(eur, 2), createdAt: new Date().toISOString().slice(0, 10) }));
+        incomeToFields({ source: note || "Income", amountEur: eur, createdAt: new Date().toISOString().slice(0, 10) }));
       store
         .addIncome({
           id: incId,
-          source: note.trim() || "Income",
-          amountEur: pyRound(eur, 2),
+          source: note || "Income",
+          amountEur: eur,
           createdAt: new Date().toISOString(),
         })
-        .then(() => {
-          setAmount("");
-          setNote("");
-          refreshLedger();
-        });
+        .then(saved);
       return;
     }
-    const eur = Number(amount.replace(",", "."));
-    if (!Number.isFinite(eur) || eur <= 0) return;
     const expId = String(Date.now());
     queue("expenses", expId,
-      expenseToFields({ amountEur: pyRound(eur, 2), category: category.trim(), note: note.trim(), createdAt: new Date().toISOString().slice(0, 10) }));
+      expenseToFields({ amountEur: eur, category, note, createdAt: new Date().toISOString().slice(0, 10) }));
     store
       .addExpense({
         id: expId,
-        amountEur: pyRound(eur, 2),
+        amountEur: eur,
         currency: "EUR",
-        category: category.trim(),
-        note: note.trim(),
+        category,
+        note,
         createdAt: new Date().toISOString(),
       })
-      .then(() => {
-        setAmount("");
-        setNote("");
-        refreshLedger();
-      });
+      .then(saved);
   };
 
   return (
@@ -385,48 +367,50 @@ export default function App() {
 
         <Panel title="Add an entry">
           <View style={st.modeRow}>
-            {MODES.map(([value, label]) => (
-              <Button key={value} title={label} selected={mode === value} onPress={() => setMode(value)} />
+            {(Object.keys(FORMS) as EntryMode[]).map((value) => (
+              <Button key={value} title={FORMS[value].title} selected={mode === value} onPress={() => setMode(value)} />
             ))}
           </View>
-          <TextInput
-            accessibilityLabel="Amount in euros"
-            style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.field }]}
-            placeholder={
-              mode === "expense" ? "Amount (EUR)" :
-              mode === "income" ? "Amount received (EUR)" :
-              mode === "account" ? "Locked principal (EUR)" :
-              mode === "loan" ? "Principal (EUR)" :
-              mode === "holding" ? "Cost basis EUR" :
-              "Deposit (+) / withdrawal (−) EUR"
-            }
-            keyboardType="decimal-pad"
-            value={amount}
-            onChangeText={setAmount}
-            placeholderTextColor={colors.muted}
-          />
-          {mode === "expense" && (categories.length > 0 ? (
-            <CategoryPicker label="Expense category" value={category} categories={categories} onChange={setCategory} />
-          ) : (
+          <View style={st.field}>
+            <Text style={{ color: colors.text }}>{form.amount}</Text>
             <TextInput
-              accessibilityLabel="Expense category"
-              style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.field }]}
-              placeholder="Category"
-              placeholderTextColor={colors.muted}
-              value={category}
-              onChangeText={setCategory}
-              autoCapitalize="words"
+              accessibilityLabel={form.amount}
+              accessibilityHint={draft.amountError}
+              style={[st.input, { borderColor: draft.amountError ? colors.danger : colors.border, color: colors.text, backgroundColor: colors.field }]}
+              // On Android only "numeric" offers the minus key.
+              keyboardType={mode === "savings" ? "numeric" : "decimal-pad"}
+              value={draft.amount}
+              onChangeText={(amount) => editDraft({ amount, amountError: undefined })}
             />
-          ))}
-          <TextInput
-            accessibilityLabel={mode === "expense" ? "Expense note" : mode === "income" ? "Income source" : mode === "holding" ? "Asset symbol" : mode === "loan" ? "Loan name" : "Goal or account name"}
-            style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.field }]}
-            placeholder="Note (optional)"
-            placeholderTextColor={colors.muted}
-            value={note}
-            onChangeText={setNote}
-          />
-          <Button kind="primary" title={mode === "account" ? "Open" : mode === "loan" ? "Add loan" : mode === "holding" ? "Add asset" : mode === "savings" ? "Move" : mode === "income" ? "Log income" : "Log"} onPress={submitLedger} />
+          </View>
+          {mode === "expense" && (
+            <View style={st.field}>
+              <Text style={{ color: colors.text }}>Expense category</Text>
+              {categories.length > 0 ? (
+                <CategoryPicker label="Expense category" value={draft.category} categories={categories} onChange={(category) => editDraft({ category })} />
+              ) : (
+                <TextInput
+                  accessibilityLabel="Expense category"
+                  style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.field }]}
+                  value={draft.category}
+                  onChangeText={(category) => editDraft({ category })}
+                  autoCapitalize="words"
+                />
+              )}
+            </View>
+          )}
+          <View style={st.field}>
+            <Text style={{ color: colors.text }}>{form.note}</Text>
+            <TextInput
+              accessibilityLabel={form.note}
+              style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.field }]}
+              value={draft.note}
+              onChangeText={(note) => editDraft({ note })}
+            />
+          </View>
+          {/* Next to the button, because an open keyboard can hide the amount field. */}
+          {draft.amountError && <Text style={{ color: colors.danger }}>{draft.amountError}</Text>}
+          <Button kind="primary" title={form.submit} onPress={submitLedger} />
         </Panel>
         <Panel title="Expenses">
           {inMonth.length === 0 && (
@@ -545,6 +529,7 @@ const st = StyleSheet.create({
     width: "100%", minHeight: 44, borderWidth: 1, borderRadius: 8,
     paddingHorizontal: 12, paddingVertical: 8,
   },
+  field: { gap: 4 },
   actions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   monthNav: { flexDirection: "row", alignItems: "center", gap: 12 },
   month: { fontSize: 17, fontWeight: "600", flexGrow: 1, textAlign: "center" },
