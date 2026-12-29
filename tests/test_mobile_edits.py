@@ -89,3 +89,18 @@ def test_retried_offline_create_with_edits_makes_one_row(phone):
     assert created["description"] == "edited" and created["amount"] == 12
     with get_session() as s:
         assert s.query(SYNC_MODELS["expenses"]).filter_by(user_id=uid).count() == 1
+
+
+@pytest.mark.parametrize("day", ["2026-02-28", "2028-02-29", "2026-03-29",
+                                 "2026-12-31", "2027-01-01"])
+def test_expense_day_from_the_phone_survives_a_round_trip_and_a_label_edit(phone, day):
+    _uid, sync = phone
+    change = {"table": "expenses", "id": "dated-1", "fields": {
+        "date": day, "category": "Groceries", "subcategory": "",
+        "description": "a", "amount": 12, "currency": "EUR",
+        "amount_eur": 12, "is_deleted": False}}
+    edit = {"table": "expenses", "id": "dated-1", "fields": {"description": "b"}}
+    for sent, text in ((change, "a"), (edit, "b")):
+        sync(sent)
+        rows = [r for r in sync()["snapshot"]["expenses"] if r["id"] == "dated-1"]
+        assert [(r["date"][:10], r["description"]) for r in rows] == [(day, text)]

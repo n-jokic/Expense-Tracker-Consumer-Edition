@@ -21,6 +21,42 @@ function firstOfNextMonth(y: number, m: number): string {
   return iso(y2, m2, 1);
 }
 
+const MONTH_NAMES = [
+  "January", "February", "March", "April", "May", "June", "July",
+  "August", "September", "October", "November", "December",
+];
+const WEEKDAYS = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"];
+// UTC, so that the time zone of the phone cannot move the day.
+const weekday = (day: string): number => new Date(day + "T00:00:00Z").getUTCDay();
+
+export function shiftMonth(month: string, delta: number): string {
+  let [y, m] = month.split("-").map(Number);
+  m += delta;
+  if (m < 1) { y -= 1; m = 12; }
+  if (m > 12) { y += 1; m = 1; }
+  return y + "-" + pad2(m);
+}
+
+/** "November 2026" for 2026-11 or a day in it. */
+export function monthLabel(month: string): string {
+  return MONTH_NAMES[Number(month.slice(5, 7)) - 1] + " " + month.slice(0, 4);
+}
+
+/** "Sun, 1 November 2026" for 2026-11-01. */
+export function dayLabel(day: string): string {
+  return `${WEEKDAYS[weekday(day)]}, ${Number(day.slice(8, 10))} ${monthLabel(day)}`;
+}
+
+/** The days of a YYYY-MM month, after one null for each weekday before the 1st (weeks start on Monday). */
+export function monthDays(month: string): Array<string | null> {
+  const [y, m] = month.split("-").map(Number);
+  const count = new Date(Date.UTC(y, m, 0)).getUTCDate();
+  return [
+    ...Array<null>((weekday(iso(y, m, 1)) + 6) % 7).fill(null),
+    ...Array.from({ length: count }, (_, i) => iso(y, m, i + 1)),
+  ];
+}
+
 export type MonthPeriod = { start: string; end: string };
 export type Period = { start: string; endExclusive: string };
 

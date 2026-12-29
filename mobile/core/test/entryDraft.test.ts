@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { clearSaved, EMPTY_DRAFTS, readAmount, type EntryMode } from "../../src/entryDraft.ts";
+import { clearSaved, EMPTY_DRAFTS, entryDay, readAmount, type EntryMode } from "../../src/entryDraft.ts";
 
 const MODES = Object.keys(EMPTY_DRAFTS) as EntryMode[];
 
@@ -32,7 +32,17 @@ test("only savings accepts a negative amount", () => {
 });
 
 test("a save clears the saved text and keeps text typed after it started", () => {
-  const saved = { amount: "12", note: "Lunch", category: "Food" };
-  assert.deepEqual(clearSaved(saved, saved), { ...EMPTY_DRAFTS.expense, amountError: undefined });
-  assert.deepEqual(clearSaved({ ...saved, note: "Taxi" }, saved), { amount: "", note: "Taxi", category: "", amountError: undefined });
+  const saved = { amount: "12", note: "Lunch", category: "Food", date: "2026-11-05" };
+  const empty = { ...EMPTY_DRAFTS.expense, amountError: undefined, date: undefined };
+  assert.deepEqual(clearSaved(saved, saved), empty);
+  assert.deepEqual(clearSaved({ ...saved, note: "Taxi" }, saved), { ...empty, note: "Taxi" });
+  assert.deepEqual(clearSaved({ ...saved, date: "2026-11-06" }, saved), { ...empty, date: "2026-11-06" });
+});
+
+test("a new expense gets today only in the month of today; in another month the user must choose", () => {
+  assert.equal(entryDay(undefined, "2026-12", "2026-12-29"), "2026-12-29");
+  assert.equal(entryDay(undefined, "2026-11", "2026-12-29"), undefined);
+  assert.equal(entryDay(undefined, "2025-12", "2026-12-29"), undefined);
+  assert.equal(entryDay("2026-11-05", "2026-11", "2026-12-29"), "2026-11-05");
+  assert.equal(entryDay("2026-11-05", "2026-12", "2026-12-29"), "2026-11-05"); // the choice stays when the month changes
 });

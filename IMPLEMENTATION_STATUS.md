@@ -401,6 +401,10 @@ the phone with every sync, read-only, so its Home shows the same "Left to spend"
 as the PC, and its Plan lists the budgets of the month. The new phone
 screens were checked in a browser with invented data. Nikita installed the
 Android build on 2026-12-28 and reported that it works.
+Since NJO-85 the expense form on the phone shows the day it will save: the local
+day in the current month, and a day that the user must choose in another month.
+Income and savings moves still get the UTC day. Checked in a browser simulation
+with a real PC sync API, not on a phone (NJO-18).
 
 ### NJO-14: action coverage of the savings page
 

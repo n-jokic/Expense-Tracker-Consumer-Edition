@@ -39,7 +39,8 @@ export default function HomeScreen() {
     ["Income", summary.income_eur], ["Spending", summary.spent_eur],
     ["Net cash flow", summary.net_eur], ["Unallocated", cash.unallocated_eur],
   ];
-  const recent = [...expenses].sort((a, b) => b.createdAt.localeCompare(a.createdAt)).slice(0, 5);
+  // An entry has only a day. Within one day the last added comes first.
+  const recent = [...expenses].reverse().sort((a, b) => b.createdAt.slice(0, 10).localeCompare(a.createdAt.slice(0, 10))).slice(0, 5);
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
