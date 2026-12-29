@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Alert, Modal, StyleSheet, Text, TextInput, View } from "react-native";
+import { Alert, KeyboardAvoidingView, Modal, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 
 import { changedFields, deletionFields, expenseToFields, holdingDeletionFields,
   incomeToFields, loanDeletionFields, loanToFields, savingsEntryToFields,
@@ -7,7 +7,9 @@ import { changedFields, deletionFields, expenseToFields, holdingDeletionFields,
 import { pyRound } from "../core/src/money";
 import { dayLabel } from "../core/src/periods";
 import { useApp } from "./AppProvider";
-import { CategoryPicker } from "./CategoryPicker";
+import { CategoryPicker, SubcategoryPicker } from "./CategoryPicker";
+import { MAX_TEXT } from "./entryDraft";
+import type { Expense } from "./store";
 import { useThemeColors } from "./theme";
 import { Button } from "./ui";
 
@@ -22,7 +24,11 @@ export function useEditSheet() {
   >(null);
   const [editAmount, setEditAmount] = useState("");
   const [editLabel, setEditLabel] = useState(""); // category / source / goal
-  const [editNote, setEditNote] = useState("");
+  /** The expense as it was when the sheet opened. A sync can change the stored one. */
+  const [opened, setOpened] = useState<Expense | null>(null);
+  const [editSubcategory, setEditSubcategory] = useState("");
+  const [editDescription, setEditDescription] = useState("");
+  const [editNotes, setEditNotes] = useState("");
 
   const openEditor = (
     kind: "expense" | "income" | "savings" | "account" | "loan" | "holding",
@@ -33,37 +39,35 @@ export function useEditSheet() {
       if (!e) return;
       setEditAmount(String(e.amountEur));
       setEditLabel(e.category);
-      setEditNote(e.note);
+      setEditSubcategory(e.subcategory ?? "");
+      setEditDescription(e.description);
+      setEditNotes(e.notes ?? "");
+      setOpened(e);
     } else if (kind === "income") {
       const i = incomes.find((x) => x.id === id);
       if (!i) return;
       setEditAmount(String(i.amountEur));
       setEditLabel(i.source);
-      setEditNote("");
     } else if (kind === "savings") {
       const s = savings.find((x) => x.id === id);
       if (!s) return;
       setEditAmount(String(s.amountEur));
       setEditLabel(s.goalName);
-      setEditNote("");
     } else if (kind === "account") {
       const a = accounts.find((x) => x.id === id);
       if (!a) return;
       setEditAmount(String(a.amountEur));
       setEditLabel(a.goalName);
-      setEditNote("");
     } else if (kind === "loan") {
       const l = loans.find((x) => x.id === id);
       if (!l) return;
       setEditAmount(String(l.principalEur));
       setEditLabel(l.name);
-      setEditNote("");
     } else if (kind === "holding") {
       const h = holdings.find((x) => x.id === id);
       if (!h) return;
       setEditAmount(String(h.costEur));
       setEditLabel(h.symbol);
-      setEditNote("");
     }
     setEditing({ kind, id });
   };
@@ -81,11 +85,15 @@ export function useEditSheet() {
     };
     if (editing.kind === "expense") {
       const e = expenses.find((x) => x.id === editing.id);
-      if (!e) return;
-      const amountEur = amountOr(e.amountEur);
+      if (!e || !opened) return;
+      // Compared with what the user saw, so that a value that a sync brought meanwhile stays.
+      const amountEur = eur === opened.amountEur ? e.amountEur : pyRound(eur, 2);
+      const moved = editLabel !== opened.category || editSubcategory !== (opened.subcategory ?? "");
       const ue = {
         ...e, amountEur, currency: amountEur === e.amountEur ? e.currency : "EUR",
-        category: labelOr(e.category, ""), note: editNote === e.note ? e.note : editNote.trim(),
+        category: moved ? editLabel.trim() : e.category, subcategory: moved ? editSubcategory : e.subcategory,
+        description: editDescription === opened.description ? e.description : editDescription.trim(),
+        notes: editNotes === (opened.notes ?? "") ? e.notes : editNotes.trim(),
       };
       queueEdit("expenses", e.id, expenseToFields(e), expenseToFields(ue));
       void store.updateExpense(ue).then(refreshLedger);
@@ -167,53 +175,79 @@ export function useEditSheet() {
   const editedDay = editing?.kind === "expense" ? expenses.find((x) => x.id === editing.id)?.createdAt.slice(0, 10) : undefined;
   const editSheet = (
     <Modal visible={editing !== null} transparent animationType="slide" onRequestClose={() => setEditing(null)}>
-      <View style={st.sheetWrap}>
+      <KeyboardAvoidingView behavior="padding" style={st.sheetWrap}>
         <View accessibilityViewIsModal style={[st.sheet, { backgroundColor: colors.surface }]}>
           <Text accessibilityRole="header" style={[st.h1, { color: colors.text }]}>
             Edit {editing?.kind === "expense" ? "expense" : editing?.kind === "income" ? "income" : editing?.kind === "savings" ? "savings move" : editing?.kind === "account" ? "term account" : editing?.kind}
           </Text>
           {editedDay ? <Text style={{ color: colors.muted }}>{dayLabel(editedDay)}</Text> : null}
-          {editing?.kind === "holding" ? (
-            <Text style={{ color: colors.muted }}>Edit quantity and cost basis on desktop to preserve the original position and currency.</Text>
-          ) : (
-            <TextInput
-              accessibilityLabel="Edit amount in euros"
+          {/* The buttons stay visible when the fields need more space than the screen has. */}
+          <ScrollView style={{ flexGrow: 0 }} contentContainerStyle={{ gap: 10 }} keyboardShouldPersistTaps="handled">
+            {editing?.kind === "holding" ? (
+              <Text style={{ color: colors.muted }}>Edit quantity and cost basis on desktop to preserve the original position and currency.</Text>
+            ) : (
+              <TextInput
+                accessibilityLabel="Edit amount in euros"
+                style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.field }]}
+                placeholder="Amount (EUR)"
+                placeholderTextColor={colors.muted}
+                keyboardType="decimal-pad"
+                value={editAmount}
+                onChangeText={setEditAmount}
+              />
+            )}
+            {editing?.kind === "expense" && categories.length > 0 ? (
+              <CategoryPicker label="Edit expense category" value={editLabel} categories={categories}
+                              onChange={(category) => { if (category !== editLabel) setEditSubcategory(""); setEditLabel(category); }} />
+            ) : <TextInput
+              accessibilityLabel="Edit record label"
               style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.field }]}
-              placeholder="Amount (EUR)"
+              placeholder={editing?.kind === "expense" ? "Category" : editing?.kind === "income" ? "Source" : editing?.kind === "savings" ? "Goal" : editing?.kind === "holding" ? "Symbol" : editing?.kind === "loan" ? "Loan name" : "Goal / deposit name"}
               placeholderTextColor={colors.muted}
-              keyboardType="decimal-pad"
-              value={editAmount}
-              onChangeText={setEditAmount}
-            />
-          )}
-          {editing?.kind === "expense" && categories.length > 0 ? (
-            <CategoryPicker label="Edit expense category" value={editLabel} categories={categories} onChange={setEditLabel} />
-          ) : <TextInput
-            accessibilityLabel="Edit record label"
-            style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.field }]}
-            placeholder={editing?.kind === "expense" ? "Category" : editing?.kind === "income" ? "Source" : editing?.kind === "savings" ? "Goal" : editing?.kind === "holding" ? "Symbol" : editing?.kind === "loan" ? "Loan name" : "Goal / deposit name"}
-            placeholderTextColor={colors.muted}
-            value={editLabel}
-            onChangeText={setEditLabel}
-            autoCapitalize="words"
-          />}
-          {editing?.kind === "expense" && (
-            <TextInput
-              accessibilityLabel="Edit expense note"
-              style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.field }]}
-              placeholder="Note"
-              placeholderTextColor={colors.muted}
-              value={editNote}
-              onChangeText={setEditNote}
-            />
-          )}
+              value={editLabel}
+              onChangeText={setEditLabel}
+              autoCapitalize="words"
+            />}
+            {editing?.kind === "expense" && opened && (
+              <>
+                {opened.notes != null && (
+                  <SubcategoryPicker label="Edit expense subcategory" value={editSubcategory} choices={bootstrap?.taxonomy.subcategories[editLabel]}
+                                     onChange={setEditSubcategory} />
+                )}
+                <Text style={{ color: colors.text }}>Description (optional)</Text>
+                <TextInput
+                  accessibilityLabel="Edit expense description"
+                  style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.field }]}
+                  value={editDescription}
+                  onChangeText={setEditDescription}
+                  // A longer text from the PC must not be cut.
+                  maxLength={Math.max(MAX_TEXT, opened.description.length)}
+                />
+                {opened.notes == null ? (
+                  <Text style={{ color: colors.muted }}>The subcategory and the notes of this expense are not on this phone yet. Sync with the PC to see and change them.</Text>
+                ) : (
+                  <>
+                    <Text style={{ color: colors.text }}>Notes (optional)</Text>
+                    <TextInput
+                      accessibilityLabel="Edit expense notes"
+                      style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.field }]}
+                      value={editNotes}
+                      onChangeText={setEditNotes}
+                      maxLength={Math.max(MAX_TEXT, opened.notes.length)}
+                      multiline
+                    />
+                  </>
+                )}
+              </>
+            )}
+          </ScrollView>
           <View style={st.actions}>
             <Button kind="primary" title="Save" onPress={saveEdit} />
             <Button title="Delete" kind="danger" onPress={confirmDelete} />
             <Button title="Cancel" onPress={() => setEditing(null)} />
           </View>
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </Modal>
   );
   return { openEditor, editSheet };
@@ -227,5 +261,5 @@ const st = StyleSheet.create({
   },
   actions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
   sheetWrap: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.4)" },
-  sheet: { padding: 20, gap: 10, borderTopLeftRadius: 16, borderTopRightRadius: 16 },
+  sheet: { maxHeight: "90%", padding: 20, gap: 10, borderTopLeftRadius: 16, borderTopRightRadius: 16 },
 });

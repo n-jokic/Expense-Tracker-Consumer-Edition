@@ -1,11 +1,15 @@
 import { pyRound } from "../core/src/money.ts";
 
 export type EntryMode = "expense" | "income" | "savings" | "account" | "loan" | "holding";
-export type EntryDraft = { amount: string; note: string; category: string; amountError?: string; saveError?: string;
+export type EntryDraft = { amount: string; text: string; category: string; amountError?: string; saveError?: string;
   /** The day the user chose (YYYY-MM-DD). Only expenses have it. */
-  date?: string; dateError?: string };
+  date?: string; dateError?: string;
+  /** Only expenses have these too. Their `text` is the description. */
+  subcategory?: string; notes?: string };
 
-const EMPTY: EntryDraft = { amount: "", note: "", category: "" };
+const EMPTY: EntryDraft = { amount: "", text: "", category: "" };
+/** The PC refuses a longer description or notes. */
+export const MAX_TEXT = 500;
 /** What the user typed for each entry type. It lives only in memory. */
 export const EMPTY_DRAFTS: Record<EntryMode, EntryDraft> = {
   expense: EMPTY, income: EMPTY, savings: EMPTY, account: EMPTY, loan: EMPTY, holding: EMPTY,
@@ -35,8 +39,11 @@ export function entryDay(chosen: string | undefined, shownMonth: string, today: 
 export function clearSaved(current: EntryDraft, saved: EntryDraft): EntryDraft {
   return {
     amount: current.amount === saved.amount ? "" : current.amount,
-    note: current.note === saved.note ? "" : current.note,
+    text: current.text === saved.text ? "" : current.text,
     category: current.category === saved.category ? "" : current.category,
+    // A new choice of category keeps its own subcategory.
+    subcategory: current.category === saved.category && current.subcategory === saved.subcategory ? undefined : current.subcategory,
+    notes: current.notes === saved.notes ? undefined : current.notes,
     amountError: current.amountError,
     date: current.date === saved.date ? undefined : current.date,
   };

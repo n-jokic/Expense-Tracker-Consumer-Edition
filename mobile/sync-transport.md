@@ -79,6 +79,14 @@ Status: **normative** for the phone client and the desktop API.
 12. A new entry and its queued change are stored in one database transaction, and
    a sync can send the change only after the commit. If the save fails, the PC gets
    nothing, so a second try cannot create a second entry.
+13. The phone stores the notes and the subcategory of an expense since NJO-96. For a
+   row from before that, both are unknown (`NULL`), which is not the same as empty.
+   The phone never sends an unknown value. While such a row exists, the phone sends
+   `since: 1970-01-01T00:00:00` to get everything once; queued edits keep their
+   `base`, so the conflict check does not change. What is still unknown after a
+   complete snapshot is not on the PC, and becomes empty.
+14. A changed subcategory is sent with its category, because the PC clears the
+   subcategory when only the category arrives.
 
 ## Unknown fields
 

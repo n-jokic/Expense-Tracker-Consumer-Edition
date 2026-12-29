@@ -80,8 +80,8 @@ export default function HomeScreen() {
         <Panel title="Recent activity">
           {recent.length === 0 && <Text style={{ color: colors.muted }}>No expenses logged yet.</Text>}
           {recent.map((row) => (
-            <Row key={row.id} name={row.note || row.category || "Expense"} value={`€${row.amountEur.toFixed(2)}`}
-                 note={`${row.createdAt.slice(0, 10)}${row.note && row.category ? ` · ${row.category}` : ""}`}
+            <Row key={row.id} name={row.description || row.category || "Expense"} value={`€${row.amountEur.toFixed(2)}`}
+                 note={`${row.createdAt.slice(0, 10)}${row.description && row.category ? ` · ${row.category}` : ""}`}
                  onPress={() => openEditor("expense", row.id)}>
               <SyncMark table="expenses" id={row.id} />
             </Row>

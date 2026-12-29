@@ -9,7 +9,7 @@
  * not retain desktop quantity, original currency, or original-currency basis.
  */
 
-export type ExpenseLike = { amountEur: number; category: string; note?: string | null; createdAt: string; tripId?: string | null };
+export type ExpenseLike = { amountEur: number; category: string; subcategory?: string | null; description?: string | null; notes?: string | null; createdAt: string; tripId?: string | null };
 export type IncomeLike = { source: string; amountEur: number; createdAt: string };
 export type SavingsEntryLike = { goalName: string; amountEur: number; createdAt: string };
 export type TermAccountLike = { goalName: string; amountEur: number; annualRate?: number; status: string };
@@ -32,12 +32,13 @@ export function expenseToFields(e: ExpenseLike): Record<string, unknown> {
   return {
     date: e.createdAt,
     category: e.category,
-    subcategory: "",
-    description: e.note ?? "",
+    subcategory: e.subcategory ?? "",
+    description: e.description ?? "",
     amount: e.amountEur,
     currency: "EUR",
     amount_eur: e.amountEur,
     is_deleted: false,
+    ...(e.notes != null ? { notes: e.notes } : {}),
     ...(e.tripId ? { trip_id: e.tripId } : {}),
   };
 }
@@ -123,6 +124,11 @@ export function changedFields(
 ): Record<string, unknown> {
   const fields = Object.fromEntries(Object.entries(after).filter(([k, v]) => v !== before[k]));
   if (["amount", "actual", "deposited", "principal"].some((k) => k in fields)) fields.currency = "EUR";
+  // A subcategory belongs to its category, and the PC clears it when only the category arrives.
+  if (table === "expenses" && ("category" in fields || "subcategory" in fields)) {
+    fields.category = after.category;
+    fields.subcategory = after.subcategory;
+  }
   // The phone only knows a deposit's goal; the deposit's own name stays as is.
   if (table === "savings_accounts") delete fields.name;
   return fields;

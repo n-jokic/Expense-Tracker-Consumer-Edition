@@ -222,3 +222,27 @@ def test_row_stamped_shortly_before_the_cursor_is_sent(user, phone):
         row.updated_at = datetime.fromisoformat(phone.cursor) - timedelta(seconds=5)
     phone.sync()
     assert phone.rows[rid]["description"] == "PC"
+
+
+def test_one_complete_sync_after_an_app_update_keeps_the_conflict_check(user, phone, monkeypatch):
+    """The updated phone asks for everything once, because its stored rows have
+    no notes (NJO-96). Its queued edits still have the cursor of their time."""
+    monkeypatch.setattr(api.sync_core, "SNAPSHOT_OVERLAP", timedelta(0))
+    db.upsert_user_category(user, "Climbing", ["Shoes"])
+    quiet = _pc_expense(user, category="Climbing", subcategory="Shoes", notes="Size 42")
+    edited = _pc_expense(user, notes="PC only")
+    stale = _pc_expense(user, notes="PC only")
+    phone.sync()
+    queue = [phone.edit(edited, description="phone"), phone.edit(stale, description="phone")]
+    db.update_expense(user, stale, {"description": "PC"})
+
+    phone.cursor = None
+    body = phone.sync(*queue)
+    assert [c["id"] for c in body["conflicts"]] == [stale]
+    assert phone.cursor
+    rows = {rid: (r["description"], r["category"], r["subcategory"], r["notes"])
+            for rid, r in phone.rows.items()}
+    assert rows == {quiet: ("original", "Climbing", "Shoes", "Size 42"),
+                    edited: ("phone", "Groceries", "", "PC only"),
+                    stale: ("PC", "Groceries", "", "PC only")}
+    assert phone.sync()["snapshot"]["expenses"] == []

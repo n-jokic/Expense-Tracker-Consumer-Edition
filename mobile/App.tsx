@@ -11,10 +11,10 @@ import {
 import { StatusBar } from "expo-status-bar";
 
 import { useApp } from "./src/AppProvider";
-import { CategoryPicker } from "./src/CategoryPicker";
+import { CategoryPicker, SubcategoryPicker } from "./src/CategoryPicker";
 import { DatePicker } from "./src/DatePicker";
 import { useEditSheet } from "./src/editSheet";
-import { clearSaved, EMPTY_DRAFTS, entryDay, readAmount, type EntryDraft, type EntryMode } from "./src/entryDraft";
+import { clearSaved, EMPTY_DRAFTS, entryDay, MAX_TEXT, readAmount, type EntryDraft, type EntryMode } from "./src/entryDraft";
 import { ExpenseHistoryPanel } from "./src/ExpenseHistoryPanel";
 import { unallocatedBreakdown } from "./core/src/invariant";
 import { expenseToFields, incomeToFields, loanToFields, newHoldingFields, savingsEntryToFields,
@@ -25,13 +25,13 @@ import { SyncMark, SyncStatus } from "./src/SyncStatus";
 import { useThemeColors } from "./src/theme";
 import { Button, Panel, Row } from "./src/ui";
 
-const FORMS: Record<EntryMode, { title: string; amount: string; note: string; submit: string }> = {
-  expense: { title: "Expense", amount: "Amount (EUR)", note: "Expense note (optional)", submit: "Log" },
-  income: { title: "Income", amount: "Amount received (EUR)", note: "Income source (optional)", submit: "Log income" },
-  savings: { title: "Savings", amount: "Deposit, or withdrawal with a minus (EUR)", note: "Goal name (optional)", submit: "Move" },
-  account: { title: "Term", amount: "Locked principal (EUR)", note: "Goal or deposit name (optional)", submit: "Open" },
-  loan: { title: "Loan", amount: "Principal (EUR)", note: "Loan name (optional)", submit: "Add loan" },
-  holding: { title: "Asset", amount: "Cost basis (EUR)", note: "Asset symbol (optional)", submit: "Add asset" },
+const FORMS: Record<EntryMode, { title: string; amount: string; text: string; submit: string }> = {
+  expense: { title: "Expense", amount: "Amount (EUR)", text: "Description (optional)", submit: "Log" },
+  income: { title: "Income", amount: "Amount received (EUR)", text: "Income source (optional)", submit: "Log income" },
+  savings: { title: "Savings", amount: "Deposit, or withdrawal with a minus (EUR)", text: "Goal name (optional)", submit: "Move" },
+  account: { title: "Term", amount: "Locked principal (EUR)", text: "Goal or deposit name (optional)", submit: "Open" },
+  loan: { title: "Loan", amount: "Principal (EUR)", text: "Loan name (optional)", submit: "Add loan" },
+  holding: { title: "Asset", amount: "Cost basis (EUR)", text: "Asset symbol (optional)", submit: "Add asset" },
 };
 
 export default function App() {
@@ -118,7 +118,7 @@ export default function App() {
       AccessibilityInfo.announceForAccessibility([amountError, missingDay].filter(Boolean).join(" "));
       return;
     }
-    const note = draft.note.trim();
+    const text = draft.text.trim();
     const category = draft.category.trim();
     // The user can change the type, or type again, before the save ends.
     const onSaved = () => {
@@ -141,10 +141,10 @@ export default function App() {
     if (mode === "loan") {
       const loanId = String(Date.now());
       add("loans", loanId,
-        loanToFields({ name: note || "Loan", principalEur: eur }),
+        loanToFields({ name: text || "Loan", principalEur: eur }),
         (s) => s.addLoan({
           id: loanId,
-          name: note || "Loan",
+          name: text || "Loan",
           principalEur: eur,
         }));
       return;
@@ -153,7 +153,7 @@ export default function App() {
       const holdingId = String(Date.now());
       const holding = {
         id: holdingId,
-        symbol: note.toUpperCase() || "ASSET",
+        symbol: text.toUpperCase() || "ASSET",
         costEur: eur,
       };
       add("holdings", holdingId, { ...newHoldingFields(holding), quantity: 1 },
@@ -163,10 +163,10 @@ export default function App() {
     if (mode === "account") {
       const acctId = String(Date.now());
       add("savings_accounts", acctId,
-        termAccountToFields({ goalName: note || "Deposit", amountEur: eur, status: "active" }),
+        termAccountToFields({ goalName: text || "Deposit", amountEur: eur, status: "active" }),
         (s) => s.addAccount({
           id: acctId,
-          goalName: note || "Deposit",
+          goalName: text || "Deposit",
           amountEur: eur,
           status: "active",
         }));
@@ -175,10 +175,10 @@ export default function App() {
     if (mode === "savings") {
       const savId = String(Date.now());
       add("savings", savId,
-        savingsEntryToFields({ goalName: note || "Goal", amountEur: eur, createdAt: new Date().toISOString().slice(0, 10) }),
+        savingsEntryToFields({ goalName: text || "Goal", amountEur: eur, createdAt: new Date().toISOString().slice(0, 10) }),
         (s) => s.addSavings({
           id: savId,
-          goalName: note || "Goal",
+          goalName: text || "Goal",
           amountEur: eur,
           createdAt: new Date().toISOString(),
         }));
@@ -187,17 +187,18 @@ export default function App() {
     if (mode === "income") {
       const incId = String(Date.now());
       add("income", incId,
-        incomeToFields({ source: note || "Income", amountEur: eur, createdAt: new Date().toISOString().slice(0, 10) }),
+        incomeToFields({ source: text || "Income", amountEur: eur, createdAt: new Date().toISOString().slice(0, 10) }),
         (s) => s.addIncome({
           id: incId,
-          source: note || "Income",
+          source: text || "Income",
           amountEur: eur,
           createdAt: new Date().toISOString(),
         }));
       return;
     }
     if (!expenseDay) return;
-    const expense = { id: String(Date.now()), amountEur: eur, currency: "EUR", category, note, createdAt: expenseDay };
+    const expense = { id: String(Date.now()), amountEur: eur, currency: "EUR", category,
+      subcategory: draft.subcategory ?? "", description: text, notes: (draft.notes ?? "").trim(), createdAt: expenseDay };
     add("expenses", expense.id, expenseToFields(expense), (s) => s.addExpense(expense));
   };
 
@@ -258,7 +259,8 @@ export default function App() {
             <View style={st.field}>
               <Text style={{ color: colors.text }}>Expense category</Text>
               {categories.length > 0 ? (
-                <CategoryPicker label="Expense category" value={draft.category} categories={categories} onChange={(category) => editDraft({ category })} />
+                <CategoryPicker label="Expense category" value={draft.category} categories={categories}
+                                onChange={(category) => editDraft({ category, subcategory: category === draft.category ? draft.subcategory : undefined })} />
               ) : (
                 <TextInput
                   accessibilityLabel="Expense category"
@@ -270,15 +272,33 @@ export default function App() {
               )}
             </View>
           )}
+          {mode === "expense" && (
+            <SubcategoryPicker label="Expense subcategory" value={draft.subcategory ?? ""} choices={bootstrap?.taxonomy.subcategories[draft.category]}
+                               onChange={(subcategory) => editDraft({ subcategory })} />
+          )}
           <View style={st.field}>
-            <Text style={{ color: colors.text }}>{form.note}</Text>
+            <Text style={{ color: colors.text }}>{form.text}</Text>
             <TextInput
-              accessibilityLabel={form.note}
+              accessibilityLabel={form.text}
               style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.field }]}
-              value={draft.note}
-              onChangeText={(note) => editDraft({ note })}
+              value={draft.text}
+              onChangeText={(text) => editDraft({ text })}
+              maxLength={mode === "expense" ? MAX_TEXT : undefined}
             />
           </View>
+          {mode === "expense" && (
+            <View style={st.field}>
+              <Text style={{ color: colors.text }}>Notes (optional)</Text>
+              <TextInput
+                accessibilityLabel="Notes (optional)"
+                style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.field }]}
+                value={draft.notes ?? ""}
+                onChangeText={(notes) => editDraft({ notes })}
+                maxLength={MAX_TEXT}
+                multiline
+              />
+            </View>
+          )}
           {/* Next to the button, because an open keyboard can hide the amount field. */}
           {draft.amountError && <Text style={{ color: colors.danger }}>{draft.amountError}</Text>}
           {mode === "expense" && dateError && <Text style={{ color: colors.danger }}>{dateError}</Text>}

@@ -38,14 +38,17 @@ function boundedChecklist(v: unknown): Array<{ text: string; done: boolean }> {
     : [];
 }
 
-export type ExpenseRow = { id: string; amountEur: number; currency: string; category: string; note: string; createdAt: string; tripId: string | null };
+export type ExpenseRow = { id: string; amountEur: number; currency: string; category: string; subcategory: string | null; description: string; notes: string | null; createdAt: string; tripId: string | null };
 export function rowToExpense(row: Record<string, unknown>): ExpenseRow {
   return {
     id: str(row.id),
     amountEur: num(row.amount_eur),
     currency: str(row.currency, "EUR"),
     category: str(row.category),
-    note: str(row.description),
+    // An empty value on the PC is known to be empty. A missing one is unknown.
+    subcategory: row.subcategory === undefined ? null : str(row.subcategory),
+    description: str(row.description),
+    notes: row.notes === undefined ? null : str(row.notes),
     createdAt: str(row.date ?? row.created_at ?? "").slice(0, 10),
     tripId: nullableStr(row.trip_id),
   };

@@ -154,7 +154,7 @@ if (fx.holding_row) {
 // -- push mappers: key sets match fields the REAL API accepted -----------------
 {
   const sorted = (o: Record<string, unknown>) => Object.keys(o).sort();
-  const e = expenseToFields({ amountEur: 12.5, category: "Groceries", note: "x", createdAt: "2026-01-10" });
+  const e = expenseToFields({ amountEur: 12.5, category: "Groceries", description: "x", createdAt: "2026-01-10" });
   check("push: expense keys subset of accepted", sorted(e).join(",") ===
     "amount,amount_eur,category,currency,date,description,is_deleted,subcategory");
   const linked = expenseToFields({ amountEur: 12.5, category: "Travel", createdAt: "2026-01-10", tripId: "trip-1" });

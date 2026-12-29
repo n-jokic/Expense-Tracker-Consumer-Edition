@@ -58,7 +58,7 @@ test("Sync now says that it sends and gets, and how many changes one sync sends"
 
 test("a queued change is described from the record on the phone, and after a restart", () => {
   const ledger: Ledger = {
-    expenses: [{ id: "e1", amountEur: 12.5, currency: "EUR", category: "Food", note: "Lunch", createdAt: "2026-12-29" }],
+    expenses: [{ id: "e1", amountEur: 12.5, currency: "EUR", category: "Food", description: "Lunch", createdAt: "2026-12-29" }],
     incomes: [], savings: [{ id: "s1", goalName: "Trip", amountEur: -20, createdAt: "2026-12-28T10:00:00Z" }],
     accounts: [], loans: [], holdings: [],
   };

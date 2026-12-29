@@ -5,8 +5,8 @@ import assert from "node:assert/strict";
 import { rowToExpense } from "../src/merge.ts";
 import { ALL_CATEGORIES, categoryNames, findExpenses, inMonth, newestFirst, NO_CATEGORY, resultText } from "../../src/expenseHistory.ts";
 
-const expense = (id: string, createdAt: string, note: string, category = "") =>
-  ({ id, createdAt, note, category, amountEur: 5, currency: "EUR" });
+const expense = (id: string, createdAt: string, description: string, category = "", details: { subcategory?: string; notes?: string } = {}) =>
+  ({ id, createdAt, description, category, ...details, amountEur: 5, currency: "EUR" });
 const rows = [
   expense("a", "2026-12-03", "Coffee", "Food"),
   expense("b", "2026-11-20T09:00:00Z", "Coffee", "Food"),
@@ -21,12 +21,18 @@ test("the latest day is first, and the last added first within a day", () => {
   assert.equal(ids(rows), "abcde"); // the ledger itself is not changed
 });
 
-test("text finds the note or the category in every month, without case", () => {
+test("text finds the description or the category in every month, without case", () => {
   assert.equal(ids(findExpenses(rows, " COFFEE ", ALL_CATEGORIES)), "ab");
   assert.equal(ids(findExpenses(rows, "food", ALL_CATEGORIES)), "dab");
   assert.equal(ids(findExpenses(rows, "čaj", ALL_CATEGORIES)), "e");
   assert.equal(ids(findExpenses(rows, "", ALL_CATEGORIES)), "dcabe");
   assert.equal(ids(findExpenses(rows, "taxi", ALL_CATEGORIES)), "");
+});
+
+test("text finds the notes and the subcategory too", () => {
+  const found = [expense("f", "2026-12-04", "Lunch", "Food", { subcategory: "Restaurants", notes: "with Ana" }), ...rows];
+  assert.equal(ids(findExpenses(found, "ana", ALL_CATEGORIES)), "f");
+  assert.equal(ids(findExpenses(found, "restau", ALL_CATEGORIES)), "f");
 });
 
 test("the category filter has the uncategorized expenses", () => {
