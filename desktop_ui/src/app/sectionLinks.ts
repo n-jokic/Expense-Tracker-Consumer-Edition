@@ -1,0 +1,49 @@
+import { useEffect, useRef } from 'react';
+import { useLocation } from 'react-router-dom';
+
+/**
+ * Makes "/page#name" open the section whose heading has the id "name-heading":
+ * scrolls it into view and moves the focus to the heading, once per navigation.
+ * `ready` is true when the headings are on the page.
+ */
+export function useSectionLinks(ready: boolean) {
+  const { hash, key } = useLocation();
+  const name = hash.slice(1);
+  const focusAtStart = useRef<Element | null>(null);
+  const lastName = useRef('');
+
+  useEffect(() => { focusAtStart.current = document.activeElement; }, [key]);
+
+  useEffect(() => {
+    if (!ready) return undefined;
+    const cameFrom = lastName.current;
+    lastName.current = name;
+    const focused = document.activeElement;
+    if (!name) {
+      // Back from a section to the page itself: the focus returns to the link.
+      if (cameFrom && focused?.id === `${cameFrom}-heading`) {
+        document.querySelector<HTMLElement>(`main a[href$="#${cameFrom}"]`)?.focus();
+      }
+      return undefined;
+    }
+    const heading = document.getElementById(`${name}-heading`);
+    // The user went somewhere else, for example to the menu, during the load.
+    const moved = focused !== focusAtStart.current && focused !== document.body;
+    if (!heading || moved) return undefined;
+    const show = () => heading.scrollIntoView({ block: 'start' });
+    heading.tabIndex = -1;
+    heading.focus({ preventScroll: true });
+    show();
+    // Other sections still load and change the layout. Keep this one in view
+    // until the user does something.
+    const observer = new ResizeObserver(show);
+    observer.observe(heading.closest('main') as HTMLElement);
+    const stop = () => observer.disconnect();
+    const inputs = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
+    inputs.forEach((type) => window.addEventListener(type, stop, { passive: true }));
+    return () => {
+      stop();
+      inputs.forEach((type) => window.removeEventListener(type, stop));
+    };
+  }, [key, name, ready]);
+}

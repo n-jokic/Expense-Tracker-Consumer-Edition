@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import {
   createOperationKeys, withOperationKey,
@@ -11,6 +12,13 @@ import { CategoriesSection } from './CategoriesSection';
 import { DataSection } from './DataSection';
 import { SyncSection } from './SyncSection';
 import { fromEur, setDisplayCurrency } from './money';
+import { useSectionLinks } from './sectionLinks';
+
+// "/settings#ai" opens the section with the heading id "ai-heading".
+const SECTIONS = [
+  ['profile', 'Profile & currency'], ['account', 'Account'], ['categories', 'Categories'],
+  ['data', 'Your data'], ['sync', 'Phones and sync'], ['ai', 'AI assistant'], ['ml', 'ML models'],
+];
 
 // Legacy parity (app_pages/settings.py Currency tab): the editor lists every
 // supported currency with EUR first; rates are "1 EUR = ?" for the rest.
@@ -115,6 +123,8 @@ export function SettingsPage({ client, live, onAccountDeleted = () => {} }: { cl
   const [aiKey, setAiKey] = useState('');
   const original = useRef<SettingsView | null>(null);
   const operationKeys = useRef(createOperationKeys('settings')).current;
+
+  useSectionLinks(bootstrap !== null && settings !== null && error === null);
 
   function applySettings(view: SettingsView) {
     setDisplayCurrency(view.default_currency, view.rates);
@@ -358,6 +368,9 @@ export function SettingsPage({ client, live, onAccountDeleted = () => {} }: { cl
   return (
     <main className="page" id="main-content">
       <h1>Settings</h1>
+      <nav className="section-links" aria-label="Settings sections">
+        {SECTIONS.map(([name, label]) => <Link to={`#${name}`} key={name}>{label}</Link>)}
+      </nav>
       <div className="masonry">
       <section className="panel">
         <h2>Preferences</h2>
@@ -365,8 +378,8 @@ export function SettingsPage({ client, live, onAccountDeleted = () => {} }: { cl
           <p className="activity-row" key={row.label}><span>{row.label}</span><strong>{row.value}</strong></p>
         ))}
       </section>
-      <section className="panel" aria-labelledby="settings-edit-heading">
-        <h2 id="settings-edit-heading">Profile &amp; currency</h2>
+      <section className="panel" aria-labelledby="profile-heading">
+        <h2 id="profile-heading">Profile &amp; currency</h2>
         <p className="muted">Amounts are stored in EUR; the rates convert them for display. They refresh automatically on login when older than 3 days.</p>
         {formError && <p role="alert" aria-label={formError}>{formError}</p>}
         {savedMessage && <p role="status" aria-label={savedMessage}>{savedMessage}</p>}
