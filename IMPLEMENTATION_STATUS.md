@@ -525,6 +525,9 @@ user did not change shows the new value of the PC. If the PC changed a field tha
 user is changing too, the first Save shows the value of the PC, and only a second Save
 replaces it. Checked in a browser simulation with a real PC sync API, not on a phone
 (NJO-18).
+Since NJO-117 the paired phone also syncs by itself after an app start and after an
+unlock. Before, it did so only when the user came back to an app without the biometric
+lock. Checked in a browser simulation with a real PC sync API, not on a phone (NJO-18).
 Since NJO-94 Plan on the phone shows the category budgets of every month that has
 one, read-only and offline, with the budgets of subcategories. It has different
 texts for no pairing, no data yet, a PC app that sends no budgets and an empty

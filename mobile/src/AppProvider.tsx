@@ -97,6 +97,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const outboxRef = useRef(new Outbox());
   const cursorRef = useRef<string | null>(null);
   const syncBusyRef = useRef(false);
+  const unlockSyncDue = useRef(true);
   const [account, setAccount] = useState<Account | null>(null);
   const [expenses, setExpenses] = useState<Expense[]>([]);
   const [incomes, setIncomes] = useState<Income[]>([]);
@@ -335,6 +336,15 @@ export function AppProvider({ children }: { children: ReactNode }) {
     });
     return () => subscription.remove();
   }, [biometricEnabled, pull, syncToken]);
+
+  // An app start and an unlock also sync, once. If a sync from before the lock still
+  // runs, the new one starts when that one ends.
+  useEffect(() => {
+    if (unlockState !== "unlocked") { unlockSyncDue.current = true; return; }
+    if (!unlockSyncDue.current || syncBusy) return;
+    unlockSyncDue.current = false;
+    void pull();
+  }, [pull, syncBusy, unlockState]);
 
   const resolve = useCallback(async (id: number, choice: "device" | "server") => {
     if (unlockStateRef.current !== "unlocked" || !syncToken || !syncUrl.trim()) return;
