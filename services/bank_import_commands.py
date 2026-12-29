@@ -236,9 +236,49 @@ def _pick(df, names, fallback_idx: int):
     return pd.Series(index=df.index, dtype=object)
 
 
-def _to_numeric_locale(series):
+def _number_pattern(decimal: str, thousands: str):
+    """Matches a number that can only be written with this decimal separator."""
+    return re.compile(
+        rf"[+-]?\s*(?:\d{{1,3}}(?:{thousands}\d{{3}})+{decimal}\d+"  # 1,234.56
+        rf"|\d{{1,3}}(?:{thousands}\d{{3}}){{2,}}"                   # 1,234,567
+        rf"|\d*{decimal}(?:\d{{1,2}}|\d{{4,}})"                     # 12.50
+        rf"|(?:0\d*|\d{{4,}}){decimal}\d{{3}})")                    # 0.125, 1234.567
+
+
+_DOT_DECIMAL = _number_pattern(r"\.", ",")
+_COMMA_DECIMAL = _number_pattern(",", r"\.")
+_UNCLEAR_DOT = re.compile(r"[+-]?\s*[1-9]\d{0,2}\.\d{3}")  # 12.345
+
+
+def _dot_is_decimal(amounts, balances, bank_format: str) -> bool:
+    """Decide from the whole file if "12.345" is 12.345 (True) or 12,345.
+
+    Raises ImportFileInvalid when the file gives reasons for both."""
+    texts = [v.strip() for col in amounts for v in col if isinstance(v, str)]
+    balance_texts = [v.strip() for col in balances for v in col if isinstance(v, str)]
+    dot = any(_DOT_DECIMAL.fullmatch(t) for t in texts)
+    comma = any(_COMMA_DECIMAL.fullmatch(t) for t in texts + balance_texts)
+    unclear = next((t for t in texts if _UNCLEAR_DOT.fullmatch(t)), None)
+    if unclear is None or (dot and not comma):
+        return dot
+    if comma and not dot:
+        return False
+    if not dot and bank_format != "generic":
+        return True  # Revolut, N26 and Wise write a dot for decimals.
+    if not dot and not any(_DOT_DECIMAL.fullmatch(t) for t in balance_texts):
+        return False
+    raise ImportFileInvalid({
+        "code": "IMPORT_FILE_INVALID",
+        "message": f"The amount {unclear} is not clear: the dot can separate "
+                   "thousands or decimals, because the file uses more than one "
+                   "number format. Write all amounts in the same format, with "
+                   "two decimals, and try again.",
+        "details": None})
+
+
+def _to_numeric_locale(series, dot_decimal: bool = False):
     """Locale-aware numeric parsing: handles '12,50', '1.234,56', '1,234.56'
-    and Serbian dot-thousands '1.234' (= 1234).
+    and Serbian dot-thousands '1.234' (= 1234, or 1.234 with dot_decimal).
 
     Per-value heuristic: each token is examined independently so a column
     mixing '1.200' (thousands) with '1.50' (decimal) parses correctly.
@@ -285,7 +325,7 @@ def _to_numeric_locale(series):
         if s[0] in "+-":
             sign = s[0]
             s = s[1:].strip()
-        if _pure_dot_thousands(s):
+        if _pure_dot_thousands(s) and not (dot_decimal and s.count(".") == 1):
             return sign + s.replace(".", "")
         if _pure_comma_thousands(s):
             return sign + s.replace(",", "")
@@ -332,7 +372,9 @@ def normalize_bank_csv(df, bank_format: str):
             out = pd.DataFrame()
             out["date"]        = _parse_date_series(_pick(df, ["Started Date"], 0))
             out["description"] = _pick(df, ["Description"], 2).fillna("").astype(str)
-            out["amount"]      = _to_numeric_locale(_pick(df, ["Amount"], 5))
+            amt = _pick(df, ["Amount"], 5)
+            out["amount"]      = _to_numeric_locale(
+                amt, _dot_is_decimal([amt], [], bank_format))
             out["currency"]    = (_clean_currency(df["Currency"])
                                   if "Currency" in df.columns
                                   else pd.Series([""] * len(df)))
@@ -344,15 +386,17 @@ def normalize_bank_csv(df, bank_format: str):
             amt_col = next((c for c in df.columns if "amount" in c.lower()), None)
             amt = df[amt_col] if amt_col is not None else (
                 df.iloc[:, -1] if df.shape[1] else pd.Series(dtype=object))
-            out["amount"]      = _to_numeric_locale(amt)
+            out["amount"]      = _to_numeric_locale(
+                amt, _dot_is_decimal([amt], [], bank_format))
             out["currency"]    = "EUR"
 
         elif bank_format == "wise":
             out = pd.DataFrame()
             out["date"]        = _parse_date_series(_pick(df, ["Date"], 0))
             out["description"] = _pick(df, ["Description"], 2).fillna("").astype(str)
+            amt = _pick(df, ["Source amount (after fees)", "Amount"], 3)
             out["amount"]      = _to_numeric_locale(
-                _pick(df, ["Source amount (after fees)", "Amount"], 3))
+                amt, _dot_is_decimal([amt], [], bank_format))
             out["currency"]    = (_clean_currency(df["Source currency"])
                                   if "Source currency" in df.columns
                                   else pd.Series([""] * len(df)))
@@ -382,8 +426,10 @@ def normalize_bank_csv(df, bank_format: str):
             if (debit_col is not None and credit_col is not None
                     and (numbers[debit_col].notna().any()
                          or numbers[credit_col].notna().any())):
-                debit = numbers[debit_col]
-                credit = numbers[credit_col]
+                dot_decimal = _dot_is_decimal(
+                    [df[debit_col], df[credit_col]], [df[c] for c in balance], bank_format)
+                debit = _to_numeric_locale(df[debit_col], dot_decimal)
+                credit = _to_numeric_locale(df[credit_col], dot_decimal)
                 # Some banks already write the debits with a minus. The
                 # majority decides, because a reversal has the other sign.
                 if (debit > 0).sum() >= (debit < 0).sum():
@@ -391,8 +437,10 @@ def normalize_bank_csv(df, bank_format: str):
                 # An empty cell counts as 0; two empty cells stay empty.
                 amount = credit.add(debit, fill_value=0)
             elif single:
-                amount = numbers[next((c for c in single if numbers[c].notna().any()),
-                                      single[0])]
+                amount_col = next((c for c in single if numbers[c].notna().any()),
+                                  single[0])
+                amount = _to_numeric_locale(df[amount_col], _dot_is_decimal(
+                    [df[amount_col]], [df[c] for c in balance], bank_format))
             else:
                 raise ImportFileInvalid({
                     "code": "IMPORT_FILE_INVALID",
@@ -663,7 +711,8 @@ def suggest_category(user_id: int, description: str) -> dict:
 # ── Statement parsing (preview) ────────────
 
 def _read_csv_dataframe(content: bytes):
-    """Delimiter-sniffing CSV reader."""
+    """Delimiter-sniffing CSV reader. Every cell stays text, because pandas
+    would read the thousands in "2.350" as 2.35 (NJO-145)."""
     import pandas as pd
     sniff_sep = ","
     try:
@@ -675,13 +724,13 @@ def _read_csv_dataframe(content: bytes):
         sniff_sep = ","
     try:
         if sniff_sep == ";":
-            return pd.read_csv(io.BytesIO(content), sep=";", engine="python")
+            return pd.read_csv(io.BytesIO(content), sep=";", engine="python", dtype=str)
         if sniff_sep == "\t":
-            return pd.read_csv(io.BytesIO(content), sep="\t", engine="python")
+            return pd.read_csv(io.BytesIO(content), sep="\t", engine="python", dtype=str)
         try:
-            return pd.read_csv(io.BytesIO(content), sep=None, engine="python")
+            return pd.read_csv(io.BytesIO(content), sep=None, engine="python", dtype=str)
         except Exception:
-            return pd.read_csv(io.BytesIO(content))
+            return pd.read_csv(io.BytesIO(content), dtype=str)
     except ImportCommandError:
         raise
     except Exception as e:

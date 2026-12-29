@@ -475,7 +475,9 @@ require confirmation dialogs. Every change is written to the **audit log**.
   statements** (pdfplumber extracts both tables and free text).
 - Locale-aware number parsing (e.g. `1.234,56`, Serbian dot-thousands
   `1.234` = 1234, and signed/comma-thousands forms like `-1.234` or `1,234`
-  = ∓1234 — identical to the PDF parser), day-first date parsing with an
+  = ∓1234 — identical to the PDF parser). In a CSV whose other amounts use a
+  dot for decimals (`12.50`), `12.345` means 12.345; a file that gives reasons
+  for both meanings is rejected. Day-first date parsing with an
   ambiguity heuristic (so `05/02/2025` is 5 February, never May 2), and
   debit/credit detection — statements whose bank exports debits as POSITIVE
   amounts get an "inverted sign convention" checkbox.
