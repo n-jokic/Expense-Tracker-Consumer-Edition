@@ -442,6 +442,11 @@ Since NJO-86 the phone finds expenses in its own ledger, offline: a search in th
 note and category, a category filter, and one month or all months. A tap on an
 expense on Home or Activity opens the edit sheet over that screen. There is no
 currency filter yet. Checked in a browser simulation, not on a phone (NJO-18).
+Since NJO-93 the phone shows the sync state on Home, and on Activity when there is
+something to do: changes that are not sent, entries that the PC refused, conflicts,
+a failed sync and an old last sync. Settings has one button, "Sync now", and lists
+what it sends. A refused entry opens in the edit sheet from Settings. Checked in a
+browser simulation with a real PC sync API, not on a phone (NJO-18).
 
 ### NJO-14: action coverage of the savings page
 

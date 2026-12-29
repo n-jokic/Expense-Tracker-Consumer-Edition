@@ -1,20 +1,19 @@
 import { useEffect, useMemo, useState, type Ref } from "react";
 import { AccessibilityInfo, StyleSheet, Text, TextInput, View } from "react-native";
 
-import type { RejectedEntry } from "../core/src/sync";
 import { monthLabel } from "../core/src/periods";
 import { CategoryPicker } from "./CategoryPicker";
 import { ALL_CATEGORIES, categoryNames, findExpenses, inMonth, resultText } from "./expenseHistory";
 import type { Expense } from "./store";
+import { SyncMark } from "./SyncStatus";
 import { useThemeColors } from "./theme";
 import { Button, Panel, Row } from "./ui";
 
 const PAGE = 50;
 
 /** The stored expenses of the shown month or of all months, with a search that needs no network. */
-export function ExpenseHistoryPanel({ expenses, rejected, month, searchRef, onOpen, onCurrentMonth }: {
+export function ExpenseHistoryPanel({ expenses, month, searchRef, onOpen, onCurrentMonth }: {
   expenses: Expense[];
-  rejected: RejectedEntry[];
   /** YYYY-MM */
   month: string;
   searchRef: Ref<TextInput>;
@@ -69,9 +68,7 @@ export function ExpenseHistoryPanel({ expenses, rejected, month, searchRef, onOp
         <Row key={e.id} name={e.note || e.category || "Expense"} value={`€${e.amountEur.toFixed(2)}`}
              note={`${e.createdAt.slice(0, 10)}${e.note && e.category ? ` · ${e.category}` : ""}`}
              onPress={() => onOpen(e.id)}>
-          {rejected.filter((r) => r.table === "expenses" && r.id === e.id).map((r) => (
-            <Text key={r.id} style={{ color: colors.danger }}>Not accepted by the PC: {r.error}. Tap to correct.</Text>
-          ))}
+          <SyncMark table="expenses" id={e.id} />
         </Row>
       ))}
       {found.length > limit && (
