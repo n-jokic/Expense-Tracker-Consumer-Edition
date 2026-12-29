@@ -16,7 +16,8 @@ from services.idempotency import canonical_request_hash
 from services.plan_commands import (PlanCommandError, PlanOutcome,
                                     check_revision, rejected, run_plan_command,
                                     user_rates)
-from services.portfolio_commands import (_holding_fx, record_portfolio_buy,
+from services.portfolio_commands import (LOT_EPS, _holding_fx,
+                                         record_portfolio_buy,
                                          sell_holding_units)
 from services.portfolio_import import (PreviewResult, commit_portfolio_import,
                                        preview_portfolio_csv)
@@ -66,7 +67,8 @@ def portfolio(user_id: int) -> dict:
                 "cost_eur": float(row.cost_eur or 0.0), "last_price": price,
                 "last_price_date": (row.last_price_date.date()
                                     if row.last_price_date else None),
-                "value_eur": quantity * price / rate,
+                "value_eur": (quantity * price / rate if price > 0
+                              else float(row.cost_eur or 0.0)),
                 "basis_rate": _holding_fx(row), "lots": [],
                 "revision": _holding_revision(row)}
         lots = (session.query(HoldingLot)
@@ -81,20 +83,64 @@ def portfolio(user_id: int) -> dict:
                     "cost_eur": float(lot.cost_eur or 0.0),
                     "rate": float(lot.rate_at_buy or 1.0)})
 
-        # A snapshot without its own EUR value is estimated with the quantity
-        # and the exchange rate of today.
-        values: dict[date, float] = {}
-        estimated = False
+        trade_rows = (session.query(PortfolioTransaction)
+                      .filter(PortfolioTransaction.user_id == int(user_id))
+                      .order_by(PortfolioTransaction.trade_date.desc(),
+                                PortfolioTransaction.created_at.desc()).all())
+        sold_on: dict[str, date] = {}
+        for trade in trade_rows:
+            if trade.side == "sell":
+                sold_on.setdefault(trade.holding_id, trade.trade_date)
+        # Only a full sale deletes the lots. A holding that the user removed
+        # keeps them, and stays out of the history.
+        sold = (session.query(Holding)
+                .filter(Holding.user_id == int(user_id),
+                        Holding.deleted_at.is_not(None),
+                        Holding.id.in_(list(sold_on)),
+                        ~session.query(HoldingLot.id)
+                        .filter(HoldingLot.holding_id == Holding.id).exists())
+                .all())
+        sold_ids = {row.id for row in sold}
+        snapshots: dict[str, dict[date, HoldingPrice]] = {}
         for snapshot in (session.query(HoldingPrice)
-                         .filter(HoldingPrice.holding_id.in_(list(holdings)))
-                         .order_by(HoldingPrice.date)):
-            holding = holdings[snapshot.holding_id]
-            value = float(snapshot.value_eur or 0.0)
-            if value <= 0:
-                rate = rates.get(holding["currency"]) or 1.0
-                value = holding["quantity"] * float(snapshot.price or 0.0) / rate
-                estimated = True
-            values[snapshot.date] = values.get(snapshot.date, 0.0) + value
+                         .filter(HoldingPrice.holding_id.in_(
+                             [*holdings, *sold_ids]))):
+            snapshots.setdefault(snapshot.holding_id, {})[snapshot.date] = snapshot
+        days = {day for prices in snapshots.values() for day in prices}
+        days |= {sold_on[id] for id in snapshots if id in sold_ids}
+        values = dict.fromkeys(sorted(days), 0.0)
+
+        # A day without a price uses the last known price and the quantity of
+        # that day. A snapshot without its own EUR value is estimated with the
+        # exchange rate of today.
+        estimated = False
+        for row in [*rows, *sold]:
+            prices = snapshots.get(row.id, {})
+            changes = [(trade.trade_date, trade.quantity if trade.side == "buy"
+                        else -trade.quantity)
+                       for trade in trade_rows if trade.holding_id == row.id]
+            unit_value = priced_quantity = None
+            for day in values:
+                if row.id in sold_ids and day >= sold_on[row.id]:
+                    break
+                snapshot = prices.get(day)
+                if snapshot is None and unit_value is None:
+                    continue
+                quantity = float(row.quantity or 0.0) - sum(
+                    change for traded, change in changes if traded > day)
+                if quantity <= LOT_EPS:
+                    # The trades do not explain a position that has a price.
+                    quantity = priced_quantity or float(row.quantity or 0.0)
+                if snapshot is not None:
+                    if (snapshot.value_eur or 0.0) > 0 and snapshot.quantity:
+                        quantity = float(snapshot.quantity)
+                        unit_value = float(snapshot.value_eur) / quantity
+                    else:
+                        unit_value = (float(snapshot.price or 0.0)
+                                      / (rates.get(row.currency or "EUR") or 1.0))
+                        estimated = True
+                    priced_quantity = quantity
+                values[day] += quantity * unit_value
 
         trades = [{
             "id": row.id, "date": row.trade_date, "side": row.side,
@@ -105,10 +151,7 @@ def portfolio(user_id: int) -> dict:
             "net_cash_eur": float(row.net_cash_eur or 0.0),
             "basis_eur": float(row.basis_eur or 0.0),
             "broker": row.broker or "", "external_id": row.external_id,
-        } for row in session.query(PortfolioTransaction)
-            .filter(PortfolioTransaction.user_id == int(user_id))
-            .order_by(PortfolioTransaction.trade_date.desc(),
-                      PortfolioTransaction.created_at.desc())]
+        } for row in trade_rows]
     return {"holdings": list(holdings.values()), "trades": trades,
             "value_history": [{"date": day, "value_eur": round(value, 2)}
                               for day, value in values.items()],

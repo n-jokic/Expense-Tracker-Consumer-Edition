@@ -174,8 +174,8 @@ def commit_portfolio_import(user_id: int, preview: PreviewResult, session=None):
     from contextlib import nullcontext
     from datetime import time, timezone
 
-    from db import (_utcnow, Holding, HoldingLot, HoldingPrice, Income,
-                    PortfolioTransaction, User, get_session, log_audit)
+    from db import (_utcnow, Holding, HoldingLot, Income, PortfolioTransaction,
+                    User, get_session, log_audit)
     from services.commands import CommandError, CommandResult
     from services.portfolio_commands import LOT_EPS, _transaction_key
 
@@ -332,8 +332,6 @@ def commit_portfolio_import(user_id: int, preview: PreviewResult, session=None):
                     settlement_ref=f"portfolio-import:{int(user_id)}:{key}"))
                 new_quantity = round(held - quantity, 8)
                 if new_quantity <= LOT_EPS:
-                    session.query(HoldingPrice).filter(
-                        HoldingPrice.holding_id == holding.id).delete()
                     session.query(HoldingLot).filter(
                         HoldingLot.holding_id == holding.id).delete()
                     # Keep the row as a tombstone, so paired phones remove it too.

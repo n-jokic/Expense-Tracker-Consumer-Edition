@@ -350,3 +350,11 @@ def test_portfolio_metrics():
     assert m["gain"] == 0.0
     assert m["gain_pct"] == 0.0
     assert m["live_count"] == 2
+
+
+def test_portfolio_metrics_uses_the_cost_without_a_price():
+    m = portfolio_metrics([
+        {"quantity": 2, "last_price_eur": 50.0, "cost_eur": 80.0},
+        {"quantity": 1, "last_price_eur": 0.0, "cost_eur": 120.0},
+    ])
+    assert (m["value"], m["gain"], m["live_count"]) == (220.0, 20.0, 1)

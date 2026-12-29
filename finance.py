@@ -513,7 +513,8 @@ def portfolio_metrics(holdings: list) -> dict:
             price_eur = 0.0
         if not math.isfinite(cost):
             cost = 0.0
-        value += qty * price_eur
+        # Without a price the best known value is the cost.
+        value += qty * price_eur if price_eur > 0 else cost
         invested += cost
         if price_eur > 0:
             live_count += 1

@@ -216,6 +216,109 @@ def test_old_snapshots_are_estimated_and_a_rebuy_starts_a_new_history(portfolio)
     assert portfolio.read()["value_history"] == []
 
 
+DAYS = [TODAY - timedelta(back) for back in range(10, 5, -1)]
+AAA = dict(zip(DAYS, (100, 105, 110, 112, 115)))
+BBB = dict(zip(DAYS, (100, 100, None, 98, 97)))
+
+
+def two_holdings(portfolio):
+    """10 AAA and 10 BBB with a price on 5 days; BBB has none on day 3."""
+    for symbol, prices in (("AAA", AAA), ("BBB", BBB)):
+        portfolio.buy(symbol, trade_date=DAYS[0].isoformat())
+        holding = portfolio.holding(symbol)
+        for day, price in prices.items():
+            if price:
+                db.add_holding_price(holding["id"], price, when=day,
+                                     quantity=10, rate=1)
+
+
+def history(portfolio):
+    return {date.fromisoformat(point["date"]): point["value_eur"]
+            for point in portfolio.read()["value_history"]}
+
+
+EXPECTED = dict(zip(DAYS, (2000, 2050, 2100, 2100, 2120)))
+
+
+def test_history_keeps_the_last_price_and_the_sold_shares(portfolio):
+    two_holdings(portfolio)
+    assert history(portfolio) == EXPECTED
+    sold = TODAY - timedelta(3)
+    portfolio.sell(portfolio.holding("BBB"), 10, 97, sell_date=sold.isoformat())
+    # The sale day is a day of its own; AAA keeps its last price there.
+    assert history(portfolio) == {**EXPECTED, sold: 1150}
+    portfolio.sell(portfolio.holding("AAA"), 10, 105)
+    assert history(portfolio) == {**EXPECTED, sold: 1150, TODAY: 0}
+
+
+def test_history_after_an_imported_full_sale(portfolio):
+    two_holdings(portfolio)
+    sold = TODAY - timedelta(3)
+    assert portfolio.load("/import", HEADER
+                          + f"1,{sold},sell,BBB,,10,97,EUR,0,0,,,\n").status_code == 200
+    assert portfolio.holding("BBB") is None
+    assert history(portfolio) == {**EXPECTED, sold: 1150}
+
+
+def test_history_counts_nothing_from_a_backdated_full_sale_on(portfolio):
+    two_holdings(portfolio)
+    portfolio.sell(portfolio.holding("BBB"), 10, 97,
+                   sell_date=DAYS[3].isoformat())
+    assert list(history(portfolio).values()) == [2000, 2050, 2100, 1120, 1150]
+
+
+def test_history_uses_the_quantity_of_a_day_without_a_price(portfolio):
+    two_holdings(portfolio)
+    aaa = portfolio.holding("AAA")["id"]
+    after = [TODAY - timedelta(back) for back in (4, 3, 2)]
+    for day in after:
+        db.add_holding_price(aaa, 115, when=day, quantity=10, rate=1)
+    portfolio.sell(portfolio.holding("BBB"), 4, 97, sell_date=after[1].isoformat())
+    portfolio.buy("BBB", 2, 194, trade_date=after[2].isoformat())
+    assert history(portfolio) == {**EXPECTED, after[0]: 1150 + 970,
+                                  after[1]: 1150 + 6 * 97,
+                                  after[2]: 1150 + 8 * 97}
+    # A full sale and a new buy of the symbol: a second holding.
+    before = history(portfolio)
+    portfolio.sell(portfolio.holding("BBB"), 8, 97,
+                   sell_date=(TODAY - timedelta(1)).isoformat())
+    portfolio.buy("BBB", 5, 500)
+    db.add_holding_price(portfolio.holding("BBB")["id"], 100, quantity=5, rate=1)
+    assert history(portfolio) == {**before, TODAY - timedelta(1): 1150,
+                                  TODAY: 1150 + 500}
+
+
+def test_a_removed_holding_stays_out_of_the_history(portfolio):
+    two_holdings(portfolio)
+    portfolio.sell(portfolio.holding("BBB"), 4, 97)
+    holding = portfolio.holding("BBB")
+    assert portfolio.send("DELETE", f"/holdings/{holding['id']}",
+                          rev=holding["revision"]).status_code == 200
+    assert list(history(portfolio).values()) == [1000, 1050, 1100, 1120, 1150]
+
+
+def test_a_holding_deleted_on_the_phone_stays_out_of_the_history(portfolio):
+    two_holdings(portfolio)
+    portfolio.sell(portfolio.holding("BBB"), 4, 97)
+    # The phone deletes a holding with zero amounts.
+    db.update_holding(portfolio.user_id, portfolio.holding("BBB")["id"], {
+        "quantity": 0.0, "cost_total": 0.0, "cost_eur": 0.0,
+        "deleted_at": db._utcnow()})
+    assert list(history(portfolio).values()) == [1000, 1050, 1100, 1120, 1150]
+
+
+def test_a_holding_without_a_price_counts_at_its_cost(portfolio):
+    portfolio.buy()
+    db.add_holding(portfolio.user_id, {
+        "symbol": "FUND", "quantity": 5, "currency": "USD",
+        "cost_total": 600, "cost_eur": 500})
+    assert portfolio.holding("FUND")["value_eur"] == 500
+    wealth = portfolio.client.get("/api/web/v1/wealth").json()
+    assert wealth["portfolio_eur"] == 1500
+    assert [row["value_eur"] for row in wealth["holdings"]] == [500, 1000]
+    assert portfolio.read()["value_history"] == []
+
+
 def test_import_previews_then_commits_all_or_nothing(portfolio):
     trades = (HEADER
               + "1,2026-01-02,buy,MSFT,Microsoft,10,100,EUR,5,0,,,\n"
