@@ -3,6 +3,7 @@ import { useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { useApp } from "../../src/AppProvider";
+import { AskSheet } from "../../src/AskSheet";
 import { compareMonths, savingsRate, type SpendingChange } from "../../core/src/insights.ts";
 import { monthBounds, monthLabel, parseDate, shiftMonth } from "../../core/src/periods.ts";
 import { changeText, expenseCount } from "../../src/comparisonText";
@@ -24,6 +25,7 @@ export default function InsightsScreen() {
   // null = the current month, also after midnight on its last day.
   const [chosen, setChosen] = useState<string | null>(null);
   const [showAll, setShowAll] = useState(false);
+  const [asking, setAsking] = useState(false);
   const month = chosen ?? current;
   const show = (next: string) => setChosen(next === current ? null : next);
   const first = [...expenses, ...incomes, ...savings].reduce((min, row) => row.createdAt < min ? row.createdAt : min, current).slice(0, 7);
@@ -57,6 +59,9 @@ export default function InsightsScreen() {
   return (
     <ScrollView contentContainerStyle={[styles.page, { backgroundColor: colors.background }]}>
       <CurrencyWarning />
+      <Button title="Ask the PC a question" onPress={() => setAsking(true)} />
+      {/* A new pairing can be another user of the PC, so it starts without the last answer. */}
+      <AskSheet key={syncToken} visible={asking} onClose={() => setAsking(false)} />
       <View style={styles.months}>
         <Button title="‹" accessibilityLabel="Previous month" disabled={month <= first} onPress={() => show(shiftMonth(month, -1))} />
         <Text accessibilityLiveRegion="polite" style={[styles.month, { color: colors.text }]}>{monthLabel(month)}</Text>

@@ -298,20 +298,27 @@ export type AskOutcome = {
   toolCalls: Array<{ tool: string; result: Record<string, unknown> }>;
 };
 
-/** Deterministic ask over /api/v2/ask (r33). */
+/** Deterministic ask over /api/v2/ask (r33). The error texts are for the user. */
 export async function askQuestion(
   baseUrl: string,
   token: string,
   question: string,
+  timeoutMs = 30_000,
 ): Promise<AskOutcome> {
-  const res = await send(baseUrl, "/api/v2/ask", {
+  // The native request cannot be stopped, so a late answer is only ignored.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`The PC gave no answer in ${timeoutMs / 1000} seconds. Ask again, or check that the PC app is running`)), timeoutMs);
+  });
+  const res = await Promise.race([timeout, send(baseUrl, "/api/v2/ask", {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
     body: JSON.stringify({ question }),
-  });
+  })]).finally(() => clearTimeout(timer));
+  if (res.status === 401) throw new Error("The PC does not accept this phone any more. Pair it again with a new QR code");
   if (!res.ok) {
     const e = await readError(res);
-    throw new Error(`ask failed (${res.status}) ${e.code}: ${e.message}`);
+    throw new Error(`The PC could not answer this question (${res.status} ${e.code}: ${e.message})`);
   }
   const j = (await res.json()) as Record<string, unknown>;
   return {
