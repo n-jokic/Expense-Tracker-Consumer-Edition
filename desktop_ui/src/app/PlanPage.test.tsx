@@ -120,6 +120,19 @@ describe('PlanPage', () => {
     expect(within(savingsTable).getByText('Emergency')).toBeInTheDocument();
     expect(await screen.findByText('Internet')).toBeInTheDocument();
     expect(client.planBudgets).toHaveBeenCalledWith();
+    expect(screen.getByText('1 Aug 2026 – 31 Aug 2026 · planned money and commitments')).toBeInTheDocument();
+  });
+
+  it.each([
+    [100, 0, 'This month, budgeted categories'],
+    [100, 100, 'This month, overall budget'],
+    [0, 0, 'No budget for this month'],
+  ])('names the budget behind "Budget remaining" (%d, overall %d)', async (total, overall, note) => {
+    renderPlanPage(baseClient({
+      plan: vi.fn().mockResolvedValue({ ...data, budget_total_eur: total }),
+      planBudgets: vi.fn().mockResolvedValue({ ...emptyBudgets(), overall_budget_eur: overall }),
+    }));
+    expect(await screen.findByText(note)).toBeInTheDocument();
   });
 
   it('lists every budget row with the whole-category marker', async () => {

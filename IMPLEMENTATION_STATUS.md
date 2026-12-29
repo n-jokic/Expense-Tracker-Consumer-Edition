@@ -584,6 +584,17 @@ expense" link of the menu goes to Description; other navigation, Back and a
 refresh do not move the focus. Edit goes to the first field. Save and Cancel go
 back to the row, or to the next row or the history title if the row is gone.
 
+### NJO-90: dates and budgets behind the desktop totals
+
+Evidence: `HomePage.test.tsx`, `period.test.ts`, `desktop_ui/e2e/home.e2e.ts`.
+Home now starts with the totals of the chosen period and its first and last day;
+"Left to spend this month" comes after them. While a new period loads, or if it
+fails, the old numbers keep their own dates. Without a budget, Home shows the real
+spending of the month and the setup link. With category budgets only, it says
+that the spending is in the budgeted categories. Activity, Plan and Insights show
+the last day that is included. No calculation changed. Not checked in the real
+Windows window.
+
 ## Accepted slices (pre-incident; work survives in the restored tree)
 
 Wave 0 audit + ledger (0.3/0.4); S1 golden regen; S2 concurrent-seed race fix

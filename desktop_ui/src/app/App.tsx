@@ -21,6 +21,7 @@ import { CreateAccountPage } from './CreateAccountPage';
 import { SetupPage } from './SetupPage';
 import '../styles.css';
 import { fromEur, setDisplayCurrency, useDisplayCurrency } from './money';
+import { coveredDates } from './period';
 
 // The menu: a section with several pages shows them in a second row. The last
 // one, Settings, is at the right.
@@ -98,7 +99,7 @@ function ActivityPage({ client, live }: { client: ReturnType<typeof createApiCli
   return (
     <main className="page" id="main-content">
       <h1>Activity</h1>
-      <p className="muted">{activity.period.start} – {activity.period.end_exclusive} · {fromEur(activity.total_eur)} spent</p>
+      <p className="muted">{coveredDates(activity.period)} · {fromEur(activity.total_eur)} spent</p>
       {activity.expenses.length === 0 ? <EmptyState message="No expenses in this period." /> : (
         <div aria-label="Expense list">
           {activity.expenses.map((expense) => (
