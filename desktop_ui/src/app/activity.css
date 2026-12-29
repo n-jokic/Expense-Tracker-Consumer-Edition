@@ -134,10 +134,11 @@
   margin-inline: auto;
 }
 
-.activity-page .list-feedback .state-card { margin: 0; }
+.activity-page .list-feedback .state-card { margin: 0; padding: 0.55rem 0.75rem; }
 
 /* The keyboard focus does not stop behind it. */
 .list-feedback + .history-panel :is(input, select, button, summary) { scroll-margin-top: 4rem; }
+.list-feedback:has([role="alert"]) + .history-panel :is(input, select, button, summary) { scroll-margin-top: 9rem; }
 
 .activity-page .undo-bar {
   padding: 0.55rem 0.75rem;
