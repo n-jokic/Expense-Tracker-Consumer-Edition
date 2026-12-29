@@ -76,10 +76,10 @@ a { color: var(--accent); }
 .nav-end { display: flex; align-items: center; gap: var(--space-1); margin-left: auto; }
 .nav-add { min-height: 2.5rem; color: var(--on-accent); background: var(--accent); font-weight: 600; }
 /* The menu stays in one row down to 47rem: first smaller gaps (the default
-   window), then no icons (125% zoom). Below that, Add expense and Settings
+   window), then no icons (110% zoom). Below that, Add expense and Settings
    always have their own row, so the menu is the same on every page. */
 @media (max-width: 64rem) { .brand { margin-right: var(--space-2); } .topbar .nav-link, .nav-add { gap: var(--space-1); padding: 0 var(--space-2); } }
-@media (max-width: 54rem) { .topbar { gap: 0; } .topbar .nav-link svg { display: none; } }
+@media (max-width: 57rem) { .topbar { gap: 0; } .topbar .nav-link svg { display: none; } }
 @media (max-width: 47rem) { .brand { display: none; } .nav-end { flex-basis: 100%; min-height: 2.5rem; justify-content: flex-end; } }
 .subnav { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1); padding: 0 var(--gutter); }
 .subnav button { margin-left: auto; }

@@ -44,8 +44,8 @@ const PAGES: Array<[string, string | null, string]> = [
 ];
 
 // 920 is about the space inside the default 960 window with its frame.
-// 768 and 480 are the default window at 125% and 200% zoom.
-for (const [width, height] of [[1280, 800], [960, 640], [920, 600], [768, 512], [480, 320]]) {
+// 872, 768 and 480 are the default window at 110%, 125% and 200% zoom.
+for (const [width, height] of [[1280, 800], [960, 640], [920, 600], [872, 580], [768, 512], [480, 320]]) {
   test(`the menu keeps its place at ${width} pixels`, async ({ page }) => {
     await page.setViewportSize({ width, height });
     await signIn(page);
