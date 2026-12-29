@@ -326,7 +326,7 @@ provider, not with a real key.
 | AI summary of the month | yes, after a click on a button, with a notice of what the provider gets (legacy: sent each time the page opens) |
 | Anomaly scan with severity and reasons | yes. The multiple of the category median is part of the reasons |
 | Subscription watch, add one to the recurring bills | yes |
-| Month-over-month by category | yes. Insights and Ask show one percentage, rounded once to one decimal, and none when the earlier total is not above zero (NJO-84, `tests/test_ask_without_ai.py`). The AI summary gets the percentage by the same rule (NJO-116, `tests/test_service_smoke.py`) |
+| Month-over-month by category | yes. Insights and Ask show one percentage, rounded once to one decimal, and none when the earlier total is not above zero (NJO-84, `tests/test_ask_without_ai.py`). The AI summary gets the percentage by the same rule (NJO-116, `tests/test_service_smoke.py`), and so does MCP `get_insights` (NJO-131, `tests/test_mcp.py`) |
 
 ### NJO-47: action coverage of the forecast page
 

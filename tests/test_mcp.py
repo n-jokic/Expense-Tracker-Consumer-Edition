@@ -145,6 +145,33 @@ def test_insights_with_budget(test_user):
     assert out["days_until_budget_depleted"] is not None
 
 
+@pytest.mark.parametrize("previous, change", [
+    (40.0, {"change_pct": 25.0, "trend": "up"}),
+    (50.0, {"change_pct": 0.0, "trend": "same"}),
+    (0.0, {"trend": "up"}),
+    (-10.0, {"trend": "up"}),  # more refunds than expenses
+])
+def test_insights_have_a_change_only_after_a_positive_month(test_user, previous, change):
+    from db import add_income
+
+    today = date.today()
+    last_month = today.replace(day=1) - timedelta(days=1)
+    for day, amount in ((last_month, previous), (today, 50.0)):
+        db_add_expense(test_user, {"date": day, "category": "Groceries",
+                                   "description": "shop", "amount": amount,
+                                   "currency": "EUR", "amount_eur": amount})
+        add_income(test_user, {"date": day, "source": "Salary",
+                               "income_type": "Salary", "budgeted": amount,
+                               "actual": amount, "currency": "EUR",
+                               "budgeted_eur": amount, "actual_eur": amount,
+                               "notes": ""})
+    out = run(mcp._get_insights_impl())
+
+    expected = {"current": 50.0, "previous": previous, **change}
+    assert out["spending_mom"] == expected
+    assert out["income_mom"] == expected
+
+
 def test_insights_includes_narrative_with_provider(test_user, monkeypatch):
     import llm
 

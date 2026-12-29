@@ -255,6 +255,9 @@ async def _get_insights_impl() -> dict:
         "spending_mom": fq.month_over_month(expenses, "amount_eur", today.year, today.month),
         "income_mom": fq.month_over_month(income, "actual_eur", today.year, today.month),
     }
+    for mom in (out["spending_mom"], out["income_mom"]):
+        if mom["previous"] <= 0:  # there is no percentage, as on Insights
+            del mom["change_pct"]
     top = fq.top_category_this_month(expenses, today.year, today.month)
     if top:
         out["top_category_this_month"] = {"category": top[0],
@@ -467,7 +470,8 @@ async def get_milestones() -> dict:
 async def get_insights() -> dict:
     """Month-over-month spending/income trends, top category, unusual
     expenses, days until the monthly budget runs out, and an optional AI
-    narrative when a provider is configured."""
+    narrative when a provider is configured. change_pct is absent when the
+    previous month's total is not above zero."""
     try:
         return await _get_insights_impl()
     except Exception as e:
