@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { LiveActivityPage } from './LiveActivityPage';
 import { todayIso } from './planActions';
@@ -358,6 +358,97 @@ describe('LiveActivityPage full log form and history', () => {
     fireEvent.submit(screen.getByRole('search'));
     await waitFor(() => expect(expenseHistory).toHaveBeenLastCalledWith(
       { search: 'muse', categories: ['Transport'], currencies: [], limit: 50, offset: 0 }));
+  });
+
+  /** Active and trashed rows, paged as in the service: an offset past the end gives the last page. */
+  function ledger(activeCount: number, trashedCount: number) {
+    const rows = (name: string, count: number) => Array.from({ length: count }, (_, index) => ({
+      ...history.items[0], id: `${name}-${index + 1}`, description: `${name} ${index + 1}`,
+    }));
+    const lists = { active: rows('Active', activeCount), trashed: rows('Trashed', trashedCount) };
+    const move = (from: 'active' | 'trashed', to: 'active' | 'trashed', id: string) => {
+      const row = lists[from].find((item) => item.id === id)!;
+      lists[from] = lists[from].filter((item) => item !== row);
+      lists[to] = [row, ...lists[to]];
+      return saved;
+    };
+    const client = pageClient({
+      expenseHistory: vi.fn(async ({ search = '', deleted: trash = false, limit = 50, offset = 0 }:
+        { search?: string; deleted?: boolean; limit?: number; offset?: number }) => {
+        const found = lists[trash ? 'trashed' : 'active'].filter((item) => item.description.includes(search));
+        const start = Math.min(offset, Math.floor(Math.max(found.length - 1, 0) / limit) * limit);
+        return { total: found.length, offset: start, items: found.slice(start, start + limit) };
+      }),
+      deleteExpense: vi.fn(async (id: string) => move('active', 'trashed', id)),
+      restoreExpense: vi.fn(async (id: string) => move('trashed', 'active', id)),
+      createExpense: vi.fn(async () => {
+        lists.active = [{ ...history.items[0], id: 'new', description: 'New' }, ...lists.active];
+        return saved;
+      }),
+    });
+    return client;
+  }
+  const pager = (name: string) => within(screen.getByRole('navigation', { name, hidden: true }));
+
+  it('stays on the first page after the last row of page two is deleted and a row is added', async () => {
+    render(<LiveActivityPage client={ledger(51, 26)} live csrfToken="csrf-token" />);
+    await screen.findByText('1–50 of 51');
+    fireEvent.click(pager('Trash pages').getByText('Older'));
+    await screen.findByText('26–26 of 26');
+    fireEvent.click(pager('History pages').getByText('Older'));
+    await screen.findByText('51–51 of 51');
+    fireEvent.click(screen.getByLabelText(/^Select Active 51,/));
+    fireEvent.click(screen.getByRole('button', { name: /^Delete Active 51,/ }));
+    await screen.findByText('1–50 of 50');
+    expect(screen.queryByRole('button', { name: /selected to trash/ })).toBeNull();
+    // The trash has its own page.
+    await screen.findByText('26–27 of 27');
+
+    fireEvent.change(screen.getByLabelText('Description'), { target: { value: 'New' } });
+    fireEvent.change(screen.getByLabelText(/^Amount/), { target: { value: '3' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Add expense' }));
+    await screen.findByText(/ of 51$/);
+    expect(screen.getByText('1–50 of 51')).toBeInTheDocument();
+    expect(screen.getByText('26–27 of 27')).toBeInTheDocument();
+  });
+
+  it('stays on the first trash page after the last row of page two is restored and a row is deleted', async () => {
+    render(<LiveActivityPage client={ledger(120, 26)} live csrfToken="csrf-token" />);
+    await screen.findByText('1–50 of 120');
+    fireEvent.click(pager('History pages').getByText('Older'));
+    await screen.findByText('51–100 of 120');
+    fireEvent.click(pager('Trash pages').getByText('Older'));
+    await screen.findByText('26–26 of 26');
+    fireEvent.click(screen.getByLabelText(/^Restore Trashed 26,/));
+    await screen.findByText('Recently deleted (25)');
+    // The history has its own page.
+    await screen.findByText('51–100 of 121');
+
+    fireEvent.click(screen.getByRole('button', { name: /^Delete Active 60,/ }));
+    await screen.findByText('Recently deleted (26)');
+    expect(screen.getByText('1–25 of 26')).toBeInTheDocument();
+    expect(screen.getByText('51–100 of 120')).toBeInTheDocument();
+  });
+
+  it('ignores a late page of the old filter', async () => {
+    const client = ledger(120, 0);
+    const load = vi.mocked(client.expenseHistory).getMockImplementation()!;
+    let release = () => {};
+    vi.mocked(client.expenseHistory).mockImplementation(async (query = {}) => {
+      if (query.offset === 100) await new Promise<void>((resolve) => { release = resolve; });
+      return load(query);
+    });
+    render(<LiveActivityPage client={client} live csrfToken="csrf-token" />);
+    await screen.findByText('1–50 of 120');
+    fireEvent.click(pager('History pages').getByText('Older'));
+    await screen.findByText('51–100 of 120');
+    fireEvent.click(pager('History pages').getByText('Older'));
+    fireEvent.change(screen.getByLabelText('Search descriptions'), { target: { value: 'Active 1' } });
+    fireEvent.submit(screen.getByRole('search'));
+    await screen.findByText('1–32 of 32');
+    await act(async () => release());
+    expect(screen.getByText('1–32 of 32')).toBeInTheDocument();
+    expect(client.expenseHistory).toHaveBeenLastCalledWith(expect.objectContaining({ search: 'Active 1', offset: 0 }));
   });
 
   it('moves the selected rows to the trash together and restores a deleted row', async () => {
