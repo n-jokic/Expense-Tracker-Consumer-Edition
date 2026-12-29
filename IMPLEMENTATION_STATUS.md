@@ -509,6 +509,11 @@ Since NJO-115 the edit sheet on the phone follows an entry that gets another id 
 sync. If a sync removed the entry because it was deleted on the PC, Save and Delete say
 so, and the typed text stays until the user closes the sheet. Checked in a browser
 simulation with a real PC sync API, not on a phone (NJO-18).
+Since NJO-120 a sync also updates the open edit sheet on the phone. A field that the
+user did not change shows the new value of the PC. If the PC changed a field that the
+user is changing too, the first Save shows the value of the PC, and only a second Save
+replaces it. Checked in a browser simulation with a real PC sync API, not on a phone
+(NJO-18).
 Since NJO-94 Plan on the phone shows the category budgets of every month that has
 one, read-only and offline, with the budgets of subcategories. It has different
 texts for no pairing, no data yet, a PC app that sends no budgets and an empty
