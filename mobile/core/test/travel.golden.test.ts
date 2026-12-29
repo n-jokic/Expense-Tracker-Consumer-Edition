@@ -58,8 +58,7 @@ const rows: TravelRow[] = fx.daily_series.length >= 0 ? [
 ] : [];
 
 fx.spend_cases.forEach((c: { pairs: string[]; spent: number }, i: number) => {
-  const v = travelSpentInRange(rows, c.pairs as string[], "2026-03-10", "2026-03-19",
-    fx.categories, fx.all_subcats);
+  const v = travelSpentInRange(rows, c.pairs as string[], "2026-03-10", "2026-03-19");
   check(`spend case ${i} (${JSON.stringify(c.pairs)})`, Math.abs(v - c.spent) < 1e-9, String(v));
 });
 
