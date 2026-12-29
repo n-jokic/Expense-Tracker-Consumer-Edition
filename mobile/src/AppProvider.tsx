@@ -69,6 +69,8 @@ export type AppProviderValue = {
   saveNew: (table: string, id: string, fields: Record<string, unknown>, write: (store: LocalStore) => Promise<void>) => Promise<void>;
   /** The same for an edit or a deletion of a stored entry. */
   saveChange: AppProviderValue["saveNew"];
+  /** The new ids that syncs gave to stored entries since the app started, by "table:old id". */
+  newIds: Record<string, string>;
   /** The expense draft that waits for an exchange rate. It survives a restart. */
   loadDraft: () => Promise<EntryDraft | null>;
   keepDraft: (draft: EntryDraft | null) => Promise<void>;
@@ -104,6 +106,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [holdings, setHoldings] = useState<Holding[]>([]);
   const [recurring, setRecurring] = useState<RecurringBill[]>([]);
   const [trips, setTrips] = useState<Trip[]>([]);
+  const [newIds, setNewIds] = useState<Record<string, string>>({});
   const [loading, setLoading] = useState(true);
   const [startupError, setStartupError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -265,6 +268,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     // Throw, so that the cursor of a snapshot that was not stored is not saved.
     if (!store || unlockStateRef.current !== "unlocked") throw new Error("Sync paused because the app locked");
     for (const m of newIdMap) await store.remapSyncedId(m.table as Parameters<LocalStore["remapSyncedId"]>[0], m.from, m.to);
+    if (newIdMap.length) setNewIds((current) => ({ ...current, ...Object.fromEntries(newIdMap.map((m) => [`${m.table}:${m.from}`, m.to])) }));
     await applySnapshotRows(store, snapshot as SyncSnapshot, preserve);
     if (complete) await store.settleExpenseDetails();
     await refreshLedger();
@@ -352,7 +356,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       store: exposed ? store : null, account: exposed ? account : null,
       expenses: exposed ? expenses : [], incomes: exposed ? incomes : [], savings: exposed ? savings : [],
       accounts: exposed ? accounts : [], loans: exposed ? loans : [], holdings: exposed ? holdings : [],
-      recurring: exposed ? recurring : [], trips: exposed ? trips : [],
+      recurring: exposed ? recurring : [], trips: exposed ? trips : [], newIds,
       loading, startupError, error, locked: unlockState === "locked", unlockState, biometricAvailable, biometricEnabled,
       syncUrl, syncCode, setSyncUrl, setSyncCode, syncToken: exposed ? syncToken : null,
       bootstrap: exposed ? bootstrap : null, syncBusy, lastSyncAt,
@@ -360,6 +364,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
       pullInfo: exposed ? pullInfo : null, refreshLedger, retryUnlock, toggleBiometric, createAccount, saveNew, saveChange: saveStored, loadDraft, keepDraft,
       pair: pairAction, sync: pull, resolveConflict: resolve,
     };
-  }, [account, accounts, biometricAvailable, biometricEnabled, bootstrap, conflicts, createAccount, error, expenses, holdings, incomes, keepDraft, lastSyncAt, loadDraft, loading, loans, pairAction, pending, pull, pullInfo, recurring, refreshLedger, rejected, resolve, retryUnlock, saveNew, saveStored, savings, startupError, store, syncBusy, syncCode, syncError, syncInfo, syncToken, syncUrl, toggleBiometric, trips, unlockState]);
+  }, [account, accounts, biometricAvailable, biometricEnabled, bootstrap, conflicts, createAccount, error, expenses, holdings, incomes, keepDraft, lastSyncAt, loadDraft, loading, loans, newIds, pairAction, pending, pull, pullInfo, recurring, refreshLedger, rejected, resolve, retryUnlock, saveNew, saveStored, savings, startupError, store, syncBusy, syncCode, syncError, syncInfo, syncToken, syncUrl, toggleBiometric, trips, unlockState]);
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 }

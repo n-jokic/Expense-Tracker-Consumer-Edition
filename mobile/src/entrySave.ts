@@ -25,7 +25,7 @@ export function saveChange(
 ): Promise<void> {
   return saveNewEntry(db, outbox, cursor, table, id, fields, async (store, tx) => {
     if (!await tx.getFirstAsync(`SELECT 1 FROM ${table} WHERE id=?`, id)) {
-      throw new Error("A sync changed or removed this entry. Close it and open it again.");
+      throw new Error("A sync has just changed this entry.");
     }
     await write(store);
   });
