@@ -6,9 +6,13 @@ the same network. It has five tabs: Home, Activity, Plan, Wealth and Insights.
 The gear at the top right opens Settings (sync and security).
 
 **State:** experimental. The shared core and the sync client have automatic
-tests. The app was not tested on a physical phone yet (NJO-18). Active tasks are
-in Linear; the sync evidence is in [sync-transport.md](./sync-transport.md) and
-in [IMPLEMENTATION_STATUS.md](../IMPLEMENTATION_STATUS.md).
+tests. On 2026-12-28 the owner reported that pairing and sync over HTTPS work on a
+physical Android phone, and that the redesigned app works there. Later changes and
+the full phone test (offline edits, restart, lock, conflicts, deletions) are not
+checked on a phone yet (NJO-18). The exact list is in
+[IMPLEMENTATION_STATUS.md](../IMPLEMENTATION_STATUS.md#android-phone-what-was-checked).
+No test on an iPhone is recorded. Active tasks are in Linear; the sync evidence is in
+[sync-transport.md](./sync-transport.md).
 
 ## Layout
 

@@ -1,17 +1,22 @@
 # STATE.md — Coordinator working state (history)
 
-> **Not updated since 2026-10-05.** The "Next step" text and the counts below
-> are the state of that day. Active tasks are in Linear (project "Expense
+> **History. The text below this note was not updated since 2026-10-05.** "Current
+> step", "Next step", "User action items", "Gate status" and all counts are the
+> state of that day. Active tasks are in Linear (project "Expense
 > Tracker"). The current state is in
-> [IMPLEMENTATION_STATUS.md](./IMPLEMENTATION_STATUS.md). What changed since then:
+> [IMPLEMENTATION_STATUS.md](./IMPLEMENTATION_STATUS.md). What changed since then
+> (checked on 2026-12-29):
 >
 > - `restore/main` is on GitHub since 2026-12-27, so user action (a) is done.
 >   Action (b), the search for the cause of the deletion, has no recorded result.
-> - Gate 5 (UI parity): the code is done, and some points wait for a decision
->   (NJO-13, NJO-14).
+> - Gate 5 (UI parity): done (NJO-13, NJO-14).
 > - Gate 8 (ML and AI): done in Wave 8 and NJO-9, NJO-10, NJO-11.
-> - Gate 9 (hardening): NJO-15, in progress. The Gate 1 installer cells: NJO-17.
-> - Gate 10 (cutover): NJO-19, not started.
+> - Gate 9 (hardening): done (NJO-15).
+> - Gate 1 (installer cells): NJO-17 is Done, but the results of the eight cells were
+>   not recorded. Backup, restore and upgrade in the installed app are open (NJO-78).
+> - Gate 10 (cutover): the desktop app is the default and the Streamlit app is
+>   removed (ADR-034, ADR-035). `restore/main` was merged into `main` on 2026-12-29
+>   ([PR 74](https://github.com/n-jokic/Expense-Tracker-Consumer-Edition/pull/74)). The final release check is open (NJO-19).
 
 > RECREATED 2026-09-08 after the 2026-09-07 external deletion event destroyed the
 > workspace (~22:56–23:04: `.git` — never pushed — source tree, `.venv`; Recycle Bin
