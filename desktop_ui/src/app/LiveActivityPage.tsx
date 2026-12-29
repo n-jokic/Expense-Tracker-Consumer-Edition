@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { EmailCandidates } from './EmailCandidates';
 import { ExpenseHistory } from './ExpenseHistory';
@@ -31,11 +31,14 @@ function fieldLabel(label: string, field: ReceiptField): string {
   return `${label}: ${value} · ${Math.round(field.confidence * 100)}%`;
 }
 
-export function LiveActivityPage({ client, live, csrfToken }: {
+export function LiveActivityPage({ client, live, csrfToken, focusEntry = false }: {
   client: ApiClient;
   live: boolean;
   csrfToken: string | null;
+  /** The user came here to add an expense. */
+  focusEntry?: boolean;
 }) {
+  const descriptionInput = useRef<HTMLInputElement>(null);
   const [activity, setActivity] = useState<ActivityExpenses | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -91,6 +94,12 @@ export function LiveActivityPage({ client, live, csrfToken }: {
       setError(reason instanceof Error ? reason.message : 'Could not load the categories and currencies');
     });
   }, [client, live]);
+
+  const loaded = activity !== null;
+  useEffect(() => {
+    // Not if the user has moved on during the load.
+    if (loaded && focusEntry && document.activeElement === document.body) descriptionInput.current?.focus();
+  }, [loaded, focusEntry]);
 
   if (!live) return <EmptyState message="Activity is ready for the native session." />;
   if (error && !activity) return <main className="page" id="main-content"><ErrorState message={error} /></main>;
@@ -269,7 +278,7 @@ export function LiveActivityPage({ client, live, csrfToken }: {
         <div className="entry-fields">
           <div className="entry-description">
             <label htmlFor="expense-description">Description</label>
-            <input id="expense-description" value={description} onChange={(event) => { setDescription(event.target.value); setSuggestion(null); }} maxLength={240} required />
+            <input id="expense-description" ref={descriptionInput} value={description} onChange={(event) => { setDescription(event.target.value); setSuggestion(null); }} maxLength={240} required />
           </div>
           <div className="entry-half entry-amount">
             <label htmlFor="expense-amount">Amount ({currency})</label>
