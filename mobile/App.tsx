@@ -17,6 +17,7 @@ import { CurrencyWarning, useDisplayMoney } from "./src/CurrencyWarning";
 import { DatePicker } from "./src/DatePicker";
 import { useEditSheet } from "./src/editSheet";
 import { clearSaved, DATED, EMPTY_DRAFTS, entryDay, FORMS, MAX_TEXT, readAmount, type EntryDraft, type EntryMode } from "./src/entryDraft";
+import { newestFirst } from "./src/expenseHistory";
 import { ExpenseHistoryPanel } from "./src/ExpenseHistoryPanel";
 import { estimateEur } from "./core/src/conversion";
 import { formatAmount } from "./core/src/displayMoney";
@@ -408,7 +409,7 @@ export default function App() {
         </View>
         {inMonthIncomes.length > 0 && (
           <Panel title="Income">
-            {[...inMonthIncomes].reverse().map((i) => (
+            {newestFirst(inMonthIncomes).map((i) => (
               <Row key={i.id} name={i.source} note={i.createdAt.slice(0, 10)} value={`+${money(i.amountEur)}`} tone="success"
                    onPress={() => openEditor("income", i.id)}>
                 <SyncMark table="income" id={i.id} />
@@ -418,7 +419,7 @@ export default function App() {
         )}
         {inMonthSavings.length > 0 && (
           <Panel title="Savings moves">
-            {[...inMonthSavings].reverse().map((s) => (
+            {newestFirst(inMonthSavings).map((s) => (
               <Row key={s.id} name={s.goalName} note={s.createdAt.slice(0, 10)}
                    value={`${s.amountEur >= 0 ? "+" : ""}${money(s.amountEur)}`}
                    onPress={() => openEditor("savings", s.id)}>

@@ -461,8 +461,13 @@ Android build on 2026-12-28 and reported that it works.
 Since NJO-85 the expense form on the phone shows the day it will save: the local
 day in the current month, and a day that the user must choose in another month.
 Since NJO-114 the forms for income and savings moves have the same date field.
-The day of a stored entry can be changed only on the PC. Checked in a browser
-simulation with a real PC sync API, not on a phone (NJO-18).
+Checked in a browser simulation with a real PC sync API, not on a phone (NJO-18).
+Since NJO-126 the edit sheet on the phone also shows and changes the day of an
+expense, an income entry and a savings move. Only a changed day is sent. The day of a
+move between a goal and its term deposit is fixed, as on the PC. A new month of an
+expense that pays a recurring bill also moves the payment of that bill, as on the PC,
+and the sheet says so. The income and savings lists in Activity are sorted by day.
+Checked in a browser simulation with a real PC sync API, not on a phone (NJO-18).
 Since NJO-86 the phone finds expenses in its own ledger, offline: a search in the
 note and category, a category filter, and one month or all months. A tap on an
 expense on Home or Activity opens the edit sheet over that screen. There is no
