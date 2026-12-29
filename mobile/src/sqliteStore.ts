@@ -47,7 +47,7 @@ const TABLES = ["expenses", "income", "savings", "savings_accounts", "loans", "h
 type Table = typeof TABLES[number];
 /** Bump additively only: fresh installs create this shape directly; existing
  *  stores replay each step from their user_version (see initializeEncryptedDatabase). */
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 // expenses.note holds the description. Its name is from before the notes existed.
 const schema = `
 CREATE TABLE IF NOT EXISTS account (singleton INTEGER PRIMARY KEY CHECK(singleton = 1), id TEXT NOT NULL, name TEXT NOT NULL);
@@ -55,8 +55,8 @@ CREATE TABLE IF NOT EXISTS expenses (id TEXT PRIMARY KEY, amount_eur REAL NOT NU
 CREATE TABLE IF NOT EXISTS income (id TEXT PRIMARY KEY, source TEXT NOT NULL, amount_eur REAL NOT NULL, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS savings (id TEXT PRIMARY KEY, goal_name TEXT NOT NULL, amount_eur REAL NOT NULL, created_at TEXT NOT NULL, term_transfer INTEGER);
 CREATE TABLE IF NOT EXISTS savings_accounts (id TEXT PRIMARY KEY, goal_name TEXT NOT NULL, amount_eur REAL NOT NULL, status TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS loans (id TEXT PRIMARY KEY, name TEXT NOT NULL, principal_eur REAL NOT NULL);
-CREATE TABLE IF NOT EXISTS holdings (id TEXT PRIMARY KEY, symbol TEXT NOT NULL, cost_eur REAL NOT NULL);
+CREATE TABLE IF NOT EXISTS loans (id TEXT PRIMARY KEY, name TEXT NOT NULL, principal_eur REAL NOT NULL, status TEXT);
+CREATE TABLE IF NOT EXISTS holdings (id TEXT PRIMARY KEY, symbol TEXT NOT NULL, cost_eur REAL NOT NULL, quantity REAL);
 CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);`;
 
 const SETTLE_DETAILS = "UPDATE expenses SET subcategory = COALESCE(subcategory, ''), notes = COALESCE(notes, '')";
@@ -70,7 +70,8 @@ export async function initializeEncryptedDatabase(db: SQLiteDatabase, keyHex: st
   await db.execAsync(`PRAGMA journal_mode = WAL; PRAGMA foreign_keys = ON; ${schema}`);
   // v1 stores already have every table; migration v2 adds the trip link,
   // v3 the mark of a move between a goal and its term deposit, v4 the
-  // subcategory and the notes of an expense, v5 its original amount.
+  // subcategory and the notes of an expense, v5 its original amount, v6 the
+  // status of a loan and the units of a holding.
   // Column-migrate BEFORE stamping so an interrupted run replays safely.
   if (from >= 1 && from < SCHEMA_VERSION) {
     const cols = await db.getAllAsync<{ name: string }>("PRAGMA table_info(expenses);");
@@ -85,6 +86,11 @@ export async function initializeEncryptedDatabase(db: SQLiteDatabase, keyHex: st
       if (!cols.some((c) => c.name === name)) await db.execAsync(`ALTER TABLE expenses ADD COLUMN ${name} TEXT;`);
     }
     if (!cols.some((c) => c.name === "amount")) await db.execAsync("ALTER TABLE expenses ADD COLUMN amount REAL;");
+    // Every sync sends all loans and holdings, so the next one fills these two.
+    for (const [table, name, type] of [["loans", "status", "TEXT"], ["holdings", "quantity", "REAL"]] as const) {
+      const present = await db.getAllAsync<{ name: string }>(`PRAGMA table_info(${table});`);
+      if (!present.some((c) => c.name === name)) await db.execAsync(`ALTER TABLE ${table} ADD COLUMN ${name} ${type};`);
+    }
     // The PC can have values for the old rows, so they stay NULL (unknown) until
     // the next sync. A phone that was never paired has only its own rows.
     const paired = await db.getFirstAsync("SELECT 1 FROM kv WHERE key = 'sync.v3.url' AND value <> ''");
@@ -99,8 +105,8 @@ const map = <T>(table: string, r: Row): T => {
   if (table === "income") return { id: r.id, source: r.source, amountEur: r.amount_eur, createdAt: r.created_at } as T;
   if (table === "savings") return { id: r.id, goalName: r.goal_name, amountEur: r.amount_eur, createdAt: r.created_at, termTransfer: r.term_transfer === 1 } as T;
   if (table === "savings_accounts") return { id: r.id, goalName: r.goal_name, amountEur: r.amount_eur, status: r.status } as T;
-  if (table === "loans") return { id: r.id, name: r.name, principalEur: r.principal_eur } as T;
-  if (table === "holdings") return { id: r.id, symbol: r.symbol, costEur: r.cost_eur } as T;
+  if (table === "loans") return { id: r.id, name: r.name, principalEur: r.principal_eur, status: r.status ?? null } as T;
+  if (table === "holdings") return { id: r.id, symbol: r.symbol, costEur: r.cost_eur, quantity: r.quantity ?? null } as T;
   return r as T;
 };
 
@@ -136,11 +142,11 @@ export class SQLiteStore implements LocalStore {
   updateAccount(a: TermAccount) { return this.addAccount(a); }
   deleteAccount(id: string) { return this.remove("savings_accounts", id); }
   listLoans() { return this.list<Loan>("loans"); }
-  addLoan(l: Loan) { return this.put("loans", ["id", "name", "principal_eur"], [l.id, l.name, l.principalEur]); }
+  addLoan(l: Loan) { return this.put("loans", ["id", "name", "principal_eur", "status"], [l.id, l.name, l.principalEur, l.status ?? null]); }
   updateLoan(l: Loan) { return this.addLoan(l); }
   deleteLoan(id: string) { return this.remove("loans", id); }
   listHoldings() { return this.list<Holding>("holdings"); }
-  addHolding(h: Holding) { return this.put("holdings", ["id", "symbol", "cost_eur"], [h.id, h.symbol, h.costEur]); }
+  addHolding(h: Holding) { return this.put("holdings", ["id", "symbol", "cost_eur", "quantity"], [h.id, h.symbol, h.costEur, h.quantity ?? null]); }
   updateHolding(h: Holding) { return this.addHolding(h); }
   deleteHolding(id: string) { return this.remove("holdings", id); }
 

@@ -31,11 +31,11 @@ export function SyncStatus({ onlyIfNeeded = false }: { onlyIfNeeded?: boolean })
 }
 
 /** One line in the row of a record that the PC does not have as it is here. */
-export function SyncMark({ table, id }: { table: string; id: string }) {
+export function SyncMark({ table, id, correct = "Tap to correct." }: { table: string; id: string; correct?: string }) {
   const colors = useThemeColors();
   const { conflicts, pending, rejected, syncToken } = useApp();
   const refused = rejected.find((entry) => entry.table === table && entry.id === id);
-  if (refused) return <Text style={{ color: colors.danger }}>Not accepted by the PC: {refused.error}. Tap to correct.</Text>;
+  if (refused) return <Text style={{ color: colors.danger }}>Not accepted by the PC: {refused.error}. {correct}</Text>;
   if (conflicts.some((conflict) => conflict.table_name === table && conflict.record_id === id)) {
     return <Text style={{ color: colors.warning }}>Also changed on the PC. Choose a version in Settings.</Text>;
   }

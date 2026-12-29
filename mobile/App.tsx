@@ -189,6 +189,7 @@ export default function App() {
           id: loanId,
           name: text || "Loan",
           principalEur: eur,
+          status: "active", // the value the PC gives a new loan
         }));
       return;
     }
@@ -200,7 +201,7 @@ export default function App() {
         costEur: eur,
       };
       add("holdings", holdingId, { ...newHoldingFields(holding), quantity: 1 },
-        (s) => s.addHolding(holding));
+        (s) => s.addHolding({ ...holding, quantity: 1 }));
       return;
     }
     if (mode === "account") {

@@ -492,6 +492,15 @@ earlier total is not above zero. Without expenses in the month before it says so
 tap on a category opens its expenses of that month in Activity. Checked in
 `mobile/core/test/monthComparison.test.ts` and in a browser simulation with a real PC
 sync API, not on a phone (NJO-18).
+Since NJO-103 a tap on a row in Wealth on the phone opens read-only details: what the
+amount is, active or closed, the units of a holding, and where the values come from.
+The phone stores the units and the loan status for this, only for reading. A holding
+also opens the edit sheet of Activity, which changes only its symbol or deletes it.
+Term deposits and loans have no edit button there: the check of the term rules is
+still open (NJO-18, S3), and the loan editor changes the principal. The details name
+the place on the PC instead. The editors in Activity did not change. Checked in
+`mobile/core/test/wealthDetails.test.ts` and in a browser simulation with a real PC
+sync API, not on a phone (NJO-18).
 
 ### NJO-14: action coverage of the savings page
 
