@@ -10,6 +10,30 @@
 
 Legend: `verified` (runtime evidence) · `partial` (gaps listed) · `unverified` · `missing`
 
+## UI redesign verification (2026-12-29, local worktree based on 5d32179)
+
+The desktop shell, Home, Activity, Plan, Wealth, Insights and Settings share
+the updated layout. The daily spending chart uses the read-only authenticated
+`GET /api/web/v1/insights/daily` aggregate. Desktop typecheck and build passed,
+with a bundle size warning. Vitest passed 356 tests and Playwright passed
+43 in an isolated run after the final CSS change. The populated desktop
+walkthrough also passed. The focused desktop API and Insights suites
+passed 71 tests. Full backend regression remains unverified on this branch.
+
+Mobile typecheck and all 119 tests passed. The installed x86_64 APK matched
+the release build (SHA-256 `deeb68d49f03b6b1fc2549322abf5ed84fa625282b9c4f6b06c012f31441512e`).
+Checked all six screens on ExpenseTracker_API_36 (Android 16, Pixel 6)
+with a synthetic offline profile. Verified chart inspection by day and month,
+category expansion, entry navigation, date picker, history filtering, edit
+sheet cancellation and dark Home and Insights. Plan showed €925 liquid plus
+€520 in terms. Wealth included €310 of investments for €1,755 in assets.
+Pairing, live sync, biometric authentication and physical devices were
+outside this visual check. No sync or persistence changes.
+
+Desktop and emulator captures are in [docs/ui-redesign](docs/ui-redesign).
+These results apply to the UI branch before integration with newer changes
+on `restore/main`.
+
 ## Current state (2026-12-29, commit b31247f)
 
 This section replaces the earlier list of open items. The dated sections below are
