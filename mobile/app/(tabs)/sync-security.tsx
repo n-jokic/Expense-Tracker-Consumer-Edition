@@ -198,7 +198,7 @@ export default function SyncSecurityScreen() {
         {(!syncToken || pairingOpen) && (
           <>
             <Text style={[styles.detail, { color: colors.muted }]}>
-              Connect both devices to the same Wi-Fi or Tailscale network. On your PC, open Settings → Phones and sync → Pair a new phone.
+              Connect both devices to the same Wi-Fi, not mobile data, or to the same Tailscale network. On your PC, open Settings → Phones and sync → Pair a new phone.
             </Text>
             <Text style={[styles.detail, { color: colors.muted }]}>Scan the QR code to get the PC address and its certificate. Pairing is optional.</Text>
             {cameraMessage && <Text accessibilityRole="alert" style={{ color: colors.danger }}>{cameraMessage}</Text>}

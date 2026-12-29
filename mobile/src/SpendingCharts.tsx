@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
-import { monthLabel } from "../core/src/periods";
+import { monthBounds, monthLabel } from "../core/src/periods";
 import { useDisplayMoney } from "./CurrencyWarning";
 import { spendingScale, type monthlyCashFlow, type SpendingAnalysis } from "./spendingAnalysis";
 import { useThemeColors } from "./theme";
@@ -185,6 +185,7 @@ export function CashFlow({ rows }: { rows: ReturnType<typeof monthlyCashFlow> })
   const { money } = useDisplayMoney();
   const [selected, setSelected] = useState<string | null>(null);
   const active = rows.find(row => row.month === selected) ?? rows[rows.length - 1];
+  const last = rows[rows.length - 1].month;
   const values = rows.map(row => row.net ?? 0);
   const high = Math.max(0, ...values);
   const low = Math.min(0, ...values);
@@ -194,7 +195,9 @@ export function CashFlow({ rows }: { rows: ReturnType<typeof monthlyCashFlow> })
 
   return (
     <Panel title="Net cash flow">
-      <Text style={[styles.caption, { color: colors.muted }]}>Income less spending · last six months through today</Text>
+      <Text style={[styles.caption, { color: colors.muted }]}>
+        Income less spending · six months {last === monthBounds("current").start.slice(0, 7) ? "through today" : `to ${monthLabel(last)}`}
+      </Text>
       <View style={styles.bars}>
         {rows.map(({ month, net }) => {
           const chosen = month === active.month;

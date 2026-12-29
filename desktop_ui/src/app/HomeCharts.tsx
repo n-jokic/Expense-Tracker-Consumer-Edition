@@ -37,7 +37,7 @@ export function HomeCharts({ client, period = 'current', cashFlow, monthPlan }: 
 
   return (
     <section aria-label="Home charts">
-      {charts && <p className="muted">Budgets and charts for {coveredDates(charts.period)}</p>}
+      {charts && <p className="muted">Spending by category and budgets for {coveredDates(charts.period)}</p>}
       <div className="home-plots">
         {cashFlow}
         {error ? <ErrorState message={error} /> : charts

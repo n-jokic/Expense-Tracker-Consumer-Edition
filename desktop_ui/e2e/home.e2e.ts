@@ -153,7 +153,7 @@ test('home names the dates and the budget behind its numbers', async ({ page }) 
   await page.getByLabel('Period type').selectOption('year');
   await page.getByLabel('Year').fill('2024');
   await expect(dates).toHaveText('1 Jan 2024 – 31 Dec 2024');
-  await expect(page.getByText('Budgets and charts for 1 Jan 2024 – 31 Dec 2024')).toBeVisible();
+  await expect(page.getByText('Spending by category and budgets for 1 Jan 2024 – 31 Dec 2024')).toBeVisible();
   await page.getByLabel('Period type').selectOption('month');
   await page.getByLabel('Month', { exact: true }).fill('2024-02');
   await expect(dates).toHaveText('1 Feb 2024 – 29 Feb 2024');

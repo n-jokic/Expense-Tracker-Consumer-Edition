@@ -4,6 +4,10 @@ recurring_fixtures.py -- pin recurring board dedup + due status for TS.
 Covers _unlogged_templates (rec_template_id hit, recurring-flagged
 legacy fallback, manual-row exclusion, start_month gating) and the
 due-status labels incl. month-length clamping (due_day=31 in June).
+
+"board" holds synced rows of a real database and the states that the Plan
+page of the PC (services/recurring_commands.list_recurring) gives them on
+several days. The phone must give the same states from the same rows.
 """
 from __future__ import annotations
 
@@ -15,9 +19,14 @@ from pathlib import Path  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT))
-os.environ.setdefault('EXPENSE_TRACKER_DATA_DIR',
-                      str(ROOT / 'data' / '_golden_tmp' / 'rec_probe'))
-(ROOT / 'data' / '_golden_tmp' / 'rec_probe').mkdir(parents=True, exist_ok=True)
+_TMP = ROOT / 'data' / '_golden_tmp' / 'rec_probe'
+_TMP.mkdir(parents=True, exist_ok=True)
+os.environ['EXPENSE_TRACKER_DATA_DIR'] = str(_TMP)
+os.environ['DB_PATH'] = str(_TMP / 'recurring_fixture.db')
+os.environ['BACKUP_DIR'] = str(_TMP / 'backups')
+os.environ['EXPENSE_TRACKER_DB_KEY'] = (
+    "4e6f5a7c9b1d3e5f7a9c1b3d5f7e9a1c3b5d7f9e1a3c5b7d9f1e3a5c7b9d1f3e"
+)
 
 import pandas as pd  # noqa: E402
 
@@ -45,6 +54,64 @@ EXPENSES = [
     ("2026-06-04", None, "Power", 80.0, False),           # NOT flagged -> ignored
     ("2025-06-05", "r6", "Mobile", 25.0, True),           # wrong month
 ]
+
+
+# id, description, amount, currency, amount_eur, due_day, start_month, active, is_deleted
+BOARD_BILLS = [
+    ("b-rent", "Rent", 900.0, "EUR", 900.0, 1, None, True, False),
+    ("b-end", "Insurance", 60.0, "EUR", 60.0, 31, None, True, False),
+    ("b-usd", "Hosting", 10.0, "USD", 8.0, 15, "", True, False),
+    ("b-any", "Water", 20.0, "EUR", 20.0, None, None, True, False),
+    ("b-later", "Gym", 30.0, "EUR", 30.0, 29, "2028-02", True, False),
+    ("b-removed", "Old phone", 25.0, "EUR", 25.0, 10, None, False, False),
+    ("b-deleted", "Magazine", 5.0, "EUR", 5.0, 10, None, True, True),
+]
+
+# id, date, description, amount_eur, rec_template_id, recurring, is_deleted
+BOARD_EXPENSES = [
+    ("x-1", "2026-06-01", "Rent June", 950.0, "b-rent", True, False),
+    ("x-2", "2026-06-10", " insurance ", 60.0, None, True, False),   # before links existed
+    ("x-3", "2026-06-10", "Water", 20.0, None, False, False),        # typed by hand
+    ("x-4", "2026-06-15", "Hosting", 8.0, "b-usd", True, True),      # deleted: open again
+    ("x-5", "2026-05-31", "Water", 20.0, "b-any", True, False),      # another month
+    ("x-6", "2028-02-29", "Insurance", 60.0, "b-end", True, False),
+    ("x-7", "2028-02-01", "Gym", 30.0, "b-later", True, False),
+    ("x-8", "2026-06-05", "Magazine", 5.0, "b-deleted", True, False),
+]
+
+BOARD_DAYS = ["2026-06-15", "2026-06-16", "2026-06-30", "2026-12-31", "2027-02-28",
+              "2028-01-31", "2028-02-28", "2028-02-29", "2028-03-01"]
+
+
+def build_board() -> dict:
+    import db
+    from services.recurring_commands import list_recurring
+    from sync_core import snapshot
+    db.init_db()
+    if db.username_exists("rec_fx_user"):
+        db.delete_user_account(db.get_user_by_username("rec_fx_user")["id"])
+    uid = db.create_user("rec_fx_user", "recfx@example.com", "x", "FX")
+    with db.get_session() as s:
+        for rid, text, amount, currency, eur, due_day, start, active, deleted in BOARD_BILLS:
+            s.add(db.Recurring(id=rid, user_id=uid, category="Housing & Utilities",
+                               description=text, amount=amount, currency=currency,
+                               amount_eur=eur, due_day=due_day, start_month=start,
+                               active=active, is_deleted=deleted))
+        for eid, day, text, eur, link, flagged, deleted in BOARD_EXPENSES:
+            s.add(db.Expense(id=eid, user_id=uid, date=date.fromisoformat(day),
+                             category="Housing & Utilities", subcategory="",
+                             description=text, amount=eur, currency="EUR",
+                             amount_eur=eur, rec_template_id=link,
+                             recurring=flagged, is_deleted=deleted))
+    rows, _truncated = snapshot(uid)
+    days = {day: {item["id"]: [item["state"], item["due_date"] and item["due_date"].isoformat()]
+                  for item in list_recurring(uid, date.fromisoformat(day))["items"]}
+            for day in BOARD_DAYS}
+    db.delete_user_account(uid)
+    volatile = ("user_id", "created_at", "updated_at")
+    return {"days": days, "snapshot": {
+        table: [{k: v for k, v in row.items() if k not in volatile} for row in rows[table]]
+        for table in ("expenses", "recurring")}}
 
 
 def build_document() -> dict:
@@ -75,6 +142,7 @@ def build_document() -> dict:
         "unlogged_ids": unlogged_ids,
         "started_ids": started_ids,
         "due_cases": due_cases,
+        "board": build_board(),
     }
 
 

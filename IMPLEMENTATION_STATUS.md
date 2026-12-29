@@ -525,6 +525,12 @@ still open (NJO-18, S3), and the loan editor changes the principal. The details 
 the place on the PC instead. The editors in Activity did not change. Checked in
 `mobile/core/test/wealthDetails.test.ts` and in a browser simulation with a real PC
 sync API, not on a phone (NJO-18).
+Since NJO-105 Plan on the phone shows the recurring bills of the current month,
+read-only and offline: overdue, due, logged, or not started yet. The states follow the
+rules of the PC, checked against states recorded from the PC code
+(`protocol/golden/recurring.json`, `mobile/core/test/recurringBills.test.ts`). A bill
+that was removed on the PC is left out. Logging and changing a bill stay on the PC.
+Checked in a browser simulation with a real PC sync API, not on a phone (NJO-18).
 
 ### NJO-14: action coverage of the savings page
 

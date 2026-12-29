@@ -57,7 +57,7 @@ describe('HomeCharts', () => {
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Spending by category' })).toBeInTheDocument());
     expect(mock).toHaveBeenCalledWith('current');
 
-    expect(screen.getByText('Budgets and charts for 1 Sep 2026 – 30 Sep 2026')).toBeInTheDocument();
+    expect(screen.getByText('Spending by category and budgets for 1 Sep 2026 – 30 Sep 2026')).toBeInTheDocument();
     // Sparkline KPI cards (income green, expenses red).
     expect(screen.getByRole('img', { name: 'Income daily trend: 3 points between €80.00 and €120.00' })).toBeInTheDocument();
     expect(screen.getByRole('img', { name: 'Expenses daily trend: 3 points between €20.00 and €60.00' })).toBeInTheDocument();

@@ -1,6 +1,7 @@
 /**
  * Local ledger contract and dependency-free test store.
  */
+import type { RecurringRow } from "../core/src/merge.ts";
 
 export type Account = { id: string; name: string };
 
@@ -22,6 +23,11 @@ export type Expense = {
   /** Trip link (sync wire: expenses.trip_id); null = unlinked. Local-only
    *  storage detail — the push layer sends it only when set (pushmap.ts). */
   tripId?: string | null;
+  /** The recurring bill of the PC that this expense pays. "" = none, null or undefined =
+   *  not known yet. Only for reading: it is never sent. */
+  recTemplateId?: string | null;
+  /** The PC logged it from a recurring bill. Only for reading, like recTemplateId. */
+  recurring?: boolean;
 };
 
 export type Income = {
@@ -69,6 +75,9 @@ export type Holding = {
   quantity?: number | null;
 };
 
+/** A recurring bill, made and changed only on the PC. */
+export type RecurringBill = RecurringRow;
+
 export interface LocalStore {
   getAccount(): Promise<Account | null>;
   putAccount(account: Account): Promise<void>;
@@ -81,7 +90,7 @@ export interface LocalStore {
 
   /** History editing (r13): full replace by id; hard delete is local-only. */
   updateExpense(e: Expense): Promise<void>;
-  /** Marks unknown notes and subcategories as empty. Only right after a complete
+  /** Marks unknown notes, subcategories and bill links as empty. Only right after a complete
    *  snapshot: what it did not contain is not on the PC. */
   settleExpenseDetails(): Promise<void>;
   deleteExpense(id: string): Promise<void>;
@@ -104,6 +113,7 @@ export interface LocalStore {
     accounts?: TermAccount[];
     loans?: Loan[];
     holdings?: Holding[];
+    recurring?: RecurringBill[];
   }): Promise<void>;
 
   /** Server remapped a record id at create time; rename locally to match. */
@@ -120,6 +130,10 @@ export interface LocalStore {
   addHolding(h: Holding): Promise<void>;
   updateHolding(h: Holding): Promise<void>;
   deleteHolding(id: string): Promise<void>;
+
+  /** The recurring bills of the PC. Only a sync changes them. */
+  listRecurring(): Promise<RecurringBill[]>;
+  deleteRecurring(id: string): Promise<void>;
 }
 
 /** Process-lifetime test double. Production uses SQLiteStore. */
@@ -162,7 +176,7 @@ export class MemoryStore implements LocalStore {
     return Promise.resolve();
   }
   settleExpenseDetails(): Promise<void> {
-    this.expenses = this.expenses.map((e) => ({ ...e, subcategory: e.subcategory ?? "", notes: e.notes ?? "" }));
+    this.expenses = this.expenses.map((e) => ({ ...e, subcategory: e.subcategory ?? "", notes: e.notes ?? "", recTemplateId: e.recTemplateId ?? "" }));
     return Promise.resolve();
   }
   deleteExpense(id: string): Promise<void> {
@@ -220,6 +234,7 @@ export class MemoryStore implements LocalStore {
     accounts?: TermAccount[];
     loans?: Loan[];
     holdings?: Holding[];
+    recurring?: RecurringBill[];
   }): Promise<void> {
     const put = <T extends { id: string }>(arr: T[], row: T): void => {
       const i = arr.findIndex((x) => x.id === row.id);
@@ -232,6 +247,15 @@ export class MemoryStore implements LocalStore {
     for (const a of rows.accounts ?? []) put(this.accountsList, a);
     for (const l of rows.loans ?? []) put(this.loanList, l);
     for (const h of rows.holdings ?? []) put(this.holdingList, h);
+    for (const b of rows.recurring ?? []) put(this.recurringList, b);
+  }
+  private recurringList: RecurringBill[] = [];
+  async listRecurring(): Promise<RecurringBill[]> {
+    return [...this.recurringList];
+  }
+  deleteRecurring(id: string): Promise<void> {
+    this.recurringList = this.recurringList.filter((x) => x.id !== id);
+    return Promise.resolve();
   }
   private loanList: Loan[] = [];
   async listLoans(): Promise<Loan[]> {

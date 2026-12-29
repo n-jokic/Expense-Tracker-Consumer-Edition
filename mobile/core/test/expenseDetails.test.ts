@@ -31,20 +31,20 @@ function phoneV3(paired: boolean) {
 }
 const old = { id: "e1", amountEur: 85, currency: "USD", category: "Groceries", description: "Shop", createdAt: "2026-01-10", tripId: "trip-1" };
 /** An expense in USD from before the original amount was stored. */
-const migrated = { ...old, amount: null };
+const migrated = { ...old, amount: null, recurring: false };
 
 for (const paired of [true, false]) {
   test(`an update of a ${paired ? "paired" : "never paired"} phone keeps the expense and the queue`, async () => {
     const { file, db, store, open } = phoneV3(paired);
     await open();
-    const details = paired ? { subcategory: null, notes: null } : { subcategory: "", notes: "" };
+    const details = paired ? { subcategory: null, notes: null, recTemplateId: null } : { subcategory: "", notes: "", recTemplateId: "" };
     assert.deepEqual(await store.listExpenses(), [{ ...migrated, ...details }]);
     const { outbox, cursor } = await makeSyncStateStore(new SQLiteKV(db)).load();
     assert.deepEqual(outbox.toJSON(), [{ table: "expenses", id: "e1", fields: { description: "Shop" }, base: "T1" }]);
     assert.equal(cursor, paired ? "T1" : null);
     await open(); // the next start changes nothing
     assert.deepEqual(await store.listExpenses(), [{ ...migrated, ...details }]);
-    assert.equal(file.prepare("PRAGMA user_version").get()!.user_version, 6);
+    assert.equal(file.prepare("PRAGMA user_version").get()!.user_version, 7);
   });
 }
 
@@ -52,7 +52,7 @@ test("an update that stopped halfway is completed at the next start", async () =
   const { file, store, open } = phoneV3(false);
   file.exec("ALTER TABLE expenses ADD COLUMN subcategory TEXT");
   await open();
-  assert.deepEqual(await store.listExpenses(), [{ ...migrated, subcategory: "", notes: "" }]);
+  assert.deepEqual(await store.listExpenses(), [{ ...migrated, subcategory: "", notes: "", recTemplateId: "" }]);
 });
 
 test("a complete snapshot fills the unknown details and keeps a queued edit", async () => {
@@ -60,12 +60,12 @@ test("a complete snapshot fills the unknown details and keeps a queued edit", as
   await open();
   await store.addExpense({ ...old, id: "only-here", notes: null });
   const row = { id: "e1", date: "2026-01-10", category: "Groceries", subcategory: "Groceries", description: "PC", amount_eur: 85,
-                currency: "USD", notes: "Line 1\nLine 2", trip_id: "trip-1" };
+                currency: "USD", notes: "Line 1\nLine 2", trip_id: "trip-1", rec_template_id: "r1", recurring: true };
   await applySnapshotRows(store, { expenses: [row] }, [{ table: "expenses", id: "e1", fields: { description: "Phone" } }]);
   await store.settleExpenseDetails();
   assert.deepEqual(await store.listExpenses(), [
-    { ...migrated, description: "Phone", subcategory: "Groceries", notes: "Line 1\nLine 2" },
-    { ...migrated, id: "only-here", subcategory: "", notes: "" },
+    { ...migrated, description: "Phone", subcategory: "Groceries", notes: "Line 1\nLine 2", recTemplateId: "r1", recurring: true },
+    { ...migrated, id: "only-here", subcategory: "", notes: "", recTemplateId: "" },
   ]);
 });
 

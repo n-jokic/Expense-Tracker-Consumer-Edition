@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import * as LocalAuthentication from "expo-local-authentication";
 import { AppState } from "react-native";
 
-import type { Account, Expense, Holding, Income, LocalStore, Loan, SavingsEntry, TermAccount } from "./store";
+import type { Account, Expense, Holding, Income, LocalStore, Loan, RecurringBill, SavingsEntry, TermAccount } from "./store";
 import { openDevicePersistence } from "./devicePersistence";
 import { saveNewEntry, saveOutbox } from "./entrySave";
 import type { TransactionalDatabase } from "./sqliteStore";
@@ -36,6 +36,7 @@ export type AppProviderValue = {
   accounts: TermAccount[];
   loans: Loan[];
   holdings: Holding[];
+  recurring: RecurringBill[];
   loading: boolean;
   startupError: string | null;
   error: string | null;
@@ -99,6 +100,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [accounts, setAccounts] = useState<TermAccount[]>([]);
   const [loans, setLoans] = useState<Loan[]>([]);
   const [holdings, setHoldings] = useState<Holding[]>([]);
+  const [recurring, setRecurring] = useState<RecurringBill[]>([]);
   const [loading, setLoading] = useState(true);
   const [startupError, setStartupError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -122,19 +124,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const clearSensitiveState = useCallback(() => {
     setAccount(null); setExpenses([]); setIncomes([]); setSavings([]);
-    setAccounts([]); setLoans([]); setHoldings([]); setBootstrap(null);
+    setAccounts([]); setLoans([]); setHoldings([]); setRecurring([]); setBootstrap(null);
     setConflicts([]); setRejected([]); setSyncInfo(null); setPullInfo(null);
   }, []);
 
   const refreshLedger = useCallback(async () => {
     if (!store || unlockStateRef.current !== "unlocked") return;
     try {
-      const [e, i, s, a, l, h] = await Promise.all([
+      const [e, i, s, a, l, h, r] = await Promise.all([
         store.listExpenses(), store.listIncomes(), store.listSavings(),
-        store.listAccounts(), store.listLoans(), store.listHoldings(),
+        store.listAccounts(), store.listLoans(), store.listHoldings(), store.listRecurring(),
       ]);
       if (unlockStateRef.current !== "unlocked") return;
-      setExpenses(e); setIncomes(i); setSavings(s); setAccounts(a); setLoans(l); setHoldings(h);
+      setExpenses(e); setIncomes(i); setSavings(s); setAccounts(a); setLoans(l); setHoldings(h); setRecurring(r);
       setError(null);
     } catch (e) { setError(message(e)); }
   }, [store]);
@@ -270,7 +272,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
    *  original amount is unknown only for an expense that is not in EUR. */
   const syncFrom = useCallback(async () => {
     const rows = await store?.listExpenses() ?? [];
-    return rows.some((row) => row.notes == null || row.amount == null) ? null : cursorRef.current;
+    return rows.some((row) => row.notes == null || row.amount == null || row.recTemplateId == null) ? null : cursorRef.current;
   }, [store]);
 
   const rememberCursor = useCallback(async (cursor: string | null) => {
@@ -346,6 +348,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       store: exposed ? store : null, account: exposed ? account : null,
       expenses: exposed ? expenses : [], incomes: exposed ? incomes : [], savings: exposed ? savings : [],
       accounts: exposed ? accounts : [], loans: exposed ? loans : [], holdings: exposed ? holdings : [],
+      recurring: exposed ? recurring : [],
       loading, startupError, error, locked: unlockState === "locked", unlockState, biometricAvailable, biometricEnabled,
       syncUrl, syncCode, setSyncUrl, setSyncCode, syncToken: exposed ? syncToken : null,
       bootstrap: exposed ? bootstrap : null, syncBusy, lastSyncAt,
@@ -353,6 +356,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
       pullInfo: exposed ? pullInfo : null, refreshLedger, retryUnlock, toggleBiometric, createAccount, queue, saveNew, loadDraft, keepDraft,
       pair: pairAction, sync: pull, resolveConflict: resolve,
     };
-  }, [account, accounts, biometricAvailable, biometricEnabled, bootstrap, conflicts, createAccount, error, expenses, holdings, incomes, keepDraft, lastSyncAt, loadDraft, loading, loans, pairAction, pending, pull, pullInfo, queue, refreshLedger, rejected, resolve, retryUnlock, saveNew, savings, startupError, store, syncBusy, syncCode, syncError, syncInfo, syncToken, syncUrl, toggleBiometric, unlockState]);
+  }, [account, accounts, biometricAvailable, biometricEnabled, bootstrap, conflicts, createAccount, error, expenses, holdings, incomes, keepDraft, lastSyncAt, loadDraft, loading, loans, pairAction, pending, pull, pullInfo, queue, recurring, refreshLedger, rejected, resolve, retryUnlock, saveNew, savings, startupError, store, syncBusy, syncCode, syncError, syncInfo, syncToken, syncUrl, toggleBiometric, unlockState]);
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 }
