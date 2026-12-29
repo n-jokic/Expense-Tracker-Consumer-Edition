@@ -26,7 +26,7 @@ savings flows, market-price fetching.
 | **revolut** | `"Started Date"` in lower-cased headers | `"Amount"` (pos 5) | `"Currency"` | `"Started Date"` |
 | **n26** | `"Amount (EUR)"` anywhere | first column with `"amount"` | hardcoded `"EUR"` | `"Date"` |
 | **wise** | `"Source amount"` / `"Source currency"` | `"Source amount (after fees)"` → `"Amount"` | `"Source currency"` | `"Date"` |
-| **generic** | fallback | first header with `amount`, `value`, `debit`, `credit`, `sum`, `total`, `iznos`, `betrag`, ... else last column | first `"currency"` else blank | first `"date"` else col 0 |
+| **generic** | fallback | separate debit and credit columns → credit minus debit; else first header with `amount`, `value`, `sum`, `total`, `iznos`, `betrag`, ...; else a single debit or credit column; else `ImportFileInvalid`. Never a balance (`Stanje`, `Saldo`, `Balance`) or a date column (NJO-133) | first `"currency"` else blank | first `"date"`, else `datum`, `buchungstag`, ..., else col 0 |
 | **pdf** | file extension `.pdf` | pdfplumber table / text parse | hardcoded EUR (see §5) | pdfplumber parse |
 
 * Upload widget (`render_bank_import_page`): `st.file_uploader(..., type=["csv","pdf"])`, 20 MB limit (`MAX_UPLOAD_MB`). In the Streamlit app, `maxUploadSize = 10` in `.streamlit/config.toml` stops the upload earlier, at 10 MB. The desktop route uses the 20 MB limit.

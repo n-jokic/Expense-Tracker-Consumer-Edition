@@ -192,6 +192,28 @@ def categorize_expense(description: str) -> tuple[str, str]:
 
 # ── Format detection & normalisation ────────────────
 
+# Header words of generic files (English, German, Serbian in both scripts),
+# matched on the lower-case name with "_" read as a space.
+_BALANCE_HEADER = re.compile(r"balan|saldo|stanje|kontostand|салдо|стање")
+_DATE_HEADER = re.compile(
+    r"(?<!up)date|datum|buchungstag|wertstellung|^valuta$|датум|^валута$")
+_DEBIT_HEADER = re.compile(
+    r"debit(?!or)|withdraw|\b(?:paid|money) out\b|soll|belast|lastschrift|"
+    r"ausgang|abgang|isplat|zaduž|zaduz|duguje|na teret|"
+    r"исплат|задуж|дугује|на терет")
+_CREDIT_HEADER = re.compile(
+    r"credit(?!or)|deposit|\b(?:paid|money) in\b|haben|gutschrift|"
+    r"eingang|zugang|uplat|odobren|potraž|potraz|u korist|"
+    r"уплат|одобрењ|потраж|у корист")
+_NOT_MONEY_HEADER = re.compile(
+    r"account|\bcard\b|limit|number|\bname|\btype\b|descr|"
+    r"kontonummer|\bkonto\b|(?<!sa )(?<!na )ra[čc]un|broj|naziv|svrha|opis|"
+    r"uplatila|uplatioc|(?<!са )(?<!на )рачун|број|назив|сврха|опис|уплатила|уплатиоц")
+_AMOUNT_HEADER = re.compile(
+    r"amount|value|sum|total|bedrag|betrag|umsatz|iznos|износ|"
+    r"kwota|montant")
+
+
 def detect_bank_format(df) -> str:
     cols = [c.lower() for c in df.columns]
     if "started date" in cols:
@@ -337,25 +359,64 @@ def normalize_bank_csv(df, bank_format: str):
 
         else:  # generic
             out = pd.DataFrame()
+            names = {c: str(c).lower().replace("_", " ") for c in df.columns}
+            balance = [c for c in names if _BALANCE_HEADER.search(names[c])]
+            dates = [c for c in names if _DATE_HEADER.search(names[c])]
+            numbers = {c: _to_numeric_locale(df[c]) for c in names
+                       if c not in balance and c not in dates}
+            # Columns that can hold money: no balance, no "Value date", no
+            # column with only text such as D/C flags, and for debit/credit
+            # no "Credit account" or "Svrha uplate" either.
+            money = [c for c in numbers
+                     if numbers[c].notna().any() or df[c].isna().all()]
+            sided = [c for c in money if not _NOT_MONEY_HEADER.search(names[c])]
+            debits = [c for c in sided if _DEBIT_HEADER.search(names[c])]
+            credits = [c for c in sided if _CREDIT_HEADER.search(names[c])]
+            debit_col = next((c for c in debits if c not in credits), None)
+            credit_col = next((c for c in credits if c not in debits), None)
+            plain = [c for c in money if c not in debits and c not in credits
+                     and _AMOUNT_HEADER.search(names[c])]
+
+            single = plain or debits or credits
+
+            if (debit_col is not None and credit_col is not None
+                    and (numbers[debit_col].notna().any()
+                         or numbers[credit_col].notna().any())):
+                debit = numbers[debit_col]
+                credit = numbers[credit_col]
+                # Some banks already write the debits with a minus. The
+                # majority decides, because a reversal has the other sign.
+                if (debit > 0).sum() >= (debit < 0).sum():
+                    debit = -debit
+                # An empty cell counts as 0; two empty cells stay empty.
+                amount = credit.add(debit, fill_value=0)
+            elif single:
+                amount = numbers[next((c for c in single if numbers[c].notna().any()),
+                                      single[0])]
+            else:
+                raise ImportFileInvalid({
+                    "code": "IMPORT_FILE_INVALID",
+                    "message": "Could not find an amount column with numbers. The file needs "
+                               "a column such as Amount, or separate columns "
+                               "such as Debit and Credit.",
+                    "details": None})
+
             date_col = next((c for c in df.columns if "date" in c.lower()),
-                            df.columns[0] if df.shape[1] else None)
+                            dates[0] if dates else df.columns[0])
             desc_col = next((c for c in df.columns
                              if any(x in c.lower() for x in ["desc", "payee", "merchant",
-                                                             "name", "detail"])),
-                            df.columns[1] if df.shape[1] > 1 else None)
-            amt_col = next((c for c in df.columns
-                            if any(a in c.lower() for a in ("amount", "value", "debit",
-                                                            "credit", "sum", "total",
-                                                            "bedrag", "betrag",
-                                                            "iznos", "kwota", "montant"))),
-                           df.columns[-1] if df.shape[1] else None)
+                                                             "name", "detail"])), None)
+            if desc_col is None:
+                # The second column, unless it is a date, a balance or an amount.
+                used = {date_col, *dates, *balance, *debits, *credits, *plain}
+                desc_col = next((c for c in df.columns[1:] if c not in used),
+                                next((c for c in df.columns if c not in used),
+                                     df.columns[1] if df.shape[1] > 1 else None))
             cur_col = next((c for c in df.columns if "currency" in c.lower()), None)
-            out["date"] = (_parse_date_series(df[date_col])
-                           if date_col else pd.Series(dtype=object))
+            out["date"] = _parse_date_series(df[date_col])
             out["description"] = (df[desc_col].fillna("").astype(str)
                                   if desc_col else pd.Series(dtype=object))
-            out["amount"] = (_to_numeric_locale(df[amt_col])
-                             if amt_col else pd.Series(dtype=object))
+            out["amount"] = amount
             out["currency"] = (_clean_currency(df[cur_col]) if cur_col
                                else pd.Series([""] * len(df)))
 

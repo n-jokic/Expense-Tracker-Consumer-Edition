@@ -14,7 +14,7 @@ import pytest
 
 from services import bank_import_commands
 from services.bank_import_commands import (
-    apply_bank_import, detect_bank_format, normalize_bank_csv, categorize_expense,
+    ImportFileInvalid, apply_bank_import, detect_bank_format, normalize_bank_csv, categorize_expense,
     _clean_currency, _to_eur_amount, _to_numeric_locale,
 )
 from pdf_import import _parse_amount_token
@@ -406,13 +406,128 @@ def test_generic_csv_currency_not_selected_as_amount():
     assert out.iloc[0]["amount"] == 10.00
 
 
-def test_generic_csv_falls_back_to_last_column_for_unknown_schema():
-    """Truly unknown schemas still fall back to the last column (unchanged)."""
+def test_generic_csv_without_amount_column_is_rejected():
+    """The last column is never guessed as the amount."""
     df = pd.DataFrame({
         "Date": ["2025-01-01", "2025-01-02"],
         "Payee": ["Lidl", "Shell"],
         "Stuff": ["10.00", "20.00"],
     })
-    out = normalize_bank_csv(df, "generic")
-    assert len(out) == 2
-    assert out.iloc[0]["amount"] == 10.00
+    with pytest.raises(ImportFileInvalid, match="amount column"):
+        normalize_bank_csv(df, "generic")
+
+
+# ── NJO-133: balance column, separate debit and credit columns ────────────────
+
+def _read(text):
+    df = bank_import_commands._read_csv_dataframe(text.encode("utf-8"))
+    return normalize_bank_csv(df, detect_bank_format(df))
+
+
+def test_balance_is_not_the_amount():
+    out = _read("Datum;Opis;Isplata;Uplata;Stanje\n"
+                "01.12.2026;LIDL SRBIJA;2.350,40;;97.649,60\n"
+                "02.12.2026;PLATA;;90.000,00;187.649,60\n")
+    assert out["amount"].tolist() == [-2350.40, 90000.0]
+    assert out["description"].tolist() == ["LIDL SRBIJA", "PLATA"]
+
+
+@pytest.mark.parametrize("header", [
+    "Datum;Opis;Isplata;Uplata;Stanje",
+    "Datum;Opis;Duguje;Potražuje;Saldo",
+    "Datum;Opis;Zaduženje;Odobrenje;Stanje",
+    "Датум;Опис;Исплата;Уплата;Стање",
+    "Date;Description;Debit;Credit;Balance",
+    "Date;Description;Debit Amount;Credit Amount;Running balance",
+    "Date;Description;Paid out;Paid in;Balance",
+    "date;description;money_out;money_in;running_balance",
+    "Date;Description;Withdrawals;Deposits;Balance",
+    "Buchungstag;Verwendungszweck;Soll;Haben;Saldo",
+    "Buchungstag;Verwendungszweck;Belastung;Gutschrift;Kontostand",
+    "Datum;Text;Ausgang;Eingang;Saldo",
+    "Datum;Opis;Isplata sa računa;Uplata na račun;Stanje",
+])
+@pytest.mark.parametrize("empty", ["", "0,00"])
+@pytest.mark.parametrize("order", [(0, 1, 2, 3, 4), (0, 1, 3, 2, 4),
+                                   (4, 0, 1, 2, 3), (0, 4, 1, 2, 3)])
+def test_debit_and_credit_columns(header, empty, order):
+    lines = [header.split(";"),
+             ["01.12.2026", "Shop", "2.350,40", empty, "97.649,60"],
+             ["02.12.2026", "Salary", empty, "90.000,00", "187.649,60"]]
+    out = _read("\n".join(";".join(line[i] for i in order) for line in lines))
+    assert out["amount"].tolist() == [-2350.40, 90000.0]
+    assert out["description"].tolist() == ["Shop", "Salary"]
+    assert out["date"].tolist() == [date(2026, 12, 1), date(2026, 12, 2)]
+
+
+def test_debits_that_already_have_a_minus_stay_negative():
+    out = _read("Date;Description;Debit;Credit\n"
+                "2026-12-01;Shop;-12,50;\n2026-12-02;Salary;;900,00\n")
+    assert out["amount"].tolist() == [-12.5, 900.0]
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+def test_reversed_debit_has_the_other_sign(sign):
+    out = _read("Date;Description;Debit;Credit\n"
+                f"2026-12-01;Shop;{sign * 10};\n2026-12-02;Cafe;{sign * 20};\n"
+                f"2026-12-03;Refund;{sign * -5};\n")
+    assert out["amount"].tolist() == [-10.0, -20.0, 5.0]
+
+
+def test_row_without_debit_and_credit_is_dropped():
+    out = _read("Date;Description;Debit;Credit;Balance\n"
+                "2026-12-01;Opening balance;;;500,00\n"
+                "2026-12-02;Shop;12,50;;487,50\n")
+    assert out["amount"].tolist() == [-12.5]
+
+
+@pytest.mark.parametrize("header", [
+    "Stanje;Datum;Opis;Iznos", "Datum;Saldo;Opis;Betrag",
+    "Date;Total balance;Description;Amount",
+    "Date;Value date;Description;Amount",
+    "Datum;Svrha uplate;Račun zaduženja;Iznos",
+    "Date;Debit account;Credit account;Amount",
+    "Date;Description;Debit/Credit;Amount",
+])
+def test_other_columns_are_not_the_amount(header):
+    names = header.split(";")
+    row = ["01.12.2026" if n in ("Datum", "Date", "Value date")
+           else "-12,50" if n in ("Iznos", "Betrag", "Amount")
+           else "777,00" for n in names]
+    out = _read(header + "\n" + ";".join(row) + "\n")
+    assert out["amount"].tolist() == [-12.5]
+
+
+@pytest.mark.parametrize("text, amounts", [
+    # The layout of a DKB export: "Umsatztyp" holds text, not an amount.
+    ("Buchungsdatum;Wertstellung;Status;Zahlungspflichtige*r;Zahlungsempfänger*in;"
+     "Verwendungszweck;Umsatztyp;Betrag (€);Kundenreferenz\n"
+     "01.12.26;01.12.26;Gebucht;A;Shop;Einkauf;Ausgang;-12,50;\n", [-12.5]),
+    ("Date;Description;Amount;Debit;Credit\n"
+     "2026-12-01;Shop;-12,50;D;\n2026-12-02;Refund;50,00;;C\n", [-12.5, 50.0]),
+    ("Date;Description;Amount;Debit;Credit\n2026-12-01;Shop;-12,50;;\n", [-12.5]),
+    ("Date;Description;Debit currency;Credit currency;Amount\n"
+     "2026-12-01;Shop;EUR;EUR;-12,50\n", [-12.5]),
+    ("Datum;Name;Lastschrifttyp;Gutschriftsart;Betrag\n"
+     "01.12.2026;Shop;Basis;Keine;-12,50\n", [-12.5]),
+    ("Datum;Name;Umsatz;Betrag\n01.12.2026;Shop;;-12,50\n", [-12.5]),
+    ("Date;Description;Debit;Credit limit\n2026-12-01;Shop;12,50;1000\n", [12.5]),
+    ("Datum;Opis;Isplata;Uplata;Stanje\n01.12.2026;Shop;12,50;;500,00\n", [-12.5]),
+])
+def test_amount_columns_must_hold_numbers(text, amounts):
+    assert _read(text)["amount"].tolist() == amounts
+
+
+def test_file_with_only_a_header_has_no_rows():
+    assert _read("Date;Description;Amount\n").empty
+
+
+@pytest.mark.parametrize("balance", ["Stanje", "Saldo", "Balance", "Running balance"])
+def test_file_with_only_a_balance_is_rejected(balance):
+    with pytest.raises(ImportFileInvalid, match="amount column"):
+        _read(f"Date;Description;{balance}\n2026-12-01;Shop;500,00\n")
+
+
+def test_single_debit_column_keeps_its_values():
+    out = _read("Datum;Opis;Isplata;Stanje\n01.12.2026;Shop;12,50;500,00\n")
+    assert out["amount"].tolist() == [12.5]
