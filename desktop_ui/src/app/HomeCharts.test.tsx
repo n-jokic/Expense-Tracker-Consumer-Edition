@@ -15,7 +15,7 @@ const data: HomeChartsResponse = {
     { category: 'Other', amount_eur: 75 },
   ],
   budget_vs_actual: [
-    { category: 'Groceries', budget_eur: 100, actual_eur: 120, status: 'over' },
+    { category: 'Groceries', budget_eur: 100, actual_eur: 120, status: 'over', budget_months: 3 },
   ],
   monthly_trend: [
     { month: '2026-07', income_eur: 2000, expenses_eur: 1500, savings_eur: 100 },
@@ -90,6 +90,22 @@ describe('HomeCharts', () => {
     expect(table.querySelectorAll('tbody tr')).toHaveLength(2);
     expect(screen.getByText('45.00 EUR')).toBeInTheDocument();
     expect(screen.getByText('€11.25')).toBeInTheDocument();
+  });
+
+  it('says how many months have a budget when some have none', async () => {
+    const row = { category: 'Fun', budget_eur: 50, actual_eur: 10, status: 'on_track' as const };
+    render(<HomeCharts client={clientWith(vi.fn().mockResolvedValue({
+      ...data,
+      budget_vs_actual: [
+        ...data.budget_vs_actual, { ...row, budget_months: 1 }, { ...row, category: 'Travel', budget_months: 2 },
+        { ...row, category: 'Gifts', budget_eur: 0, budget_months: 0 },
+      ],
+    }))} />);
+
+    await screen.findByText('1 of 3 months has a budget');
+    expect(screen.getAllByText(/of 3 months/).map((note) => note.textContent)).toEqual([
+      '1 of 3 months has a budget', '2 of 3 months have a budget',
+    ]);
   });
 
   it('requests the configured period', async () => {

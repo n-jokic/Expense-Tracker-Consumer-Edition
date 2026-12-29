@@ -39,7 +39,7 @@ export function HomeCharts({ client, period = 'current' }: { client: ApiClient; 
   if (error) return <ErrorState message={error} />;
   if (!charts) return <LoadingState message="Loading charts…" />;
 
-  const trend = charts.monthly_trend;
+  const trend = charts.monthly_trend; // one row for each month of the period
   // Client-derived: cumulative net cash flow = running (income − expenses − savings).
   const cumulative = trend.reduce<Array<{ month: string; value: number }>>((acc, row) => {
     const previous = acc.length > 0 ? acc[acc.length - 1].value : 0;
@@ -70,7 +70,12 @@ export function HomeCharts({ client, period = 'current' }: { client: ApiClient; 
                   <span className="bar" aria-hidden="true">
                     <i style={{ width: `${row.budget_eur > 0 ? Math.min(100, row.actual_eur / row.budget_eur * 100) : 0}%` }} />
                   </span>
-                  <span className="muted">{row.budget_eur > 0 ? `${fromEur(row.actual_eur)} of ${fromEur(row.budget_eur)}` : `${fromEur(row.actual_eur)}, no budget`}</span>
+                  <span className="muted">
+                    {row.budget_eur > 0 ? `${fromEur(row.actual_eur)} of ${fromEur(row.budget_eur)}` : `${fromEur(row.actual_eur)}, no budget`}
+                    {row.budget_eur > 0 && row.budget_months < trend.length && (
+                      <><br /><small>{`${row.budget_months} of ${trend.length} months ${row.budget_months === 1 ? 'has' : 'have'} a budget`}</small></>
+                    )}
+                  </span>
                 </li>
               ))}
             </ul>
