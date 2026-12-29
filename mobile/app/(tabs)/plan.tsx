@@ -4,11 +4,13 @@ import { ScrollView, StyleSheet, Text, View } from "react-native";
 import { useApp } from "../../src/AppProvider";
 import { budgetMonth, budgetSource } from "../../core/src/budgets.ts";
 import { pyRound } from "../../core/src/money.ts";
-import { monthBounds, monthLabel, shiftMonth } from "../../core/src/periods.ts";
+import { dayLabel, monthBounds, monthLabel, parseDate, shiftMonth } from "../../core/src/periods.ts";
+import { recurringBills } from "../../core/src/recurring.ts";
 import { CurrencyWarning, useDisplayMoney } from "../../src/CurrencyWarning";
 import { budgetsRefreshed } from "../../src/syncText";
 import { useThemeColors } from "../../src/theme";
 import { Bar, Button, Panel, Row } from "../../src/ui";
+import { wealthSource } from "../../src/wealthDetails";
 
 const NO_BUDGETS = {
   unpaired: "Budgets are set on the PC, and this phone is not paired with one. Pair it in Settings to see them here.",
@@ -18,8 +20,8 @@ const NO_BUDGETS = {
 
 export default function PlanScreen() {
   const colors = useThemeColors();
-  const { bootstrap, expenses, lastSyncAt, savings, syncToken } = useApp();
-  const { money } = useDisplayMoney();
+  const { bootstrap, expenses, lastSyncAt, recurring, savings, syncToken } = useApp();
+  const { expenseMoney, money } = useDisplayMoney();
   const goals = new Map<string, number>();
   for (const row of savings) goals.set(row.goalName, (goals.get(row.goalName) ?? 0) + row.amountEur);
   const travelBudget = Number(bootstrap?.settings.travel_budget ?? 0);
@@ -34,10 +36,33 @@ export default function PlanScreen() {
   })), month, current);
   const refreshed = bootstrap && budgetsRefreshed(bootstrap.server_time, Date.now());
   const leftText = (left: number) => left < 0 ? `${money(-left)} over` : `${money(left)} left`;
+  const today = parseDate("today");
+  const bills = recurringBills(recurring, expenses.map((row) => ({
+    date: row.createdAt.slice(0, 10), rec_template_id: row.recTemplateId, description: row.description,
+    amount_eur: row.amountEur, recurring: row.recurring,
+  })), today);
+  const billNote = ({ state, dueDate, start_month }: typeof bills[number]) =>
+    state === "upcoming" ? `Starts in ${monthLabel(start_month!)}`
+      : state === "logged" ? "Logged this month"
+        : dueDate === null ? "Due this month, without a due day"
+          : dueDate === today ? "Due today"
+            : `${state === "overdue" ? "Overdue since" : "Due"} ${dayLabel(dueDate)}`;
 
   return (
     <ScrollView contentContainerStyle={[styles.page, { backgroundColor: colors.background }]}>
       <CurrencyWarning />
+      <Panel title="Recurring bills">
+        {bills.map((bill) => (
+          <Row key={bill.id} name={bill.description || bill.category || "Bill"} note={billNote(bill)} value={expenseMoney({ ...bill, amountEur: bill.amount_eur })}
+               tone={bill.state === "overdue" ? "danger" : bill.state === "due" ? undefined : "muted"} />
+        ))}
+        <Text style={{ color: colors.muted }}>
+          {bills.length > 0 ? "To log or change a bill, use the PC: Plan, then Recurring. An expense typed on this phone does not count as a logged bill."
+            : syncToken === null ? "Recurring bills are set on the PC, and this phone is not paired with one. Pair it in Settings to see them here."
+              : "This phone has no active recurring bills. They are set on the PC, under Plan, then Recurring, and come with the next sync."}
+        </Text>
+        {bills.length > 0 && <Text style={{ color: colors.muted }}>Source: {wealthSource(syncToken !== null, false, lastSyncAt, Date.now())}</Text>}
+      </Panel>
       <Panel title="Budgets">
         {source === "known" && (
           <>
