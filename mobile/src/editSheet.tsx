@@ -16,11 +16,13 @@ import type { Expense } from "./store";
 import { useThemeColors } from "./theme";
 import { Button } from "./ui";
 
+const TABLES = { expense: "expenses", income: "income", savings: "savings", account: "savings_accounts", loan: "loans", holding: "holdings" };
+
 /** The sheet that edits or deletes one stored record. It opens over the current
  *  screen, so that screen keeps its position and its filters. */
 export function useEditSheet() {
   const colors = useThemeColors();
-  const { store, expenses, incomes, savings, accounts, loans, holdings, refreshLedger, saveChange, bootstrap, pending } = useApp();
+  const { store, expenses, incomes, savings, accounts, loans, holdings, refreshLedger, saveChange, newIds, bootstrap, pending } = useApp();
   const categories = bootstrap?.taxonomy.categories ?? [];
   const [editing, setEditing] = useState<
     { kind: "expense" | "income" | "savings" | "account" | "loan" | "holding"; id: string } | null
@@ -89,6 +91,9 @@ export function useEditSheet() {
   };
 
   const kind = editing?.kind ?? "expense";
+  // A sync can give the open entry another id, or remove it. Then this is the new id, or undefined.
+  const stored: { id: string }[] = { expense: expenses, income: incomes, savings, account: accounts, loan: loans, holding: holdings }[kind];
+  const id = editing ? [editing.id, newIds[`${TABLES[kind]}:${editing.id}`]].find((x) => stored.some((entry) => entry.id === x)) : undefined;
   const newCurrency = kind === "expense" && opened?.amount != null && editCurrency !== opened.currency;
   // With a new currency the amount is sent again, so it must be one that the PC accepts.
   const typed = newCurrency ? readAmount(editAmount, kind) : readEditedAmount(editAmount, openedAmount, kind);
@@ -98,21 +103,28 @@ export function useEditSheet() {
 
   /** The sheet stays open until the end, so that a failed save cannot look like a good one. */
   const close = () => { if (!savingRef.current) setEditing(null); };
+  const showError = (text: string) => {
+    setSaveError(text);
+    AccessibilityInfo.announceForAccessibility(text);
+  };
   const change = (failed: string, ...entry: Parameters<typeof saveChange>) => {
     savingRef.current = true;
     saveChange(...entry).then(() => {
       setEditing(null);
       void refreshLedger();
     }, (e: unknown) => {
-      const text = `${failed} (${e instanceof Error ? e.message : String(e)})`;
-      setSaveError(text);
-      AccessibilityInfo.announceForAccessibility(text);
+      showError(`${failed} (${e instanceof Error ? e.message : String(e)})`);
+      void refreshLedger(); // if a sync changed the entry, the next try finds it
     }).finally(() => { savingRef.current = false; });
   };
 
   const saveEdit = () => {
     if (!editing || !store || savingRef.current) return;
     setSaveError(undefined);
+    if (!id) {
+      showError("Not saved. This entry was deleted on the PC, and a sync removed it from this phone. Your text stays here until you close this sheet.");
+      return;
+    }
     const { amount, error } = typed;
     if (amount === undefined) { // the sheet stays open and shows why
       setAmountError(error);
@@ -130,7 +142,7 @@ export function useEditSheet() {
       else setEditing(null);
     };
     if (editing.kind === "expense") {
-      const e = expenses.find((x) => x.id === editing.id);
+      const e = expenses.find((x) => x.id === id);
       if (!e || !opened) return;
       // Compared with what the user saw, so that a value that a sync brought meanwhile stays.
       if (newMoney && conversion.eur === null) { // the sheet stays open and shows why
@@ -146,27 +158,27 @@ export function useEditSheet() {
       };
       saveFields("expenses", e.id, expenseToFields(e), expenseToFields(ue), (s) => s.updateExpense(ue));
     } else if (editing.kind === "income") {
-      const i = incomes.find((x) => x.id === editing.id);
+      const i = incomes.find((x) => x.id === id);
       if (!i) return;
       const ui = { ...i, amountEur: amountOr(i.amountEur), source: labelOr(i.source, "Income") };
       saveFields("income", i.id, incomeToFields(i), incomeToFields(ui), (s) => s.updateIncome(ui));
     } else if (editing.kind === "savings") {
-      const s = savings.find((x) => x.id === editing.id);
+      const s = savings.find((x) => x.id === id);
       if (!s) return;
       const us = { ...s, amountEur: amountOr(s.amountEur), goalName: labelOr(s.goalName, "Goal") };
       saveFields("savings", s.id, savingsEntryToFields(s), savingsEntryToFields(us), (s) => s.updateSavings(us));
     } else if (editing.kind === "account") {
-      const a = accounts.find((x) => x.id === editing.id);
+      const a = accounts.find((x) => x.id === id);
       if (!a) return;
       const ua = { ...a, amountEur: amountOr(a.amountEur), goalName: labelOr(a.goalName, "Deposit") };
       saveFields("savings_accounts", a.id, termAccountToFields(a), termAccountToFields(ua), (s) => s.updateAccount(ua));
     } else if (editing.kind === "loan") {
-      const l = loans.find((x) => x.id === editing.id);
+      const l = loans.find((x) => x.id === id);
       if (!l) return;
       const ul = { ...l, principalEur: amountOr(l.principalEur), name: labelOr(l.name, "Loan") };
       saveFields("loans", l.id, loanToFields(l), loanToFields(ul), (s) => s.updateLoan(ul));
     } else if (editing.kind === "holding") {
-      const h = holdings.find((x) => x.id === editing.id);
+      const h = holdings.find((x) => x.id === id);
       if (!h) return;
       const updated = {
         ...h,
@@ -180,7 +192,10 @@ export function useEditSheet() {
     if (!editing || !store || savingRef.current) return;
     setSaveError(undefined);
     const failed = "Not deleted, and not sent to the PC. You can try again.";
-    const { id } = editing;
+    if (!id) {
+      showError("This entry is already deleted. It was deleted on the PC, and a sync removed it from this phone.");
+      return;
+    }
     const now = new Date().toISOString();
     if (editing.kind === "expense") change(failed, "expenses", id, deletionFields(now), (s) => s.deleteExpense(id));
     else if (editing.kind === "income") change(failed, "income", id, deletionFields(now), (s) => s.deleteIncome(id));
@@ -223,7 +238,7 @@ export function useEditSheet() {
   };
   const note = valueNote();
   const missingRate = newMoney && conversion.eur === null;
-  const editedDay = editing?.kind === "expense" ? expenses.find((x) => x.id === editing.id)?.createdAt.slice(0, 10) : undefined;
+  const editedDay = editing?.kind === "expense" ? expenses.find((x) => x.id === id)?.createdAt.slice(0, 10) : undefined;
   const amountLabel = kind === "expense" ? `Amount (${editCurrency})` : FORMS[kind].amount;
   const labelName = kind === "expense" ? "Expense category" : FORMS[kind].text;
   const editTitle = kind === "savings" ? "savings move" : kind === "account" ? "term account" : kind;

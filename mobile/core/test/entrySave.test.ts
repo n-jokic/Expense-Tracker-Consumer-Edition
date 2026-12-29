@@ -88,7 +88,7 @@ test("an edit of an entry that gets another id in a sync is refused and not stor
   await phone.store.addExpense({ ...lunch, id: "e1" });
   const synced = phone.store.remapSyncedId("expenses", "e1", "pc1");
   await assert.rejects(saveChange(phone.db, phone.outbox, "c1", "expenses", "e1", { description: "Dinner" },
-    (s) => s.updateExpense({ ...lunch, id: "e1", description: "Dinner" })), /open it again/);
+    (s) => s.updateExpense({ ...lunch, id: "e1", description: "Dinner" })), /A sync has just changed this entry/);
   await synced;
   assert.equal(phone.outbox.size, 0);
   assert.deepEqual([await phone.rows(), await phone.queued()], [["pc1"], []]);
