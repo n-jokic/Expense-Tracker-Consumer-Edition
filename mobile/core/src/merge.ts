@@ -59,13 +59,28 @@ export function rowToExpense(row: Record<string, unknown>): ExpenseRow {
   };
 }
 
-export type IncomeRow = { id: string; source: string; amountEur: number; createdAt: string };
+/** Names the part of the PC app that wrote a savings or income entry, or null for an entry of the
+ *  user. The PC refuses changes of its money and its day, and its deletion. Mirrors
+ *  _system_leg_owner and _owned_by_other_flow. */
+export function managedBy(table: "income" | "savings", row: Record<string, unknown>): string | null {
+  const ref = str(row.settlement_ref);
+  if (table === "savings" && isTermTransfer(row)) return "term deposit";
+  if (str(row.accrual_key) || ref.startsWith("savings-interest:")) return "monthly interest";
+  if (ref.startsWith("term-settle:")) return "term deposit interest";
+  if (ref.startsWith("wishlist-buy:")) return "planned purchase";
+  if (ref.startsWith("sell:") || ref.startsWith("portfolio-import:")) return "investment sale";
+  // An entry of an income card is the user's own.
+  return ref && !(table === "income" && ref.startsWith("tpl:")) ? "automatic entry" : null;
+}
+
+export type IncomeRow = { id: string; source: string; amountEur: number; createdAt: string; managedBy: string | null };
 export function rowToIncome(row: Record<string, unknown>): IncomeRow {
   return {
     id: str(row.id),
     source: str(row.source),
     amountEur: num(row.actual_eur),
     createdAt: str(row.date ?? row.created_at ?? "").slice(0, 10),
+    managedBy: managedBy("income", row),
   };
 }
 
@@ -88,7 +103,7 @@ export function isTermTransfer(row: Record<string, unknown>): boolean {
     || /^(term-edit:|term-settle:.*:p$)/.test(str(row.settlement_ref));
 }
 
-export type SavingsEntryRow = { id: string; goalName: string; amountEur: number; createdAt: string; termTransfer?: boolean };
+export type SavingsEntryRow = { id: string; goalName: string; amountEur: number; createdAt: string; termTransfer?: boolean; managedBy: string | null };
 export function rowToSavingsEntry(row: Record<string, unknown>): SavingsEntryRow {
   return {
     id: str(row.id),
@@ -96,6 +111,7 @@ export function rowToSavingsEntry(row: Record<string, unknown>): SavingsEntryRow
     amountEur: num(row.deposited_eur),
     createdAt: day(row.date ?? row.created_at),
     termTransfer: isTermTransfer(row),
+    managedBy: managedBy("savings", row),
   };
 }
 

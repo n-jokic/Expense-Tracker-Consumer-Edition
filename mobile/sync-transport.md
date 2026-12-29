@@ -117,6 +117,12 @@ Status: **normative** for the phone client and the desktop API.
    trip again only when it changes. So the app update sets `sync.v3.complete`, and the next
    sync asks for everything once. The stored cursor stays, because it is the `base` of
    edits that are queued before that sync.
+22. Since NJO-130 the PC refuses a change of the money or the day of a savings entry that
+   another part of the PC app wrote, any change of such an income entry, and the deletion
+   of both. The change is recorded as a conflict and leaves the queue, and the same
+   response sends the row again, because the phone already shows its own version. Only
+   the version of the PC can be kept. The phone stores the owner (`managed_by`), makes
+   these fields read-only, and asks for everything once after the update, as in 13.
 
 ## Unknown fields
 

@@ -5168,6 +5168,11 @@ def resolve_sync_conflict_atomic(user_id, conflict_id, choice, session=None):
                     # or scope data; the transaction context rolls back the
                     # claim when this error escapes.
                     raise ValueError("; ".join(errors))
+                target = (s.query(_SYNC_MODELS[existing.table_name])
+                          .filter_by(id=record_id, user_id=user_id).first())
+                if target is not None:  # raises, so that the conflict stays open
+                    sync_core.check_managed_entry(
+                        s, existing.table_name, target, clean)
                 try:
                     applied = _apply_record_fields_in_session(
                         s, user_id, existing.table_name, record_id, clean)

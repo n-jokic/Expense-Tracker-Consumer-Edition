@@ -111,9 +111,16 @@ export function useEditSheet() {
     if (Object.keys(result.newer).length) setSaveError((error) => error?.startsWith(NOT_YET) ? undefined : error);
   }, [id, expenses, incomes, savings, accounts, loans, holdings]);
 
+  // The PC refuses another amount or day for an entry that it manages, and its deletion. It also
+  // refuses another name for such an income entry. Before the first sync after an app update the
+  // phone knows only the moves of term deposits.
+  const move = kind === "savings" ? savings.find((x) => x.id === id) : undefined;
+  const managed = kind === "income" ? incomes.find((x) => x.id === id)?.managedBy : move?.managedBy ?? (move?.termTransfer ? "term deposit" : null);
+  const readOnly = Boolean(managed) && kind === "income";
+
   const newCurrency = kind === "expense" && opened?.amount != null && editCurrency !== opened.currency;
   // With a new currency the amount is sent again, so it must be one that the PC accepts.
-  const typed = newCurrency ? readAmount(editAmount, kind) : readEditedAmount(editAmount, openedAmount, kind);
+  const typed = managed ? { amount: openedAmount } : newCurrency ? readAmount(editAmount, kind) : readEditedAmount(editAmount, openedAmount, kind);
   // Amount and currency change together, or both stay as they are stored.
   const newMoney = opened?.amount != null && (newCurrency || typed.amount !== opened.amount);
   const conversion = estimateEur(bootstrap, typed.amount ?? 0, editCurrency, parseDate("today"));
@@ -157,7 +164,7 @@ export function useEditSheet() {
     const amountOr = (old: number) => amount === openedAmount ? old : amount;
     const labelOr = (old: string, fallback: string) => editLabel === old ? old : editLabel.trim() || fallback;
     // The stored day can be a full timestamp, so it changes only with the day.
-    const dayOr = (old: string) => editDate === shown?.date ? old : editDate;
+    const dayOr = (old: string) => managed || editDate === shown?.date ? old : editDate;
     const failed = "Not saved, and not sent to the PC. Your change is still here, so you can try again.";
     const saveFields = (table: string, id: string, before: Record<string, unknown>, after: Record<string, unknown>,
                         write: Parameters<typeof saveChange>[3]) => {
@@ -261,11 +268,8 @@ export function useEditSheet() {
   };
   const note = valueNote();
   const missingRate = newMoney && conversion.eur === null;
-  // The PC also refuses another day for a move between a goal and its term deposit.
-  const fixedDay = kind === "savings" && savings.some((x) => x.id === id && x.termTransfer);
   const newMonth = shown && editDate.slice(0, 7) !== shown.date.slice(0, 7);
-  const dayNote = fixedDay ? "This move belongs to a term deposit, so its day cannot be changed."
-    : newMonth ? `This ${DATED[kind]} moves from ${monthLabel(shown.date)} to ${monthLabel(editDate)}.${
+  const dayNote = newMonth && !managed ? `This ${DATED[kind]} moves from ${monthLabel(shown.date)} to ${monthLabel(editDate)}.${
       kind === "expense" && opened?.recTemplateId ? " It pays a recurring bill, so the bill then counts as paid in the new month." : ""}` : null;
   const amountLabel = kind === "expense" ? `Amount (${editCurrency})` : FORMS[kind].amount;
   const editTitle = kind === "savings" ? "savings move" : kind === "account" ? "term account" : kind;
@@ -276,12 +280,17 @@ export function useEditSheet() {
           {/* The buttons stay visible when the fields need more space than the screen has. */}
           <ScrollView style={st.scroll} contentContainerStyle={st.content} keyboardShouldPersistTaps="handled">
             <View style={st.field}>
-              <Text accessibilityRole="header" style={[st.h1, { color: colors.text }]}>Edit {editTitle}</Text>
+              <Text accessibilityRole="header" style={[st.h1, { color: colors.text }]}>{readOnly ? "Income" : `Edit ${editTitle}`}</Text>
             </View>
+            {managed && (
+              <Text style={{ color: colors.muted }}>
+                The PC app made this entry ({managed}). {readOnly ? "You cannot change or delete it on this phone." : "On this phone you can change only its goal name."}
+              </Text>
+            )}
             {DATED[kind] && editDate !== "" && (
               <View style={st.field}>
                 <Text style={[st.label, { color: colors.text }]}>Date</Text>
-                {fixedDay ? <Text style={{ color: colors.text }}>{dayLabel(editDate)}</Text> : (
+                {managed ? <Text style={{ color: colors.text }}>{dayLabel(shown?.date ?? editDate)}</Text> : (
                   <DatePicker label={`Edit ${editTitle} date`} value={editDate} month={editDate.slice(0, 7)} today={parseDate("today")}
                               invalid={false} onChange={setEditDate} />
                 )}
@@ -293,7 +302,7 @@ export function useEditSheet() {
             ) : editing?.kind === "expense" && opened?.amount == null ? null : (
               <View style={st.field}>
                 <Text style={[st.label, { color: colors.text }]}>{amountLabel}</Text>
-                <TextInput
+                {managed ? <Text style={[st.amount, { color: colors.text }]}>{formatAmount(openedAmount, "EUR")}</Text> : <TextInput
                   accessibilityLabel={amountLabel}
                   accessibilityHint={amountError}
                   style={[st.input, st.amount, { borderColor: amountError ? colors.danger : colors.border, color: colors.text, backgroundColor: colors.field }]}
@@ -301,7 +310,7 @@ export function useEditSheet() {
                   keyboardType={kind === "savings" ? "numeric" : "decimal-pad"}
                   value={editAmount}
                   onChangeText={(text) => { setEditAmount(text); setAmountError(undefined); }}
-                />
+                />}
               </View>
             )}
             {editing?.kind === "expense" && opened?.amount != null && (
@@ -313,11 +322,11 @@ export function useEditSheet() {
             )}
             {note && <Text style={{ color: missingRate ? colors.danger : colors.muted }}>{note}</Text>}
             <View style={st.field}>
-              <Text style={[st.label, { color: colors.text }]}>{labelName}</Text>
+              <Text style={[st.label, { color: colors.text }]}>{readOnly ? labelName.replace(" (optional)", "") : labelName}</Text>
               {editing?.kind === "expense" && categories.length > 0 ? (
                 <CategoryPicker label="Edit expense category" value={editLabel} categories={categories}
                                 onChange={(category) => { if (category !== editLabel) setEditSubcategory(""); setEditLabel(category); }} />
-              ) : <TextInput
+              ) : readOnly ? <Text style={{ color: colors.text }}>{shown?.label}</Text> : <TextInput
                 accessibilityLabel={labelName}
                 style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.field }]}
                 value={editLabel}
@@ -364,10 +373,10 @@ export function useEditSheet() {
             {amountError && <Text style={{ color: colors.danger }}>{amountError}</Text>}
             {saveError && <Text style={{ color: colors.danger }}>{saveError}</Text>}
             <View style={st.actions}>
-              <Button title="Delete" kind="danger" onPress={confirmDelete} />
+              {!managed && <Button title="Delete" kind="danger" onPress={confirmDelete} />}
               <View style={st.mainActions}>
-                <Button title="Cancel" onPress={close} />
-                <Button kind="primary" title="Save" onPress={saveEdit} />
+                <Button title={readOnly ? "Close" : "Cancel"} onPress={close} />
+                {!readOnly && <Button kind="primary" title="Save" onPress={saveEdit} />}
               </View>
             </View>
           </View>

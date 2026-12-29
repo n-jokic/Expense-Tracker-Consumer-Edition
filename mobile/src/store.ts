@@ -36,6 +36,8 @@ export type Income = {
   amountEur: number;
   /** ISO timestamp; day-partitioning uses the UTC date part for now. */
   createdAt: string;
+  /** The part of the PC app that wrote it and owns its values. Empty for an entry of the user. */
+  managedBy?: string | null;
 };
 
 export type SavingsEntry = {
@@ -46,6 +48,8 @@ export type SavingsEntry = {
   createdAt: string;
   /** A move between the goal and its term deposit: not a new saving. */
   termTransfer?: boolean;
+  /** Like Income.managedBy. */
+  managedBy?: string | null;
 };
 
 export type TermAccount = {
