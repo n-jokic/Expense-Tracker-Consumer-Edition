@@ -246,7 +246,7 @@ def test_the_budget_runway_counts_only_the_spending_of_the_budget(user):
     db.add_budget(user, {"year": today.year, "month": today.month, "category": "Groceries",
                          "subcategory": "", "budgeted": 100.0, "budgeted_eur": 100.0,
                          "currency": "EUR"})
-    assert "€100.00 left of €100.00. Nothing is spent yet" in _answer(user, "What is my budget runway?")
+    assert "€100.00 left of €100.00. There is no spending to estimate from yet" in _answer(user, "What is my budget runway?")
     _spend(user, "Lidl", 10.0)
     _spend(user, "Rent", 800.0, "Housing & Utilities")
     days = int(90 / (10 / today.day))

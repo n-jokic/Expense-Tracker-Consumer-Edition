@@ -43,9 +43,10 @@ test("a comparison names both periods, and its last day is inside the period", (
     ["Period comparison, Thu, 1 January 2026 to Thu, 31 December 2026 against Wed, 1 January 2025 to Wed, 31 December 2025"]);
 });
 
-test("a calculation without an answer says so", () => {
-  const { title, sources } = from("budget_runway", "", {});
+test("raw data of an older PC is not shown", () => {
+  const { title, text, sources } = from("budget_runway", 'Based on your data (budget_runway): {"days_remaining": 0', {});
   assert.equal(title, "No answer in words");
+  assert.doesNotMatch(text, /[{}]/);
   assert.deepEqual(sources, ["Budget runway"]);
 });
 

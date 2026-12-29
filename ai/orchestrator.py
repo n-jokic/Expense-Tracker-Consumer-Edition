@@ -285,7 +285,7 @@ def _deterministic_answer(tool: str, result: dict) -> str:
         if left <= 0:
             return f"The budget is used up: €{result['spent_eur']:.2f} spent of €{total:.2f} [{calc}]."
         if days is None:
-            return f"€{left:.2f} left of €{total:.2f}. Nothing is spent yet, so there is no estimate [{calc}]."
+            return f"€{left:.2f} left of €{total:.2f}. There is no spending to estimate from yet [{calc}]."
         lasts = "less than one more day" if days == 0 else f"about {days} more day{'' if days == 1 else 's'}"
         return (f"€{left:.2f} left of €{total:.2f}. At your average spending since "
                 f"{result['period_start']}, this lasts {lasts} [{calc}].")
