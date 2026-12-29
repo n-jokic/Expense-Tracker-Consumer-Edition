@@ -186,15 +186,16 @@ export function useEditSheet() {
             {editing?.kind === "holding" ? (
               <Text style={{ color: colors.muted }}>Edit quantity and cost basis on desktop to preserve the original position and currency.</Text>
             ) : (
-              <TextInput
-                accessibilityLabel="Edit amount in euros"
-                style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.field }]}
-                placeholder="Amount (EUR)"
-                placeholderTextColor={colors.muted}
-                keyboardType="decimal-pad"
-                value={editAmount}
-                onChangeText={setEditAmount}
-              />
+              <View style={{ gap: 4 }}>
+                <Text style={{ color: colors.text }}>Amount (EUR)</Text>
+                <TextInput
+                  accessibilityLabel="Edit amount in euros"
+                  style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.field }]}
+                  keyboardType="decimal-pad"
+                  value={editAmount}
+                  onChangeText={setEditAmount}
+                />
+              </View>
             )}
             {editing?.kind === "expense" && categories.length > 0 ? (
               <CategoryPicker label="Edit expense category" value={editLabel} categories={categories}

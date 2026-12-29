@@ -51,7 +51,7 @@ model, the Android version and the file hashes were not recorded.
 | Pair with the QR code and sync over HTTPS, release build with [PR 60](https://github.com/n-jokic/Expense-Tracker-Consumer-Edition/pull/60) | the owner reported that it works (also in [PR 62](https://github.com/n-jokic/Expense-Tracker-Consumer-Edition/pull/62)) |
 | Install and use the redesigned app of [PR 69](https://github.com/n-jokic/Expense-Tracker-Consumer-Edition/pull/69) | the owner reported that it works. No single steps were recorded |
 | The new pairing that [PR 64](https://github.com/n-jokic/Expense-Tracker-Consumer-Edition/pull/64) asks for (NJO-76), and a sync after it | **no recorded result** |
-| Phone changes after PR 69: category budgets (NJO-77), and NJO-83, 85, 86, 93, 96 and 111 | **not checked** on a phone |
+| Phone changes after PR 69: category budgets (NJO-77), and NJO-83, 85, 86, 93, 96, 97 and 111 | **not checked** on a phone |
 | Encrypted storage and lock after a restart, offline edits, lost connection, conflicts, deletions, equal data on both devices | **not checked** on a phone (NJO-18) |
 
 ## Evidence baseline (2026-12-28, commit 2e49be3)
@@ -453,6 +453,15 @@ The first sync after the update gets all entries once, because the stored expens
 have no notes. Until then the edit sheet says so and does not offer these two
 fields. The update of an old phone database was checked in a browser simulation
 with the version before and a real PC sync API, not on a phone (NJO-18).
+Since NJO-97 the phone shows amounts in the display currency of the PC, with the
+rate of the last sync and the number format of the PC. Only the shown text is
+converted: stored, queued and typed amounts stay in EUR, and the amount fields say
+EUR. `GET /api/v2/bootstrap` also sends `rates_updated_at`. The phone warns when
+the rate is more than 7 days old or has no date, and shows EUR with a warning when
+there is no usable rate. The phone does not have the original amount of an expense,
+so an expense typed in the display currency can differ a little from the PC when
+the rate has changed (NJO-102). Checked in a browser simulation with a real PC sync
+API, not on a phone (NJO-18).
 
 ### NJO-14: action coverage of the savings page
 

@@ -3,6 +3,7 @@ import { AccessibilityInfo, StyleSheet, Text, TextInput, View } from "react-nati
 
 import { monthLabel } from "../core/src/periods";
 import { CategoryPicker } from "./CategoryPicker";
+import { useDisplayMoney } from "./CurrencyWarning";
 import { ALL_CATEGORIES, categoryNames, findExpenses, inMonth, resultText } from "./expenseHistory";
 import type { Expense } from "./store";
 import { SyncMark } from "./SyncStatus";
@@ -21,6 +22,7 @@ export function ExpenseHistoryPanel({ expenses, month, searchRef, onOpen, onCurr
   onCurrentMonth: () => void;
 }) {
   const colors = useThemeColors();
+  const { money } = useDisplayMoney();
   const [text, setText] = useState("");
   const [category, setCategory] = useState(ALL_CATEGORIES);
   const [allMonths, setAllMonths] = useState(false);
@@ -65,7 +67,7 @@ export function ExpenseHistoryPanel({ expenses, month, searchRef, onOpen, onCurr
       </View>
       <Text style={{ color: colors.muted }}>{result}</Text>
       {found.slice(0, limit).map((e) => (
-        <Row key={e.id} name={e.description || e.category || "Expense"} value={`€${e.amountEur.toFixed(2)}`}
+        <Row key={e.id} name={e.description || e.category || "Expense"} value={money(e.amountEur)}
              note={`${e.createdAt.slice(0, 10)}${e.description && e.category ? ` · ${e.category}` : ""}`}
              onPress={() => onOpen(e.id)}>
           <SyncMark table="expenses" id={e.id} />
