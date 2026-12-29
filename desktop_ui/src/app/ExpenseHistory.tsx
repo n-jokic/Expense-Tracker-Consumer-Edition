@@ -147,6 +147,8 @@ export function ExpenseHistory({ client, csrfToken, bootstrap, version, onChange
         // The next row can be on the next page: it comes to this place with the reload.
         if (page === reloading && page.offset + page.items.length < page.total) return;
         if (page !== reloading && page.offset === reloading.offset) id = page.items[index]?.id;
+        // An older load can end first. It still has the deleted row: wait for the next one.
+        if (id && id === reloading.items[index]?.id) return;
       }
       (id ? document.getElementById(`edit-button-${id}`) : title.current)?.focus();
     }

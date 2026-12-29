@@ -349,6 +349,32 @@ describe('LiveActivityPage full log form and history', () => {
     expect(screen.getByText('Edit failed: This expense no longer exists.')).toBeInTheDocument();
   });
 
+  it('moves the focus to the row from the next page after a delete, also when an older load ends first', async () => {
+    const [coffee, museum] = history.items;
+    const before = { total: 3, offset: 0, items: [coffee, museum] };
+    let answerOld = (_: ExpenseHistory) => {};
+    let answerTotals = (_: ActivityExpenses) => {};
+    const expenseHistory = vi.fn(async (query: { deleted?: boolean }) => (query.deleted ? deleted : before));
+    const client = pageClient({ expenseHistory, deleteExpense: vi.fn().mockResolvedValue(saved) });
+    render(<LiveActivityPage client={client} live csrfToken="csrf-token" />);
+    const remove = await screen.findByRole('button', { name: /^Delete Museum/ });
+
+    // This load starts before the delete, and its answer still has the row.
+    expenseHistory.mockImplementationOnce(() => new Promise((resolve) => { answerOld = resolve; }));
+    fireEvent.change(screen.getByLabelText('Search descriptions'), { target: { value: 'e' } });
+    fireEvent.submit(screen.getByLabelText('Search descriptions').closest('form')!);
+    vi.mocked(client.activityExpenses).mockImplementationOnce(() => new Promise((resolve) => { answerTotals = resolve; }));
+    fireEvent.click(remove);
+    await waitFor(() => expect(client.activityExpenses).toHaveBeenCalledTimes(2));
+    await act(async () => answerOld({ ...before }));
+    expect(document.body).toHaveFocus();
+
+    expenseHistory.mockImplementation(async (query) => (query.deleted ? deleted
+      : { total: 2, offset: 0, items: [coffee, { ...museum, id: 'expense-3', description: 'Train' }] }));
+    await act(async () => answerTotals(data));
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Edit Train/ })).toHaveFocus());
+  });
+
   it('filters, pages and goes back to the first page when a filter changes', async () => {
     const expenseHistory = vi.fn(async (query: { deleted?: boolean; offset?: number }) => (
       query.deleted ? deleted : { ...history, total: 120, offset: query.offset ?? 0 }));
