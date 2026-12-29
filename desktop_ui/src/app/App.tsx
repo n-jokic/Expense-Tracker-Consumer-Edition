@@ -22,7 +22,8 @@ import { SetupPage } from './SetupPage';
 import '../styles.css';
 import { fromEur, setDisplayCurrency } from './money';
 
-// The menu: a section with several pages shows them in a second row.
+// The menu: a section with several pages shows them in a second row. The last
+// one, Settings, is at the right.
 const sections = [
   { label: 'Home', icon: Home, pages: [{ path: '/', label: 'Home' }] },
   { label: 'Activity', icon: WalletCards, pages: [
@@ -39,18 +40,22 @@ const sections = [
 function Navigation({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
   const current = sections.find((section) => section.pages.some((page) => page.path === pathname));
+  const menuLink = ({ label, icon: Icon, pages }: typeof sections[number]) => (
+    <Link className="nav-link" to={pages[0].path} key={label}
+      aria-current={current?.label !== label ? undefined : pathname === pages[0].path ? 'page' : 'true'}>
+      <Icon size={17} aria-hidden="true" />
+      <span data-label={label}>{label}</span>
+    </Link>
+  );
   return (
     <nav className="navigation" aria-label="Primary navigation">
       <div className="topbar">
         <div className="brand">Expense Tracker</div>
-        {sections.map(({ label, icon: Icon, pages }) => (
-          <Link className={label === 'Settings' ? 'nav-link nav-end' : 'nav-link'} to={pages[0].path} key={label}
-            aria-current={current?.label !== label ? undefined : pathname === pages[0].path ? 'page' : 'true'}>
-            <Icon size={17} aria-hidden="true" />
-            <span>{label}</span>
-          </Link>
-        ))}
-        {pathname !== '/activity' && <Link className="nav-add" to="/activity"><Plus size={17} aria-hidden="true" />Add expense</Link>}
+        {sections.slice(0, -1).map(menuLink)}
+        <div className="nav-end">
+          {pathname !== '/activity' && <Link className="nav-add" to="/activity"><Plus size={17} aria-hidden="true" />Add expense</Link>}
+          {menuLink(sections[sections.length - 1])}
+        </div>
       </div>
       {current && current.pages.length > 1 && (
         <div className="subnav">
