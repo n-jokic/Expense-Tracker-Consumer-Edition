@@ -17,9 +17,12 @@ import { DatePicker } from "./src/DatePicker";
 import { useEditSheet } from "./src/editSheet";
 import { clearSaved, EMPTY_DRAFTS, entryDay, MAX_TEXT, readAmount, type EntryDraft, type EntryMode } from "./src/entryDraft";
 import { ExpenseHistoryPanel } from "./src/ExpenseHistoryPanel";
+import { estimateEur } from "./core/src/conversion";
+import { formatAmount } from "./core/src/displayMoney";
 import { unallocatedBreakdown } from "./core/src/invariant";
 import { expenseToFields, incomeToFields, loanToFields, newHoldingFields, savingsEntryToFields,
   termAccountToFields } from "./core/src/pushmap";
+import { SUPPORTED_CURRENCIES } from "./core/src/money";
 import { dayLabel, monthBounds, monthLabel, parseDate, shiftMonth } from "./core/src/periods";
 import { expenseSummary } from "./core/src/summary";
 import { SyncMark, SyncStatus } from "./src/SyncStatus";
@@ -27,7 +30,7 @@ import { useThemeColors } from "./src/theme";
 import { Button, Panel, Row } from "./src/ui";
 
 const FORMS: Record<EntryMode, { title: string; amount: string; text: string; submit: string }> = {
-  expense: { title: "Expense", amount: "Amount (EUR)", text: "Description (optional)", submit: "Log" },
+  expense: { title: "Expense", amount: "Amount", text: "Description (optional)", submit: "Log" },
   income: { title: "Income", amount: "Amount received (EUR)", text: "Income source (optional)", submit: "Log income" },
   savings: { title: "Savings", amount: "Deposit, or withdrawal with a minus (EUR)", text: "Goal name (optional)", submit: "Move" },
   account: { title: "Term", amount: "Locked principal (EUR)", text: "Goal or deposit name (optional)", submit: "Open" },
@@ -37,13 +40,15 @@ const FORMS: Record<EntryMode, { title: string; amount: string; text: string; su
 
 export default function App() {
   const colors = useThemeColors();
-  const { store, account, error, expenses, incomes, savings, accounts, loans, holdings, refreshLedger, saveNew, bootstrap } = useApp();
+  const { store, account, error, expenses, incomes, savings, accounts, loans, holdings, refreshLedger, saveNew, loadDraft, keepDraft, bootstrap } = useApp();
   // The PC's list. Before the first pairing it is unknown, so the category is free text.
   const categories = bootstrap?.taxonomy.categories ?? [];
   const [mode, setMode] = useState<EntryMode>("expense");
   const [drafts, setDrafts] = useState(EMPTY_DRAFTS);
   const draft = drafts[mode];
   const form = FORMS[mode];
+  const currency = mode === "expense" ? draft.currency ?? "EUR" : "EUR";
+  const amountLabel = mode === "expense" ? `Amount (${currency})` : form.amount;
   const editDraft = (change: Partial<EntryDraft>) => {
     setSaved(null);
     setDrafts((all) => ({ ...all, [mode]: { ...all[mode], ...change } }));
@@ -63,6 +68,18 @@ export default function App() {
     const subscription = AppState.addEventListener("change", (state) => { if (state === "active") redraw({}); });
     return () => subscription.remove();
   }, []);
+  // An expense that waits for an exchange rate is stored, with each later change.
+  const waitingRef = useRef(false);
+  useEffect(() => {
+    void loadDraft().then((kept) => {
+      if (!kept) return;
+      waitingRef.current = true;
+      setDrafts((all) => all.expense === EMPTY_DRAFTS.expense ? { ...all, expense: kept } : all);
+    });
+  }, [loadDraft]);
+  useEffect(() => {
+    if (waitingRef.current) void keepDraft({ ...drafts.expense, amountError: undefined, dateError: undefined, saveError: undefined });
+  }, [drafts.expense, keepDraft]);
   const showHistory = () => pageRef.current?.scrollTo({ y: historyTop.current, animated: false });
   // The open keyboard takes the lower half of the screen, where the results are.
   useEffect(() => {
@@ -76,6 +93,8 @@ export default function App() {
   const today = parseDate("today");
   const expenseDay = entryDay(drafts.expense.date, shownMonth, today);
   const dateError = expenseDay ? undefined : drafts.expense.dateError;
+  const typed = readAmount(draft.amount, mode).amount;
+  const conversion = estimateEur(bootstrap, typed ?? 0, currency, today);
   // Reads the clock again: `today` is from the last draw, and midnight can pass before a tap.
   const showMonth = (month: string) => setMonthCursor(parseDate("today").startsWith(month) ? null : month);
   const summary = expenseSummary(
@@ -113,11 +132,19 @@ export default function App() {
 
   const submitLedger = () => {
     if (savingRef.current) return; // a double tap must not save the entry twice
-    const { eur, error: amountError } = readAmount(draft.amount, mode);
+    const { amount, error: amountError } = readAmount(draft.amount, mode);
     const missingDay = mode === "expense" && !expenseDay ? "Choose the day of this expense." : undefined;
-    if (eur === undefined || missingDay) {
+    if (amount === undefined || missingDay) {
       editDraft({ amountError, dateError: missingDay, saveError: undefined });
       AccessibilityInfo.announceForAccessibility([amountError, missingDay].filter(Boolean).join(" "));
+      return;
+    }
+    const { eur, text: rateText } = estimateEur(bootstrap, amount, currency, today);
+    if (eur === null) {
+      // Nothing is saved. The day is kept too, because "today" can be another day after the sync.
+      waitingRef.current = true;
+      editDraft({ date: expenseDay, amountError: undefined, dateError: undefined, saveError: "Not saved yet. Your text stays here, also after a restart of the app." });
+      AccessibilityInfo.announceForAccessibility(`Not saved yet. ${rateText}`);
       return;
     }
     const text = draft.text.trim();
@@ -126,8 +153,13 @@ export default function App() {
     const onSaved = () => {
       setDrafts((all) => ({ ...all, [mode]: clearSaved(all[mode], draft) }));
       refreshLedger();
+      if (mode === "expense" && waitingRef.current) {
+        waitingRef.current = false;
+        void keepDraft(null);
+      }
       if (mode !== "expense" || !expenseDay) return;
-      const text = `Saved €${eur.toFixed(2)} on ${dayLabel(expenseDay)}.`;
+      const about = currency === "EUR" ? "" : ` (about ${formatAmount(eur, "EUR")})`;
+      const text = `Saved ${formatAmount(amount, currency)}${about} on ${dayLabel(expenseDay)}.`;
       setSaved({ text, from: shownMonth });
       showMonth(expenseDay.slice(0, 7));
       AccessibilityInfo.announceForAccessibility(text);
@@ -199,7 +231,7 @@ export default function App() {
       return;
     }
     if (!expenseDay) return;
-    const expense = { id: String(Date.now()), amountEur: eur, currency: "EUR", category,
+    const expense = { id: String(Date.now()), amount, amountEur: eur, currency, category,
       subcategory: draft.subcategory ?? "", description: text, notes: (draft.notes ?? "").trim(), createdAt: expenseDay };
     add("expenses", expense.id, expenseToFields(expense), (s) => s.addExpense(expense));
   };
@@ -240,9 +272,9 @@ export default function App() {
             ))}
           </View>
           <View style={st.field}>
-            <Text style={{ color: colors.text }}>{form.amount}</Text>
+            <Text style={{ color: colors.text }}>{amountLabel}</Text>
             <TextInput
-              accessibilityLabel={form.amount}
+              accessibilityLabel={amountLabel}
               accessibilityHint={draft.amountError}
               style={[st.input, { borderColor: draft.amountError ? colors.danger : colors.border, color: colors.text, backgroundColor: colors.field }]}
               // On Android only "numeric" offers the minus key.
@@ -251,6 +283,16 @@ export default function App() {
               onChangeText={(amount) => editDraft({ amount, amountError: undefined })}
             />
           </View>
+          {mode === "expense" && (
+            <View style={st.field}>
+              <Text style={{ color: colors.text }}>Currency</Text>
+              <CategoryPicker label="Currency" title="Choose a currency" value={currency} categories={Object.keys(SUPPORTED_CURRENCIES)}
+                              onChange={(currency) => editDraft({ currency, saveError: undefined })} />
+              {conversion.text && (conversion.eur === null || typed !== undefined) && (
+                <Text style={{ color: conversion.eur === null ? colors.danger : colors.muted }}>{conversion.text}</Text>
+              )}
+            </View>
+          )}
           {mode === "expense" && (
             <View style={st.field}>
               <Text style={{ color: colors.text }}>Date</Text>

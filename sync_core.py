@@ -405,6 +405,12 @@ def _recompute_derived_eur(table: str, clean: dict, rates: dict, existing=None) 
             # Recompute whenever base or derived or currency is being written
             if ("amount" in clean or "currency" in clean or "amount_eur" in clean) and amt is not None:
                 clean["amount_eur"] = to_eur(float(amt), cur, rates)
+                # A repeated change must not give the same amount a new value
+                # when the rate changed meanwhile, or conflict with itself.
+                if (existing is not None and "amount" in clean and existing.amount_eur
+                        and float(amt) == existing.amount
+                        and cur == (existing.currency or "EUR")):
+                    clean["amount_eur"] = existing.amount_eur
         elif table == "income":
             cur = clean.get("currency")
             if cur is None and existing is not None:

@@ -22,7 +22,8 @@ export default function SyncSecurityScreen() {
   } = useApp();
   const { openEditor, editSheet } = useEditSheet();
   const status = useSyncStatus();
-  const { currency, rate, rateDay, warning, money } = useDisplayMoney();
+  const shown = useDisplayMoney();
+  const { currency, rate, rateDay, warning } = shown;
   const [pairingOpen, setPairingOpen] = useState(false);
   const waiting = pending.filter((change) => !rejected.some((entry) => entry.table === change.table && entry.id === change.id));
   // The part after "#" is the certificate fingerprint. It is kept, but not shown.
@@ -70,7 +71,7 @@ export default function SyncSecurityScreen() {
             </Text>
             {rejected.map((entry) => {
               const { text, kind } = describeChange(
-                pending.find((change) => change.table === entry.table && change.id === entry.id) ?? { ...entry, fields: {} }, ledger, money);
+                pending.find((change) => change.table === entry.table && change.id === entry.id) ?? { ...entry, fields: {} }, ledger, shown);
               return (
                 <View key={`${entry.table}-${entry.id}`} style={styles.entry}>
                   <Text style={{ color: colors.text }}>
@@ -88,7 +89,7 @@ export default function SyncSecurityScreen() {
           return (
           <View key={String(conflict.id)} style={[styles.conflict, { borderColor: colors.warning }]}>
             <Text style={{ color: colors.text }}>
-              {describeChange({ table: conflict.table_name, id: conflict.record_id, fields: conflict.device_value ?? {} }, ledger, money).text} was changed on the phone and on the PC. Choose the version to keep.
+              {describeChange({ table: conflict.table_name, id: conflict.record_id, fields: conflict.device_value ?? {} }, ledger, shown).text} was changed on the phone and on the PC. Choose the version to keep.
             </Text>
             {fields.map((field, index) => (
               <View key={`${field.key}-${index}`} style={[styles.conflictField, { borderColor: colors.border }]}>
@@ -124,7 +125,7 @@ export default function SyncSecurityScreen() {
           <View style={[styles.context, { borderColor: colors.border }]}>
             <Text style={[styles.subtitle, { color: colors.text }]}>Not sent to the PC</Text>
             {waiting.slice(0, 10).map((change) => (
-              <Text key={`${change.table}-${change.id}`} style={{ color: colors.text }}>{describeChange(change, ledger, money).text}</Text>
+              <Text key={`${change.table}-${change.id}`} style={{ color: colors.text }}>{describeChange(change, ledger, shown).text}</Text>
             ))}
             {waiting.length > 10 && <Text style={{ color: colors.muted }}>and {waiting.length - 10} more</Text>}
           </View>
@@ -144,7 +145,7 @@ export default function SyncSecurityScreen() {
             </Text>
             {currency !== "EUR" && (
               <Text style={{ color: colors.muted }}>
-                Amounts are shown in {currency}: 1 EUR = {rate} {currency}{rateDay ? `, rate of ${rateDay}` : ""}. You type them in EUR, and they are saved in EUR.
+                Amounts are shown in {currency}: 1 EUR = {rate} {currency}{rateDay ? `, rate of ${rateDay}` : ""}. You type them in EUR, but an expense can have its own currency.
               </Text>
             )}
             {warning && <Text style={{ color: colors.warning }}>{warning}</Text>}

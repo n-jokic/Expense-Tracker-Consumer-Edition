@@ -38,10 +38,11 @@ function boundedChecklist(v: unknown): Array<{ text: string; done: boolean }> {
     : [];
 }
 
-export type ExpenseRow = { id: string; amountEur: number; currency: string; category: string; subcategory: string | null; description: string; notes: string | null; createdAt: string; tripId: string | null };
+export type ExpenseRow = { id: string; amount: number | null; amountEur: number; currency: string; category: string; subcategory: string | null; description: string; notes: string | null; createdAt: string; tripId: string | null };
 export function rowToExpense(row: Record<string, unknown>): ExpenseRow {
   return {
     id: str(row.id),
+    amount: nullableNum(row.amount),
     amountEur: num(row.amount_eur),
     currency: str(row.currency, "EUR"),
     category: str(row.category),

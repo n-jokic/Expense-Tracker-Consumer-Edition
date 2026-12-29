@@ -1,11 +1,13 @@
 import { useState } from "react";
-import { Alert, KeyboardAvoidingView, Modal, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { AccessibilityInfo, Alert, KeyboardAvoidingView, Modal, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 
 import { changedFields, deletionFields, expenseToFields, holdingDeletionFields,
   incomeToFields, loanDeletionFields, loanToFields, savingsEntryToFields,
   termAccountToFields } from "../core/src/pushmap";
-import { pyRound } from "../core/src/money";
-import { dayLabel } from "../core/src/periods";
+import { estimateEur, isEstimated, originalAmount } from "../core/src/conversion";
+import { formatAmount } from "../core/src/displayMoney";
+import { pyRound, SUPPORTED_CURRENCIES } from "../core/src/money";
+import { dayLabel, parseDate } from "../core/src/periods";
 import { useApp } from "./AppProvider";
 import { CategoryPicker, SubcategoryPicker } from "./CategoryPicker";
 import { MAX_TEXT } from "./entryDraft";
@@ -17,12 +19,13 @@ import { Button } from "./ui";
  *  screen, so that screen keeps its position and its filters. */
 export function useEditSheet() {
   const colors = useThemeColors();
-  const { store, expenses, incomes, savings, accounts, loans, holdings, refreshLedger, queue, bootstrap } = useApp();
+  const { store, expenses, incomes, savings, accounts, loans, holdings, refreshLedger, queue, bootstrap, pending } = useApp();
   const categories = bootstrap?.taxonomy.categories ?? [];
   const [editing, setEditing] = useState<
     { kind: "expense" | "income" | "savings" | "account" | "loan" | "holding"; id: string } | null
   >(null);
   const [editAmount, setEditAmount] = useState("");
+  const [editCurrency, setEditCurrency] = useState("EUR");
   const [editLabel, setEditLabel] = useState(""); // category / source / goal
   /** The expense as it was when the sheet opened. A sync can change the stored one. */
   const [opened, setOpened] = useState<Expense | null>(null);
@@ -37,7 +40,8 @@ export function useEditSheet() {
     if (kind === "expense") {
       const e = expenses.find((x) => x.id === id);
       if (!e) return;
-      setEditAmount(String(e.amountEur));
+      setEditAmount(String(e.amount ?? e.amountEur));
+      setEditCurrency(e.currency);
       setEditLabel(e.category);
       setEditSubcategory(e.subcategory ?? "");
       setEditDescription(e.description);
@@ -72,12 +76,16 @@ export function useEditSheet() {
     setEditing({ kind, id });
   };
 
+  // Amount and currency change together, or both stay as they are stored.
+  const typed = Number(editAmount.replace(",", "."));
+  const newMoney = opened?.amount != null && (typed !== opened.amount || editCurrency !== opened.currency);
+  const conversion = estimateEur(bootstrap, pyRound(typed, 2), editCurrency, parseDate("today"));
+
   const saveEdit = () => {
     if (!editing || !store) return;
-    const eur = Number(editAmount.replace(",", "."));
-    if (!Number.isFinite(eur) || (editing.kind === "savings" ? eur === 0 : eur <= 0)) return;
+    if (!Number.isFinite(typed) || (editing.kind === "savings" ? typed === 0 : typed <= 0)) return;
     // An input the user did not touch must keep its exact stored value.
-    const amountOr = (old: number) => eur === old ? old : pyRound(eur, 2);
+    const amountOr = (old: number) => typed === old ? old : pyRound(typed, 2);
     const labelOr = (old: string, fallback: string) => editLabel === old ? old : editLabel.trim() || fallback;
     const queueEdit = (table: string, id: string, before: Record<string, unknown>, after: Record<string, unknown>) => {
       const fields = changedFields(table, before, after);
@@ -87,10 +95,13 @@ export function useEditSheet() {
       const e = expenses.find((x) => x.id === editing.id);
       if (!e || !opened) return;
       // Compared with what the user saw, so that a value that a sync brought meanwhile stays.
-      const amountEur = eur === opened.amountEur ? e.amountEur : pyRound(eur, 2);
+      if (newMoney && conversion.eur === null) { // the sheet stays open and shows why
+        AccessibilityInfo.announceForAccessibility(`Not saved. ${conversion.text}`);
+        return;
+      }
       const moved = editLabel !== opened.category || editSubcategory !== (opened.subcategory ?? "");
       const ue = {
-        ...e, amountEur, currency: amountEur === e.amountEur ? e.currency : "EUR",
+        ...e, ...(newMoney && conversion.eur !== null ? { amount: pyRound(typed, 2), currency: editCurrency, amountEur: conversion.eur } : {}),
         category: moved ? editLabel.trim() : e.category, subcategory: moved ? editSubcategory : e.subcategory,
         description: editDescription === opened.description ? e.description : editDescription.trim(),
         notes: editNotes === (opened.notes ?? "") ? e.notes : editNotes.trim(),
@@ -172,6 +183,23 @@ export function useEditSheet() {
     );
   };
 
+  /** What the sheet says about the EUR value of an expense. */
+  const valueNote = () => {
+    if (editing?.kind !== "expense" || !opened) return null;
+    const value = formatAmount(opened.amountEur, "EUR");
+    if (opened.amount == null) return `This expense is in ${opened.currency}, and its original amount is not on this phone yet. Its value is ${value}. Sync with the PC to see and change the amount.`;
+    if (newMoney) {
+      const relabeled = editCurrency !== opened.currency && typed === opened.amount
+        ? `The number is not converted: ${originalAmount(opened.amount, opened.currency)} becomes ${originalAmount(opened.amount, editCurrency)}.` : null;
+      return [relabeled, typed > 0 || conversion.eur === null ? conversion.text : null].filter(Boolean).join(" ") || null;
+    }
+    if (opened.currency === "EUR") return null;
+    const estimated = pending.some((change) => change.id === opened.id && isEstimated(change));
+    return estimated ? `Value: about ${value}, estimated by this phone. The PC calculates the final value at the sync.`
+      : `Value on the PC: ${value}. It stays the same when you change only other fields.`;
+  };
+  const note = valueNote();
+  const missingRate = newMoney && conversion.eur === null;
   const editedDay = editing?.kind === "expense" ? expenses.find((x) => x.id === editing.id)?.createdAt.slice(0, 10) : undefined;
   const editSheet = (
     <Modal visible={editing !== null} transparent animationType="slide" onRequestClose={() => setEditing(null)}>
@@ -185,18 +213,23 @@ export function useEditSheet() {
           <ScrollView style={{ flexGrow: 0 }} contentContainerStyle={{ gap: 10 }} keyboardShouldPersistTaps="handled">
             {editing?.kind === "holding" ? (
               <Text style={{ color: colors.muted }}>Edit quantity and cost basis on desktop to preserve the original position and currency.</Text>
-            ) : (
+            ) : editing?.kind === "expense" && opened?.amount == null ? null : (
               <View style={{ gap: 4 }}>
-                <Text style={{ color: colors.text }}>Amount (EUR)</Text>
+                <Text style={{ color: colors.text }}>Amount ({editing?.kind === "expense" ? editCurrency : "EUR"})</Text>
                 <TextInput
-                  accessibilityLabel="Edit amount in euros"
+                  accessibilityLabel={`Edit amount in ${editing?.kind === "expense" ? editCurrency : "euros"}`}
                   style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.field }]}
                   keyboardType="decimal-pad"
                   value={editAmount}
                   onChangeText={setEditAmount}
                 />
+                {editing?.kind === "expense" && (
+                  <CategoryPicker label="Edit expense currency" title="Choose a currency" value={editCurrency}
+                                  categories={Object.keys(SUPPORTED_CURRENCIES)} onChange={setEditCurrency} />
+                )}
               </View>
             )}
+            {note && <Text style={{ color: missingRate ? colors.danger : colors.muted }}>{note}</Text>}
             {editing?.kind === "expense" && categories.length > 0 ? (
               <CategoryPicker label="Edit expense category" value={editLabel} categories={categories}
                               onChange={(category) => { if (category !== editLabel) setEditSubcategory(""); setEditLabel(category); }} />

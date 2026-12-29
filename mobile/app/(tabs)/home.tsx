@@ -6,7 +6,7 @@ import { unallocatedBreakdown } from "../../core/src/invariant.ts";
 import { expenseSummary } from "../../core/src/summary.ts";
 import { CurrencyWarning, useDisplayMoney } from "../../src/CurrencyWarning";
 import { useEditSheet } from "../../src/editSheet";
-import { newestFirst } from "../../src/expenseHistory";
+import { expenseNote, newestFirst } from "../../src/expenseHistory";
 import { SyncMark, SyncStatus } from "../../src/SyncStatus";
 import { useThemeColors } from "../../src/theme";
 import { Bar, Panel, Row } from "../../src/ui";
@@ -18,7 +18,7 @@ export default function HomeScreen() {
   const router = useRouter();
   const { accounts, bootstrap, expenses, holdings, incomes, loans, savings } = useApp();
   const { openEditor, editSheet } = useEditSheet();
-  const { money } = useDisplayMoney();
+  const { currency, expenseMoney, money } = useDisplayMoney();
   const settings = bootstrap?.settings ?? {};
   const summary = expenseSummary({
     expenses: expenses.map((row) => ({ date: row.createdAt.slice(0, 10), amount_eur: row.amountEur, category: row.category })),
@@ -83,8 +83,8 @@ export default function HomeScreen() {
         <Panel title="Recent activity">
           {recent.length === 0 && <Text style={{ color: colors.muted }}>No expenses logged yet.</Text>}
           {recent.map((row) => (
-            <Row key={row.id} name={row.description || row.category || "Expense"} value={money(row.amountEur)}
-                 note={`${row.createdAt.slice(0, 10)}${row.description && row.category ? ` · ${row.category}` : ""}`}
+            <Row key={row.id} name={row.description || row.category || "Expense"} value={expenseMoney(row)}
+                 note={expenseNote(row, currency)}
                  onPress={() => openEditor("expense", row.id)}>
               <SyncMark table="expenses" id={row.id} />
             </Row>

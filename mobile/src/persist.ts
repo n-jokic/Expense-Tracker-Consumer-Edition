@@ -6,6 +6,7 @@
  */
 import { Outbox } from "../core/src/outbox.ts";
 import { parseBootstrap, type BootstrapJson } from "../core/src/sync.ts";
+import type { EntryDraft } from "./entryDraft.ts";
 
 export type KV = {
   get(key: string): Promise<string | null>;
@@ -49,6 +50,24 @@ export function makeRateCacheStore(kv: KV) {
     },
     async clear(): Promise<void> {
       await kv.set(KEY, "");
+    },
+  };
+}
+
+/** An expense that could not be saved because its exchange rate is unknown. It must
+ *  outlive a restart and a lock, because the user first has to sync. */
+export function makeDraftStore(kv: KV) {
+  const KEY = "draft.expense.v1";
+  return {
+    async load(): Promise<EntryDraft | null> {
+      try {
+        return JSON.parse(await kv.get(KEY) || "null") as EntryDraft | null;
+      } catch {
+        return null;
+      }
+    },
+    async save(draft: EntryDraft | null): Promise<void> {
+      await kv.set(KEY, draft ? JSON.stringify(draft) : "");
     },
   };
 }

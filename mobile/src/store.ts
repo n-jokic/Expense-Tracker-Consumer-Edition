@@ -6,6 +6,9 @@ export type Account = { id: string; name: string };
 
 export type Expense = {
   id: string;
+  /** What the user typed, in `currency`. null or undefined = the phone does not know it yet. */
+  amount?: number | null;
+  /** The value from the PC. Until the next sync it is an estimate of the phone. */
   amountEur: number;
   currency: string;
   category: string;

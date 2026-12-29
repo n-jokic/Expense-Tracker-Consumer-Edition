@@ -18,25 +18,31 @@ test("a blank, zero or invalid amount explains what to change in all six modes",
 
 test("comma and point decimals are accepted and rounded to cents", () => {
   for (const mode of MODES) {
-    assert.deepEqual(readAmount("12,50", mode), { eur: 12.5 });
-    assert.deepEqual(readAmount(" 12.505 ", mode), { eur: 12.51 });
+    assert.deepEqual(readAmount("12,50", mode), { amount: 12.5 });
+    assert.deepEqual(readAmount(" 12.505 ", mode), { amount: 12.51 });
   }
+});
+
+test("an expense has the limit of the PC, which counts in its own currency", () => {
+  assert.deepEqual(readAmount("1000000", "expense"), { amount: 1_000_000 });
+  assert.match(readAmount("1000000,01", "expense").error!, /at most 1000000\./);
 });
 
 test("only savings accepts a negative amount", () => {
   for (const mode of MODES) {
     const result = readAmount("-12,50", mode);
-    if (mode === "savings") assert.deepEqual(result, { eur: -12.5 });
+    if (mode === "savings") assert.deepEqual(result, { amount: -12.5 });
     else assert.match(result.error!, /at least 0,01/);
   }
 });
 
 test("a save clears the saved text and keeps text typed after it started", () => {
   const saved = { amount: "12", text: "Lunch", category: "Food", date: "2026-11-05", subcategory: "Bakery", notes: "a" };
-  const empty = { ...EMPTY_DRAFTS.expense, amountError: undefined, date: undefined, subcategory: undefined, notes: undefined };
+  const empty = { ...EMPTY_DRAFTS.expense, amountError: undefined, date: undefined, subcategory: undefined, notes: undefined, currency: undefined };
   assert.deepEqual(clearSaved(saved, saved), empty);
   assert.deepEqual(clearSaved({ ...saved, text: "Taxi" }, saved), { ...empty, text: "Taxi" });
   assert.deepEqual(clearSaved({ ...saved, date: "2026-11-06" }, saved), { ...empty, date: "2026-11-06" });
+  assert.equal(clearSaved({ ...saved, currency: "USD" }, { ...saved, currency: "USD" }).currency, "USD");
   assert.deepEqual(clearSaved({ ...saved, notes: "b" }, saved), { ...empty, notes: "b" });
   assert.deepEqual(clearSaved({ ...saved, category: "Travel" }, saved), { ...empty, category: "Travel", subcategory: "Bakery" });
 });

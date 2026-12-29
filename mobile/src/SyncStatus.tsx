@@ -1,6 +1,7 @@
 import { useRouter } from "expo-router";
 import { Pressable, StyleSheet, Text } from "react-native";
 
+import { isEstimated } from "../core/src/conversion";
 import { useApp } from "./AppProvider";
 import { syncStatus } from "./syncText";
 import { useThemeColors } from "./theme";
@@ -39,10 +40,9 @@ export function SyncMark({ table, id }: { table: string; id: string }) {
     return <Text style={{ color: colors.warning }}>Also changed on the PC. Choose a version in Settings.</Text>;
   }
   // Before pairing, every entry is only on the phone.
-  if (syncToken && pending.some((change) => change.table === table && change.id === id)) {
-    return <Text style={{ color: colors.warning }}>Not sent to the PC</Text>;
-  }
-  return null;
+  const change = syncToken && pending.find((entry) => entry.table === table && entry.id === id);
+  if (!change) return null;
+  return <Text style={{ color: colors.warning }}>Not sent to the PC{isEstimated(change) ? ". The EUR value is an estimate." : ""}</Text>;
 }
 
 const st = StyleSheet.create({

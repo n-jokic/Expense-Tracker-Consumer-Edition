@@ -54,6 +54,6 @@ test("a queued change is shown in the display currency and stays in EUR", () => 
   const before = structuredClone(change);
   const ledger = { incomes: [], savings: [], accounts: [], loans: [], holdings: [],
     expenses: [{ id: "e1", amountEur: 12.5, currency: "EUR", category: "Food", subcategory: "", description: "Lunch", notes: "", createdAt: "2026-12-29" }] };
-  assert.equal(describeChange(change, ledger, pc("RSD", { RSD: 100 }).money).text, "Expense 1,250 din · Food · Lunch · 2026-12-29");
+  assert.equal(describeChange(change, ledger, pc("RSD", { RSD: 100 })).text, "Expense 1,250 din · Food · Lunch · 2026-12-29");
   assert.deepEqual(change, before);
 });
