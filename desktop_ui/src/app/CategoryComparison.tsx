@@ -1,4 +1,4 @@
-import { useId, useState } from 'react';
+import { useState } from 'react';
 import { ChevronDown } from 'lucide-react';
 import type { InsightsOverview } from '../api/client';
 import { EmptyState, LoadingState } from '../components/States';
@@ -65,7 +65,6 @@ function Amount({ value, label, signed = false }: { value: number | null; label:
 }
 
 export function CategoryComparison({ categories, unavailable = false }: { categories: Category[] | null; unavailable?: boolean }) {
-  const heading = useId();
   const [view, setView] = useState<View>('spending');
   const rows = (categories ?? []).map(categoryAmounts);
   const active = rows.filter(({ current, previous }) => (current ?? 0) !== 0 || (previous ?? 0) !== 0);
@@ -86,9 +85,9 @@ export function CategoryComparison({ categories, unavailable = false }: { catego
   const max = isChange ? changeLimit : Math.max(0, ...values);
 
   return (
-    <section className="category-comparison panel" aria-labelledby={heading}>
+    <section className="category-comparison panel" aria-labelledby="comparison-heading">
       <div className="category-comparison__heading">
-        <h2 id={heading}>Category comparison</h2>
+        <h2 id="comparison-heading">Category comparison</h2>
         {active.length > 0 ? (
           <div className="category-comparison__modes" role="group" aria-label="Category chart view">
             <button type="button" aria-pressed={!isChange} onClick={() => setView('spending')}>Spending</button>

@@ -1,9 +1,13 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render as renderBare, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { ReactElement } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { InsightsPage } from './InsightsPage';
 import type { ApiClient, InsightsOverview, InsightsResponse } from '../api/client';
 
 afterEach(cleanup);
+
+const render = (page: ReactElement) => renderBare(page, { wrapper: MemoryRouter });
 
 const data: InsightsResponse = {
   period: { start: '2026-08-01', end_exclusive: '2026-09-01' },
@@ -55,6 +59,18 @@ const rest = {
 };
 
 describe('InsightsPage', () => {
+  it('links to every section, also without a forecast', async () => {
+    const client = { ...rest, insights: vi.fn().mockResolvedValue({ ...data, forecast_depth: null }) } as unknown as ApiClient;
+    render(<InsightsPage client={client} live csrfToken="csrf" />);
+    const index = await screen.findByRole('navigation', { name: 'Insights sections' });
+    for (const link of within(index).getAllByRole('link')) {
+      const heading = screen.getByRole('heading', { name: link.textContent!, level: 2 });
+      expect(link).toHaveAttribute('href', `/#${heading.id.replace('-heading', '')}`);
+    }
+    expect(screen.getByText('The scenario needs the forecast.')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'recurring bills' })).toHaveAttribute('href', '/plan#recurring');
+  });
+
   it('renders a native empty placeholder when live data is unavailable', () => {
     const client = { ...rest, insights: vi.fn() } as unknown as ApiClient;
     render(<InsightsPage client={client} live={false} csrfToken={null} />);
@@ -152,7 +168,7 @@ describe('InsightsPage', () => {
       ...rest, insights: vi.fn().mockResolvedValue({ ...data, forecast_depth: { ...data.forecast_depth!, salary_eur: 0 } }),
     } as unknown as ApiClient;
     render(<InsightsPage client={client} live csrfToken="csrf" />);
-    expect(await screen.findByRole('status', { name: 'Set your salary on the Income page to model savings.' })).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: 'Set your salary' })).toHaveAttribute('href', '/income#salary');
     expect(screen.queryByLabelText(/Monthly income/)).not.toBeInTheDocument();
   });
 

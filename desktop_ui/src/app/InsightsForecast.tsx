@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { Link } from 'react-router-dom';
 import { EmptyState, ErrorState } from '../components/States';
 import type { ApiClient, ForecastMethod, InsightsResponse } from '../api/client';
 import { fromEur } from './money';
@@ -34,7 +35,7 @@ export function InsightsForecast({ client, insights }: { client: ApiClient; insi
   return (
     <>
       <section className="panel">
-        <h2>Salary-cycle forecast</h2>
+        <h2 id="forecast-heading">Salary-cycle forecast</h2>
         {depth === null ? <EmptyState message="Log expenses to see a forecast." /> : (
           <>
             <label htmlFor="forecast-method">Forecast method </label>
@@ -62,27 +63,25 @@ export function InsightsForecast({ client, insights }: { client: ApiClient; insi
           </>
         )}
       </section>
-      {depth === null || error ? null : (
-        <section className="panel">
-          <h2>Savings scenario</h2>
-          {depth.salary_eur <= 0 ? <EmptyState message="Set your salary on the Income page to model savings." /> : (
-            <>
-              <label htmlFor="scenario-income">Monthly income: {fromEur(income)}</label>
-              <input id="scenario-income" type="range" min={0} max={Math.max(depth.salary_eur * 2, 1000)} step={50} value={income}
-                aria-valuetext={fromEur(income)} onChange={(event) => setIncome(Number(event.target.value))} />
-              <label htmlFor="scenario-bills">Change fixed bills: {billChange}%</label>
-              <input id="scenario-bills" type="range" min={-50} max={100} step={5} value={billChange}
-                aria-valuetext={`${billChange}%`} onChange={(event) => setBillChange(Number(event.target.value))} />
-              <p className="activity-row"><span>Projected spend</span><strong>{fromEur(spend)}</strong></p>
-              <p className="activity-row"><span>Saved per month</span><strong>{fromEur(saved)}</strong></p>
-              <p className="activity-row"><span>Savings rate</span><strong>{income > 0 ? `${((saved / income) * 100).toFixed(0)}%` : '—'}</strong></p>
-              {saved < 0 ? <p role="status">This scenario spends more than you earn.</p> : null}
-            </>
-          )}
-        </section>
-      )}
       <section className="panel">
-        <h2>Model quality</h2>
+        <h2 id="scenario-heading">Savings scenario</h2>
+        {depth === null || error ? <p className="muted">The scenario needs the forecast.</p> : depth.salary_eur <= 0 ? <p><Link to="/income#salary">Set your salary</Link> on the Income page to model savings.</p> : (
+          <>
+            <label htmlFor="scenario-income">Monthly income: {fromEur(income)}</label>
+            <input id="scenario-income" type="range" min={0} max={Math.max(depth.salary_eur * 2, 1000)} step={50} value={income}
+              aria-valuetext={fromEur(income)} onChange={(event) => setIncome(Number(event.target.value))} />
+            <label htmlFor="scenario-bills">Change fixed bills: {billChange}%</label>
+            <input id="scenario-bills" type="range" min={-50} max={100} step={5} value={billChange}
+              aria-valuetext={`${billChange}%`} onChange={(event) => setBillChange(Number(event.target.value))} />
+            <p className="activity-row"><span>Projected spend</span><strong>{fromEur(spend)}</strong></p>
+            <p className="activity-row"><span>Saved per month</span><strong>{fromEur(saved)}</strong></p>
+            <p className="activity-row"><span>Savings rate</span><strong>{income > 0 ? `${((saved / income) * 100).toFixed(0)}%` : '—'}</strong></p>
+            {saved < 0 ? <p role="status">This scenario spends more than you earn.</p> : null}
+          </>
+        )}
+      </section>
+      <section className="panel">
+        <h2 id="model-heading">Model quality</h2>
         <p className="muted">
           {model.selected_model.replaceAll('_', ' ')} · {model.history_months} months of history · {model.backtest_origins} rolling origins · {model.selection_reason.replaceAll('_', ' ')}
         </p>
@@ -100,7 +99,7 @@ export function InsightsForecast({ client, insights }: { client: ApiClient; insi
         )}
       </section>
       <section className="panel">
-        <h2>Predicted next month by category</h2>
+        <h2 id="next-month-heading">Predicted next month by category</h2>
         {model.by_category.length === 0 ? <EmptyState message="No category has enough history yet (needs 6+ months)." /> : model.by_category.map((item) => <p className="activity-row" key={item.category}><span>{item.category}</span><strong>{fromEur(item.amount_eur)}</strong></p>)}
       </section>
     </>
