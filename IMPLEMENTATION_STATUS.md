@@ -468,6 +468,11 @@ the typed amount, as on the PC. A repeated change with the same amount and curre
 keeps its EUR value on the PC when the rate has changed. Checked in a browser
 simulation with a real PC sync API and a phone database of the version before, not
 on a phone (NJO-18).
+Since NJO-119 the phone gets the open conflicts with every sync and stores them in
+its encrypted database, so they stay after a restart or a lock, also offline. A
+choice on the phone also starts a sync, so the phone shows the chosen
+version at once. Checked in a browser simulation with a real PC sync API, not on a
+phone (NJO-18).
 
 ### NJO-14: action coverage of the savings page
 

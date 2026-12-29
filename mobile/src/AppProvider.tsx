@@ -173,10 +173,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (unlockState !== "unlocked" || !store || !bootstrapStoreRef.current) return;
     let active = true;
-    Promise.all([store.getAccount(), bootstrapStoreRef.current.load()]).then(([savedAccount, savedBootstrap]) => {
+    Promise.all([store.getAccount(), bootstrapStoreRef.current.load(), syncStoreRef.current?.loadConflicts()]).then(([savedAccount, savedBootstrap, savedConflicts]) => {
       if (!active || unlockStateRef.current !== "unlocked") return;
       setAccount(savedAccount);
       if (syncToken && savedBootstrap) setBootstrap(savedBootstrap);
+      setConflicts(syncToken && savedConflicts ? savedConflicts : []);
     }).catch((error) => { if (active) setError(message(error)); });
     return () => { active = false; };
   }, [store, syncToken, unlockState]);
@@ -278,17 +279,40 @@ export function AppProvider({ children }: { children: ReactNode }) {
     cursorRef.current = cursor;
   }, []);
 
-  const push = useCallback(async () => {
-    if (unlockStateRef.current !== "unlocked" || !syncToken || !syncUrl.trim()) return;
-    await runSync(async () => { const from = await syncFrom(); const drained = outboxRef.current.drain(MAX_CHANGES); const result = await pushChanges(syncUrl, syncToken, drained, from); const complete = await completeSnapshotPages(syncUrl, syncToken, result); await applySnapshot(complete.snapshot, complete.newIdMap, outboxRef.current.pendingAfter(drained, result.newIdMap), from === null); await rememberBootstrap(await getBootstrap(syncUrl, syncToken)); if (unlockStateRef.current !== "unlocked") return; outboxRef.current.ack(result.appliedEntries, drained, result.newIdMap, complete.cursor, result.conflictEntries); setPending(outboxRef.current.toJSON()); setRejected(result.failedEntries); if (dbRef.current) await saveOutbox(dbRef.current, outboxRef.current); await rememberCursor(complete.cursor); setPullInfo([syncResult(result.applied, result.conflicts, result.failed), correctedEstimates(drained, result.appliedEntries, result.newIdMap, complete.snapshot as SyncSnapshot)].filter(Boolean).join(" ")); if (result.conflicts) { const nextConflicts = await listConflicts(syncUrl, syncToken); if (unlockStateRef.current === "unlocked") setConflicts(nextConflicts); } });
-  }, [applySnapshot, rememberBootstrap, rememberCursor, runSync, syncFrom, syncToken, syncUrl]);
+  const rememberConflicts = useCallback(async (open: ConflictJson[]) => {
+    await syncStoreRef.current?.saveConflicts(open);
+    if (unlockStateRef.current === "unlocked") setConflicts(open);
+  }, []);
+
+  /** Sends the queue and gets the changes and the open conflicts of the PC. Returns the text about it. */
+  const send = useCallback(async (token: string) => {
+    const from = await syncFrom(); const drained = outboxRef.current.drain(MAX_CHANGES); const result = await pushChanges(syncUrl, token, drained, from); const complete = await completeSnapshotPages(syncUrl, token, result); await applySnapshot(complete.snapshot, complete.newIdMap, outboxRef.current.pendingAfter(drained, result.newIdMap), from === null); await rememberBootstrap(await getBootstrap(syncUrl, token)); if (unlockStateRef.current !== "unlocked") throw new Error("Sync paused because the app locked"); outboxRef.current.ack(result.appliedEntries, drained, result.newIdMap, complete.cursor, result.conflictEntries); setPending(outboxRef.current.toJSON()); setRejected(result.failedEntries); if (dbRef.current) await saveOutbox(dbRef.current, outboxRef.current); await rememberCursor(complete.cursor);
+    let open = result.conflicts; let info = "";
+    try { const list = await listConflicts(syncUrl, token); await rememberConflicts(list); open = list.length; }
+    finally {
+      info = [syncResult(result.applied, open, result.failed), correctedEstimates(drained, result.appliedEntries, result.newIdMap, complete.snapshot as SyncSnapshot)].filter(Boolean).join(" ");
+      if (unlockStateRef.current === "unlocked") setPullInfo(info);
+    }
+    return info;
+  }, [applySnapshot, rememberBootstrap, rememberConflicts, rememberCursor, syncFrom, syncUrl]);
+
+  /** Gets the changes and the open conflicts of the PC, and returns the text about it. */
+  const receive = useCallback(async (token: string) => {
+    const from = await syncFrom(); const result = await pullAll(syncUrl, token, from);
+    await applySnapshot(result.snapshot, result.newIdMap, outboxRef.current.pendingAfter([]), from === null);
+    await rememberBootstrap(await getBootstrap(syncUrl, token)); await rememberCursor(result.cursor);
+    const open = await listConflicts(syncUrl, token); await rememberConflicts(open);
+    return syncResult(0, open.length, 0);
+  }, [applySnapshot, rememberBootstrap, rememberConflicts, rememberCursor, syncFrom, syncUrl]);
+
+  /** Queued edits go first, so that one sync both sends and receives, and so that the
+   *  PC checks a waiting edit before the cursor passes its own change of that entry. */
+  const exchange = useCallback((token: string) => outboxRef.current.size > 0 ? send(token) : receive(token), [receive, send]);
 
   const pull = useCallback(async () => {
     if (unlockStateRef.current !== "unlocked" || !syncToken || !syncUrl.trim()) return;
-    // Queued edits go first, so that one sync both sends and receives.
-    if (outboxRef.current.size > 0) return push();
-    await runSync(async () => { const from = await syncFrom(); const result = await pullAll(syncUrl, syncToken, from); await applySnapshot(result.snapshot, result.newIdMap, outboxRef.current.pendingAfter([]), from === null); await rememberBootstrap(await getBootstrap(syncUrl, syncToken)); await rememberCursor(result.cursor); if (unlockStateRef.current !== "unlocked") return; setPullInfo(syncResult(0, 0, 0)); });
-  }, [applySnapshot, push, rememberBootstrap, rememberCursor, runSync, syncFrom, syncToken, syncUrl]);
+    await runSync(async () => { const info = await exchange(syncToken); if (unlockStateRef.current === "unlocked") setPullInfo(info); });
+  }, [exchange, runSync, syncToken, syncUrl]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (state) => {
@@ -297,22 +321,24 @@ export function AppProvider({ children }: { children: ReactNode }) {
         return;
       }
       if (!syncToken || unlockStateRef.current !== "unlocked") return;
-      if (outboxRef.current.size > 0) void push();
-      else void pull();
+      void pull();
     });
     return () => subscription.remove();
-  }, [biometricEnabled, pull, push, syncToken]);
+  }, [biometricEnabled, pull, syncToken]);
 
   const resolve = useCallback(async (id: number, choice: "device" | "server") => {
     if (unlockStateRef.current !== "unlocked" || !syncToken || !syncUrl.trim()) return;
-    try {
-      setSyncError(null); await resolveConflict(syncUrl, syncToken, id, choice);
-      const nextConflicts = await listConflicts(syncUrl, syncToken);
-      if (unlockStateRef.current !== "unlocked") return;
-      setConflicts(nextConflicts); setPullInfo("Your choice is saved on the PC. Sync again to show it on this phone."); await refreshLedger();
-    }
-    catch (e) { setSyncError(message(e)); }
-  }, [refreshLedger, syncToken, syncUrl]);
+    // The sync is a part of the choice: an edit of the old version on this phone would
+    // be a new conflict.
+    await runSync(async () => {
+      const { resolved } = await resolveConflict(syncUrl, syncToken, id, choice);
+      const saved = resolved ? "Your choice is saved on the PC." : "This choice was already made on the PC, so nothing was changed.";
+      await rememberConflicts((await syncStoreRef.current?.loadConflicts() ?? []).filter((conflict) => conflict.id !== id));
+      let info = "Sync again to show it on this phone.";
+      try { info = await exchange(syncToken); }
+      finally { if (unlockStateRef.current === "unlocked") setPullInfo(`${saved} ${info}`); }
+    });
+  }, [exchange, rememberConflicts, runSync, syncToken, syncUrl]);
 
   const value = useMemo<AppProviderValue>(() => {
     const exposed = unlockState === "unlocked";

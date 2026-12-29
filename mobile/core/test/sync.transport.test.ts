@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { Outbox } from "../src/outbox.ts";
-import { completeSnapshotPages, getBootstrap, pair, pullAll, pushChanges, setPinnedRequest } from "../../src/syncClient.ts";
+import { completeSnapshotPages, getBootstrap, pair, pullAll, pushChanges, resolveConflict, setPinnedRequest } from "../../src/syncClient.ts";
 
 const CERT = "0a".repeat(32);
 
@@ -198,6 +198,22 @@ test("a sync sends the stored cursor and the base of each edit", async () => {
       { table: "expenses", id: "e2", fields: { notes: "b" } },
     ]);
     assert.equal(bodies[1].since, "1970-01-01T00:00:00");
+  } finally {
+    globalThis.fetch = original;
+  }
+});
+
+test("a choice that was already made on the PC is not an error, but another refusal is", async () => {
+  const original = globalThis.fetch;
+  const answer = (status: number, code: string) => { globalThis.fetch = async () => new Response(JSON.stringify({ error: { code, message: "no", details: null } }), { status }); };
+  const choose = () => resolveConflict("http://127.0.0.1:8502", "token", 3, "device");
+  try {
+    for (const [status, code] of [[409, "CONFLICT_ALREADY_RESOLVED"], [404, "CONFLICT_NOT_FOUND"]] as const) {
+      answer(status, code);
+      assert.deepEqual(await choose(), { resolved: false, applied: false });
+    }
+    answer(422, "CONFLICT_RESOLVE_INVALID");
+    await assert.rejects(choose(), /CONFLICT_RESOLVE_INVALID/);
   } finally {
     globalThis.fetch = original;
   }

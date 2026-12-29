@@ -98,6 +98,12 @@ Status: **normative** for the phone client and the desktop API.
 18. When a change repeats the amount and the currency that the PC already has, the PC
    keeps the stored `amount_eur`. So a retry after a rate change gives no new value and
    no conflict. A PC version before NJO-102 can record a conflict in this case.
+19. At the end of every sync the phone gets the open conflicts
+   (`GET /api/v2/conflicts?resolved=false`, at most 100) and stores the list. It shows
+   the stored list after a restart or a lock. A new pairing clears it, because the ids
+   belong to the PC. After a choice the phone does a normal sync at once: the queue
+   first, because the cursor must not pass a PC change of an entry whose edit still
+   waits. A choice that was already made on the PC changes nothing there.
 
 ## Unknown fields
 

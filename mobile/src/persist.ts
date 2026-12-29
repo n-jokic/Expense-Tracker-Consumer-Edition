@@ -7,6 +7,7 @@
 import { Outbox } from "../core/src/outbox.ts";
 import { parseBootstrap, type BootstrapJson } from "../core/src/sync.ts";
 import type { EntryDraft } from "./entryDraft.ts";
+import type { ConflictJson } from "./syncClient.ts";
 
 export type KV = {
   get(key: string): Promise<string | null>;
@@ -120,9 +121,23 @@ export function makeSyncStateStore(kv: KV) {
       return { token: token || null, url: url || null, outbox, cursor: cursor || null,
                lastSuccessAt: lastSuccessAt || null };
     },
-    /** A new pairing starts without a cursor, so its first sync is complete. */
+    /** The open conflicts of the last sync. The phone has to show them after a restart
+     *  or a lock, also when it cannot reach the PC. */
+    async loadConflicts(): Promise<ConflictJson[]> {
+      try {
+        return JSON.parse(await kv.get(K("conflicts")) || "[]") as ConflictJson[];
+      } catch {
+        return []; // the next sync gets them again
+      }
+    },
+    async saveConflicts(conflicts: ConflictJson[]): Promise<void> {
+      await kv.set(K("conflicts"), JSON.stringify(conflicts));
+    },
+    /** A new pairing starts without a cursor, so its first sync is complete. The ids of
+     *  the conflicts belong to the PC of the old pairing. */
     async saveToken(url: string, token: string): Promise<void> {
       await kv.set(K("cursor"), "");
+      await kv.set(K("conflicts"), "");
       await kv.set(K("url"), url);
       await kv.set(SYNC_TOKEN_KEY, token);
     },
@@ -140,6 +155,7 @@ export function makeSyncStateStore(kv: KV) {
       await kv.set(K("url"), "");
       await kv.set(K("outbox"), "[]");
       await kv.set(K("cursor"), "");
+      await kv.set(K("conflicts"), "");
       await kv.set(K("last_success_at"), "");
     },
   };
