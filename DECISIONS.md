@@ -200,6 +200,8 @@
 
 **Reason:** Mobile operating systems may suspend or kill timers, and background scheduling is native behavior that the current host cannot execute. Foreground activation covers normal daily use with no new dependency, while the shared lock and existing durable outbox preserve correctness. This is an explicit release gate, not a claim that OS background delivery is complete.
 
+**Status (2026-12-29):** The app also syncs once after an app start and after an unlock (NJO-117). Before, it never synced by itself with the biometric lock on, because it is locked at the moment it returns to the foreground.
+
 ## ADR-024 — Mobile keeps Expo/React Native and uses five task-oriented tabs
 
 **Decision:** Retain Expo SDK 57 / React Native and organize the companion as Home, Activity, Plan, Wealth, and Insights, the same names as the desktop menu, with sync and security under Settings (until 2026-12-28: Home, Track, Plan, Insights, and Data). The root provider remains the sole owner of encrypted persistence and sync. New screens derive from existing local records and the validated bootstrap rather than adding route-owned databases or state libraries.

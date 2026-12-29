@@ -64,10 +64,7 @@ export default function SyncSecurityScreen() {
           <>
             <Button kind="primary" title={syncBusy ? "Syncing…" : "Sync now"} disabled={syncBusy} onPress={() => { void sync(); }} />
             <Text style={{ color: colors.muted }}>
-              {syncAction(pending.length)}{" "}
-              {biometricEnabled
-                ? "With the biometric lock on, the app syncs only when you tap this button or choose a version."
-                : "The app also does this by itself when you come back to it."}
+              {syncAction(pending.length)} The app also does this by itself when you open or unlock it.
             </Text>
           </>
         )}
