@@ -3,7 +3,7 @@ import { BrowserRouter, Link, NavLink, Route, Routes, useLocation, useNavigation
 import { CalendarDays, ChartNoAxesCombined, Home, Plus, Settings, Sparkles, WalletCards } from 'lucide-react';
 import { EmptyState } from '../components/States';
 import { LoadingState, ErrorState } from '../components/States';
-import { createApiClient, type ActivityExpenses, type AskMessage, type Dashboard, type DashboardDataResponse, type DashboardDraftResponse, type DashboardPanel, type Session } from '../api/client';
+import { createApiClient, type AskMessage, type Dashboard, type DashboardDataResponse, type DashboardDraftResponse, type DashboardPanel, type Session } from '../api/client';
 import '../styles.css';
 import './overview.css';
 import { TravelPage } from './TravelPage';
@@ -21,8 +21,7 @@ import { AuditLogPage } from './AuditLogPage';
 import { RewardsPage } from './RewardsPage';
 import { CreateAccountPage } from './CreateAccountPage';
 import { SetupPage } from './SetupPage';
-import { fromEur, setDisplayCurrency, useDisplayCurrency } from './money';
-import { coveredDates } from './period';
+import { setDisplayCurrency, useDisplayCurrency } from './money';
 
 function Brand() {
   return (
@@ -95,33 +94,6 @@ function LiveActivityRoute({ client, csrfToken }: { client: ReturnType<typeof cr
   // The browser keeps the state of the link: a refresh, Back and Forward are 'POP'.
   const adding = useNavigationType() === 'PUSH' && Boolean(state?.addExpense);
   return <LiveActivityPage client={client} live csrfToken={csrfToken} focusEntry={adding} />;
-}
-
-function ActivityPage({ client, live }: { client: ReturnType<typeof createApiClient>; live: boolean }) {
-  const [activity, setActivity] = useState<ActivityExpenses | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (!live) return;
-    client.activityExpenses().then(setActivity).catch((reason) => setError(reason instanceof Error ? reason.message : 'Could not load Activity'));
-  }, [client, live]);
-
-  if (!live) return <PlaceholderPage label="Activity" />;
-  if (error) return <main className="page" id="main-content"><ErrorState message={error} /></main>;
-  if (!activity) return <main className="page" id="main-content"><LoadingState message="Loading activity…" /></main>;
-  return (
-    <main className="page" id="main-content">
-      <h1>Activity</h1>
-      <p className="muted">{coveredDates(activity.period)} · {fromEur(activity.total_eur)} spent</p>
-      {activity.expenses.length === 0 ? <EmptyState message="No expenses in this period." /> : (
-        <div aria-label="Expense list">
-          {activity.expenses.map((expense) => (
-            <p className="activity-row" key={expense.id}><span>{expense.description || expense.category}<small className="muted">{` · ${expense.date}`}</small></span><strong>{fromEur(expense.amount_eur)}</strong></p>
-          ))}
-        </div>
-      )}
-    </main>
-  );
 }
 
 function LoginPage({ onLogin, onCreateAccount }: { onLogin: (username: string, password: string) => Promise<void>; onCreateAccount: (() => void) | null }) {
@@ -328,7 +300,7 @@ function DesktopShell({ client, csrfToken, live, onSignedOut = () => {} }: { cli
         {!currencyReady ? <main className="page" id="main-content"><LoadingState message="Loading your display currency…" /></main> : <Routes>
           <Route path="/" element={<HomePage client={client} live={live} csrfToken={csrfToken} />} />
           {sections.slice(1).flatMap((section) => section.pages).map(({ path, label }) => (
-            <Route key={path} path={path} element={path === '/dashboards' ? <DashboardsPage client={client} csrfToken={csrfToken} live={live} /> : path === '/activity' ? (live ? <LiveActivityRoute client={client} csrfToken={csrfToken} /> : <ActivityPage client={client} live={live} />) : path === '/income' ? <IncomePage client={client} live={live} csrfToken={csrfToken} /> : path === '/import' ? (live ? <ImportPage client={client} csrfToken={csrfToken} live /> : <PlaceholderPage label="Import" />) : path === '/travel' ? <TravelPage client={client} live={live} csrfToken={csrfToken} /> : path === '/plan' ? <PlanPage client={client} live={live} csrfToken={csrfToken} /> : path === '/insights' ? <InsightsPage client={client} live={live} csrfToken={csrfToken} /> : path === '/ask' ? <AskPage client={client} csrfToken={csrfToken} live={live} chat={chat} onChat={setChat} /> : path === '/wealth' ? <WealthPage client={client} live={live} csrfToken={csrfToken} /> : path === '/household' ? <HouseholdPage client={client} live={live} csrfToken={csrfToken} /> : path === '/settings' ? <SettingsPage client={client} live={live} onAccountDeleted={onSignedOut} /> : path === '/audit-log' ? <AuditLogPage client={client} live={live} /> : path === '/rewards' ? <RewardsPage client={client} live={live} csrfToken={csrfToken} /> : <PlaceholderPage label={label} />} />
+            <Route key={path} path={path} element={path === '/dashboards' ? <DashboardsPage client={client} csrfToken={csrfToken} live={live} /> : path === '/activity' ? (live ? <LiveActivityRoute client={client} csrfToken={csrfToken} /> : <PlaceholderPage label="Activity" />) : path === '/income' ? <IncomePage client={client} live={live} csrfToken={csrfToken} /> : path === '/import' ? (live ? <ImportPage client={client} csrfToken={csrfToken} live /> : <PlaceholderPage label="Import" />) : path === '/travel' ? <TravelPage client={client} live={live} csrfToken={csrfToken} /> : path === '/plan' ? <PlanPage client={client} live={live} csrfToken={csrfToken} /> : path === '/insights' ? <InsightsPage client={client} live={live} csrfToken={csrfToken} /> : path === '/ask' ? <AskPage client={client} csrfToken={csrfToken} live={live} chat={chat} onChat={setChat} /> : path === '/wealth' ? <WealthPage client={client} live={live} csrfToken={csrfToken} /> : path === '/household' ? <HouseholdPage client={client} live={live} csrfToken={csrfToken} /> : path === '/settings' ? <SettingsPage client={client} live={live} onAccountDeleted={onSignedOut} /> : path === '/audit-log' ? <AuditLogPage client={client} live={live} /> : path === '/rewards' ? <RewardsPage client={client} live={live} csrfToken={csrfToken} /> : <PlaceholderPage label={label} />} />
           ))}
           <Route path="*" element={<PlaceholderPage label="Page not found" />} />
         </Routes>}
