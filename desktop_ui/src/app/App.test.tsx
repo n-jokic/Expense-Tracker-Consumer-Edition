@@ -34,6 +34,39 @@ describe('App', () => {
     expect(screen.getByRole('status', { name: 'Import is ready for the next feature slice.' })).toBeInTheDocument();
   });
 
+  it('renders the Activity placeholder without a request outside a live session', () => {
+    const fetchMock = vi.fn();
+    vi.stubGlobal('fetch', fetchMock);
+    render(<App />);
+    fireEvent.click(screen.getByRole('link', { name: 'Activity' }));
+    expect(screen.getByRole('heading', { name: 'Activity' })).toBeInTheDocument();
+    expect(screen.getByRole('status', { name: 'Activity is ready for the next feature slice.' })).toBeInTheDocument();
+    expect(fetchMock).not.toHaveBeenCalled();
+  });
+
+  it('opens the live Activity page with its history in a live session', async () => {
+    window.sessionStorage.setItem('expense-tracker-native-session', '1');
+    const period = { start: '2026-09-01', end_exclusive: '2026-10-01' };
+    vi.stubGlobal('fetch', vi.fn((url: string) => {
+      const answers: Array<[string, unknown]> = [
+        ['/session', { authenticated: true, user: { id: 1 }, csrf_token: 'csrf', setup_complete: true }],
+        ['/activity/expenses', { count: 0, period, total_eur: 0, expenses: [] }],
+        ['/activity/history', { items: [{
+          id: 'expense-1', date: '2026-09-09', category: 'Other', subcategory: '', description: 'Groceries',
+          amount: 12, currency: 'EUR', amount_eur: 12, notes: '', revision: 'rev-1',
+        }], total: 1, offset: 0 }],
+      ];
+      const answer = answers.find(([part]) => url.includes(part));
+      return Promise.resolve(answer
+        ? new Response(JSON.stringify(answer[1]), { status: 200 })
+        : new Response('{}', { status: 500 }));
+    }));
+    render(<App />);
+    fireEvent.click(await screen.findByRole('link', { name: 'Activity' }));
+    expect(await screen.findByLabelText('Expense list')).toHaveTextContent('Groceries');
+    expect(screen.getByRole('form', { name: 'Add expense' })).toBeInTheDocument();
+  });
+
   it('does not fetch protected dashboards in the non-live shell', () => {
     const fetchMock = vi.fn();
     vi.stubGlobal('fetch', fetchMock);
