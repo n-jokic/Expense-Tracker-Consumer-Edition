@@ -24,7 +24,7 @@ async function expectOpen(page: Page, name: string) {
   await expect(section(page, name)).toBeFocused();
   await expect(section(page, name)).toBeInViewport({ ratio: 1 });
   // At the top of the window, or as near as the end of the page allows.
-  expect(await section(page, name).evaluate((heading) => {
+  await expect.poll(() => section(page, name).evaluate((heading) => {
     const root = document.documentElement;
     return heading.getBoundingClientRect().top < 60 || root.scrollTop + root.clientHeight >= root.scrollHeight - 2;
   })).toBe(true);
@@ -73,6 +73,31 @@ for (const [width, height] of [[1280, 800], [960, 640], [768, 512]]) {
     expect(await page.evaluate(() => document.activeElement === document.body && window.scrollY === 0)).toBe(true);
   });
 }
+
+test('with two columns, a section that loads late does not move the opened one away', async ({ page }) => {
+  await page.setViewportSize({ width: 1280, height: 720 });
+  await signIn(page);
+  for (const [hash, name, late] of [
+    ['sync', 'Phones and sync', 'data'], ['ai', 'AI assistant', 'sync'], ['ml', 'ML models', 'settings/ai'],
+  ]) {
+    let release = () => {};
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    await page.route(`**/api/web/v1/${late}`, async (route) => { await held; await route.continue(); });
+    await page.goto('/'); // so that the next address loads the page again
+    await page.goto(`/settings#${hash}`);
+    await expect(section(page, name)).toBeFocused();
+    // The other sections are complete, so only the late one changes the layout.
+    await expect(page.getByRole('button', { name: /^Edit/ }).first()).toBeVisible();
+    if (late !== 'data') await expect(page.getByRole('button', { name: /^expenses \(/ })).toBeVisible();
+    if (late !== 'sync') await expect(page.getByText('No open conflicts.')).toBeVisible();
+    if (late !== 'settings/ai') await expect(page.getByLabel('AI provider')).toBeVisible();
+    const answered = page.waitForResponse(`**/api/web/v1/${late}`);
+    release();
+    await answered;
+    await expectOpen(page, name);
+    await page.unroute(`**/api/web/v1/${late}`);
+  }
+});
 
 test('the section list opens every section, and Back returns to the link', async ({ page }) => {
   await page.setViewportSize({ width: 960, height: 640 });

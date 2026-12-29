@@ -35,9 +35,10 @@ export function useSectionLinks(ready: boolean) {
     heading.focus({ preventScroll: true });
     show();
     // Other sections still load and change the layout. Keep this one in view
-    // until the user does something.
+    // until the user does something. With two columns, a section can grow and
+    // move this one while the height of the page stays the same.
     const observer = new ResizeObserver(show);
-    observer.observe(heading.closest('main') as HTMLElement);
+    document.querySelectorAll('main, main section').forEach((part) => observer.observe(part));
     const stop = () => observer.disconnect();
     const inputs = ['wheel', 'touchstart', 'pointerdown', 'keydown'];
     inputs.forEach((type) => window.addEventListener(type, stop, { passive: true }));
