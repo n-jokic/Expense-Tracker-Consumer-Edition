@@ -124,7 +124,7 @@ github_backup.py restore <stamp> [--user NAME] [--out PATH] [--replace]
 - `list_budgets() → {count, budgets:[{year,month,category,subcategory,budgeted_eur}]}`
 - `list_savings_goals() → {goals:[{goal_name,balance_eur,target_eur,interest_rate_pct}], term_deposits:[...]}`
 - `list_recurring_bills() → {count, bills}`, `list_loans() → {count, loans}`, `get_milestones() → {count, milestones:[{id, ...MILESTONE_INDEX}]}`
-- `get_insights() → {spending_mom, income_mom, top_category_this_month, unusual_expenses (head 5), days_until_budget_depleted?, narrative?}` — AI narrative optional, gracefully missing
+- `get_insights() → {spending_mom, income_mom, top_category_this_month, unusual_expenses (head 5), days_until_budget_depleted?, narrative?}` — AI narrative optional, gracefully missing; the two `_mom` objects have no `change_pct` when `previous` is not above zero
 - `ask_data(question) → {ok, answer, tool_calls} or {ok:false, error}` — read-only free-form over own data through `ai.orchestrator.orchestrate(..., read_only=True)`; common questions work without a provider
 - `add_expense(amount, category, description, date?, subcategory?, currency?) → {ok, id, amount_eur, date, message} or {ok:false, error}`
 - `add_income(amount, income_type?, date?, currency?, notes?) → {ok, id, amount_eur, date, message}`
