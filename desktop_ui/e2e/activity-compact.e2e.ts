@@ -1,4 +1,4 @@
-import { expect, test, type Page } from '@playwright/test';
+import { expect, test, type Locator, type Page } from '@playwright/test';
 
 // Entry and history in a small window (NJO-81).
 // Must stay in sync with the constants in tools/e2e_server.py.
@@ -166,24 +166,55 @@ test('save, failure, duplicate and Undo stay together, and the total goes back',
   await expect.poll(spent).toBeCloseTo(start, 2);
 });
 
+/** Adds 50 expenses and shows only them. `trashAll` removes them: other tests
+ * share this user and need few expenses. */
+async function openLongHistory(page: Page, name: string) {
+  const { csrf_token: csrf } = await (await page.request.get('/api/web/v1/session')).json() as { csrf_token: string };
+  const headers = () => ({ 'X-CSRF-Token': csrf, 'Idempotency-Key': crypto.randomUUID() });
+  await Promise.all(Array.from({ length: 50 }, async (_, index) => {
+    const response = await page.request.post('/api/web/v1/activity/expenses', {
+      headers: headers(),
+      data: { description: `${name} n${index}`, amount: 5, currency: 'EUR', category: 'Other', subcategory: '',
+        date: `2025-03-${String(1 + index % 28).padStart(2, '0')}`, notes: '', recurring: false, reject_duplicate: false },
+    });
+    expect(response.ok(), await response.text()).toBeTruthy();
+  }));
+  await page.getByLabel('Search descriptions').fill(name);
+  await page.getByLabel('Search descriptions').press('Enter');
+  const rows = page.getByLabel('Expense list').locator('article');
+  await expect(rows).toHaveCount(50);
+  const trashAll = async () => {
+    const { items } = await (await page.request.get('/api/web/v1/activity/history', { params: { search: name } })).json() as {
+      items: Array<{ id: string; revision: string }> };
+    const response = await page.request.post('/api/web/v1/activity/expenses/trash', {
+      headers: headers(), data: { items: items.map(({ id, revision }) => ({ id, revision })) },
+    });
+    expect(response.ok(), await response.text()).toBeTruthy();
+  };
+  return { rows, trashAll };
+}
+
+/** At any scroll position, the feedback is over no checkbox and no button of a row. */
+async function expectRowControlsFree(page: Page, rows: Locator) {
+  const step = await rows.first().evaluate((row) => row.getBoundingClientRect().height / 4);
+  for (let part = 0; part < 4; part += 1) {
+    const covered = await page.evaluate((distance) => {
+      window.scrollBy(0, -distance);
+      const bar = document.querySelector('.list-feedback')!.getBoundingClientRect();
+      return [...document.querySelectorAll('.expense-row :is(input, button)')].filter((control) => {
+        const box = control.getBoundingClientRect();
+        return box.right > bar.left && box.left < bar.right && box.bottom > bar.top && box.top < bar.bottom;
+      }).length;
+    }, step);
+    expect(covered).toBe(0);
+  }
+}
+
 for (const [width, height] of [[960, 640], [1280, 800], [768, 512]]) {
   test(`Undo of a list change is on screen far down in the history at ${width} pixels (NJO-113)`, async ({ page }) => {
     const { form } = await openActivity(page, width, height);
     const name = `Long list ${width} ${Date.now()}`;
-    const { csrf_token: csrf } = await (await page.request.get('/api/web/v1/session')).json() as { csrf_token: string };
-    const headers = () => ({ 'X-CSRF-Token': csrf, 'Idempotency-Key': crypto.randomUUID() });
-    await Promise.all(Array.from({ length: 50 }, async (_, index) => {
-      const response = await page.request.post('/api/web/v1/activity/expenses', {
-        headers: headers(),
-        data: { description: `${name} n${index}`, amount: 5, currency: 'EUR', category: 'Other', subcategory: '',
-          date: `2025-03-${String(1 + index % 28).padStart(2, '0')}`, notes: '', recurring: false, reject_duplicate: false },
-      });
-      expect(response.ok(), await response.text()).toBeTruthy();
-    }));
-    await page.getByLabel('Search descriptions').fill(name);
-    await page.getByLabel('Search descriptions').press('Enter');
-    const rows = page.getByLabel('Expense list').locator('article');
-    await expect(rows).toHaveCount(50);
+    const { rows, trashAll } = await openLongHistory(page, name);
     const undo = page.locator('.undo-bar').getByRole('button', { name: 'Undo' });
 
     // Edit and delete the last row.
@@ -199,19 +230,7 @@ for (const [width, height] of [[960, 640], [1280, 800], [768, 512]]) {
     await expect(undo).toBeInViewport({ ratio: 1 });
     if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/undo-${width}.png` });
 
-    // At any scroll position, the bar is over no checkbox and no button of a row.
-    const step = await rows.first().evaluate((row) => row.getBoundingClientRect().height / 4);
-    for (let part = 0; part < 4; part += 1) {
-      const covered = await page.evaluate((distance) => {
-        window.scrollBy(0, -distance);
-        const bar = document.querySelector('.undo-bar')!.getBoundingClientRect();
-        return [...document.querySelectorAll('.expense-row :is(input, button)')].filter((control) => {
-          const box = control.getBoundingClientRect();
-          return box.right > bar.left && box.left < bar.right && box.bottom > bar.top && box.top < bar.bottom;
-        }).length;
-      }, step);
-      expect(covered).toBe(0);
-    }
+    await expectRowControlsFree(page, rows);
 
     // The keyboard goes from Undo to the history below it, and back up the list no
     // focused control is behind the bar.
@@ -245,12 +264,97 @@ for (const [width, height] of [[960, 640], [1280, 800], [768, 512]]) {
     await expect(undo).toHaveCount(0);
     expect(await noSidewaysScroll(page)).toBe(true);
 
-    // Other tests share this user and need few expenses.
-    const { items } = await (await page.request.get('/api/web/v1/activity/history', { params: { search: name } })).json() as {
-      items: Array<{ id: string; revision: string }> };
-    const response = await page.request.post('/api/web/v1/activity/expenses/trash', {
-      headers: headers(), data: { items: items.map(({ id, revision }) => ({ id, revision })) },
+    await trashAll();
+  });
+}
+
+for (const [width, height] of [[960, 640], [1280, 800], [768, 512]]) {
+  test(`the error of a failed list change is on screen far down in the history at ${width} pixels (NJO-129)`, async ({ page }) => {
+    await openActivity(page, width, height);
+    const name = `Failed change ${width} ${Date.now()}`;
+    const { rows, trashAll } = await openLongHistory(page, name);
+    const alert = page.getByRole('alert');
+    const undo = page.locator('.undo-bar').getByRole('button');
+    const edit = page.getByRole('form', { name: /^Edit/ });
+    const failNext = () => page.route(/\/activity\/expenses\/[^?]+$/, (route) => route.abort(), { times: 1 });
+    const shot = async (part: string) => {
+      if (process.env.E2E_SHOTS) await page.screenshot({ path: `${process.env.E2E_SHOTS}/${part}-${width}.png` });
+    };
+    // Counts how often an alert comes on the page or gets a new text.
+    await page.evaluate(() => {
+      const said: string[] = [];
+      (window as unknown as { said: string[] }).said = said;
+      new MutationObserver((changes) => changes.forEach((change) => {
+        const added = [...change.addedNodes].flatMap((node) => node instanceof Element
+          ? [node, ...node.querySelectorAll('*')].filter((element) => element.matches('[role="alert"]')) : []);
+        const changed = change.target.parentElement?.closest('[role="alert"]');
+        [...added, ...(change.type === 'characterData' && changed ? [changed] : [])]
+          .forEach((element) => said.push(element.textContent!));
+      })).observe(document.body, { subtree: true, childList: true, characterData: true });
     });
-    expect(response.ok(), await response.text()).toBeTruthy();
+    const said = () => page.evaluate(() => (window as unknown as { said: string[] }).said.splice(0));
+
+    // Delete, without an older Undo.
+    await rows.last().scrollIntoViewIfNeeded();
+    await failNext();
+    await rows.last().getByRole('button', { name: /^Delete/ }).click();
+    await expect(alert).toBeInViewport({ ratio: 1 });
+    await expect(alert).toContainText('Delete failed');
+    await expect(rows.last().getByRole('button', { name: /^Delete/ })).toBeFocused();
+    await expect(undo).toHaveCount(0);
+    expect(await said()).toHaveLength(1);
+    await shot('delete');
+    await expectRowControlsFree(page, rows);
+
+    // The retry works, the error goes away and Undo comes.
+    await rows.last().getByRole('button', { name: /^Delete/ }).click();
+    await expect(rows).toHaveCount(49);
+    await expect(alert).toHaveCount(0);
+    await expect(undo).toHaveText('Undo');
+
+    // Edit, with the older Undo on screen. The buttons of the form stay free.
+    await rows.last().getByRole('button', { name: /^Edit/ }).click();
+    await edit.getByLabel('Notes').fill('changed');
+    await failNext();
+    await edit.getByRole('button', { name: 'Save' }).click();
+    await expect(alert).toBeInViewport({ ratio: 1 });
+    await expect(alert).toContainText('Edit failed');
+    await expect(undo).toHaveText('Undo previous change');
+    await expect(undo).toBeInViewport({ ratio: 1 });
+    await expect(edit.getByRole('button', { name: 'Save' })).toBeFocused();
+    expect(await said()).toHaveLength(1);
+    await shot('edit');
+    await edit.getByRole('button', { name: 'Cancel' }).click();
+    await expect(alert).toHaveCount(0);
+    await expect(undo).toHaveText('Undo');
+
+    // Restore, at the end of the trash below the list.
+    await page.getByText(/^Recently deleted/).click();
+    const restore = page.getByLabel('Deleted expenses').getByRole('button', { name: /^Restore/ }).last();
+    await restore.scrollIntoViewIfNeeded();
+    await failNext();
+    await restore.click();
+    await expect(alert).toBeInViewport({ ratio: 1 });
+    await expect(alert).toContainText('Restore failed');
+    expect(await said()).toHaveLength(1);
+    await shot('restore');
+    await page.getByText(/^Recently deleted/).click();
+    await expectRowControlsFree(page, rows);
+
+    // The error with the older Undo: the keyboard does not stop behind them.
+    await rows.nth(20).getByRole('button', { name: /^Edit/ }).focus();
+    for (let step = 0; step < 24; step += 1) {
+      await page.keyboard.press('Shift+Tab');
+      const [control, feedback] = await page.evaluate(() => [document.activeElement!, document.querySelector('.list-feedback')!]
+        .map((element) => element.getBoundingClientRect().toJSON() as DOMRect));
+      expect(control.top).toBeGreaterThanOrEqual(feedback.bottom);
+    }
+
+    // Undo takes the error away.
+    await undo.click();
+    await expect(rows).toHaveCount(50);
+    await expect(alert).toHaveCount(0);
+    expect(await noSidewaysScroll(page)).toBe(true);
+    await trashAll();
   });
 }

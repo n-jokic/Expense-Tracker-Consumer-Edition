@@ -285,8 +285,10 @@ describe('LiveActivityPage full log form and history', () => {
     fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '5' } });
     const before = vi.mocked(client.expenseHistory).mock.calls.length;
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
-    expect(await screen.findByText('This was changed elsewhere.')).toBeInTheDocument();
+    expect(await screen.findByText('Edit failed: This was changed elsewhere.')).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole('form', { name: 'Edit Coffee, 2026-08-30, €4.50' })).toBeNull());
+    // The reason stays after the form closed.
+    expect(screen.getByText('Edit failed: This was changed elsewhere.')).toBeInTheDocument();
     await waitFor(() => expect(vi.mocked(client.expenseHistory).mock.calls.length).toBeGreaterThan(before));
   });
 
@@ -344,7 +346,7 @@ describe('LiveActivityPage full log form and history', () => {
     fireEvent.submit(form);
     await waitFor(() => expect(screen.getByRole('button', { name: /^Edit Museum/ })).toHaveFocus());
     expect(screen.queryByRole('button', { name: /^Edit Coffee/ })).toBeNull();
-    expect(screen.getByText('This expense no longer exists.')).toBeInTheDocument();
+    expect(screen.getByText('Edit failed: This expense no longer exists.')).toBeInTheDocument();
   });
 
   it('filters, pages and goes back to the first page when a filter changes', async () => {

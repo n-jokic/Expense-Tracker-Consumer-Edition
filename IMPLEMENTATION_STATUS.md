@@ -681,6 +681,9 @@ have separate pages.
 Undo of a list change (NJO-113, `desktop_ui/e2e/activity-compact.e2e.ts`): the bar
 and its error stay at the top of the window while the list scrolls. The bar is
 narrow and leaves the checkbox and the buttons of the rows free.
+The error of a failed edit, delete, restore or "Move to trash" is in the same place
+and names the change, for example "Delete failed: …" (NJO-129). An older Undo next to
+it then reads "Undo previous change". The next change, Undo or Cancel removes the error.
 
 ### NJO-90: dates and budgets behind the desktop totals
 

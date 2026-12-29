@@ -62,13 +62,15 @@ function Pager({ label, page, limit, onOffset, disabled = false }: {
 
 /** All expenses with filters and paging, plus the trash. `version` changes
  * when the page saved something, so that the lists load again. */
-export function ExpenseHistory({ client, csrfToken, bootstrap, version, onChanged }: {
+export function ExpenseHistory({ client, csrfToken, bootstrap, version, onChanged, onError }: {
   client: ApiClient;
   csrfToken: string | null;
   bootstrap: Bootstrap | null;
   version: number;
   /** Without a token, the last Undo offer stays: nothing was saved. */
   onChanged: (undoToken?: string | null) => Promise<void>;
+  /** The error of a failed change, or null when it is out of date. The page shows it. */
+  onError: (message: string | null) => void;
 }) {
   const [page, setPage] = useState<HistoryPage | null>(null);
   const [trash, setTrash] = useState<HistoryPage | null>(null);
@@ -173,12 +175,19 @@ export function ExpenseHistory({ client, csrfToken, bootstrap, version, onChange
     return list.includes(value) ? list.filter((item) => item !== value) : [...list, value];
   }
 
-  async function change(scope: string, request: (key: string) => Promise<MutationResponse>) {
+  async function change(name: string, scope: string, request: (key: string) => Promise<MutationResponse>) {
     let undoToken: string | null | undefined;
+    onError(null);
     const outcome = await run(scope, async (key) => {
-      const result = await request(key);
-      undoToken = result.undo_token;
-      return result;
+      try {
+        const result = await request(key);
+        undoToken = result.undo_token;
+        return result;
+      } catch (reason) {
+        // The name tells it apart from the error of a failed Undo.
+        onError(`${name} failed: ${reason instanceof Error ? reason.message : 'Could not save the change.'}`);
+        throw reason;
+      }
     });
     // A failed request may still have been saved, so the lists load in any case.
     await onChanged(undoToken);
@@ -203,6 +212,8 @@ export function ExpenseHistory({ client, csrfToken, bootstrap, version, onChange
   function closeEdit(rows: HistoryExpense[], reloading: HistoryPage | null) {
     const index = rows.findIndex((item) => item.id === editing?.id);
     returnTo.current = { ids: rows.slice(index).map((item) => item.id), index, reloading };
+    // Closed without a save: the error of an earlier try is out of date.
+    if (!reloading) onError(null);
     setEditing(null);
   }
 
@@ -227,7 +238,7 @@ export function ExpenseHistory({ client, csrfToken, bootstrap, version, onChange
       return;
     }
     submitted.current = event.currentTarget.querySelector('[type="submit"]');
-    const outcome = await change(`update:${editing.id}`, (key) =>
+    const outcome = await change('Edit', `update:${editing.id}`, (key) =>
       client.updateExpense(editing.id, body, csrfToken, editing.revision, key));
     if (outcome !== 'failed') closeEdit(rows, page);
   }
@@ -236,7 +247,7 @@ export function ExpenseHistory({ client, csrfToken, bootstrap, version, onChange
     const item = items[index];
     submitted.current = button;
     returnTo.current = { ids: items.slice(index + 1).map(({ id }) => id), index, reloading: page };
-    void change(`delete:${item.id}`, (key) =>
+    void change('Delete', `delete:${item.id}`, (key) =>
       client.deleteExpense(item.id, csrfToken as string, item.revision, key));
   }
 
@@ -253,7 +264,7 @@ export function ExpenseHistory({ client, csrfToken, bootstrap, version, onChange
     if (!csrfToken || !page) return;
     const items = page.items.filter((item) => selected.includes(item.id))
       .map(({ id, revision }) => ({ id, revision }));
-    void change('trash', (key) => client.trashExpenses(items, csrfToken, key));
+    void change('Move to trash', 'trash', (key) => client.trashExpenses(items, csrfToken, key));
   }
 
   return (
@@ -302,7 +313,7 @@ export function ExpenseHistory({ client, csrfToken, bootstrap, version, onChange
           </button>
         )}
       </div>
-      {(error ?? loadError) && <ErrorState message={(error ?? loadError) as string} />}
+      {loadError && <ErrorState message={loadError} />}
       {message && <p className="state-card" role="status">{message}</p>}
       {downloadError && <ErrorState message={downloadError} />}
       {page && page.total === 0 && (
@@ -404,7 +415,7 @@ export function ExpenseHistory({ client, csrfToken, bootstrap, version, onChange
                 <strong>{amountText(item)}</strong>
                 <button type="button" disabled={!csrfToken || busy}
                         aria-label={`Restore ${trashNames[index]}`}
-                        onClick={() => void change(`restore:${item.id}`, (key) =>
+                        onClick={() => void change('Restore', `restore:${item.id}`, (key) =>
                           client.restoreExpense(item.id, csrfToken as string, item.revision, key))}>Restore</button>
               </article>
             ))}

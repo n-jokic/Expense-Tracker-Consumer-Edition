@@ -63,6 +63,8 @@ export function LiveActivityPage({ client, live, csrfToken, focusEntry = false }
   const [undoToken, setUndoToken] = useState<string | null>(null);
   // Undo and page errors are shown where the last action was made.
   const [feedbackPlace, setFeedbackPlace] = useState<'form' | 'list'>('form');
+  // The last change in the history failed. An older Undo can be on screen with it.
+  const [listError, setListError] = useState<string | null>(null);
   const [suggestion, setSuggestion] = useState<CategorySuggestion | null>(null);
   const [suggestBusy, setSuggestBusy] = useState(false);
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
@@ -134,6 +136,7 @@ export function LiveActivityPage({ client, live, csrfToken, focusEntry = false }
     if (!csrfToken || !description.trim() || !amount) return;
     setBusy(true);
     setFeedbackPlace('form');
+    setListError(null);
     setError(null);
     setDuplicate(null);
     setSaved(null);
@@ -261,6 +264,7 @@ export function LiveActivityPage({ client, live, csrfToken, focusEntry = false }
   async function undoLast() {
     if (!csrfToken || !undoToken) return;
     setBusy(true);
+    setListError(null);
     setError(null);
     const token = undoToken;
     const scope = `undo:${token}`;
@@ -453,19 +457,20 @@ export function LiveActivityPage({ client, live, csrfToken, focusEntry = false }
       </details>
       <EmailCandidates client={client} csrfToken={csrfToken} currencies={currencies} onBooked={async (token) => {
         setSaved(null);
+        setListError(null);
         setUndoToken(token);
         setFeedbackPlace('list');
         await refresh();
       }} />
       </div>
       <div className="split-main">
-      {feedbackPlace === 'list' && (error || undoToken) && (
+      {(listError || (feedbackPlace === 'list' && (error || undoToken))) && (
         <div className="list-feedback">
-          {error && <ErrorState message={error} />}
-          {undoToken && (
+          {(listError ?? error) && <ErrorState message={(listError ?? error) as string} />}
+          {feedbackPlace === 'list' && undoToken && (
             <div className="undo-bar">
-              <span><Check size={16} aria-hidden="true" />Action saved.</span>
-              <button type="button" onClick={() => void undoLast()} disabled={busy}>Undo</button>
+              {!listError && <span><Check size={16} aria-hidden="true" />Action saved.</span>}
+              <button type="button" onClick={() => void undoLast()} disabled={busy}>{listError ? 'Undo previous change' : 'Undo'}</button>
             </div>
           )}
         </div>
@@ -480,6 +485,7 @@ export function LiveActivityPage({ client, live, csrfToken, focusEntry = false }
           }
           await refresh();
         }}
+        onError={setListError}
       />
       </div>
       </div>
