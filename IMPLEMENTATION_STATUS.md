@@ -666,6 +666,10 @@ Paging (NJO-101): when the last row of the last page goes away, the list shows t
 page before it and stays there when the list grows again. The history and the trash
 have separate pages.
 
+Undo of a list change (NJO-113, `desktop_ui/e2e/activity-compact.e2e.ts`): the bar
+and its error stay at the top of the window while the list scrolls. The bar is
+narrow and leaves the checkbox and the buttons of the rows free.
+
 ### NJO-90: dates and budgets behind the desktop totals
 
 Evidence: `HomePage.test.tsx`, `period.test.ts`, `desktop_ui/e2e/home.e2e.ts`.
