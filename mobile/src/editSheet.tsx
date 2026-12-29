@@ -1,4 +1,4 @@
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, Alert, KeyboardAvoidingView, Modal, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -12,11 +12,13 @@ import { dayLabel, parseDate } from "../core/src/periods";
 import { useApp } from "./AppProvider";
 import { CategoryPicker, SubcategoryPicker } from "./CategoryPicker";
 import { FORMS, MAX_TEXT, readAmount, readEditedAmount } from "./entryDraft";
+import { takeNewer, type Shown } from "./newerValues";
 import type { Expense } from "./store";
 import { useThemeColors } from "./theme";
 import { Button } from "./ui";
 
 const TABLES = { expense: "expenses", income: "income", savings: "savings", account: "savings_accounts", loan: "loans", holding: "holdings" };
+const NOT_YET = "Not saved yet.";
 
 /** The sheet that edits or deletes one stored record. It opens over the current
  *  screen, so that screen keeps its position and its filters. */
@@ -25,68 +27,66 @@ export function useEditSheet() {
   const { store, expenses, incomes, savings, accounts, loans, holdings, refreshLedger, saveChange, newIds, bootstrap, pending } = useApp();
   const categories = bootstrap?.taxonomy.categories ?? [];
   const [editing, setEditing] = useState<
-    { kind: "expense" | "income" | "savings" | "account" | "loan" | "holding"; id: string } | null
+    { kind: keyof typeof TABLES; id: string } | null
   >(null);
   const [editAmount, setEditAmount] = useState("");
-  /** The amount as it was when the sheet opened. */
-  const [openedAmount, setOpenedAmount] = useState(0);
+  /** The stored values that the user has seen: from when the sheet opened, or from the last sync since then. */
+  const [shown, setShown] = useState<Shown | null>(null);
+  const openedAmount = shown?.amount ?? 0;
+  /** Values of the PC that a save would replace, and that the user has not seen yet. */
+  const [newer, setNewer] = useState<Record<string, string>>({});
   const [amountError, setAmountError] = useState<string>();
   const [saveError, setSaveError] = useState<string>();
   const savingRef = useRef(false);
   const [editCurrency, setEditCurrency] = useState("EUR");
   const [editLabel, setEditLabel] = useState(""); // category / source / goal
-  /** The expense as it was when the sheet opened. A sync can change the stored one. */
+  /** The stored expense behind `shown`. */
   const [opened, setOpened] = useState<Expense | null>(null);
   const [editSubcategory, setEditSubcategory] = useState("");
   const [editDescription, setEditDescription] = useState("");
   const [editNotes, setEditNotes] = useState("");
 
-  const openEditor = (
-    kind: "expense" | "income" | "savings" | "account" | "loan" | "holding",
-    id: string,
-  ) => {
-    const showAmount = (amount: number) => {
-      setEditAmount(String(amount));
-      setOpenedAmount(amount);
-      setAmountError(undefined);
-      setSaveError(undefined);
-    };
+  /** The values of a stored entry that the sheet shows. */
+  const readStored = (kind: keyof typeof TABLES, id: string): { values: Shown; expense?: Expense } | undefined => {
+    const values = (amount: number, label: string): Shown => ({ amount, label, currency: "EUR", subcategory: "", description: "", notes: "" });
     if (kind === "expense") {
       const e = expenses.find((x) => x.id === id);
-      if (!e) return;
-      showAmount(e.amount ?? e.amountEur);
-      setEditCurrency(e.currency);
-      setEditLabel(e.category);
-      setEditSubcategory(e.subcategory ?? "");
-      setEditDescription(e.description);
-      setEditNotes(e.notes ?? "");
-      setOpened(e);
+      return e && { expense: e, values: { amount: e.amount ?? e.amountEur, currency: e.currency, label: e.category,
+        subcategory: e.subcategory ?? "", description: e.description, notes: e.notes ?? "" } };
     } else if (kind === "income") {
       const i = incomes.find((x) => x.id === id);
-      if (!i) return;
-      showAmount(i.amountEur);
-      setEditLabel(i.source);
+      return i && { values: values(i.amountEur, i.source) };
     } else if (kind === "savings") {
       const s = savings.find((x) => x.id === id);
-      if (!s) return;
-      showAmount(s.amountEur);
-      setEditLabel(s.goalName);
+      return s && { values: values(s.amountEur, s.goalName) };
     } else if (kind === "account") {
       const a = accounts.find((x) => x.id === id);
-      if (!a) return;
-      showAmount(a.amountEur);
-      setEditLabel(a.goalName);
+      return a && { values: values(a.amountEur, a.goalName) };
     } else if (kind === "loan") {
       const l = loans.find((x) => x.id === id);
-      if (!l) return;
-      showAmount(l.principalEur);
-      setEditLabel(l.name);
-    } else if (kind === "holding") {
-      const h = holdings.find((x) => x.id === id);
-      if (!h) return;
-      showAmount(h.costEur);
-      setEditLabel(h.symbol);
+      return l && { values: values(l.principalEur, l.name) };
     }
+    const h = holdings.find((x) => x.id === id);
+    return h && { values: values(h.costEur, h.symbol) };
+  };
+  const show = (stored: NonNullable<ReturnType<typeof readStored>>, inputs: Omit<Shown, "amount"> & { amount: string }) => {
+    setShown(stored.values);
+    setOpened(stored.expense ?? null);
+    setEditAmount(inputs.amount);
+    setEditCurrency(inputs.currency);
+    setEditLabel(inputs.label);
+    setEditSubcategory(inputs.subcategory);
+    setEditDescription(inputs.description);
+    setEditNotes(inputs.notes);
+  };
+
+  const openEditor = (kind: keyof typeof TABLES, id: string) => {
+    const stored = readStored(kind, id);
+    if (!stored) return;
+    show(stored, { ...stored.values, amount: String(stored.values.amount) });
+    setNewer({});
+    setAmountError(undefined);
+    setSaveError(undefined);
     setEditing({ kind, id });
   };
 
@@ -94,6 +94,20 @@ export function useEditSheet() {
   // A sync can give the open entry another id, or remove it. Then this is the new id, or undefined.
   const stored: { id: string }[] = { expense: expenses, income: incomes, savings, account: accounts, loan: loans, holding: holdings }[kind];
   const id = editing ? [editing.id, newIds[`${TABLES[kind]}:${editing.id}`]].find((x) => stored.some((entry) => entry.id === x)) : undefined;
+  const labelName = kind === "expense" ? "Expense category" : FORMS[kind].text;
+
+  // Runs when a sync brings new values for the open entry.
+  useEffect(() => {
+    const current = id === undefined ? undefined : readStored(kind, id);
+    if (!current || !shown) return;
+    const result = takeNewer(shown, current.values, { amount: editAmount, currency: editCurrency, label: editLabel,
+      subcategory: editSubcategory, description: editDescription, notes: editNotes }, labelName.replace(" (optional)", ""), newer);
+    show(current, result.typed);
+    setNewer(result.newer);
+    // The question can name an older value of the PC.
+    if (Object.keys(result.newer).length) setSaveError((error) => error?.startsWith(NOT_YET) ? undefined : error);
+  }, [id, expenses, incomes, savings, accounts, loans, holdings]);
+
   const newCurrency = kind === "expense" && opened?.amount != null && editCurrency !== opened.currency;
   // With a new currency the amount is sent again, so it must be one that the PC accepts.
   const typed = newCurrency ? readAmount(editAmount, kind) : readEditedAmount(editAmount, openedAmount, kind);
@@ -125,6 +139,11 @@ export function useEditSheet() {
       showError("Not saved. This entry was deleted on the PC, and a sync removed it from this phone. Your text stays here until you close this sheet.");
       return;
     }
+    if (Object.keys(newer).length) { // the next Save replaces what the user has now seen
+      showError(`${NOT_YET} The PC changed this entry while you edited it. On the PC now: ${Object.entries(newer).map(([name, value]) => `${name}: ${value}`).join("; ")}. Save again to replace this with your change, or cancel to keep it.`);
+      setNewer({});
+      return;
+    }
     const { amount, error } = typed;
     if (amount === undefined) { // the sheet stays open and shows why
       setAmountError(error);
@@ -144,7 +163,6 @@ export function useEditSheet() {
     if (editing.kind === "expense") {
       const e = expenses.find((x) => x.id === id);
       if (!e || !opened) return;
-      // Compared with what the user saw, so that a value that a sync brought meanwhile stays.
       if (newMoney && conversion.eur === null) { // the sheet stays open and shows why
         AccessibilityInfo.announceForAccessibility(`Not saved. ${conversion.text}`);
         return;
@@ -240,7 +258,6 @@ export function useEditSheet() {
   const missingRate = newMoney && conversion.eur === null;
   const editedDay = editing?.kind === "expense" ? expenses.find((x) => x.id === id)?.createdAt.slice(0, 10) : undefined;
   const amountLabel = kind === "expense" ? `Amount (${editCurrency})` : FORMS[kind].amount;
-  const labelName = kind === "expense" ? "Expense category" : FORMS[kind].text;
   const editTitle = kind === "savings" ? "savings move" : kind === "account" ? "term account" : kind;
   const editSheet = (
     <Modal visible={editing !== null} transparent animationType="slide" onRequestClose={close}>
