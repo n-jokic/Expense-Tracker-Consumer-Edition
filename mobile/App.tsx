@@ -3,30 +3,27 @@
  * (parity math from mobile/core) + offline expense logging + filtered list.
  * Fully autonomous (no network or PC required) with encrypted local storage.
  */
-import React, { useRef, useState } from "react";
+import React, { useEffect, useRef, useState } from "react";
 import {
-  AccessibilityInfo, Alert, KeyboardAvoidingView, Modal, Platform, ScrollView,
+  AccessibilityInfo, Alert, AppState, KeyboardAvoidingView, Modal, Platform, ScrollView,
   StyleSheet, Text, TextInput, View,
 } from "react-native";
 import { StatusBar } from "expo-status-bar";
 
 import { useApp } from "./src/AppProvider";
 import { CategoryPicker } from "./src/CategoryPicker";
-import { clearSaved, EMPTY_DRAFTS, readAmount, type EntryDraft, type EntryMode } from "./src/entryDraft";
+import { DatePicker } from "./src/DatePicker";
+import { clearSaved, EMPTY_DRAFTS, entryDay, readAmount, type EntryDraft, type EntryMode } from "./src/entryDraft";
 import { unallocatedBreakdown } from "./core/src/invariant";
 import { changedFields, deletionFields, expenseToFields, holdingDeletionFields,
   incomeToFields, loanDeletionFields, loanToFields, newHoldingFields, savingsEntryToFields,
   termAccountToFields } from "./core/src/pushmap";
-import { monthBounds } from "./core/src/periods";
+import { dayLabel, monthBounds, monthLabel, parseDate, shiftMonth } from "./core/src/periods";
 import { expenseSummary } from "./core/src/summary";
 import { pyRound } from "./core/src/money";
 import { useThemeColors } from "./src/theme";
 import { Button, Panel, Row } from "./src/ui";
 
-const MONTH_NAMES = [
-  "January", "February", "March", "April", "May", "June", "July",
-  "August", "September", "October", "November", "December",
-];
 const FORMS: Record<EntryMode, { title: string; amount: string; note: string; submit: string }> = {
   expense: { title: "Expense", amount: "Amount (EUR)", note: "Expense note (optional)", submit: "Log" },
   income: { title: "Income", amount: "Amount received (EUR)", note: "Income source (optional)", submit: "Log income" },
@@ -35,13 +32,6 @@ const FORMS: Record<EntryMode, { title: string; amount: string; note: string; su
   loan: { title: "Loan", amount: "Principal (EUR)", note: "Loan name (optional)", submit: "Add loan" },
   holding: { title: "Asset", amount: "Cost basis (EUR)", note: "Asset symbol (optional)", submit: "Add asset" },
 };
-function shiftMonth(iso: string, delta: number): string {
-  let [y, m] = iso.split("-").map(Number);
-  m += delta;
-  if (m < 1) { y -= 1; m = 12; }
-  if (m > 12) { y += 1; m = 1; }
-  return y + "-" + (m < 10 ? "0" + m : String(m));
-}
 
 export default function App() {
   const colors = useThemeColors();
@@ -52,8 +42,10 @@ export default function App() {
   const [drafts, setDrafts] = useState(EMPTY_DRAFTS);
   const draft = drafts[mode];
   const form = FORMS[mode];
-  const editDraft = (change: Partial<EntryDraft>) =>
+  const editDraft = (change: Partial<EntryDraft>) => {
+    setSaved(null);
     setDrafts((all) => ({ ...all, [mode]: { ...all[mode], ...change } }));
+  };
   const savingRef = useRef(false);
   const [monthCursor, setMonthCursor] = useState<string | null>(null); // null = current
   const [editing, setEditing] = useState<
@@ -62,9 +54,23 @@ export default function App() {
   const [editAmount, setEditAmount] = useState("");
   const [editLabel, setEditLabel] = useState(""); // category / source / goal
   const [editNote, setEditNote] = useState("");
+  /** The last saved expense, and the month that was shown before it. */
+  const [saved, setSaved] = useState<{ text: string; from: string } | null>(null);
+  // The day can change while the app is in the background.
+  const [, redraw] = useState({});
+  useEffect(() => {
+    const subscription = AppState.addEventListener("change", (state) => { if (state === "active") redraw({}); });
+    return () => subscription.remove();
+  }, []);
   if (!store || !account) return null;
 
   const bounds = monthBounds(monthCursor ?? "current");
+  const shownMonth = bounds.start.slice(0, 7);
+  const today = parseDate("today");
+  const expenseDay = entryDay(drafts.expense.date, shownMonth, today);
+  const dateError = expenseDay ? undefined : drafts.expense.dateError;
+  // Reads the clock again: `today` is from the last draw, and midnight can pass before a tap.
+  const showMonth = (month: string) => setMonthCursor(parseDate("today").startsWith(month) ? null : month);
   const summary = expenseSummary(
     {
       expenses: expenses.map((e) => ({
@@ -241,27 +247,31 @@ export default function App() {
     const d = e.createdAt.slice(0, 10);
     return d >= bounds.start && d < bounds.end;
   });
-  const monthLabel = MONTH_NAMES[Number(bounds.start.slice(5, 7)) - 1] +
-    " " + bounds.start.slice(0, 4);
 
   const submitLedger = () => {
     if (savingRef.current) return; // a double tap must not save the entry twice
     const { eur, error: amountError } = readAmount(draft.amount, mode);
-    if (eur === undefined) {
-      editDraft({ amountError, saveError: undefined });
-      AccessibilityInfo.announceForAccessibility(amountError);
+    const missingDay = mode === "expense" && !expenseDay ? "Choose the day of this expense." : undefined;
+    if (eur === undefined || missingDay) {
+      editDraft({ amountError, dateError: missingDay, saveError: undefined });
+      AccessibilityInfo.announceForAccessibility([amountError, missingDay].filter(Boolean).join(" "));
       return;
     }
     const note = draft.note.trim();
     const category = draft.category.trim();
     // The user can change the type, or type again, before the save ends.
-    const saved = () => {
+    const onSaved = () => {
       setDrafts((all) => ({ ...all, [mode]: clearSaved(all[mode], draft) }));
       refreshLedger();
+      if (mode !== "expense" || !expenseDay) return;
+      const text = `Saved €${eur.toFixed(2)} on ${dayLabel(expenseDay)}.`;
+      setSaved({ text, from: shownMonth });
+      showMonth(expenseDay.slice(0, 7));
+      AccessibilityInfo.announceForAccessibility(text);
     };
     const add = (...entry: Parameters<typeof saveNew>) => {
       savingRef.current = true;
-      saveNew(...entry).then(saved, (e: unknown) => {
+      saveNew(...entry).then(onSaved, (e: unknown) => {
         const saveError = `Not saved, and not sent to the PC. Your text is still here, so you can try again. (${e instanceof Error ? e.message : String(e)})`;
         editDraft({ saveError });
         AccessibilityInfo.announceForAccessibility(saveError);
@@ -325,17 +335,9 @@ export default function App() {
         }));
       return;
     }
-    const expId = String(Date.now());
-    add("expenses", expId,
-      expenseToFields({ amountEur: eur, category, note, createdAt: new Date().toISOString().slice(0, 10) }),
-      (s) => s.addExpense({
-        id: expId,
-        amountEur: eur,
-        currency: "EUR",
-        category,
-        note,
-        createdAt: new Date().toISOString(),
-      }));
+    if (!expenseDay) return;
+    const expense = { id: String(Date.now()), amountEur: eur, currency: "EUR", category, note, createdAt: expenseDay };
+    add("expenses", expense.id, expenseToFields(expense), (s) => s.addExpense(expense));
   };
 
   return (
@@ -347,9 +349,9 @@ export default function App() {
         {error && <Text style={{ color: colors.danger }}>{error}</Text>}
 
         <View style={st.monthNav}>
-          <Button title="‹" accessibilityLabel="Previous month" onPress={() => setMonthCursor(shiftMonth(bounds.start.slice(0, 7), -1))} />
-          <Text style={[st.month, { color: colors.text }]}>{monthLabel}</Text>
-          <Button title="›" accessibilityLabel="Next month" onPress={() => setMonthCursor(shiftMonth(bounds.start.slice(0, 7), 1))} />
+          <Button title="‹" accessibilityLabel="Previous month" onPress={() => setMonthCursor(shiftMonth(shownMonth, -1))} />
+          <Text style={[st.month, { color: colors.text }]}>{monthLabel(shownMonth)}</Text>
+          <Button title="›" accessibilityLabel="Next month" onPress={() => setMonthCursor(shiftMonth(shownMonth, 1))} />
         </View>
         <Panel>
           <View style={st.monthNumbers}>
@@ -384,6 +386,13 @@ export default function App() {
           </View>
           {mode === "expense" && (
             <View style={st.field}>
+              <Text style={{ color: colors.text }}>Date</Text>
+              <DatePicker label="Date" value={expenseDay} month={shownMonth} today={today} invalid={dateError !== undefined}
+                          onChange={(date) => editDraft({ date, dateError: undefined })} />
+            </View>
+          )}
+          {mode === "expense" && (
+            <View style={st.field}>
               <Text style={{ color: colors.text }}>Expense category</Text>
               {categories.length > 0 ? (
                 <CategoryPicker label="Expense category" value={draft.category} categories={categories} onChange={(category) => editDraft({ category })} />
@@ -409,8 +418,13 @@ export default function App() {
           </View>
           {/* Next to the button, because an open keyboard can hide the amount field. */}
           {draft.amountError && <Text style={{ color: colors.danger }}>{draft.amountError}</Text>}
+          {mode === "expense" && dateError && <Text style={{ color: colors.danger }}>{dateError}</Text>}
           {draft.saveError && <Text style={{ color: colors.danger }}>{draft.saveError}</Text>}
           <Button kind="primary" title={form.submit} onPress={submitLedger} />
+          {mode === "expense" && saved && <Text style={{ color: colors.success }}>{saved.text}</Text>}
+          {mode === "expense" && saved && saved.from !== shownMonth && (
+            <Button title={`Back to ${monthLabel(saved.from)}`} onPress={() => showMonth(saved.from)} />
+          )}
         </Panel>
         <Panel title="Expenses">
           {inMonth.length === 0 && (
