@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { BrainCircuit, Database, Fingerprint, SlidersHorizontal, Smartphone, Sparkles, Tags } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import {
   createOperationKeys, withOperationKey,
@@ -12,6 +13,7 @@ import { CategoriesSection } from './CategoriesSection';
 import { DataSection } from './DataSection';
 import { SyncSection } from './SyncSection';
 import { fromEur, setDisplayCurrency } from './money';
+import { useSectionLinks } from './sectionLinks';
 import './settings.css';
 
 const settingsSections = [
@@ -19,9 +21,9 @@ const settingsSections = [
   ['account', 'Account', Fingerprint],
   ['categories', 'Categories', Tags],
   ['data', 'Your data', Database],
-  ['phones', 'Phones and sync', Smartphone],
+  ['sync', 'Phones and sync', Smartphone],
   ['ai', 'AI assistant', Sparkles],
-  ['models', 'ML models', BrainCircuit],
+  ['ml', 'ML models', BrainCircuit],
 ] as const;
 
 function SettingsIndex() {
@@ -33,20 +35,9 @@ function SettingsIndex() {
       const visible = sections.filter(section => section && section.getBoundingClientRect().top <= 64);
       setCurrent(visible.at(-1)?.id ?? 'profile');
     }
-    // A link from Home can arrive before the settings request has completed.
-    function visitSection() {
-      const target = sections.find(section => section?.id === window.location.hash.slice(1));
-      if (target) {
-        target.focus({ preventScroll: true });
-        target.scrollIntoView?.({ block: 'start' });
-        setCurrent(target.id);
-      }
-    }
-    visitSection();
-    window.addEventListener('hashchange', visitSection);
+    trackSection();
     window.addEventListener('scroll', trackSection, { passive: true });
     return () => {
-      window.removeEventListener('hashchange', visitSection);
       window.removeEventListener('scroll', trackSection);
     };
   }, []);
@@ -54,9 +45,9 @@ function SettingsIndex() {
   return (
     <nav className="settings-index" aria-label="Settings sections">
       {settingsSections.map(([id, label, Icon]) => (
-        <a key={id} href={`#${id}`} aria-current={current === id ? 'location' : undefined}>
+        <Link key={id} to={`#${id}`} aria-current={current === id ? 'location' : undefined}>
           <Icon size={17} aria-hidden="true" />{label}
-        </a>
+        </Link>
       ))}
     </nav>
   );
@@ -165,6 +156,8 @@ export function SettingsPage({ client, live, onAccountDeleted = () => {} }: { cl
   const [aiKey, setAiKey] = useState('');
   const original = useRef<SettingsView | null>(null);
   const operationKeys = useRef(createOperationKeys('settings')).current;
+
+  useSectionLinks(bootstrap !== null && settings !== null && error === null);
 
   function applySettings(view: SettingsView) {
     setDisplayCurrency(view.default_currency, view.rates);
@@ -411,8 +404,8 @@ export function SettingsPage({ client, live, onAccountDeleted = () => {} }: { cl
       <div className="settings-layout">
       <SettingsIndex />
       <div className="settings-content">
-      <section id="profile" tabIndex={-1} className="panel" aria-labelledby="settings-edit-heading">
-        <h2 id="settings-edit-heading">Profile &amp; currency</h2>
+      <section id="profile" tabIndex={-1} className="panel" aria-labelledby="profile-heading">
+        <h2 id="profile-heading">Profile &amp; currency</h2>
         <div className="settings-fields">
         <p>
           <label htmlFor="settings-display-name">Display name</label>
@@ -463,7 +456,7 @@ export function SettingsPage({ client, live, onAccountDeleted = () => {} }: { cl
       <div id="account" tabIndex={-1}><AccountSection client={client} csrfToken={csrfToken} onDeleted={onAccountDeleted} /></div>
       <div id="categories" tabIndex={-1}><CategoriesSection client={client} csrfToken={csrfToken} /></div>
       <div id="data" tabIndex={-1}><DataSection client={client} csrfToken={csrfToken} /></div>
-      <div id="phones" tabIndex={-1}><SyncSection client={client} csrfToken={csrfToken} /></div>
+      <div id="sync" tabIndex={-1}><SyncSection client={client} csrfToken={csrfToken} /></div>
       <section id="ai" tabIndex={-1} className="panel" aria-labelledby="ai-heading">
         <h2 id="ai-heading">AI assistant</h2>
         <p className="muted">{AI_SECTION_CAPTION}</p>
@@ -565,7 +558,7 @@ export function SettingsPage({ client, live, onAccountDeleted = () => {} }: { cl
           </>
         )}
       </section>
-      <section id="models" tabIndex={-1} className="panel" aria-labelledby="ml-heading">
+      <section id="ml" tabIndex={-1} className="panel" aria-labelledby="ml-heading">
         <h2 id="ml-heading">ML models</h2>
         <p className="muted">Training runs automatically on your labelled expenses and only ever registers a candidate — activation is always your explicit choice. Any category correction produces a new candidate; the previously active model keeps serving until you switch.</p>
         {mlError && <p className="muted">{`ML models unavailable: ${mlError}`}</p>}

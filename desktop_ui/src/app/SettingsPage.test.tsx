@@ -1,9 +1,13 @@
-import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render as renderBare, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { ReactElement } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { SettingsPage } from './SettingsPage';
 import type { AiSettingsView, ApiClient, Bootstrap, MlModelsResponse, SettingsUpdateInput, SettingsView } from '../api/client';
 
 afterEach(cleanup);
+
+const render = (page: ReactElement) => renderBare(page, { wrapper: MemoryRouter });
 
 // Legacy disclosure copy (app_pages/settings_ai.py :119-144), verbatim — the
 // parity bar, anchored from both sides (tests/test_desktop_settings_ai.py
@@ -113,6 +117,38 @@ function baseClient(overrides: Partial<Record<keyof ApiClient, unknown>> = {}) {
 }
 
 describe('SettingsPage', () => {
+  it('opens the section in the address once, also if that section cannot load', async () => {
+    const client = baseClient({ aiSettings: vi.fn().mockRejectedValue(new Error('AI is offline')) });
+    renderBare(<MemoryRouter initialEntries={['/settings#ai']}><SettingsPage client={client} live /></MemoryRouter>);
+    const heading = await screen.findByRole('heading', { name: 'AI assistant' });
+    await waitFor(() => expect(heading).toHaveFocus());
+    expect(await screen.findByText('AI assistant unavailable: AI is offline')).toBeInTheDocument();
+    // A save loads the page data again. This must not move the focus back.
+    const name = screen.getByLabelText('Display name');
+    name.focus();
+    fireEvent.change(name, { target: { value: 'Sam' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save settings' }));
+    await screen.findByText('Saved — rates updated for every page.');
+    await waitFor(() => expect(client.settings).toHaveBeenCalledTimes(2));
+    expect(name).toHaveFocus();
+  });
+
+  it('does not take the focus for an unknown section or for the page itself', async () => {
+    for (const address of ['/settings', '/settings#nothing']) {
+      renderBare(<MemoryRouter initialEntries={[address]}><SettingsPage client={baseClient()} live /></MemoryRouter>);
+      await screen.findByRole('heading', { name: 'AI assistant' });
+      expect(document.body).toHaveFocus();
+      cleanup();
+    }
+  });
+
+  it('shows only the error if the settings cannot load', async () => {
+    const client = baseClient({ settings: vi.fn().mockRejectedValue(new Error('Settings are offline')) });
+    renderBare(<MemoryRouter initialEntries={['/settings#ai']}><SettingsPage client={client} live /></MemoryRouter>);
+    expect(await screen.findByRole('alert', { name: 'Settings are offline' })).toBeInTheDocument();
+    expect(screen.queryByRole('navigation', { name: 'Settings sections' })).not.toBeInTheDocument();
+  });
+
   it('renders a native empty placeholder when live data is unavailable', () => {
     const client = { bootstrap: vi.fn() } as unknown as ApiClient;
     render(<SettingsPage client={client} live={false} />);

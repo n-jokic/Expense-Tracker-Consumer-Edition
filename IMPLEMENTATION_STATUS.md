@@ -10,29 +10,29 @@
 
 Legend: `verified` (runtime evidence) · `partial` (gaps listed) · `unverified` · `missing`
 
-## UI redesign verification (2026-12-29, local worktree based on 5d32179)
+## UI redesign verification (2026-12-29, integrated with restore/main at eb8c4c1)
 
 The desktop shell, Home, Activity, Plan, Wealth, Insights and Settings share
 the updated layout. The daily spending chart uses the read-only authenticated
 `GET /api/web/v1/insights/daily` aggregate. Desktop typecheck and build passed,
-with a bundle size warning. Vitest passed 356 tests and Playwright passed
-43 in an isolated run after the final CSS change. The populated desktop
-walkthrough also passed. The focused desktop API and Insights suites
-passed 71 tests. Full backend regression remains unverified on this branch.
+with a bundle size warning. Vitest passed 379 tests and Playwright passed
+54 in an isolated run. The populated desktop
+walkthrough also passed. The focused desktop API, Home and Insights suites
+passed 98 tests. Full backend regression remains unverified on this branch.
 
-Mobile typecheck and all 119 tests passed. The installed x86_64 APK matched
-the release build (SHA-256 `deeb68d49f03b6b1fc2549322abf5ed84fa625282b9c4f6b06c012f31441512e`).
+Mobile typecheck and all 173 tests passed. The installed x86_64 APK matched
+the release build (SHA-256 `d5f62a97daa7232d28ef478ca5bebc0f00a3c6bf9ba721077d7b31f2cf38d648`).
 Checked all six screens on ExpenseTracker_API_36 (Android 16, Pixel 6)
 with a synthetic offline profile. Verified chart inspection by day and month,
-category expansion, entry navigation, date picker, history filtering, edit
+category drilldown into filtered history, entry navigation, edit
 sheet cancellation and dark Home and Insights. Plan showed €925 liquid plus
 €520 in terms. Wealth included €310 of investments for €1,755 in assets.
 Pairing, live sync, biometric authentication and physical devices were
 outside this visual check. No sync or persistence changes.
 
 Desktop and emulator captures are in [docs/ui-redesign](docs/ui-redesign).
-These results apply to the UI branch before integration with newer changes
-on `restore/main`.
+The integration preserves the upstream period labels, Settings focus behavior,
+mobile currency handling and navigation from Insights to Activity.
 
 ## Current state (2026-12-29, commit b31247f)
 
@@ -75,7 +75,7 @@ model, the Android version and the file hashes were not recorded.
 | Pair with the QR code and sync over HTTPS, release build with [PR 60](https://github.com/n-jokic/Expense-Tracker-Consumer-Edition/pull/60) | the owner reported that it works (also in [PR 62](https://github.com/n-jokic/Expense-Tracker-Consumer-Edition/pull/62)) |
 | Install and use the redesigned app of [PR 69](https://github.com/n-jokic/Expense-Tracker-Consumer-Edition/pull/69) | the owner reported that it works. No single steps were recorded |
 | The new pairing that [PR 64](https://github.com/n-jokic/Expense-Tracker-Consumer-Edition/pull/64) asks for (NJO-76), and a sync after it | **no recorded result** |
-| Phone changes after PR 69: category budgets (NJO-77), and NJO-83, 85, 86 and 111 | **not checked** on a phone |
+| Phone changes after PR 69: category budgets (NJO-77), and NJO-83, 85, 86, 93, 94, 96, 97, 102 and 111 | **not checked** on a phone |
 | Encrypted storage and lock after a restart, offline edits, lost connection, conflicts, deletions, equal data on both devices | **not checked** on a phone (NJO-18) |
 
 ## Evidence baseline (2026-12-28, commit 2e49be3)
@@ -471,6 +471,60 @@ something to do: changes that are not sent, entries that the PC refused, conflic
 a failed sync and an old last sync. Settings has one button, "Sync now", and lists
 what it sends. A refused entry opens in the edit sheet from Settings. Checked in a
 browser simulation with a real PC sync API, not on a phone (NJO-18).
+Since NJO-96 an expense on the phone has a description, notes and a subcategory of
+the PC's list. Before, the phone had one "note", which is the description on the PC.
+The first sync after the update gets all entries once, because the stored expenses
+have no notes. Until then the edit sheet says so and does not offer these two
+fields. The update of an old phone database was checked in a browser simulation
+with the version before and a real PC sync API, not on a phone (NJO-18).
+Since NJO-97 the phone shows amounts in the display currency of the PC, with the
+rate of the last sync and the number format of the PC. Only the shown text is
+converted: stored and queued amounts do not change. `GET /api/v2/bootstrap` also sends `rates_updated_at`. The phone warns when
+the rate is more than 7 days old or has no date, and shows EUR with a warning when
+there is no usable rate. Checked in a browser simulation with a real PC sync API,
+not on a phone (NJO-18).
+Since NJO-102 an expense on the phone has its original amount and currency, in the
+form and in the edit sheet. The other entries are still typed in EUR. The phone
+shows an estimate in EUR with the rate and its day; the PC calculates the final
+value, and Settings says when it differs. Without a rate the phone saves nothing
+and keeps the draft, also after a restart. An expense in the display currency shows
+the typed amount, as on the PC. A repeated change with the same amount and currency
+keeps its EUR value on the PC when the rate has changed. Checked in a browser
+simulation with a real PC sync API and a phone database of the version before, not
+on a phone (NJO-18).
+Since NJO-119 the phone gets the open conflicts with every sync and stores them in
+its encrypted database, so they stay after a restart or a lock, also offline. A
+choice on the phone also starts a sync, so the phone shows the chosen
+version at once. Checked in a browser simulation with a real PC sync API, not on a
+phone (NJO-18).
+Since NJO-110 the edit sheet on the phone has the visible labels and the amount
+rules of the entry form. A wrong amount is not saved, and the sheet stays open and
+says why. An amount that the user did not change keeps its exact stored value.
+Checked in a browser simulation with a real PC sync API, not on a phone (NJO-18).
+Since NJO-94 Plan on the phone shows the category budgets of every month that has
+one, read-only and offline, with the budgets of subcategories. It has different
+texts for no pairing, no data yet, a PC app that sends no budgets and an empty
+month, and shows the time of the last refresh. The PC keeps no history of the
+overall budget, so the phone shows it only for the current month. The spending of a
+subcategory is shown only if the phone knows the subcategory of every expense in that
+category and month. Checked in a browser simulation with a real PC sync API, not on a
+phone (NJO-18).
+Since NJO-95 Insights on the phone compares the spending of a chosen month with the
+month before, in total and for each category, offline and without a model. The
+percentage follows the rule of the PC (NJO-84): rounded once, and none when the
+earlier total is not above zero. Without expenses in the month before it says so. A
+tap on a category opens its expenses of that month in Activity. Checked in
+`mobile/core/test/monthComparison.test.ts` and in a browser simulation with a real PC
+sync API, not on a phone (NJO-18).
+Since NJO-103 a tap on a row in Wealth on the phone opens read-only details: what the
+amount is, active or closed, the units of a holding, and where the values come from.
+The phone stores the units and the loan status for this, only for reading. A holding
+also opens the edit sheet of Activity, which changes only its symbol or deletes it.
+Term deposits and loans have no edit button there: the check of the term rules is
+still open (NJO-18, S3), and the loan editor changes the principal. The details name
+the place on the PC instead. The editors in Activity did not change. Checked in
+`mobile/core/test/wealthDetails.test.ts` and in a browser simulation with a real PC
+sync API, not on a phone (NJO-18).
 
 ### NJO-14: action coverage of the savings page
 
@@ -535,6 +589,8 @@ converts them for display on every page, with the rates of `GET /bootstrap`
 and the rounding of the legacy `fmt` (`ui/formatting.py`). A record in another
 currency shows the typed amount in brackets. If the typed currency is the
 display currency, only the typed amount is shown, as in legacy `fmt_row`.
+Since NJO-121 an open page is drawn again when the display currency changes, so a
+page opened while Settings still saves shows the new currency when the save ends.
 
 These stay in EUR and say so: input fields for EUR values, the "In EUR" column
 of the import preview, the budget proposal on Ask, setup, error messages of the
@@ -570,6 +626,49 @@ If-Match (428 without it, 409 when stale).
 In a window of 992 px or less (the default is 960), the main fields are one row
 above the history, and subcategory, notes and the recurring choice are under
 "More details" (NJO-81, `desktop_ui/e2e/activity-compact.e2e.ts`).
+
+Keyboard focus (NJO-89, `desktop_ui/e2e/activity-focus.e2e.ts`): the "Add
+expense" link of the menu goes to Description; other navigation, Back and a
+refresh do not move the focus. Edit goes to the first field. Save and Cancel go
+back to the row, or to the next row or the history title if the row is gone.
+
+### NJO-90: dates and budgets behind the desktop totals
+
+Evidence: `HomePage.test.tsx`, `period.test.ts`, `desktop_ui/e2e/home.e2e.ts`.
+Home now starts with the totals of the chosen period and its first and last day;
+"Left to spend this month" comes after them. While a new period loads, or if it
+fails, the old numbers keep their own dates. Without a budget, Home shows the real
+spending of the month and the setup link. With category budgets only, it says
+that the spending is in the budgeted categories. Activity, Plan and Insights show
+the last day that is included. No calculation changed. Not checked in the real
+Windows window.
+
+### NJO-124: budgets of a longer period on Home
+
+Evidence: `tests/test_desktop_home_activity.py`, `HomeCharts.test.tsx`. For a
+category with a budget, Home counts only the spending in the months that have a
+budget for it, and says "1 of 12 months has a budget" if some months have none.
+This applies to the budget list, "Budget exceeded" and `plan_progress` (without an
+overall monthly budget). A category without a budget still shows all its spending.
+
+### NJO-91: trip spending and all travel spending
+
+Evidence: `TravelPage.test.tsx`, `desktop_ui/e2e/travel.e2e.ts`. The Travel page
+names two totals. "All travel spending" counts the travel categories in the chosen
+period, with or without a trip. "All trips" is above the trips table, counts each
+expense once and does not follow the period. Without a trip, the page says so and
+offers "Create a trip". Without a budget, it shows "Not set" and no balance. Only
+labels and layout changed, no calculation. Not checked in the real Windows window.
+
+### NJO-92: links to the sections of Settings
+
+Evidence: `SettingsPage.test.tsx`, `desktop_ui/e2e/settings-sections.e2e.ts`. Settings
+has a list of links to its sections, and each section has its own address, for
+example `/settings#ai`. The link "AI and model settings" on Home uses it. A link, a
+refresh, Back or Forward to such an address shows the section and moves the focus to
+its heading. The section stays in view while other sections load, until the user does
+something. A link opens no form and starts no pairing. Not checked in the real
+Windows window.
 
 ## Accepted slices (pre-incident; work survives in the restored tree)
 

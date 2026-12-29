@@ -1,9 +1,10 @@
+import type { DisplayMoney } from "../core/src/displayMoney.ts";
 import type { ChangeInput } from "../core/src/sync.ts";
 import type { Expense, Holding, Income, Loan, SavingsEntry, TermAccount } from "./store.ts";
 
 /** The most changes that one sync sends. */
 export const MAX_CHANGES = 500;
-const STALE_MS = 24 * 60 * 60 * 1000;
+export const STALE_MS = 24 * 60 * 60 * 1000;
 
 export type SyncFacts = {
   paired: boolean;
@@ -47,6 +48,15 @@ export function syncStatus(facts: SyncFacts, now: number): { title: string; deta
   };
 }
 
+/** When the phone got the budgets. `serverTime` is the UTC time of the PC in the last bootstrap. */
+export function budgetsRefreshed(serverTime: string, now: number): { text: string; old: boolean } {
+  // Python sends microseconds, which not every JavaScript engine can read.
+  const at = Date.parse(`${serverTime.slice(0, 19)}Z`);
+  if (Number.isNaN(at)) return { text: "The time of the last refresh from the PC is unknown.", old: true };
+  const old = now - at > STALE_MS;
+  return { text: `Last refresh from the PC: ${new Date(at).toLocaleString()}.${old ? " The budgets can have changed since. Sync to refresh them." : ""}`, old };
+}
+
 /** What a tap on "Sync now" does. */
 export function syncAction(pending: number): string {
   if (pending === 0) return "Gets the changes of the PC. This phone has nothing to send.";
@@ -75,12 +85,12 @@ const NAMES: Record<string, string> = {
 export const tableName = (table: string) => NAMES[table] ?? table;
 
 /** A queued change in words. `kind` is the form that can correct it; a deleted record has none. */
-export function describeChange({ table, id, fields }: ChangeInput, ledger: Ledger): { text: string; kind: RecordKind | null } {
-  const line = (kind: RecordKind, eur: number, ...parts: string[]) =>
-    ({ text: [`${tableName(table)} ${eur < 0 ? "−" : ""}€${Math.abs(eur).toFixed(2)}`, ...parts.filter(Boolean)].join(" · "), kind });
+export function describeChange({ table, id, fields }: ChangeInput, ledger: Ledger, { money, expenseMoney }: Pick<DisplayMoney, "money" | "expenseMoney">): { text: string; kind: RecordKind | null } {
+  const line = (kind: RecordKind, value: number | string, ...parts: string[]) =>
+    ({ text: [`${tableName(table)} ${typeof value === "string" ? value : money(value)}`, ...parts.filter(Boolean)].join(" · "), kind });
   if (table === "expenses") {
     const row = ledger.expenses.find((x) => x.id === id);
-    if (row) return line("expense", row.amountEur, row.category, row.note, row.createdAt.slice(0, 10));
+    if (row) return line("expense", expenseMoney(row), row.category, row.description, row.createdAt.slice(0, 10));
   } else if (table === "income") {
     const row = ledger.incomes.find((x) => x.id === id);
     if (row) return line("income", row.amountEur, row.source, row.createdAt.slice(0, 10));

@@ -42,7 +42,7 @@ async function replay(phone: Phone, s: any) {
 
 test("the phone builds the recorded requests and both phones converge", async () => {
   const phones: Record<string, Phone> = { A: newPhone(), B: newPhone() };
-  const created = { amountEur: 12.5, category: "Groceries", note: "Shop", createdAt: "2026-01-10" };
+  const created = { amountEur: 12.5, category: "Groceries", description: "Shop", createdAt: "2026-01-10" };
   // What the user of a later app version queues before each step. A step
   // without an entry sends what is still queued, for example after a loss.
   const edits: Record<string, Record<string, unknown>> = {
@@ -69,8 +69,9 @@ test("the phone builds the recorded requests and both phones converge", async ()
     }
     if (s.name === "PC edit reaches phone A") {
       const rows = await phones.A.store.listExpenses();
-      assert.deepEqual(rows, await phones.B.store.listExpenses());
-      assert.equal(rows[0].note, "From B");
+      const [other] = await phones.B.store.listExpenses(); // it did not sync after the PC edit
+      assert.deepEqual(rows, [{ ...other, notes: "PC note" }]);
+      assert.equal(rows[0].description, "From B");
     }
   }
   assert.deepEqual(await phones.A.store.listExpenses(), []);
@@ -82,7 +83,7 @@ test("this phone version does not send or erase fields it does not know", () => 
   assert.ok("x_tag" in row);
   const before = rowToExpense(row);
   assert.deepEqual(
-    changedFields("expenses", expenseToFields(before), expenseToFields({ ...before, note: "new" })),
+    changedFields("expenses", expenseToFields(before), expenseToFields({ ...before, description: "new" })),
     { description: "new" });
 });
 

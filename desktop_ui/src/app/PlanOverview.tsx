@@ -4,9 +4,7 @@ import type { PlanResponse, PlanSavingsGoalsResponse, PlanSavingsTermsResponse }
 import { Metric } from './Metric';
 import { fromEur } from './money';
 
-const periodFormat = new Intl.DateTimeFormat('en-US', {
-  month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC',
-});
+import { coveredDates } from './period';
 const percentFormat = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 1 });
 const visibleBudgetCount = 4;
 
@@ -142,14 +140,13 @@ function SavingsAllocation({ savings, terms, unallocated, unavailable }: {
   );
 }
 
-export function PlanOverview({ plan, savings, terms, allocationUnavailable }: {
+export function PlanOverview({ plan, savings, terms, allocationUnavailable, budgetScope }: {
   plan: PlanResponse;
+  budgetScope: string;
   savings: PlanSavingsGoalsResponse | null;
   terms: PlanSavingsTermsResponse | null;
   allocationUnavailable: boolean;
 }) {
-  const start = new Date(`${plan.period.start}T00:00:00Z`);
-  const inclusiveEnd = new Date(Date.parse(`${plan.period.end_exclusive}T00:00:00Z`) - 86_400_000);
   const activeLoans = plan.debt.active_loan_count;
   const hasBudget = plan.budget_total_eur > 0;
 
@@ -157,7 +154,7 @@ export function PlanOverview({ plan, savings, terms, allocationUnavailable }: {
     <>
       <header className="page-head">
         <h1>Plan</h1>
-        <p className="plan-period"><CalendarDays size={16} aria-hidden="true" />{periodFormat.formatRange(start, inclusiveEnd)}</p>
+        <p className="plan-period"><CalendarDays size={16} aria-hidden="true" />{coveredDates(plan.period)} · planned money and commitments</p>
       </header>
       <nav className="plan-shortcuts" aria-label="Planning tools">
         <a href="#plan-budget-tools">Manage budgets</a>
@@ -170,9 +167,9 @@ export function PlanOverview({ plan, savings, terms, allocationUnavailable }: {
       <div className="kpi-grid metric-strip">
         <Metric icon={Wallet} label="Unallocated" value={fromEur(plan.unallocated_eur)} note="All time · after allocations" />
         <Metric icon={ChartNoAxesColumnIncreasing} label="Budget remaining" value={hasBudget ? fromEur(plan.budget_remaining_eur) : '—'}
-          note={hasBudget ? `${fromEur(plan.budget_spent_eur)} of ${fromEur(plan.budget_total_eur)} net spent` : 'No spending limit set'} />
+          note={hasBudget ? budgetScope : 'No budget for this month'} />
         <Metric icon={Landmark} label="Debt" value={fromEur(plan.debt.total_debt_eur)}
-          note={`${activeLoans} active ${activeLoans === 1 ? 'loan' : 'loans'}`} />
+          note={`Today · ${activeLoans} active ${activeLoans === 1 ? 'loan' : 'loans'}`} />
         <Metric icon={Repeat2} label="Recurring / month" value={fromEur(plan.recurring_monthly_total_eur)} note="From active commitments" />
       </div>
       <div className="plan-overview-grid">

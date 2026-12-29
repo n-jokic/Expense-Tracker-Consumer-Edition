@@ -276,14 +276,49 @@ def test_charts_category_totals_and_budget_statuses(users):
     assert 1.0 > 0.9 and 0.9 > NEAR_LIMIT_THRESHOLD
     assert statuses["Utilities"] == {"category": "Utilities", "budget_eur": 100.0,
                                      "actual_eur": round(at_threshold, 2),
-                                     "status": "near"}   # ratio == threshold
+                                     "status": "near",   # ratio == threshold
+                                     "budget_months": 1}
     assert statuses["Fun"] == {"category": "Fun", "budget_eur": 100.0,
-                               "actual_eur": 50.0, "status": "on_track"}
+                               "actual_eur": 50.0, "status": "on_track",
+                               "budget_months": 1}
     # Zero-budget category included only because it has spend (legacy renders
     # budget-less categories via the outer merge, dashboard.py:1002-1008).
     assert statuses["Gifts"] == {"category": "Gifts", "budget_eur": 0.0,
-                                 "actual_eur": 25.0, "status": "on_track"}
+                                 "actual_eur": 25.0, "status": "on_track",
+                                 "budget_months": 0}
     assert set(statuses) == {"Food", "Transport", "Utilities", "Fun", "Gifts"}
+
+
+def test_a_year_compares_budgets_with_the_spending_of_the_same_months(users):
+    # NJO-124: spending in months without a budget made a year look over budget.
+    user_id = users[0]
+    for month in range(5, 12):
+        _expense(user_id, date(2025, month, 10), "Groceries", 240.0)
+    _expense(user_id, date(2025, 12, 10), "Groceries", 200.0)
+    _expense(user_id, date(2025, 11, 5), "Fun", 50.0)
+    _expense(user_id, date(2025, 12, 5), "Fun", 90.0)
+    _expense(user_id, date(2025, 6, 5), "Gifts", 25.0)
+    for month, category, amount in ((12, "Groceries", 250.0), (11, "Fun", 60.0), (12, "Fun", 60.0)):
+        db.add_budget(user_id, {"year": 2025, "month": month, "category": category,
+                                "subcategory": "", "budgeted_eur": amount})
+
+    with _client(user_id) as client:
+        rows = client.get(_CHARTS, params={"period": "2025"}).json()["budget_vs_actual"]
+        home = client.get("/api/web/v1/home", params={"period": "2025"}).json()
+
+    assert rows == [
+        {"category": "Fun", "budget_eur": 120.0, "actual_eur": 140.0,
+         "status": "over", "budget_months": 2},
+        {"category": "Gifts", "budget_eur": 0.0, "actual_eur": 25.0,
+         "status": "on_track", "budget_months": 0},
+        {"category": "Groceries", "budget_eur": 250.0, "actual_eur": 200.0,
+         "status": "on_track", "budget_months": 1},
+    ]
+    assert home["attention_items"] == [
+        {"category": "Fun", "message": "Budget exceeded", "amount_eur": 20.0},
+    ]
+    progress = next(kpi["value"] for kpi in home["kpis"] if kpi["key"] == "plan_progress")
+    assert progress == round(340 / 370, 4)
 
 
 def test_charts_monthly_trend_whole_calendar_months_on_quarter(users):

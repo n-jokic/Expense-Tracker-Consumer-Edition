@@ -55,7 +55,7 @@ describe('LiveActivityPage', () => {
     const older = { ...history, items: [{ ...history.items[0], date: '2025-02-03' }] };
     const client = pageClient({ expenseHistory: vi.fn().mockResolvedValue(older) });
     render(<LiveActivityPage client={client} live csrfToken="csrf-token" />);
-    expect(await screen.findByText(/Aug 1\s*–\s*31, 2026/)).toBeInTheDocument();
+    expect(await screen.findByText(/1 Aug 2026 – 31 Aug 2026/)).toBeInTheDocument();
     expect(screen.getByText('€4.50 spent')).toBeInTheDocument();
     const region = within(screen.getByRole('region', { name: 'Expense history' }));
     expect(region.getByText('All months · newest first')).toBeInTheDocument();
@@ -65,16 +65,16 @@ describe('LiveActivityPage', () => {
 
   it('focuses the entry on request once it is ready', async () => {
     const client = pageClient();
-    const { rerender } = render(<LiveActivityPage client={client} live csrfToken="csrf-token" focusAdd />);
+    const { rerender } = render(<LiveActivityPage client={client} live csrfToken="csrf-token" focusEntry />);
     const description = await screen.findByLabelText('Description');
-    expect(description).toHaveFocus();
+    await waitFor(() => expect(description).toHaveFocus());
 
     const search = screen.getByLabelText('Search descriptions');
     search.focus();
-    rerender(<LiveActivityPage client={client} live csrfToken="csrf-token" focusAdd={false} />);
+    rerender(<LiveActivityPage client={client} live csrfToken="csrf-token" focusEntry={false} />);
     expect(search).toHaveFocus();
-    rerender(<LiveActivityPage client={client} live csrfToken="csrf-token" focusAdd />);
-    expect(description).toHaveFocus();
+    rerender(<LiveActivityPage client={client} live csrfToken="csrf-token" focusEntry />);
+    expect(search).toHaveFocus();
   });
 
   it('adds an expense through the CSRF-protected client', async () => {
@@ -99,8 +99,8 @@ describe('LiveActivityPage', () => {
   it('renders edit and delete controls for existing activity', async () => {
     const client = pageClient();
     render(<LiveActivityPage client={client} live csrfToken="csrf-token" />);
-    await waitFor(() => expect(screen.getByRole('button', { name: 'Edit Coffee' })).toBeInTheDocument());
-    expect(screen.getByRole('button', { name: 'Delete Coffee' })).toBeInTheDocument();
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Edit Coffee, 2026-08-30, €4.50' })).toBeInTheDocument());
+    expect(screen.getByRole('button', { name: 'Delete Coffee, 2026-08-30, €4.50' })).toBeInTheDocument();
   });
 
   it('reuses the same idempotency key when an add is retried', async () => {
@@ -203,7 +203,7 @@ describe('LiveActivityPage feedback', () => {
     await waitFor(() => expect(form.getByLabelText('Save result')).toHaveTextContent('Undone.'));
     expect(form.getByLabelText('Description')).toHaveValue('Lunch');
 
-    fireEvent.click(await screen.findByRole('button', { name: 'Delete Coffee' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete Coffee, 2026-08-30, €4.50' }));
     await waitFor(() => expect(container.querySelector('.split-main .undo-bar')).not.toBeNull());
     expect(form.queryByRole('button', { name: /^Undo/ })).toBeNull();
   });
@@ -248,8 +248,8 @@ describe('LiveActivityPage full log form and history', () => {
     const updateExpense = vi.fn().mockResolvedValue({ ...saved, undo_token: 'undo-7' });
     const client = pageClient({ updateExpense });
     await open(client);
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Museum' }));
-    const form = within(screen.getByRole('form', { name: 'Edit Museum' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Museum, 2026-08-29, €10.00 (11.00 USD)' }));
+    const form = within(screen.getByRole('form', { name: 'Edit Museum, 2026-08-29, €10.00 (11.00 USD)' }));
     expect(form.getByLabelText('Category')).toHaveValue('Old category');
     fireEvent.change(form.getByLabelText('Notes'), { target: { value: 'three tickets' } });
     fireEvent.click(form.getByRole('button', { name: 'Save' }));
@@ -261,17 +261,17 @@ describe('LiveActivityPage full log form and history', () => {
   it('protects the active edit and returns focus to its row on Escape', async () => {
     const updateExpense = vi.fn();
     await open(pageClient({ updateExpense }));
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Coffee' }));
-    const edit = within(screen.getByRole('form', { name: 'Edit Coffee' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Coffee, 2026-08-30, €4.50' }));
+    const edit = within(screen.getByRole('form', { name: 'Edit Coffee, 2026-08-30, €4.50' }));
     const description = edit.getByLabelText('Description');
     expect(description).toHaveFocus();
-    expect(screen.getByRole('button', { name: 'Edit Museum' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Edit Museum, 2026-08-29, €10.00 (11.00 USD)' })).toBeDisabled();
     expect(screen.getByLabelText('Search descriptions')).toBeDisabled();
     fireEvent.change(description, { target: { value: 'Unsaved draft' } });
 
     fireEvent.keyDown(description, { key: 'Escape' });
-    expect(screen.queryByRole('form', { name: 'Edit Coffee' })).not.toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Edit Coffee' })).toHaveFocus();
+    expect(screen.queryByRole('form', { name: 'Edit Coffee, 2026-08-30, €4.50' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit Coffee, 2026-08-30, €4.50' })).toHaveFocus();
     expect(screen.getByLabelText('Search descriptions')).toBeEnabled();
     expect(updateExpense).not.toHaveBeenCalled();
   });
@@ -281,13 +281,70 @@ describe('LiveActivityPage full log form and history', () => {
       updateExpense: vi.fn().mockRejectedValue(Object.assign(new Error('This was changed elsewhere.'), { status: 409 })),
     });
     await open(client);
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Coffee' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Coffee, 2026-08-30, €4.50' }));
     fireEvent.change(screen.getByLabelText('Amount'), { target: { value: '5' } });
     const before = vi.mocked(client.expenseHistory).mock.calls.length;
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText('This was changed elsewhere.')).toBeInTheDocument();
-    await waitFor(() => expect(screen.queryByRole('form', { name: 'Edit Coffee' })).toBeNull());
+    await waitFor(() => expect(screen.queryByRole('form', { name: 'Edit Coffee, 2026-08-30, €4.50' })).toBeNull());
     await waitFor(() => expect(vi.mocked(client.expenseHistory).mock.calls.length).toBeGreaterThan(before));
+  });
+
+  it('focuses Description once after the load, and only for the Add expense link', async () => {
+    const client = pageClient({ deleteExpense: vi.fn().mockResolvedValue(saved) });
+    const { rerender } = render(<LiveActivityPage client={client} live csrfToken="csrf-token" focusEntry />);
+    const description = await screen.findByLabelText('Description');
+    // The focus moves in an effect, which can run after the form is found.
+    await waitFor(() => expect(description).toHaveFocus());
+    const search = screen.getByLabelText('Search descriptions');
+    search.focus();
+    fireEvent.click(await screen.findByRole('button', { name: /^Delete Coffee/ }));
+    await waitFor(() => expect(client.activityExpenses).toHaveBeenCalledTimes(2));
+    rerender(<LiveActivityPage client={client} live csrfToken="csrf-token" focusEntry />);
+    expect(search).toHaveFocus();
+    cleanup();
+
+    render(<LiveActivityPage client={pageClient()} live csrfToken="csrf-token" />);
+    await screen.findByLabelText('Description');
+    expect(document.body).toHaveFocus();
+  });
+
+  it('gives equal rows different names, and Cancel returns to the row that was edited', async () => {
+    const [coffee] = history.items;
+    const client = pageClient({
+      expenseHistory: vi.fn(async (query: { deleted?: boolean }) => (query.deleted ? { total: 0, offset: 0, items: [] }
+        : { total: 3, offset: 0, items: [coffee, { ...coffee, id: 'twin' }, { ...coffee, id: 'older', date: '2026-08-01' }] })),
+    });
+    render(<LiveActivityPage client={client} live csrfToken="csrf-token" />);
+    const buttons = await screen.findAllByRole('button', { name: /^Edit Coffee/ });
+    expect(buttons.map((button) => button.getAttribute('aria-label'))).toEqual([
+      'Edit Coffee, 2026-08-30, €4.50', 'Edit Coffee, 2026-08-30, €4.50, number 2', 'Edit Coffee, 2026-08-01, €4.50']);
+    fireEvent.click(buttons[1]);
+    const form = within(screen.getByRole('form', { name: 'Edit Coffee, 2026-08-30, €4.50, number 2' }));
+    expect(form.getByLabelText('Description')).toHaveFocus();
+    const cancel = form.getByRole('button', { name: 'Cancel' });
+    cancel.focus();
+    fireEvent.click(cancel);
+    expect(screen.getByRole('button', { name: 'Edit Coffee, 2026-08-30, €4.50, number 2' })).toHaveFocus();
+  });
+
+  it('moves the focus to the next row when the edited row was deleted elsewhere', async () => {
+    let rows = history.items;
+    const client = pageClient({
+      expenseHistory: vi.fn(async (query: { deleted?: boolean }) => (query.deleted ? deleted : { total: rows.length, offset: 0, items: rows })),
+      updateExpense: vi.fn(async () => {
+        rows = rows.slice(1);
+        throw Object.assign(new Error('This expense no longer exists.'), { status: 404 });
+      }),
+    });
+    render(<LiveActivityPage client={client} live csrfToken="csrf-token" />);
+    fireEvent.click(await screen.findByRole('button', { name: /^Edit Coffee/ }));
+    const form = screen.getByRole('form', { name: /^Edit Coffee/ });
+    fireEvent.change(within(form).getByLabelText('Notes'), { target: { value: 'x' } });
+    fireEvent.submit(form);
+    await waitFor(() => expect(screen.getByRole('button', { name: /^Edit Museum/ })).toHaveFocus());
+    expect(screen.queryByRole('button', { name: /^Edit Coffee/ })).toBeNull();
+    expect(screen.getByText('This expense no longer exists.')).toBeInTheDocument();
   });
 
   it('filters, pages and goes back to the first page when a filter changes', async () => {
@@ -307,15 +364,15 @@ describe('LiveActivityPage full log form and history', () => {
     const trashExpenses = vi.fn().mockResolvedValue(saved);
     const restoreExpense = vi.fn().mockResolvedValue(saved);
     await open(pageClient({ trashExpenses, restoreExpense }));
-    fireEvent.click(screen.getByLabelText('Select Coffee'));
-    fireEvent.click(screen.getByLabelText('Select Museum'));
+    fireEvent.click(screen.getByLabelText('Select Coffee, 2026-08-30, €4.50'));
+    fireEvent.click(screen.getByLabelText('Select Museum, 2026-08-29, €10.00 (11.00 USD)'));
     fireEvent.click(screen.getByRole('button', { name: 'Move 2 selected to trash' }));
     await waitFor(() => expect(trashExpenses).toHaveBeenCalledWith(
       [{ id: 'expense-1', revision: 'rev-1' }, { id: 'expense-2', revision: 'rev-2' }],
       'csrf-token', expect.any(String)));
     await waitFor(() => expect(screen.queryByRole('button', { name: /selected to trash/ })).toBeNull());
     fireEvent.click(screen.getByText('Recently deleted (1)'));
-    fireEvent.click(screen.getByRole('button', { name: 'Restore Old lunch' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Restore Old lunch, 2026-08-30, €4.50' }));
     await waitFor(() => expect(restoreExpense).toHaveBeenCalledWith(
       'expense-9', 'csrf-token', 'rev-9', expect.any(String)));
   });

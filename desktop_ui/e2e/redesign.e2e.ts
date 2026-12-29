@@ -29,7 +29,7 @@ test('primary pages fit the window and shortcuts keep focus and drafts', async (
   const displayName = page.getByLabel('Display name', { exact: true });
   await displayName.fill('Unsaved name');
   await index.getByRole('link', { name: 'AI assistant' }).click();
-  await expect(page.getByRole('region', { name: 'AI assistant' })).toBeFocused();
+  await expect(page.getByRole('heading', { name: 'AI assistant' })).toBeFocused();
   await index.getByRole('link', { name: 'Profile & currency' }).click();
   await expect(displayName).toHaveValue('Unsaved name');
 });

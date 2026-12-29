@@ -117,7 +117,7 @@ export type HomeChartsResponse = {
   savings_goal_pct: number;
   sparklines: { income: number[]; expenses: number[] };
   category_totals: Array<{ category: string; amount_eur: number }>;
-  budget_vs_actual: Array<{ category: string; budget_eur: number; actual_eur: number; status: 'over' | 'near' | 'on_track' }>;
+  budget_vs_actual: Array<{ category: string; budget_eur: number; actual_eur: number; status: 'over' | 'near' | 'on_track'; budget_months: number }>;
   monthly_trend: Array<{ month: string; income_eur: number; expenses_eur: number; savings_eur: number }>;
   savings_balance: Array<{ goal: string; series: Array<{ date: string; balance_eur: number }> }>;
   allocation: Array<{ label: string; amount_eur: number }>;

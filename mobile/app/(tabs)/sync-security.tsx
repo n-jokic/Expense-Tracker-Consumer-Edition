@@ -5,6 +5,7 @@ import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useApp } from "../../src/AppProvider";
 import { formatConflictFields } from "../../src/conflictPresentation";
+import { useDisplayMoney } from "../../src/CurrencyWarning";
 import { useEditSheet } from "../../src/editSheet";
 import { parsePairingPayload } from "../../src/pairing";
 import { useSyncStatus } from "../../src/SyncStatus";
@@ -21,6 +22,8 @@ export default function SyncSecurityScreen() {
   } = useApp();
   const { openEditor, editSheet } = useEditSheet();
   const status = useSyncStatus();
+  const shown = useDisplayMoney();
+  const { currency, rate, rateDay, warning } = shown;
   const [pairingOpen, setPairingOpen] = useState(false);
   const [manualOpen, setManualOpen] = useState(false);
   const [cameraMessage, setCameraMessage] = useState<string | null>(null);
@@ -63,7 +66,7 @@ export default function SyncSecurityScreen() {
             <Text style={{ color: colors.muted }}>
               {syncAction(pending.length)}{" "}
               {biometricEnabled
-                ? "With the biometric lock on, the app syncs only when you tap this button."
+                ? "With the biometric lock on, the app syncs only when you tap this button or choose a version."
                 : "The app also does this by itself when you come back to it."}
             </Text>
           </>
@@ -82,7 +85,7 @@ export default function SyncSecurityScreen() {
             </Text>
             {rejected.map((entry) => {
               const { text, kind } = describeChange(
-                pending.find((change) => change.table === entry.table && change.id === entry.id) ?? { ...entry, fields: {} }, ledger);
+                pending.find((change) => change.table === entry.table && change.id === entry.id) ?? { ...entry, fields: {} }, ledger, shown);
               return (
                 <View key={`${entry.table}-${entry.id}`} style={styles.entry}>
                   <Text style={{ color: colors.text }}>
@@ -100,7 +103,7 @@ export default function SyncSecurityScreen() {
           return (
           <View key={String(conflict.id)} style={[styles.conflict, { borderColor: colors.warning }]}>
             <Text style={{ color: colors.text }}>
-              {describeChange({ table: conflict.table_name, id: conflict.record_id, fields: conflict.device_value ?? {} }, ledger).text} was changed on the phone and on the PC. Choose the version to keep.
+              {describeChange({ table: conflict.table_name, id: conflict.record_id, fields: conflict.device_value ?? {} }, ledger, shown).text} was changed on the phone and on the PC. Choose the version to keep.
             </Text>
             {fields.map((field, index) => (
               <View key={`${field.key}-${index}`} style={[styles.conflictField, { borderColor: colors.border }]}>
@@ -120,11 +123,13 @@ export default function SyncSecurityScreen() {
               <Button
                 title="Keep mine"
                 accessibilityLabel="Keep mine (Device value)"
+                disabled={syncBusy}
                 onPress={() => { void resolveConflict(conflict.id, "device"); }}
               />
               <Button
                 title="Keep PC"
                 accessibilityLabel="Keep PC value"
+                disabled={syncBusy}
                 onPress={() => { void resolveConflict(conflict.id, "server"); }}
               />
             </View>
@@ -136,7 +141,7 @@ export default function SyncSecurityScreen() {
           <View style={[styles.context, { borderColor: colors.border }]}>
             <Text style={[styles.subtitle, { color: colors.text }]}>Not sent to the PC</Text>
             {waiting.slice(0, 10).map((change) => (
-              <Text key={`${change.table}-${change.id}`} style={{ color: colors.text }}>{describeChange(change, ledger).text}</Text>
+              <Text key={`${change.table}-${change.id}`} style={{ color: colors.text }}>{describeChange(change, ledger, shown).text}</Text>
             ))}
             {waiting.length > 10 && <Text style={{ color: colors.muted }}>and {waiting.length - 10} more</Text>}
           </View>
@@ -179,6 +184,12 @@ export default function SyncSecurityScreen() {
             <Text style={{ color: colors.muted }}>
               Default currency {String(bootstrap.settings.default_currency ?? "EUR")} · server {new Date(bootstrap.server_time).toLocaleString()}
             </Text>
+            {currency !== "EUR" && (
+              <Text style={{ color: colors.muted }}>
+                Amounts are shown in {currency}: 1 EUR = {rate} {currency}{rateDay ? `, rate of ${rateDay}` : ""}. You type them in EUR, but an expense can have its own currency.
+              </Text>
+            )}
+            {warning && <Text style={{ color: colors.warning }}>{warning}</Text>}
           </View>
         )}
         {syncToken && (

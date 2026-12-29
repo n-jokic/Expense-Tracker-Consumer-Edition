@@ -22,6 +22,7 @@ from __future__ import annotations
 import calendar
 import math
 import re
+from collections import Counter
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
@@ -76,6 +77,31 @@ def effective_category_budgets_for_period(budgets: pd.DataFrame,
         for category, value in _effective_category_budgets(rows).items():
             totals[category] = totals.get(category, 0.0) + float(value) * weight
     return totals
+
+
+def _budgeted_months(budgets: pd.DataFrame, period: Period) -> set[tuple[int, int, str]]:
+    """(year, month, category) of each budget in the calendar months of a period."""
+    if budgets is None or budgets.empty:
+        return set()
+    return {(year, month, category) for year, month, _ in month_weights(period)
+            for category, value in _effective_category_budgets(
+                budgets[(budgets["year"] == year) & (budgets["month"] == month)]).items()
+            if value > 0}
+
+
+def expenses_in_budgeted_months(budgets: pd.DataFrame, expenses: pd.DataFrame,
+                                period: Period) -> pd.DataFrame:
+    """The expenses of a period in the months that have a budget for their category.
+
+    A budget covers one month. Without this filter, a year with one budget
+    compares the spending of all months with the budget of one (NJO-124).
+    """
+    frame = _period_frame(expenses, period)
+    if frame is None or frame.empty:
+        return frame
+    budgeted = _budgeted_months(budgets, period)
+    return frame[[key in budgeted for key in zip(
+        frame["date"].dt.year, frame["date"].dt.month, frame["category"])]]
 
 
 def budget_total_and_spent(category_budgets: dict[str, float], expenses: pd.DataFrame,
@@ -1175,8 +1201,9 @@ def budget_vs_actual_for_period(budgets: pd.DataFrame, expenses: pd.DataFrame,
     """Day-prorated budgets vs period actuals with legacy status semantics.
 
     Budgets come from effective_category_budgets_for_period (day-prorated
-    across partial calendar months, dashboard.py:663); actuals from
-    category_totals_for_period. Status ports dashboard.py:1009-1012: 'over'
+    across partial calendar months, dashboard.py:663). The actual of a
+    budgeted category covers only its months with a budget (budget_months);
+    a category without a budget shows all its spending. Status ports dashboard.py:1009-1012: 'over'
     when actual exceeds a positive budget, 'near' at or above
     NEAR_LIMIT_THRESHOLD (legacy dashboard.py:1011 uses >=), else
     'on_track' (zero-budget categories keep the
@@ -1187,12 +1214,15 @@ def budget_vs_actual_for_period(budgets: pd.DataFrame, expenses: pd.DataFrame,
     they actually have spend. Sorted by category for stable rendering.
     """
     prorated = effective_category_budgets_for_period(budgets, period)
+    budget_months = Counter(category for _, _, category in _budgeted_months(budgets, period))
     actuals = {row["category"]: row["amount_eur"]
                for row in category_totals_for_period(expenses, period)}
+    counted = {row["category"]: row["amount_eur"] for row in category_totals_for_period(
+        expenses_in_budgeted_months(budgets, expenses, period), period)}
     rows = []
     for category in sorted(set(prorated) | {cat for cat, amount in actuals.items() if amount > 0}):
         budget_eur = round(float(prorated.get(category, 0.0)), 2)
-        actual_eur = round(float(actuals.get(category, 0.0)), 2)
+        actual_eur = round(float((counted if budget_eur > 0 else actuals).get(category, 0.0)), 2)
         if budget_eur <= 0 and actual_eur <= 0:
             continue
         ratio = (actual_eur / budget_eur) if budget_eur > 0 else 0.0
@@ -1203,7 +1233,8 @@ def budget_vs_actual_for_period(budgets: pd.DataFrame, expenses: pd.DataFrame,
         else:
             status = "on_track"
         rows.append({"category": category, "budget_eur": budget_eur,
-                     "actual_eur": actual_eur, "status": status})
+                     "actual_eur": actual_eur, "status": status,
+                     "budget_months": budget_months[category]})
     return rows
 
 

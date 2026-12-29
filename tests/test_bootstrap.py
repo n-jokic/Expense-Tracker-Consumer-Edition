@@ -4,6 +4,8 @@ returns settings, canonical rates, effective taxonomy, and data revision
 behind token auth.
 """
 
+from datetime import datetime
+
 import pytest
 from fastapi.testclient import TestClient
 
@@ -69,6 +71,18 @@ def test_bootstrap_shape_and_values(client, auth_token, test_user):
     # Settings carry the documented knobs.
     assert "fun_money" in body["settings"]
     assert "monthly_budget" in body["settings"]
+
+
+def test_bootstrap_carries_the_display_currency_and_the_day_of_its_rate(client, auth_token, test_user):
+    headers = {"Authorization": f"Bearer {auth_token}"}
+    settings = client.get('/api/v2/bootstrap', headers=headers).json()["settings"]
+    assert settings["rates_updated_at"] is None  # never updated from the internet
+    db.save_settings(test_user, {"default_currency": "RSD", "currency_rates": {"RSD": 117.2},
+                                 "rates_updated_at": datetime(2026, 6, 1, 8, 30)})
+    body = client.get('/api/v2/bootstrap', headers=headers).json()
+    assert body["settings"]["default_currency"] == "RSD"
+    assert body["settings"]["rates_updated_at"].startswith("2026-06-01")
+    assert body["rates"]["RSD"] == 117.2
 
 
 def test_bootstrap_carries_the_category_budgets(client, auth_token, test_user):

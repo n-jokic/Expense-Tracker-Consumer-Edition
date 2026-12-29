@@ -38,14 +38,18 @@ function boundedChecklist(v: unknown): Array<{ text: string; done: boolean }> {
     : [];
 }
 
-export type ExpenseRow = { id: string; amountEur: number; currency: string; category: string; note: string; createdAt: string; tripId: string | null };
+export type ExpenseRow = { id: string; amount: number | null; amountEur: number; currency: string; category: string; subcategory: string | null; description: string; notes: string | null; createdAt: string; tripId: string | null };
 export function rowToExpense(row: Record<string, unknown>): ExpenseRow {
   return {
     id: str(row.id),
+    amount: nullableNum(row.amount),
     amountEur: num(row.amount_eur),
     currency: str(row.currency, "EUR"),
     category: str(row.category),
-    note: str(row.description),
+    // An empty value on the PC is known to be empty. A missing one is unknown.
+    subcategory: row.subcategory === undefined ? null : str(row.subcategory),
+    description: str(row.description),
+    notes: row.notes === undefined ? null : str(row.notes),
     createdAt: str(row.date ?? row.created_at ?? "").slice(0, 10),
     tripId: nullableStr(row.trip_id),
   };
@@ -61,14 +65,16 @@ export function rowToIncome(row: Record<string, unknown>): IncomeRow {
   };
 }
 
-export type LoanRow = { id: string; name: string; principalEur: number };
+export type LoanRow = { id: string; name: string; principalEur: number; status: string | null };
 export function rowToLoan(row: Record<string, unknown>): LoanRow {
-  return { id: str(row.id), name: str(row.name), principalEur: num(row.principal_eur) };
+  return { id: str(row.id), name: str(row.name), principalEur: num(row.principal_eur),
+    // The PC reads an empty status as active. A missing one is unknown.
+    status: row.status === undefined ? null : str(row.status, "active") };
 }
 
-export type HoldingRow = { id: string; symbol: string; costEur: number };
+export type HoldingRow = { id: string; symbol: string; costEur: number; quantity: number | null };
 export function rowToHolding(row: Record<string, unknown>): HoldingRow {
-  return { id: str(row.id), symbol: str(row.symbol), costEur: num(row.cost_eur) };
+  return { id: str(row.id), symbol: str(row.symbol), costEur: num(row.cost_eur), quantity: nullableNum(row.quantity) };
 }
 
 /** Mirrors finance.without_term_transfers: a move between a goal and its term

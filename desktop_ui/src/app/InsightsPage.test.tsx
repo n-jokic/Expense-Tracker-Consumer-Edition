@@ -67,6 +67,7 @@ describe('InsightsPage', () => {
     render(<InsightsPage client={client} live csrfToken="csrf" />);
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Insights' })).toBeInTheDocument());
     expect(screen.getByText('Food')).toBeInTheDocument();
+    expect(screen.getByText(/^1 Aug 2026 – 31 Aug 2026 · /)).toBeInTheDocument();
     expect(screen.getByText('€120.00')).toBeInTheDocument();
     expect(screen.getByText('150.0%')).toBeInTheDocument();
   });

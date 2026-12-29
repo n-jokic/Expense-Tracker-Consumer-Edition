@@ -54,6 +54,10 @@ export function TravelOverview({ client, csrfToken, onSaved }: {
     range = { start: from, through: to };
   }
   const { start, through } = range;
+  // Until a new period is loaded, the old numbers keep their own dates.
+  if (overview && (overview.start !== start || overview.through !== through)) {
+    label = `${overview.start} – ${overview.through}`;
+  }
 
   useEffect(() => {
     if (!start || !through) return undefined;
@@ -100,7 +104,8 @@ export function TravelOverview({ client, csrfToken, onSaved }: {
 
   return (
     <section className="panel" aria-labelledby="travel-overview-heading">
-      <h2 id="travel-overview-heading">Travel overview</h2>
+      <h2 id="travel-overview-heading">All travel spending</h2>
+      <p className="muted">Every expense in your travel categories, with or without a trip.</p>
       <div className="activity-edit-form income-edit-form">
         <label>Travel period
           <select value={kind} onChange={(event) => setKind(event.target.value as typeof kind)}>
@@ -144,9 +149,9 @@ export function TravelOverview({ client, csrfToken, onSaved }: {
       {overview && !loadError && (
         <>
           <div className="kpi-grid charts-sparklines">
-            <section className="state-card"><p className="muted">Spent · {label}</p><strong className="kpi-value">{fromEur(overview.spent_eur)}</strong></section>
-            <section className="state-card"><p className="muted">Budget for period</p><strong className="kpi-value">{fromEur(overview.budget_eur)}</strong></section>
-            <section className="state-card"><p className="muted">Balance vs budget</p><strong className="kpi-value">{left < 0 ? '−' : ''}{fromEur(Math.abs(left))}</strong></section>
+            <section className="state-card"><p className="muted">All travel spent · {label}</p><strong className="kpi-value">{fromEur(overview.spent_eur)}</strong></section>
+            <section className="state-card"><p className="muted">Travel budget · {label}</p><strong className="kpi-value">{used === null ? 'Not set' : fromEur(overview.budget_eur)}</strong></section>
+            <section className="state-card"><p className="muted">Balance vs budget</p><strong className="kpi-value">{used === null ? '—' : `${left < 0 ? '−' : ''}${fromEur(Math.abs(left))}`}</strong></section>
             <section className="state-card"><p className="muted">Saved towards vacation</p><strong className="kpi-value">{overview.vacation_saved_eur === null ? '—' : fromEur(overview.vacation_saved_eur)}</strong></section>
           </div>
           <p>

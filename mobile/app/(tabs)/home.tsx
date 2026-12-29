@@ -6,9 +6,9 @@ import { useApp } from "../../src/AppProvider";
 import { unallocatedBreakdown } from "../../core/src/invariant.ts";
 import { monthLabel, parseDate } from "../../core/src/periods.ts";
 import { expenseSummary } from "../../core/src/summary.ts";
+import { CurrencyWarning, useDisplayMoney } from "../../src/CurrencyWarning";
 import { useEditSheet } from "../../src/editSheet";
-import { newestFirst } from "../../src/expenseHistory";
-import { formatEuros } from "../../src/planWealth";
+import { expenseNote, newestFirst } from "../../src/expenseHistory";
 import { SpendingPace } from "../../src/SpendingCharts";
 import { analyzeSpending } from "../../src/spendingAnalysis";
 import { SyncMark, SyncStatus } from "../../src/SyncStatus";
@@ -22,6 +22,7 @@ export default function HomeScreen() {
   const router = useRouter();
   const { accounts, bootstrap, expenses, holdings, incomes, loans, savings } = useApp();
   const { openEditor, editSheet } = useEditSheet();
+  const { currency, expenseMoney, money } = useDisplayMoney();
   const today = parseDate("today");
   const spending = useMemo(() => analyzeSpending(expenses, today), [expenses, today]);
   const settings = bootstrap?.settings ?? {};
@@ -46,12 +47,10 @@ export default function HomeScreen() {
   const left = summary.budget_remaining_eur;
   const now = new Date();
   const daysLeft = new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate() - now.getDate() + 1;
-  const saved = savings.reduce((sum, row) => !row.termTransfer && row.createdAt.slice(0, 7) === summary.month
-    ? sum + row.amountEur : sum, 0);
   const numbers: Array<[string, number, string]> = [
     ["Income", summary.income_eur, colors.teal],
-    hasBudget ? ["Spending", summary.spent_eur, colors.orange] : ["Net to savings", saved, colors.purple],
-    ["Net cash flow", summary.net_eur, colors.blue], ["Unallocated · all time", cash.unallocated_eur, colors.orange],
+    ["Spending", summary.spent_eur, colors.orange],
+    ["Net cash flow", summary.net_eur, colors.blue], ["Unallocated", cash.unallocated_eur, colors.orange],
   ];
   // An entry has only a day. Within one day the last added comes first.
   const recent = newestFirst(expenses).slice(0, 5);
@@ -60,6 +59,7 @@ export default function HomeScreen() {
     <View style={{ flex: 1, backgroundColor: colors.background }}>
       <ScrollView contentContainerStyle={styles.page}>
         <SyncStatus />
+        <CurrencyWarning />
         <View style={[styles.summary, { backgroundColor: colors.soft, borderColor: colors.border }]}>
           <View style={styles.heroHead}>
             <View style={styles.heading}>
@@ -75,29 +75,31 @@ export default function HomeScreen() {
             </Pressable>
           </View>
           <Text style={[styles.hero, { color: hasBudget && left < 0 ? colors.danger : colors.text }]}>
-            {formatEuros(hasBudget ? Math.abs(left) : summary.spent_eur)}
+            {money(hasBudget ? Math.abs(left) : summary.spent_eur)}
           </Text>
-          {hasBudget && (
+          {hasBudget ? (
             <>
               <Bar part={summary.budget_spent_eur / summary.budget_total_eur} over={left < 0} />
               <Text style={{ color: colors.muted }}>
-                {formatEuros(summary.budget_spent_eur)} of {formatEuros(summary.budget_total_eur)} net spent
-                {left > 0 ? ` · ${formatEuros(left / daysLeft)} a day` : ""}
+                {money(summary.budget_spent_eur)} of {money(summary.budget_total_eur)} net spent
+                {left > 0 ? ` · ${money(left / daysLeft)} a day` : ""}
               </Text>
             </>
+          ) : (
+            <Text style={{ color: colors.muted }}>Set a budget on the PC and sync to see what is left to spend.</Text>
           )}
         </View>
         <SpendingPace key={spending.currentMonth} data={spending} />
         <View style={styles.numbers}>
           {numbers.map(([label, value, tint]) => (
-            <View key={label} accessible accessibilityLabel={`${label} ${formatEuros(value)}`}
+            <View key={label} accessible accessibilityLabel={`${label} ${money(value)}`}
                   style={[styles.number, { backgroundColor: colors.surface, borderColor: colors.border }]}>
               <View style={styles.metricLabel}>
                 <View style={[styles.metricMark, { backgroundColor: tint }]} />
                 <Text style={{ color: colors.muted, flexShrink: 1 }}>{label}</Text>
               </View>
               <Text style={[styles.metric, { color: value < 0 ? colors.danger : colors.text }]}>
-                {formatEuros(value)}
+                {money(value)}
               </Text>
             </View>
           ))}
@@ -105,8 +107,8 @@ export default function HomeScreen() {
         <Panel title="Recent activity">
           {recent.length === 0 && <Text style={{ color: colors.muted }}>No expenses logged yet.</Text>}
           {recent.map((row) => (
-            <Row key={row.id} name={row.note || row.category || "Expense"} value={formatEuros(row.amountEur)}
-                 note={`${row.createdAt.slice(0, 10)}${row.note && row.category ? ` · ${row.category}` : ""}`}
+            <Row key={row.id} name={row.description || row.category || "Expense"} value={expenseMoney(row)}
+                 note={expenseNote(row, currency)}
                  onPress={() => openEditor("expense", row.id)}>
               <SyncMark table="expenses" id={row.id} />
             </Row>
@@ -127,7 +129,7 @@ const styles = StyleSheet.create({
   period: { fontSize: 13, fontWeight: "500" },
   hero: { fontSize: 40, fontWeight: "700", letterSpacing: -1.4, fontVariant: ["tabular-nums"] },
   numbers: { flexDirection: "row", flexWrap: "wrap", gap: 9 },
-  number: { flexGrow: 1, flexBasis: "45%", borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, padding: 12, gap: 4 },
+  number: { flexGrow: 1, minWidth: "45%", maxWidth: "100%", borderRadius: 14, borderWidth: StyleSheet.hairlineWidth, padding: 12, gap: 4 },
   metricLabel: { flexDirection: "row", alignItems: "center", gap: 6 },
   metricMark: { width: 6, height: 6, borderRadius: 3 },
   metric: { fontSize: 20, fontWeight: "600", fontVariant: ["tabular-nums"] },

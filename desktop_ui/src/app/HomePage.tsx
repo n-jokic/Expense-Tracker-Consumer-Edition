@@ -3,7 +3,7 @@ import { Link } from 'react-router-dom';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { ChevronDown, ChevronRight, ArrowDownLeft, ArrowUpRight, PiggyBank, Wallet } from 'lucide-react';
 import { DonutChart } from '../components/charts';
-import type { ApiClient, HomeHousehold, HomeLayout, HomeOverview, HomeResponse } from '../api/client';
+import type { ApiClient, HomeHousehold, HomeLayout, HomeOverview, HomeResponse, PlanBudgetsResponse } from '../api/client';
 import { CashFlowChart } from './CashFlowChart';
 import { ChartView } from './ChartView';
 import { HomeCharts } from './HomeCharts';
@@ -12,6 +12,7 @@ import { OneTapSection } from './OneTapSection';
 import { PeriodPicker } from './PeriodPicker';
 import { todayIso, usePlanActions } from './planActions';
 import { fromEur } from './money';
+import { coveredDates } from './period';
 
 const ASK_STARTERS = [
   'How much did I spend this month?',
@@ -49,13 +50,17 @@ function FoldablePart({ title, folded, disabled, onFold, card = false, children 
 
 /** The budget of this month minus the spending that counts against it, the same
  * number as "Budget remaining" on Plan. Money without a goal is not "left to
- * spend", so it has its own number (Unallocated). */
-function LeftToSpend({ plan }: { plan: HomeOverview['month_plan'] }) {
+ * spend", so it has its own number (Unallocated). `budgets` tells which budget
+ * it is, and all spending of the month; null if it could not be loaded. */
+function LeftToSpend({ plan, budgets }: { plan: HomeOverview['month_plan']; budgets: PlanBudgetsResponse | null }) {
   const today = todayIso();
   const [year, month, day] = today.split('-').map(Number);
   const lastDay = new Date(year, month, 0).getDate();
   const left = plan.budgets_eur - plan.spent_eur;
-  const used = plan.budgets_eur > 0 ? Math.max(0, Math.round(plan.spent_eur / plan.budgets_eur * 100)) : 0;
+  const used = plan.budgets_eur > 0 ? Math.round(plan.spent_eur / plan.budgets_eur * 100) : 0;
+  const spent = plan.budgets_eur > 0
+    ? `${fromEur(plan.spent_eur)} of ${fromEur(plan.budgets_eur)} spent${budgets && budgets.overall_budget_eur <= 0 ? ' in budgeted categories' : ''}`
+    : budgets && `${fromEur(budgets.month_spent_eur)} spent this month`;
   return (
     <section className="panel left-to-spend" aria-label="Left to spend this month">
       <div>
@@ -66,15 +71,13 @@ function LeftToSpend({ plan }: { plan: HomeOverview['month_plan'] }) {
             <p className="muted">{left > 0 ? `${fromEur(left / (lastDay - day + 1))} a day until day ${lastDay}` : 'Nothing is left of the budget'}</p>
           </>
         ) : <p className="muted">No budget for this month. <Link to="/plan">Set a budget</Link> to see this number.</p>}
-        <p className="muted">{plan.budgets_eur > 0
-          ? `${fromEur(plan.spent_eur)} of ${fromEur(plan.budgets_eur)} spent · bills still to pay ${fromEur(plan.reserve_eur)} (${plan.unpaid_bills})`
-          : `Bills still to pay ${fromEur(plan.reserve_eur)} (${plan.unpaid_bills})`}</p>
+        <p className="muted">{spent && `${spent} · `}{`bills still to pay ${fromEur(plan.reserve_eur)} (${plan.unpaid_bills})`}</p>
       </div>
       {plan.budgets_eur > 0 && (
         <svg role="img" aria-label={`${used}% of the budget is spent`} viewBox="0 0 120 120" width="120" height="120">
           <circle className="ring-track" cx="60" cy="60" r="50" />
           <circle className={left < 0 ? 'ring-value ring-over' : 'ring-value'} cx="60" cy="60" r="50" pathLength={100}
-            strokeDasharray={`${Math.min(used, 100)} 100`} transform="rotate(-90 60 60)" />
+            strokeDasharray={`${Math.max(0, Math.min(used, 100))} 100`} transform="rotate(-90 60 60)" />
           <text x="60" y="68" textAnchor="middle">{used}%</text>
         </svg>
       )}
@@ -113,7 +116,7 @@ function HouseholdView({ data }: { data: HomeHousehold }) {
 
 // The period applies to every number except the ones that describe today:
 // bills, allocation, this month's plan, the six months, fun money, debt and
-// net worth.
+// net worth. Those have a label with their own time.
 export function HomePage({ client, live, csrfToken }: { client: ApiClient; live: boolean; csrfToken: string | null }) {
   const [period, setPeriod] = useState('current');
   const [showHousehold, setShowHousehold] = useState(false);
@@ -122,6 +125,9 @@ export function HomePage({ client, live, csrfToken }: { client: ApiClient; live:
   const [overview, setOverview] = useState<HomeOverview | null>(null);
   const [layout, setLayout] = useState<HomeLayout | null>(null);
   const [household, setHousehold] = useState<HomeHousehold | null>(null);
+  const [budgets, setBudgets] = useState<PlanBudgetsResponse | null>(null);
+  // The period that the numbers on screen were loaded for, per view.
+  const [loaded, setLoaded] = useState({ personal: '', household: '' });
   const [error, setError] = useState<string | null>(null);
   const { busy, error: panelError, run } = usePlanActions('home-panels',
     async () => setVersion((current) => current + 1));
@@ -131,18 +137,30 @@ export function HomePage({ client, live, csrfToken }: { client: ApiClient; live:
 
   useEffect(() => {
     if (!live) return;
-    let active = true;
+    let active = true; // a slow answer for an old period must not win
     setError(null);
     const requests = showHousehold
-      ? client.homeHousehold(period).then((data) => { if (active) setHousehold(data); })
-      : Promise.all([client.home(period), client.homeOverview(period), client.homeLayout()]).then(([first, second, third]) => {
+      ? client.homeHousehold(period).then((data) => {
+        if (!active) return;
+        setHousehold(data);
+        setLoaded((current) => ({ ...current, household: period }));
+      })
+      : Promise.all([
+        client.home(period), client.homeOverview(period), client.homeLayout(),
+        client.planBudgets().catch(() => null), // it only makes the budget text more exact
+      ]).then(([first, second, third, fourth]) => {
         if (!active) return;
         setHome(first);
         setOverview(second);
         setLayout(third);
+        setBudgets(fourth);
+        setLoaded((current) => ({ ...current, personal: period }));
       });
-    requests.then(() => { if (active) setError(null); })
-      .catch((reason) => { if (active) setError(reason instanceof Error ? reason.message : 'Could not load Home'); });
+    requests.catch((reason) => {
+      if (!active) return;
+      setError(reason instanceof Error ? reason.message : 'Could not load Home');
+      if (showHousehold) setHousehold(null); // the user may have left the household
+    });
     return () => { active = false; };
   }, [client, live, period, showHousehold, version]);
 
@@ -168,6 +186,9 @@ export function HomePage({ client, live, csrfToken }: { client: ApiClient; live:
     },
   });
 
+  // Until a new period is loaded, the old numbers stay with their own dates.
+  const covered = showHousehold ? household?.period : overview?.period;
+  const waiting = loaded[showHousehold ? 'household' : 'personal'] !== period;
   const inHousehold = overview?.in_household ?? showHousehold;
   return (
     <main className="page home-page" id="main-content">
@@ -179,16 +200,15 @@ export function HomePage({ client, live, csrfToken }: { client: ApiClient; live:
             <button type="button" aria-pressed={showHousehold} onClick={() => setShowHousehold(true)}>Household</button>
           </div>
         )}
-        <PeriodPicker onChange={(next) => {
-          if (next !== period) {
-            setPeriod(next);
-            setHome(null);
-            setHousehold(null);
-          }
-        }} />
+        <PeriodPicker onChange={setPeriod} />
       </header>
       {error && <ErrorState message={error} />}
       {fold.error && <ErrorState message={fold.error} />}
+      {covered && (
+        <p className="muted period-dates" role="status">
+          {coveredDates(covered)}{waiting && (error ? ' · The chosen period could not be loaded.' : ' · Loading the chosen period…')}
+        </p>
+      )}
       {showHousehold
         ? (household ? <HouseholdView data={household} /> : !error && <LoadingState message="Loading household…" />)
         : (!home || !overview || !layout ? !error && <LoadingState message="Loading your overview…" /> : (
@@ -204,13 +224,13 @@ export function HomePage({ client, live, csrfToken }: { client: ApiClient; live:
               <Metric icon={PiggyBank} label="Saved" value={fromEur(overview.saved_eur)} note={overview.income_eur > 0 ? `${overview.savings_rate_pct.toFixed(1)}% of income` : 'No income recorded'} />
               <Metric icon={Wallet} label="Unallocated" value={fromEur(overview.allocation.unallocated_eur)} note="All time · no assigned goal" />
             </div>
-            <HomeCharts key={`${period}:${version}`} client={client} period={period}
+            <HomeCharts key={`${loaded.personal}:${version}`} client={client} period={loaded.personal}
               cashFlow={<CashFlowChart client={client} version={version} />}
-              monthPlan={<LeftToSpend plan={overview.month_plan} />} />
+              monthPlan={<LeftToSpend plan={overview.month_plan} budgets={budgets} />} />
             {(overview.net_worth_eur !== 0 || overview.debt_eur > 0) && (
               <div className="kpi-grid">
                 {overview.net_worth_eur !== 0 && <Metric label="Net worth" value={fromEur(overview.net_worth_eur)} note="Today" />}
-                {overview.debt_eur > 0 && <Metric label="Total debt" value={fromEur(overview.debt_eur)} note={overview.debt_free_date && `Debt-free by ${overview.debt_free_date.slice(0, 7)}`} />}
+                {overview.debt_eur > 0 && <Metric label="Total debt" value={fromEur(overview.debt_eur)} note={overview.debt_free_date ? `Today · debt-free by ${overview.debt_free_date.slice(0, 7)}` : 'Today'} />}
               </div>
             )}
             <div className="panel-grid">
@@ -244,10 +264,10 @@ export function HomePage({ client, live, csrfToken }: { client: ApiClient; live:
                 <FoldablePart {...foldable('dash_allocation', 'Where your money goes')}>
                   <p>{`Received ${fromEur(overview.allocation.received_eur)} − spent ${fromEur(overview.allocation.spent_eur)} − allocated ${fromEur(overview.allocation.allocated_eur)} = unallocated ${fromEur(overview.allocation.unallocated_eur)}`}</p>
                   <p className="muted">All time. Received includes loan money. Allocated is savings, term deposits and holdings.</p>
-                  <p className="activity-row"><span>Left after spending and saving</span><strong>{fromEur(overview.after_funding_eur)}</strong></p>
+                  <p className="activity-row"><span>Left after spending and saving<small className="muted">{` · ${coveredDates(overview.period)}`}</small></span><strong>{fromEur(overview.after_funding_eur)}</strong></p>
                   {overview.fixed_costs_eur > 0 && <p className="activity-row"><span>Fixed costs this year<small className="muted">{` · ${overview.bill_count} bills`}</small></span><strong>{fromEur(overview.fixed_costs_eur)}</strong></p>}
                   {overview.fun_money.allowance_eur > 0 && (
-                    <p>{`Fun money ${fromEur(overview.fun_money.spent_eur)} of ${fromEur(overview.fun_money.allowance_eur)}`}
+                    <p>{`Fun money this month ${fromEur(overview.fun_money.spent_eur)} of ${fromEur(overview.fun_money.allowance_eur)}`}
                       {overview.fun_money.bonus_eur > 0 && ` · incl. +${fromEur(overview.fun_money.bonus_eur)} milestone bonus`}</p>
                   )}
                 </FoldablePart>
@@ -261,6 +281,7 @@ export function HomePage({ client, live, csrfToken }: { client: ApiClient; live:
             </div>
             <section aria-label="Saved charts">
               <h2>Saved charts</h2>
+              {overview.panels.length > 0 && <p className="muted">{coveredDates(overview.period)}</p>}
               {panelError && <ErrorState message={panelError} />}
               {overview.panels.length === 0 && <p className="muted">No saved charts yet. <Link to="/ask">Ask for a chart</Link> and save it here.</p>}
               <div className="panel-grid">{overview.panels.map((panel, index) => {

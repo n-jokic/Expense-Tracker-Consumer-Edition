@@ -116,6 +116,7 @@ a { color: var(--accent); }
 .page-head { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-4); margin-bottom: var(--space-4); }
 .page-head h1 { margin: 0 auto 0 0; }
 .page-head p { margin: 0; }
+.page > .period-dates { margin: 0; }
 .panel, .state-card {
   border: 1px solid var(--border); border-radius: 1rem; background: var(--surface);
   box-shadow: 0 2px 4px rgb(18 30 27 / 3%);
@@ -138,6 +139,11 @@ td .activity-actions { flex-wrap: nowrap; }
 progress, input[type="checkbox"], input[type="range"] { accent-color: var(--accent); }
 .masonry { columns: 2; column-gap: var(--space-4); margin-top: var(--space-4); }
 .masonry > .panel { break-inside: avoid; margin: 0 0 var(--space-4); }
+.section-links { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); }
+/* The section that a link has opened. */
+:is(.section-links, .settings-index) ~ * .panel > h2[tabindex="-1"] { scroll-margin-top: calc(1.25rem + var(--space-2)); }
+:is(.section-links, .settings-index) ~ * .panel > h2[tabindex="-1"]:focus { outline: none; }
+:is(.section-links, .settings-index) ~ * .panel:has(> h2[tabindex="-1"]:focus) { outline: 2px solid var(--accent); }
 fieldset { margin: var(--space-3) 0; padding: var(--space-2) var(--space-4); border: 1px solid var(--border); border-radius: 0.5rem; }
 summary { cursor: pointer; }
 td button { min-height: 2rem; padding: var(--space-1) var(--space-2); font-size: 0.85rem; }
@@ -147,6 +153,7 @@ button + button { margin-left: var(--space-1); }
 .panel-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-4); margin-top: var(--space-4); }
 .panel-grid + .panel-grid { margin-top: var(--space-4); }
 .stack { display: grid; align-content: start; gap: var(--space-4); min-width: 0; }
+.home-top { grid-template-columns: minmax(0, 5fr) minmax(0, 7fr); }
 .left-to-spend { display: flex; align-items: center; justify-content: space-between; gap: var(--space-4); }
 .left-to-spend h2 { margin: 0; font-size: 1rem; font-weight: 600; }
 .left-to-spend p { margin: var(--space-2) 0 0; }

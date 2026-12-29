@@ -1,13 +1,21 @@
+import { useState } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { useApp } from "../../src/AppProvider";
-import { formatEuros, formatShare, summarizeWealth } from "../../src/planWealth";
+import { CurrencyWarning, useDisplayMoney } from "../../src/CurrencyWarning";
+import { formatShare, summarizeWealth } from "../../src/planWealth";
+import { useEditSheet } from "../../src/editSheet";
+import { SyncMark, SyncStatus } from "../../src/SyncStatus";
 import { useThemeColors } from "../../src/theme";
 import { Panel, Row } from "../../src/ui";
+import { closedText, type WealthRecord } from "../../src/wealthDetails";
+import { WealthSheet } from "../../src/WealthSheet";
 
 export default function WealthScreen() {
   const colors = useThemeColors();
   const { accounts, holdings, loans, savings } = useApp();
+  const { money } = useDisplayMoney();
+  const { openEditor, editSheet } = useEditSheet();
   const { liquidSavings, openTermPrincipal, investmentCost, recordedAssets, loanPrincipal, hasAssetShares } =
     summarizeWealth(savings, accounts, holdings, loans);
   const hasRecords = savings.length > 0 || accounts.length > 0 || holdings.length > 0 || loans.length > 0;
@@ -16,84 +24,106 @@ export default function WealthScreen() {
     { label: "Open term principal", amount: openTermPrincipal, color: colors.orange },
     { label: "Investment cost", amount: investmentCost, color: colors.blue },
   ].map((item) => ({ ...item, share: hasAssetShares ? item.amount / recordedAssets : null }));
+  // Only the id is kept, so that the sheet follows a sync that changes or removes the row.
+  const [opened, setOpened] = useState<{ table: WealthRecord["table"]; id: string } | null>(null);
+
+  const records: WealthRecord[] = [
+    ...accounts.map((row) => ({ table: "savings_accounts" as const, row })),
+    ...holdings.map((row) => ({ table: "holdings" as const, row })),
+    ...loans.map((row) => ({ table: "loans" as const, row })),
+  ];
+  const openRecord = records.find(({ table, row }) => table === opened?.table && row.id === opened.id);
+
+  const line = (record: WealthRecord, name: string, eur: number, tone?: "danger") => {
+    const { table, row: { id } } = record;
+    const closed = closedText(record);
+    return (
+      <Row key={id} name={name} note={closed ?? undefined} value={money(eur)} tone={closed ? "muted" : tone}
+           onPress={() => setOpened({ table, id })}>
+        <SyncMark table={table} id={id} correct="Correct it in Settings." />
+      </Row>
+    );
+  };
 
   return (
-    <ScrollView style={{ backgroundColor: colors.background }} contentContainerStyle={styles.page}>
-      {hasRecords && (
-        <>
-          <View style={[styles.summary, { backgroundColor: colors.soft, borderColor: colors.border }]}>
-            <Text accessibilityRole="header" style={[styles.heading, { color: colors.text }]}>Recorded assets</Text>
-            <Text style={[styles.heroValue, { color: recordedAssets < 0 ? colors.danger : colors.text }]}>
-              {formatEuros(recordedAssets)}
-            </Text>
-            <Text style={[styles.body, { color: colors.muted }]}>
-              Liquid savings, open term principal and investment cost.
-            </Text>
-            <View style={[styles.debtLine, { borderTopColor: colors.border }]}>
-              <Text style={[styles.body, { color: colors.text }]}>Original loan principal</Text>
-              <Text style={[styles.amount, { color: colors.text }]}>{formatEuros(loanPrincipal)}</Text>
-            </View>
-          </View>
-          <Panel title="Asset mix">
-            {hasAssetShares ? (
-              <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
-                    style={[styles.mixBar, { backgroundColor: colors.border }]}>
-                {mix.map(({ label, share, color }) => share !== null && share > 0 && (
-                  <View key={label} style={{ flex: share, backgroundColor: color }} />
-                ))}
-              </View>
-            ) : (
-              <Text style={[styles.body, { color: colors.muted }]}>
-                {mix.some(({ amount }) => amount < 0)
-                  ? "Asset shares are unavailable while a balance is negative."
-                  : "No asset amounts to break down yet."}
+    <View style={{ flex: 1, backgroundColor: colors.background }}>
+      <ScrollView contentContainerStyle={styles.page}>
+        <SyncStatus onlyIfNeeded />
+        <CurrencyWarning />
+        {hasRecords && (
+          <>
+            <View style={[styles.summary, { backgroundColor: colors.soft, borderColor: colors.border }]}>
+              <Text accessibilityRole="header" style={[styles.heading, { color: colors.text }]}>Recorded assets</Text>
+              <Text style={[styles.heroValue, { color: recordedAssets < 0 ? colors.danger : colors.text }]}>
+                {money(recordedAssets)}
               </Text>
-            )}
-            {mix.map(({ label, amount, share, color }) => {
-              const amountLabel = formatEuros(amount);
-              const shareLabel = share === null ? null : formatShare(share);
-              return (
-                <View key={label} accessible
-                      accessibilityLabel={`${label}, ${amountLabel}${shareLabel === null ? "" : `, ${shareLabel} of recorded assets`}`}
-                      style={[styles.mixRow, { borderTopColor: colors.border }]}>
-                  <View style={styles.mixLabel}>
-                    <View style={[styles.key, { backgroundColor: color }]} />
-                    <Text style={[styles.body, { color: colors.text }]}>{label}</Text>
-                  </View>
-                  <View style={styles.mixValue}>
-                    <Text style={[styles.amount, { color: amount < 0 ? colors.danger : colors.text }]}>
-                      {amountLabel}
-                    </Text>
-                    {shareLabel !== null && <Text style={[styles.share, { color: colors.muted }]}>{shareLabel}</Text>}
-                  </View>
+              <Text style={[styles.body, { color: colors.muted }]}>
+                Liquid savings, open term principal and investment cost.
+              </Text>
+              <View style={[styles.debtLine, { borderTopColor: colors.border }]}>
+                <Text style={[styles.body, { color: colors.text }]}>Original loan principal</Text>
+                <Text style={[styles.amount, { color: colors.text }]}>{money(loanPrincipal)}</Text>
+              </View>
+            </View>
+            <Panel title="Asset mix">
+              {hasAssetShares ? (
+                <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+                      style={[styles.mixBar, { backgroundColor: colors.border }]}>
+                  {mix.map(({ label, share, color }) => share !== null && share > 0 && (
+                    <View key={label} style={{ flex: share, backgroundColor: color }} />
+                  ))}
                 </View>
-              );
-            })}
-          </Panel>
-        </>
-      )}
-      <Panel title="Term funds">
-        {accounts.length === 0 ? (
-          <Text style={[styles.body, { color: colors.muted }]}>No term accounts.</Text>
-        ) : (
-          accounts.map((row) => (
-            <Row key={row.id} name={row.goalName || "Term account"} note={row.status === "closed" ? "Closed" : "Active"}
-                 value={formatEuros(row.amountEur)} />
-          ))
+              ) : (
+                <Text style={[styles.body, { color: colors.muted }]}>
+                  {mix.some(({ amount }) => amount < 0)
+                    ? "Asset shares are unavailable while a balance is negative."
+                    : "No asset amounts to break down yet."}
+                </Text>
+              )}
+              {mix.map(({ label, amount, share, color }) => {
+                const amountLabel = money(amount);
+                const shareLabel = share === null ? null : formatShare(share);
+                return (
+                  <View key={label} accessible
+                        accessibilityLabel={`${label}, ${amountLabel}${shareLabel === null ? "" : `, ${shareLabel} of recorded assets`}`}
+                        style={[styles.mixRow, { borderTopColor: colors.border }]}>
+                    <View style={styles.mixLabel}>
+                      <View style={[styles.key, { backgroundColor: color }]} />
+                      <Text style={[styles.body, { color: colors.text }]}>{label}</Text>
+                    </View>
+                    <View style={styles.mixValue}>
+                      <Text style={[styles.amount, { color: amount < 0 ? colors.danger : colors.text }]}>
+                        {amountLabel}
+                      </Text>
+                      {shareLabel !== null && <Text style={[styles.share, { color: colors.muted }]}>{shareLabel}</Text>}
+                    </View>
+                  </View>
+                );
+              })}
+            </Panel>
+          </>
         )}
-      </Panel>
-      <Panel title="Assets, cost basis">
-        {holdings.length === 0 && <Text style={[styles.body, { color: colors.muted }]}>No holdings.</Text>}
-        {holdings.map((row) => <Row key={row.id} name={row.symbol || "Holding"} value={formatEuros(row.costEur)} />)}
-      </Panel>
-      <Panel title="Debt">
-        {loans.length === 0 && <Text style={[styles.body, { color: colors.muted }]}>No loans.</Text>}
-        {loans.map((row) => (
-          <Row key={row.id} name={row.name || "Loan"} note="Original principal"
-               value={formatEuros(row.principalEur)} tone="danger" />
-        ))}
-      </Panel>
-    </ScrollView>
+        <Panel title="Term deposits, principal">
+          {accounts.length === 0 && <Text style={{ color: colors.muted }}>No term accounts.</Text>}
+          {accounts.map((row) => line({ table: "savings_accounts", row }, row.goalName, row.amountEur))}
+        </Panel>
+        <Panel title="Assets, cost basis">
+          {holdings.length === 0 && <Text style={{ color: colors.muted }}>No holdings.</Text>}
+          {holdings.map((row) => line({ table: "holdings", row }, row.symbol, row.costEur))}
+        </Panel>
+        <Panel title="Loans, original amount">
+          {loans.length === 0 && <Text style={{ color: colors.muted }}>No loans.</Text>}
+          {loans.map((row) => line({ table: "loans", row }, row.name, row.principalEur, "danger"))}
+        </Panel>
+      </ScrollView>
+      {opened && (
+        <WealthSheet record={openRecord} onClose={() => setOpened(null)}
+                     // The editor of a holding changes only its symbol. The PC checks more for a term
+                     // deposit (NJO-18, S3), and the loan editor changes the principal.
+                     onEdit={opened.table === "holdings" ? () => { setOpened(null); openEditor("holding", opened.id); } : undefined} />
+      )}
+      {editSheet}
+    </View>
   );
 }
 

@@ -33,11 +33,11 @@ test("a saved day does not change in the queue, on the PC or in a label edit, in
   for (const tz of ["America/Los_Angeles", "UTC", "Pacific/Kiritimati"]) {
     process.env.TZ = tz;
     for (const createdAt of ["2026-02-28", "2028-02-29", "2026-03-29", "2026-10-25", "2026-12-31", "2027-01-01"]) {
-      const fields = expenseToFields({ amountEur: 5, category: "Food", note: "a", createdAt });
+      const fields = expenseToFields({ amountEur: 5, category: "Food", description: "a", createdAt });
       assert.equal(fields.date, createdAt);
       const back = rowToExpense({ id: "e1", ...fields, description: "a" });
       assert.equal(back.createdAt, createdAt);
-      assert.deepEqual(changedFields("expenses", expenseToFields(back), expenseToFields({ ...back, note: "b" })), { description: "b" });
+      assert.deepEqual(changedFields("expenses", expenseToFields(back), expenseToFields({ ...back, description: "b" })), { description: "b" });
     }
   }
 });

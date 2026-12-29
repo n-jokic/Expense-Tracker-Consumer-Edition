@@ -559,7 +559,7 @@ export function PlanPage({ client, live, csrfToken }: {
 
   return (
     <main className="page plan-page" id="main-content">
-      <PlanOverview plan={plan} savings={savings} terms={terms} allocationUnavailable={Boolean(savingsError || termsError)} />
+      <PlanOverview plan={plan} budgetScope={!budgets ? 'This month' : overallBudget > 0 ? 'This month, overall budget' : 'This month, budgeted categories'} savings={savings} terms={terms} allocationUnavailable={Boolean(savingsError || termsError)} />
       {formError && <ErrorState message={formError} />}
       {savedMessage && <p className="state-card" role="status">{savedMessage}</p>}
       <div className="plan-edit-grid" id="plan-budget-tools" tabIndex={-1}>

@@ -6,8 +6,8 @@ import { useThemeColors } from "./theme";
 import { Button } from "./ui";
 
 /** The category list of the PC. A name that is not in it would be rejected at the next sync. */
-export function CategoryPicker({ label, value, categories, onChange }: {
-  label: string; value: string; categories: string[]; onChange: (category: string) => void;
+export function CategoryPicker({ label, title = "Choose a category", value, categories, onChange }: {
+  label: string; title?: string; value: string; categories: string[]; onChange: (category: string) => void;
 }) {
   const colors = useThemeColors();
   const [open, setOpen] = useState(false);
@@ -17,12 +17,12 @@ export function CategoryPicker({ label, value, categories, onChange }: {
       <Pressable accessibilityRole="button" accessibilityLabel={`${label}: ${value || "not chosen"}`} accessibilityState={{ expanded: open }}
                  style={({ pressed }) => [st.field, { borderColor: known ? colors.border : colors.danger, backgroundColor: pressed ? colors.soft : colors.field }]}
                  onPress={() => { Keyboard.dismiss(); setOpen(true); }}>
-        <Text style={[st.fieldText, { color: value ? colors.text : colors.muted }]}>{value || "Choose a category"}</Text>
+        <Text style={[st.fieldText, { color: value ? colors.text : colors.muted }]}>{value || title}</Text>
         <Text importantForAccessibility="no" style={{ color: colors.muted }}>▾</Text>
       </Pressable>
       <Modal visible={open} animationType="slide" onRequestClose={() => setOpen(false)}>
         <SafeAreaView accessibilityViewIsModal style={[st.page, { backgroundColor: colors.background }]}>
-          <Text accessibilityRole="header" style={[st.title, { color: colors.text }]}>{label === "Category filter" ? "Filter by category" : "Choose a category"}</Text>
+          <Text accessibilityRole="header" style={[st.title, { color: colors.text }]}>{title}</Text>
           <ScrollView keyboardShouldPersistTaps="handled" style={st.list}>
             <View style={[st.options, { backgroundColor: colors.surface, borderColor: colors.border }]}>
               {categories.map((category, index) => {
@@ -45,6 +45,23 @@ export function CategoryPicker({ label, value, categories, onChange }: {
           <Button title="Cancel" onPress={() => setOpen(false)} />
         </SafeAreaView>
       </Modal>
+    </View>
+  );
+}
+
+const NO_SUBCATEGORY = "No subcategory";
+
+/** The PC's subcategories of one category. It shows nothing when there is nothing to choose. */
+export function SubcategoryPicker({ label, value, choices = [], onChange }: {
+  label: string; value: string; choices?: string[]; onChange: (subcategory: string) => void;
+}) {
+  const colors = useThemeColors();
+  if (choices.length === 0 && !value) return null;
+  return (
+    <View style={{ gap: 6 }}>
+      <Text style={{ color: colors.text }}>Subcategory (optional)</Text>
+      <CategoryPicker label={label} title="Choose a subcategory" value={value || NO_SUBCATEGORY} categories={[NO_SUBCATEGORY, ...choices]}
+                      onChange={(choice) => onChange(choice === NO_SUBCATEGORY ? "" : choice)} />
     </View>
   );
 }

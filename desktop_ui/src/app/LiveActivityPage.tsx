@@ -11,13 +11,13 @@ import {
 } from '../api/client';
 import { fromEur } from './money';
 import './activity.css';
+import { coveredDates } from './period';
 
 type ReceiptRowState = { description: string; amount: string; keep: boolean };
 
 // Mirrors the backend LOW_CONF gate (ingestion/receipt/confidence.py).
 const CONFIDENT = 0.55;
 const EUR_TOLERANCE = 0.01;
-const periodDates = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 
 function round2(value: number): number {
   return Math.round(value * 100) / 100;
@@ -34,11 +34,12 @@ function fieldLabel(label: string, field: ReceiptField): string {
   return `${label}: ${value} · ${Math.round(field.confidence * 100)}%`;
 }
 
-export function LiveActivityPage({ client, live, csrfToken, focusAdd = false }: {
+export function LiveActivityPage({ client, live, csrfToken, focusEntry = false }: {
   client: ApiClient;
   live: boolean;
   csrfToken: string | null;
-  focusAdd?: boolean;
+  /** The user came here to add an expense. */
+  focusEntry?: boolean;
 }) {
   const descriptionInput = useRef<HTMLInputElement>(null);
   const [activity, setActivity] = useState<ActivityExpenses | null>(null);
@@ -97,10 +98,11 @@ export function LiveActivityPage({ client, live, csrfToken, focusAdd = false }: 
     });
   }, [client, live]);
 
-  const entryReady = live && activity !== null;
+  const loaded = activity !== null;
   useEffect(() => {
-    if (entryReady && focusAdd) descriptionInput.current?.focus();
-  }, [entryReady, focusAdd]);
+    // Not if the user has moved on during the load.
+    if (loaded && focusEntry && document.activeElement === document.body) descriptionInput.current?.focus();
+  }, [loaded, focusEntry]);
 
   if (!live) return <EmptyState message="Activity is ready for the native session." />;
   if (error && !activity) return <main className="page" id="main-content"><ErrorState message={error} /></main>;
@@ -115,9 +117,6 @@ export function LiveActivityPage({ client, live, csrfToken, focusAdd = false }: 
   const subcategories = bootstrap?.taxonomy.subcategories[category] ?? [];
   const currencies = Object.keys(bootstrap?.rates ?? {}).sort();
   const extrasInUse = [subcategory, notes.trim(), recurring].filter(Boolean).length;
-  const start = new Date(`${activity.period.start}T00:00:00Z`);
-  const inclusiveEnd = new Date(`${activity.period.end_exclusive}T00:00:00Z`);
-  inclusiveEnd.setUTCDate(inclusiveEnd.getUTCDate() - 1);
 
   async function addExpense(rejectDuplicate: boolean) {
     if (!csrfToken || !description.trim() || !amount) return;
@@ -275,7 +274,7 @@ export function LiveActivityPage({ client, live, csrfToken, focusAdd = false }: 
         <h1>Activity</h1>
         <p className="activity-month">
           <CalendarDays size={16} aria-hidden="true" />
-          <span>{periodDates.formatRange(start, inclusiveEnd)}</span>
+          <span>{coveredDates(activity.period)}</span>
           <strong>{fromEur(activity.total_eur)} spent</strong>
         </p>
       </header>
@@ -286,7 +285,7 @@ export function LiveActivityPage({ client, live, csrfToken, focusAdd = false }: 
         <div className="entry-fields">
           <div className="entry-description">
             <label htmlFor="expense-description">Description</label>
-            <input ref={descriptionInput} id="expense-description" value={description} onChange={(event) => { setDescription(event.target.value); setSuggestion(null); }} maxLength={240} required />
+            <input id="expense-description" ref={descriptionInput} value={description} onChange={(event) => { setDescription(event.target.value); setSuggestion(null); }} maxLength={240} required />
           </div>
           <div className="entry-half entry-amount">
             <label htmlFor="expense-amount">Amount ({currency})</label>

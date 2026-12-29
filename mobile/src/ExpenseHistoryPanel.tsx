@@ -3,7 +3,8 @@ import { AccessibilityInfo, Image, Pressable, StyleSheet, Text, TextInput, View,
 
 import { monthLabel } from "../core/src/periods";
 import { CategoryPicker } from "./CategoryPicker";
-import { ALL_CATEGORIES, categoryNames, findExpenses, inMonth, resultText } from "./expenseHistory";
+import { useDisplayMoney } from "./CurrencyWarning";
+import { ALL_CATEGORIES, categoryNames, expenseNote, findExpenses, inMonth, resultText } from "./expenseHistory";
 import type { Expense } from "./store";
 import { SyncMark } from "./SyncStatus";
 import { useThemeColors } from "./theme";
@@ -24,7 +25,7 @@ const categoryIcons = new Map<string, { image: ImageSourcePropType; tone: "blue"
   ["Loans & Debt", { image: require("../assets/icons/wealth.png"), tone: "blue" }],
 ]);
 
-function ExpenseRow({ expense, onOpen }: { expense: Expense; onOpen: () => void }) {
+function ExpenseRow({ expense, note, amount, onOpen }: { expense: Expense; note: string; amount: string; onOpen: () => void }) {
   const colors = useThemeColors();
   const icon = categoryIcons.get(expense.category);
   const tone = icon ? colors[icon.tone] : colors.muted;
@@ -35,29 +36,30 @@ function ExpenseRow({ expense, onOpen }: { expense: Expense; onOpen: () => void 
         <Image source={icon?.image ?? expenseIcon} tintColor={tone} style={st.expenseIcon} />
       </View>
       <View style={st.rowText}>
-        <Text numberOfLines={2} style={[st.rowName, { color: colors.text }]}>{expense.note || expense.category || "Expense"}</Text>
-        <Text style={[st.rowNote, { color: colors.muted }]}>
-          {expense.createdAt.slice(0, 10)}{expense.note && expense.category ? ` · ${expense.category}` : ""}
-        </Text>
+        <Text numberOfLines={2} style={[st.rowName, { color: colors.text }]}>{expense.description || expense.category || "Expense"}</Text>
+        <Text style={[st.rowNote, { color: colors.muted }]}>{note}</Text>
         <SyncMark table="expenses" id={expense.id} />
       </View>
-      <Text style={[st.rowAmount, { color: colors.text }]}>€{expense.amountEur.toFixed(2)}</Text>
+      <Text style={[st.rowAmount, { color: colors.text }]}>{amount}</Text>
     </Pressable>
   );
 }
 
 /** The stored expenses of the shown month or of all months, with a search that needs no network. */
-export function ExpenseHistoryPanel({ expenses, month, searchRef, onOpen, onCurrentMonth }: {
+export function ExpenseHistoryPanel({ expenses, month, firstCategory = ALL_CATEGORIES, searchRef, onOpen, onCurrentMonth }: {
   expenses: Expense[];
   /** YYYY-MM */
   month: string;
+  /** The category filter at the start. */
+  firstCategory?: string;
   searchRef: Ref<TextInput>;
   onOpen: (id: string) => void;
   onCurrentMonth: () => void;
 }) {
   const colors = useThemeColors();
+  const { currency, expenseMoney } = useDisplayMoney();
   const [text, setText] = useState("");
-  const [category, setCategory] = useState(ALL_CATEGORIES);
+  const [category, setCategory] = useState(firstCategory);
   const [allMonths, setAllMonths] = useState(false);
   const [limit, setLimit] = useState(PAGE);
 
@@ -80,9 +82,9 @@ export function ExpenseHistoryPanel({ expenses, month, searchRef, onOpen, onCurr
       <Text accessibilityRole="header" style={[st.title, { color: colors.text }]}>Expense history</Text>
       <TextInput
         ref={searchRef}
-        accessibilityLabel="Search expenses by note or category"
+        accessibilityLabel="Search expenses by description, notes or category"
         style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.field }]}
-        placeholder="Search note or category"
+        placeholder="Search description, notes, category"
         placeholderTextColor={colors.muted}
         returnKeyType="search"
         autoCorrect={false}
@@ -98,10 +100,12 @@ export function ExpenseHistoryPanel({ expenses, month, searchRef, onOpen, onCurr
           }} />
         )}
       </View>
-      <CategoryPicker label="Category filter" value={category} categories={names} onChange={setCategory} />
+      <CategoryPicker label="Category filter" title="Filter by category" value={category} categories={names} onChange={setCategory} />
       <Text style={[st.result, { color: colors.muted }]}>{result}</Text>
       <View>
-        {found.slice(0, limit).map((expense) => <ExpenseRow key={expense.id} expense={expense} onOpen={() => onOpen(expense.id)} />)}
+        {found.slice(0, limit).map((expense) => (
+          <ExpenseRow key={expense.id} expense={expense} note={expenseNote(expense, currency)} amount={expenseMoney(expense)} onOpen={() => onOpen(expense.id)} />
+        ))}
       </View>
       {found.length > limit && (
         <Button title={`Show more (${found.length - limit} left)`} onPress={() => setLimit(limit + PAGE)} />

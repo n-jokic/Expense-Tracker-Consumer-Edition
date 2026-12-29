@@ -9,7 +9,7 @@
  * not retain desktop quantity, original currency, or original-currency basis.
  */
 
-export type ExpenseLike = { amountEur: number; category: string; note?: string | null; createdAt: string; tripId?: string | null };
+export type ExpenseLike = { amount?: number | null; currency?: string; amountEur: number; category: string; subcategory?: string | null; description?: string | null; notes?: string | null; createdAt: string; tripId?: string | null };
 export type IncomeLike = { source: string; amountEur: number; createdAt: string };
 export type SavingsEntryLike = { goalName: string; amountEur: number; createdAt: string };
 export type TermAccountLike = { goalName: string; amountEur: number; annualRate?: number; status: string };
@@ -29,15 +29,17 @@ export function tripDeletionFields(deletedAtIso: string): Record<string, unknown
 }
 
 export function expenseToFields(e: ExpenseLike): Record<string, unknown> {
+  const currency = e.currency ?? "EUR";
+  const amount = e.amount ?? (currency === "EUR" ? e.amountEur : null);
   return {
     date: e.createdAt,
     category: e.category,
-    subcategory: "",
-    description: e.note ?? "",
-    amount: e.amountEur,
-    currency: "EUR",
-    amount_eur: e.amountEur,
+    subcategory: e.subcategory ?? "",
+    description: e.description ?? "",
+    // An original amount that the phone does not know is never sent, and never as EUR.
+    ...(amount !== null ? { amount, currency, amount_eur: e.amountEur } : {}),
     is_deleted: false,
+    ...(e.notes != null ? { notes: e.notes } : {}),
     ...(e.tripId ? { trip_id: e.tripId } : {}),
   };
 }
@@ -112,9 +114,9 @@ export function holdingDeletionFields(symbol: string, deletedAtIso: string): Rec
  * above fill create defaults (EUR, no subcategory, "Other" income), which would
  * overwrite real server values if an edit sent them.
  *
- * The phone edits amounts in EUR, so a changed amount always travels with
- * currency EUR; sent alone, the server would convert it again from the
- * record's original currency.
+ * A changed amount always travels with its currency; sent alone, the server
+ * would convert it from the currency that the record has there. An expense has
+ * its original currency. The other records are edited in EUR on the phone.
  */
 export function changedFields(
   table: string,
@@ -122,7 +124,18 @@ export function changedFields(
   after: Record<string, unknown>,
 ): Record<string, unknown> {
   const fields = Object.fromEntries(Object.entries(after).filter(([k, v]) => v !== before[k]));
-  if (["amount", "actual", "deposited", "principal"].some((k) => k in fields)) fields.currency = "EUR";
+  if (table === "expenses") {
+    // The EUR value alone is no edit: the PC would calculate it again with the rate of today.
+    delete fields.amount_eur;
+    if ("amount" in fields || "currency" in fields) {
+      Object.assign(fields, { amount: after.amount, currency: after.currency, amount_eur: after.amount_eur });
+    }
+  } else if (["amount", "actual", "deposited", "principal"].some((k) => k in fields)) fields.currency = "EUR";
+  // A subcategory belongs to its category, and the PC clears it when only the category arrives.
+  if (table === "expenses" && ("category" in fields || "subcategory" in fields)) {
+    fields.category = after.category;
+    fields.subcategory = after.subcategory;
+  }
   // The phone only knows a deposit's goal; the deposit's own name stays as is.
   if (table === "savings_accounts") delete fields.name;
   return fields;

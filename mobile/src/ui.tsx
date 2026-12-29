@@ -69,12 +69,12 @@ export function Row({ name, note, value, tone, onPress, children }: {
 }
 
 /** `part` is from 0 to 1. The text next to a bar says the same, so it is hidden from screen readers. */
-export function Bar({ part, over = false }: { part: number; over?: boolean }) {
+export function Bar({ part, over = false, quiet = false }: { part: number; over?: boolean; quiet?: boolean }) {
   const colors = useThemeColors();
   return (
     <View accessibilityElementsHidden importantForAccessibility="no" style={[st.bar, { backgroundColor: colors.border }]}>
       <View style={[st.bar, {
-        width: `${Math.max(0, Math.min(1, part)) * 100}%`, backgroundColor: over ? colors.danger : colors.primary,
+        width: `${Math.max(0, Math.min(1, part)) * 100}%`, backgroundColor: over ? colors.danger : quiet ? colors.muted : colors.primary,
       }]} />
     </View>
   );
@@ -83,7 +83,7 @@ export function Bar({ part, over = false }: { part: number; over?: boolean }) {
 const st = StyleSheet.create({
   brand: { width: 32, height: 32, borderRadius: 9, backgroundColor: "#FF9351", flexDirection: "row", gap: 4, alignItems: "flex-end", justifyContent: "center", paddingBottom: 7 },
   stroke: { width: 4, backgroundColor: "#27170D", borderRadius: 3 },
-  button: { minHeight: 48, borderRadius: 12, paddingVertical: 10, paddingHorizontal: 15, justifyContent: "center", alignItems: "center" },
+  button: { minHeight: 48, minWidth: 44, borderRadius: 12, paddingVertical: 10, paddingHorizontal: 15, justifyContent: "center", alignItems: "center" },
   buttonText: { fontSize: 15, fontWeight: "600", textAlign: "center" },
   panel: { borderRadius: 18, borderWidth: StyleSheet.hairlineWidth, padding: 16, gap: 10 },
   title: { fontSize: 18, letterSpacing: -0.35, fontWeight: "700" },

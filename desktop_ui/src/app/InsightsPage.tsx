@@ -8,6 +8,7 @@ import { InsightsForecast } from './InsightsForecast';
 import { InsightsOverview } from './InsightsOverview';
 import { usePlanActions } from './planActions';
 import { fromEur } from './money';
+import { coveredDates } from './period';
 
 export function InsightsPage({ client, live, csrfToken }: { client: ApiClient; live: boolean; csrfToken: string | null }) {
   const [insights, setInsights] = useState<InsightsResponse | null>(null);
@@ -27,10 +28,6 @@ export function InsightsPage({ client, live, csrfToken }: { client: ApiClient; l
   if (error) return <main className="page" id="main-content"><ErrorState message={error} /></main>;
   if (!insights) return <main className="page" id="main-content"><LoadingState message="Loading insights…" /></main>;
 
-  const start = new Date(insights.period.start + 'T00:00');
-  const end = new Date(insights.period.end_exclusive + 'T00:00');
-  end.setDate(end.getDate() - 1);
-  const dates = new Intl.DateTimeFormat('en', { day: 'numeric', month: 'short', year: 'numeric' });
   const { current_eur, previous_eur, change_pct } = insights.trend;
   const delta = current_eur - previous_eur;
 
@@ -38,14 +35,16 @@ export function InsightsPage({ client, live, csrfToken }: { client: ApiClient; l
     <main className="page insights-page" id="main-content">
       <header className="page-head">
         <h1>Insights</h1>
-        <p className="insights-period"><CalendarDays size={16} aria-hidden="true" />{dates.formatRange(start, end)}</p>
+        <p className="insights-period"><CalendarDays size={16} aria-hidden="true" />
+          {`${coveredDates(insights.period)} · ${insights.trend.direction} versus last month`}
+        </p>
       </header>
       <div className="kpi-grid metric-strip">
         <Metric label="This month" value={fromEur(current_eur)} icon={ArrowUpRight} note="Recorded spending" />
         <Metric label="Last month" value={fromEur(previous_eur)} icon={CalendarDays} note="Full month" />
         <Metric label="Change" value={previous_eur > 0 ? change_pct.toFixed(1) + '%' : '—'} icon={TrendingUpDown}
           note={delta === 0 ? 'No change' : fromEur(Math.abs(delta)) + (delta > 0 ? ' more' : ' less')} />
-        <Metric label="Next month" value={insights.forecast.total_eur === null ? '—' : fromEur(insights.forecast.total_eur)} icon={ChartSpline} note="Spending forecast" />
+        <Metric label="Next month forecast" value={insights.forecast.total_eur === null ? '—' : fromEur(insights.forecast.total_eur)} icon={ChartSpline} />
       </div>
       <div className="insight-panels">
         <SpendingPace client={client} />

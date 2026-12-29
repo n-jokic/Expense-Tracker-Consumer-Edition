@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { displayMoney } from "../src/displayMoney.ts";
 import { Outbox } from "../src/outbox.ts";
 import { deletionFields, loanDeletionFields } from "../src/pushmap.ts";
 import { describeChange, syncAction, syncResult, syncStatus, type Ledger, type SyncFacts } from "../../src/syncText.ts";
@@ -58,7 +59,7 @@ test("Sync now says that it sends and gets, and how many changes one sync sends"
 
 test("a queued change is described from the record on the phone, and after a restart", () => {
   const ledger: Ledger = {
-    expenses: [{ id: "e1", amountEur: 12.5, currency: "EUR", category: "Food", note: "Lunch", createdAt: "2026-12-29" }],
+    expenses: [{ id: "e1", amountEur: 12.5, currency: "EUR", category: "Food", description: "Lunch", createdAt: "2026-12-29" }],
     incomes: [], savings: [{ id: "s1", goalName: "Trip", amountEur: -20, createdAt: "2026-12-28T10:00:00Z" }],
     accounts: [], loans: [], holdings: [],
   };
@@ -68,7 +69,7 @@ test("a queued change is described from the record on the phone, and after a res
   outbox.push("expenses", "gone", deletionFields("2026-12-29T10:00:00Z"));
   outbox.push("loans", "l1", loanDeletionFields("Car", "2026-12-29T10:00:00Z"));
   const restored = Outbox.fromJSON(JSON.parse(JSON.stringify(outbox.toJSON())));
-  assert.deepEqual(restored.toJSON().map((change) => describeChange(change, ledger)), [
+  assert.deepEqual(restored.toJSON().map((change) => describeChange(change, ledger, displayMoney(null, "2026-12-29"))), [
     { text: "Expense €12.50 · Food · Lunch · 2026-12-29", kind: "expense" },
     { text: "Savings move −€20.00 · Trip · 2026-12-28", kind: "savings" },
     { text: "Expense deleted", kind: null },

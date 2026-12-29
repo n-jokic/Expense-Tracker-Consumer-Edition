@@ -45,6 +45,19 @@ test("the sync cursor survives a restart and a new pairing clears it", async () 
   assert.equal((await makeSyncStateStore(kv).load()).cursor, null);
 });
 
+test("open conflicts survive a restart and a new pairing clears them", async () => {
+  const kv = new MemoryKV();
+  const conflicts = [{ id: 3, table_name: "expenses", record_id: "e1", device_value: { description: "phone" },
+                       server_value: { description: "PC" }, created_at: "2026-01-01T00:00:00" }];
+  assert.deepEqual(await makeSyncStateStore(kv).loadConflicts(), []);
+  await makeSyncStateStore(kv).saveConflicts(conflicts);
+  assert.deepEqual(await makeSyncStateStore(kv).loadConflicts(), conflicts);
+  await makeSyncStateStore(kv).saveToken("http://other-pc:8502", "token");
+  assert.deepEqual(await makeSyncStateStore(kv).loadConflicts(), []);
+  await kv.set("sync.v3.conflicts", "{bad json");
+  assert.deepEqual(await makeSyncStateStore(kv).loadConflicts(), []);
+});
+
 test("the budgets of the PC survive a restart and give what is left to spend", async () => {
   const kv = new MemoryKV();
   await makeBootstrapStore(kv).save({ ...bootstrap, budgets: [

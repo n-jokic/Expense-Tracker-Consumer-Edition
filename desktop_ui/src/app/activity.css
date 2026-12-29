@@ -309,7 +309,6 @@
   flex-wrap: nowrap;
   gap: 0.15rem;
   width: auto;
-  opacity: 1;
 }
 
 .activity-page .expense-row .icon-button {

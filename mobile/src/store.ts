@@ -6,10 +6,17 @@ export type Account = { id: string; name: string };
 
 export type Expense = {
   id: string;
+  /** What the user typed, in `currency`. null or undefined = the phone does not know it yet. */
+  amount?: number | null;
+  /** The value from the PC. Until the next sync it is an estimate of the phone. */
   amountEur: number;
   currency: string;
   category: string;
-  note: string;
+  /** null or undefined = the phone does not know yet what the PC has. "" = empty. */
+  subcategory?: string | null;
+  description: string;
+  /** Like subcategory: null or undefined is not the same as empty. */
+  notes?: string | null;
   /** ISO timestamp; day-partitioning uses the UTC date part for now. */
   createdAt: string;
   /** Trip link (sync wire: expenses.trip_id); null = unlinked. Local-only
@@ -47,7 +54,10 @@ export type TermAccount = {
 export type Loan = {
   id: string;
   name: string;
+  /** What was borrowed (desktop: principal_eur). Payments do not change it. */
   principalEur: number;
+  /** active | paid_off. null or undefined = the phone does not know it yet. */
+  status?: string | null;
 };
 
 export type Holding = {
@@ -55,6 +65,8 @@ export type Holding = {
   symbol: string;
   /** Cost basis in EUR (desktop: cost_eur) — the invariant's cash proxy. */
   costEur: number;
+  /** Units on the PC. null or undefined = the phone does not know them yet. Only for reading. */
+  quantity?: number | null;
 };
 
 export interface LocalStore {
@@ -69,6 +81,9 @@ export interface LocalStore {
 
   /** History editing (r13): full replace by id; hard delete is local-only. */
   updateExpense(e: Expense): Promise<void>;
+  /** Marks unknown notes and subcategories as empty. Only right after a complete
+   *  snapshot: what it did not contain is not on the PC. */
+  settleExpenseDetails(): Promise<void>;
   deleteExpense(id: string): Promise<void>;
   updateIncome(i: Income): Promise<void>;
   deleteIncome(id: string): Promise<void>;
@@ -144,6 +159,10 @@ export class MemoryStore implements LocalStore {
   }
   updateExpense(e: Expense): Promise<void> {
     this.replaceById(this.expenses, e);
+    return Promise.resolve();
+  }
+  settleExpenseDetails(): Promise<void> {
+    this.expenses = this.expenses.map((e) => ({ ...e, subcategory: e.subcategory ?? "", notes: e.notes ?? "" }));
     return Promise.resolve();
   }
   deleteExpense(id: string): Promise<void> {

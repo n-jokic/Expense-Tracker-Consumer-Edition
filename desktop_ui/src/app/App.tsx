@@ -21,7 +21,8 @@ import { AuditLogPage } from './AuditLogPage';
 import { RewardsPage } from './RewardsPage';
 import { CreateAccountPage } from './CreateAccountPage';
 import { SetupPage } from './SetupPage';
-import { fromEur, setDisplayCurrency } from './money';
+import { fromEur, setDisplayCurrency, useDisplayCurrency } from './money';
+import { coveredDates } from './period';
 
 function Brand() {
   return (
@@ -66,7 +67,7 @@ function Navigation({ children }: { children: ReactNode }) {
         <Brand />
         {sections.slice(0, -1).map(menuLink)}
         <div className="nav-end">
-          {pathname !== '/activity' && <Link className="nav-add" state={{ focusAdd: true }} to="/activity"><Plus size={17} aria-hidden="true" />Add expense</Link>}
+          {pathname !== '/activity' && <Link className="nav-add" to="/activity" state={{ addExpense: true }}><Plus size={17} aria-hidden="true" />Add expense</Link>}
           {menuLink(sections[sections.length - 1])}
         </div>
       </div>
@@ -90,9 +91,10 @@ function PlaceholderPage({ label }: { label: string }) {
 }
 
 function LiveActivityRoute({ client, csrfToken }: { client: ReturnType<typeof createApiClient>; csrfToken: string | null }) {
-  const location = useLocation();
-  const focusAdd = useNavigationType() === 'PUSH' && location.state?.focusAdd === true;
-  return <LiveActivityPage client={client} live csrfToken={csrfToken} focusAdd={focusAdd} />;
+  const { state } = useLocation();
+  // The browser keeps the state of the link: a refresh, Back and Forward are 'POP'.
+  const adding = useNavigationType() === 'PUSH' && Boolean(state?.addExpense);
+  return <LiveActivityPage client={client} live csrfToken={csrfToken} focusEntry={adding} />;
 }
 
 function ActivityPage({ client, live }: { client: ReturnType<typeof createApiClient>; live: boolean }) {
@@ -110,7 +112,7 @@ function ActivityPage({ client, live }: { client: ReturnType<typeof createApiCli
   return (
     <main className="page" id="main-content">
       <h1>Activity</h1>
-      <p className="muted">{activity.period.start} – {activity.period.end_exclusive} · {fromEur(activity.total_eur)} spent</p>
+      <p className="muted">{coveredDates(activity.period)} · {fromEur(activity.total_eur)} spent</p>
       {activity.expenses.length === 0 ? <EmptyState message="No expenses in this period." /> : (
         <div aria-label="Expense list">
           {activity.expenses.map((expense) => (
@@ -292,6 +294,8 @@ function DesktopShell({ client, csrfToken, live, onSignedOut = () => {} }: { cli
   // The pages wait for the display currency, so no amount changes on screen.
   // If it cannot be read, amounts are shown in EUR, as they are stored.
   const [currencyReady, setCurrencyReady] = useState(!live);
+  // A save in Settings can end after the user has opened another page.
+  useDisplayCurrency();
 
   useEffect(() => {
     if (!live) return;

@@ -15,7 +15,7 @@ const data: HomeChartsResponse = {
     { category: 'Other', amount_eur: 75 },
   ],
   budget_vs_actual: [
-    { category: 'Groceries', budget_eur: 100, actual_eur: 120, status: 'over' },
+    { category: 'Groceries', budget_eur: 100, actual_eur: 120, status: 'over', budget_months: 3 },
   ],
   monthly_trend: [
     { month: '2026-07', income_eur: 2000, expenses_eur: 1500, savings_eur: 100 },
@@ -57,6 +57,7 @@ describe('HomeCharts', () => {
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Spending by category' })).toBeInTheDocument());
     expect(mock).toHaveBeenCalledWith('current');
 
+    expect(screen.getByText('Budgets and charts for 1 Sep 2026 – 30 Sep 2026')).toBeInTheDocument();
     // Sparkline KPI cards (income green, expenses red).
     expect(screen.getByRole('img', { name: 'Income daily trend: 3 points between €80.00 and €120.00' })).toBeInTheDocument();
     expect(screen.getByRole('img', { name: 'Expenses daily trend: 3 points between €20.00 and €60.00' })).toBeInTheDocument();
@@ -93,12 +94,28 @@ describe('HomeCharts', () => {
 
   it('reports spending outside a budget without drawing empty progress bars', async () => {
     const mock = vi.fn().mockResolvedValue({ ...emptyData, budget_vs_actual: [
-      { category: 'Health', actual_eur: 20, budget_eur: 0, status: 'on_track' },
-      { category: 'Travel', actual_eur: 85, budget_eur: 0, status: 'on_track' },
+      { category: 'Health', actual_eur: 20, budget_eur: 0, status: 'on_track', budget_months: 0 },
+      { category: 'Travel', actual_eur: 85, budget_eur: 0, status: 'on_track', budget_months: 0 },
     ] });
     const { container } = render(<HomeCharts client={clientWith(mock)} />);
     expect(await screen.findByText('€105.00 in 2 categories without a budget')).toBeInTheDocument();
     expect(container.querySelectorAll('.budget-bars .bar')).toHaveLength(0);
+  });
+
+  it('says how many months have a budget when some have none', async () => {
+    const row = { category: 'Fun', budget_eur: 50, actual_eur: 10, status: 'on_track' as const };
+    render(<HomeCharts client={clientWith(vi.fn().mockResolvedValue({
+      ...data,
+      budget_vs_actual: [
+        ...data.budget_vs_actual, { ...row, budget_months: 1 }, { ...row, category: 'Travel', budget_months: 2 },
+        { ...row, category: 'Gifts', budget_eur: 0, budget_months: 0 },
+      ],
+    }))} />);
+
+    await screen.findByText('1 of 3 months has a budget');
+    expect(screen.getAllByText(/of 3 months/).map((note) => note.textContent)).toEqual([
+      '1 of 3 months has a budget', '2 of 3 months have a budget',
+    ]);
   });
 
   it('requests the configured period', async () => {
@@ -123,7 +140,7 @@ describe('HomeCharts', () => {
     expect(screen.getByRole('status', { name: 'No budgets for this period.' })).toBeInTheDocument();
     expect(screen.getByRole('status', { name: 'No trend data for this period.' })).toBeInTheDocument();
     expect(screen.getByRole('status', { name: 'No savings goals yet.' })).toBeInTheDocument();
-    expect(screen.getByRole('status', { name: 'No allocation data for this period.' })).toBeInTheDocument();
+    expect(screen.getByRole('status', { name: 'No allocation data yet.' })).toBeInTheDocument();
     expect(screen.getByRole('status', { name: 'No large expenses in this period.' })).toBeInTheDocument();
     expect(container.querySelectorAll('[role="img"]')).toHaveLength(0);
   });

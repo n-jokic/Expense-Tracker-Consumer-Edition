@@ -8,50 +8,51 @@ import {
   AccessibilityInfo, AppState, Image, Keyboard, KeyboardAvoidingView, Platform, ScrollView,
   StyleSheet, Text, TextInput, useWindowDimensions, View,
 } from "react-native";
+import { useLocalSearchParams } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 
 import { useApp } from "./src/AppProvider";
-import { CategoryPicker } from "./src/CategoryPicker";
+import { CategoryPicker, SubcategoryPicker } from "./src/CategoryPicker";
+import { CurrencyWarning, useDisplayMoney } from "./src/CurrencyWarning";
 import { DatePicker } from "./src/DatePicker";
 import { useEditSheet } from "./src/editSheet";
-import { clearSaved, EMPTY_DRAFTS, entryDay, readAmount, type EntryDraft, type EntryMode } from "./src/entryDraft";
+import { clearSaved, EMPTY_DRAFTS, entryDay, FORMS, MAX_TEXT, readAmount, type EntryDraft, type EntryMode } from "./src/entryDraft";
 import { ExpenseHistoryPanel } from "./src/ExpenseHistoryPanel";
+import { estimateEur } from "./core/src/conversion";
+import { formatAmount } from "./core/src/displayMoney";
 import { unallocatedBreakdown } from "./core/src/invariant";
 import { expenseToFields, incomeToFields, loanToFields, newHoldingFields, savingsEntryToFields,
   termAccountToFields } from "./core/src/pushmap";
+import { SUPPORTED_CURRENCIES } from "./core/src/money";
 import { dayLabel, monthBounds, monthLabel, parseDate, shiftMonth } from "./core/src/periods";
 import { expenseSummary } from "./core/src/summary";
-import { formatEuros } from "./src/planWealth";
 import { SyncMark, SyncStatus } from "./src/SyncStatus";
 import { useThemeColors } from "./src/theme";
 import { Button, Panel, Row } from "./src/ui";
 
-const FORMS: Record<EntryMode, { title: string; amount: string; note: string; submit: string }> = {
-  expense: { title: "Expense", amount: "Amount (EUR)", note: "Expense note (optional)", submit: "Log expense" },
-  income: { title: "Income", amount: "Amount received (EUR)", note: "Income source (optional)", submit: "Log income" },
-  savings: { title: "Savings", amount: "Deposit, or withdrawal with a minus (EUR)", note: "Goal name (optional)", submit: "Move savings" },
-  account: { title: "Term", amount: "Locked principal (EUR)", note: "Goal or deposit name (optional)", submit: "Open term deposit" },
-  loan: { title: "Loan", amount: "Principal (EUR)", note: "Loan name (optional)", submit: "Add loan" },
-  holding: { title: "Asset", amount: "Cost basis (EUR)", note: "Asset symbol (optional)", submit: "Add asset" },
-};
+/** The last link from Insights that was opened. The lock screen removes this page, and the link must not open again after it. */
+let usedLink: string | undefined;
 
 export default function App() {
   const colors = useThemeColors();
   const { width, fontScale } = useWindowDimensions();
   const compactFields = width >= 390 && fontScale <= 1.25;
-  const { store, account, error, expenses, incomes, savings, accounts, loans, holdings, refreshLedger, saveNew, bootstrap } = useApp();
+  const { store, account, error, expenses, incomes, savings, accounts, loans, holdings, refreshLedger, saveNew, loadDraft, keepDraft, bootstrap } = useApp();
   // The PC's list. Before the first pairing it is unknown, so the category is free text.
   const categories = bootstrap?.taxonomy.categories ?? [];
   const [mode, setMode] = useState<EntryMode>("expense");
   const [drafts, setDrafts] = useState(EMPTY_DRAFTS);
   const draft = drafts[mode];
   const form = FORMS[mode];
+  const currency = mode === "expense" ? draft.currency ?? "EUR" : "EUR";
+  const amountLabel = mode === "expense" ? `Amount (${currency})` : form.amount;
   const editDraft = (change: Partial<EntryDraft>) => {
     setSaved(null);
     setDrafts((all) => ({ ...all, [mode]: { ...all[mode], ...change } }));
   };
   const savingRef = useRef(false);
   const { openEditor, editSheet } = useEditSheet();
+  const { money } = useDisplayMoney();
   const pageRef = useRef<ScrollView>(null);
   const searchRef = useRef<TextInput>(null);
   const historyTop = useRef(0);
@@ -64,12 +65,40 @@ export default function App() {
     const subscription = AppState.addEventListener("change", (state) => { if (state === "active") redraw({}); });
     return () => subscription.remove();
   }, []);
+  // An expense that waits for an exchange rate is stored, with each later change.
+  const waitingRef = useRef(false);
+  useEffect(() => {
+    void loadDraft().then((kept) => {
+      if (!kept) return;
+      waitingRef.current = true;
+      setDrafts((all) => all.expense === EMPTY_DRAFTS.expense ? { ...all, expense: kept } : all);
+    });
+  }, [loadDraft]);
+  useEffect(() => {
+    if (waitingRef.current) void keepDraft({ ...drafts.expense, amountError: undefined, dateError: undefined, saveError: undefined });
+  }, [drafts.expense, keepDraft]);
+  // Reads the clock again, because midnight can pass between the last draw and a tap.
+  const showMonth = (month: string) => setMonthCursor(parseDate("today").startsWith(month) ? null : month);
   const showHistory = () => pageRef.current?.scrollTo({ y: historyTop.current, animated: false });
   // The open keyboard takes the lower half of the screen, where the results are.
   useEffect(() => {
     const subscription = Keyboard.addListener("keyboardDidShow", () => { if (searchRef.current?.isFocused()) showHistory(); });
     return () => subscription.remove();
   }, []);
+  // Insights opens one category of one month. `at` is new for each tap. For a moment, the page
+  // follows the list while the page is drawn again.
+  const link = useLocalSearchParams<{ category?: string; month?: string; at?: string }>();
+  const [opened, setOpened] = useState<{ at: string; category?: string } | null>(null);
+  const followRef = useRef(false);
+  useEffect(() => {
+    if (!link.at || link.at === usedLink || !/^\d{4}-(0[1-9]|1[0-2])$/.test(link.month ?? "")) return;
+    usedLink = link.at;
+    setOpened({ at: link.at, category: link.category });
+    showMonth(link.month!);
+    followRef.current = true;
+    showHistory();
+    setTimeout(() => { followRef.current = false; }, 1000);
+  }, [link.at]);
   if (!store || !account) return null;
 
   const bounds = monthBounds(monthCursor ?? "current");
@@ -77,8 +106,8 @@ export default function App() {
   const today = parseDate("today");
   const expenseDay = entryDay(drafts.expense.date, shownMonth, today);
   const dateError = expenseDay ? undefined : drafts.expense.dateError;
-  // Reads the clock again: `today` is from the last draw, and midnight can pass before a tap.
-  const showMonth = (month: string) => setMonthCursor(parseDate("today").startsWith(month) ? null : month);
+  const typed = readAmount(draft.amount, mode).amount;
+  const conversion = estimateEur(bootstrap, typed ?? 0, currency, today);
   const summary = expenseSummary(
     {
       expenses: expenses.map((e) => ({
@@ -114,21 +143,34 @@ export default function App() {
 
   const submitLedger = () => {
     if (savingRef.current) return; // a double tap must not save the entry twice
-    const { eur, error: amountError } = readAmount(draft.amount, mode);
+    const { amount, error: amountError } = readAmount(draft.amount, mode);
     const missingDay = mode === "expense" && !expenseDay ? "Choose the day of this expense." : undefined;
-    if (eur === undefined || missingDay) {
+    if (amount === undefined || missingDay) {
       editDraft({ amountError, dateError: missingDay, saveError: undefined });
       AccessibilityInfo.announceForAccessibility([amountError, missingDay].filter(Boolean).join(" "));
       return;
     }
-    const note = draft.note.trim();
+    const { eur, text: rateText } = estimateEur(bootstrap, amount, currency, today);
+    if (eur === null) {
+      // Nothing is saved. The day is kept too, because "today" can be another day after the sync.
+      waitingRef.current = true;
+      editDraft({ date: expenseDay, amountError: undefined, dateError: undefined, saveError: "Not saved yet. Your text stays here, also after a restart of the app." });
+      AccessibilityInfo.announceForAccessibility(`Not saved yet. ${rateText}`);
+      return;
+    }
+    const text = draft.text.trim();
     const category = draft.category.trim();
     // The user can change the type, or type again, before the save ends.
     const onSaved = () => {
       setDrafts((all) => ({ ...all, [mode]: clearSaved(all[mode], draft) }));
       refreshLedger();
+      if (mode === "expense" && waitingRef.current) {
+        waitingRef.current = false;
+        void keepDraft(null);
+      }
       if (mode !== "expense" || !expenseDay) return;
-      const text = `Saved €${eur.toFixed(2)} on ${dayLabel(expenseDay)}.`;
+      const about = currency === "EUR" ? "" : ` (about ${formatAmount(eur, "EUR")})`;
+      const text = `Saved ${formatAmount(amount, currency)}${about} on ${dayLabel(expenseDay)}.`;
       setSaved({ text, from: shownMonth });
       showMonth(expenseDay.slice(0, 7));
       AccessibilityInfo.announceForAccessibility(text);
@@ -144,11 +186,12 @@ export default function App() {
     if (mode === "loan") {
       const loanId = String(Date.now());
       add("loans", loanId,
-        loanToFields({ name: note || "Loan", principalEur: eur }),
+        loanToFields({ name: text || "Loan", principalEur: eur }),
         (s) => s.addLoan({
           id: loanId,
-          name: note || "Loan",
+          name: text || "Loan",
           principalEur: eur,
+          status: "active", // the value the PC gives a new loan
         }));
       return;
     }
@@ -156,20 +199,20 @@ export default function App() {
       const holdingId = String(Date.now());
       const holding = {
         id: holdingId,
-        symbol: note.toUpperCase() || "ASSET",
+        symbol: text.toUpperCase() || "ASSET",
         costEur: eur,
       };
       add("holdings", holdingId, { ...newHoldingFields(holding), quantity: 1 },
-        (s) => s.addHolding(holding));
+        (s) => s.addHolding({ ...holding, quantity: 1 }));
       return;
     }
     if (mode === "account") {
       const acctId = String(Date.now());
       add("savings_accounts", acctId,
-        termAccountToFields({ goalName: note || "Deposit", amountEur: eur, status: "active" }),
+        termAccountToFields({ goalName: text || "Deposit", amountEur: eur, status: "active" }),
         (s) => s.addAccount({
           id: acctId,
-          goalName: note || "Deposit",
+          goalName: text || "Deposit",
           amountEur: eur,
           status: "active",
         }));
@@ -178,10 +221,10 @@ export default function App() {
     if (mode === "savings") {
       const savId = String(Date.now());
       add("savings", savId,
-        savingsEntryToFields({ goalName: note || "Goal", amountEur: eur, createdAt: new Date().toISOString().slice(0, 10) }),
+        savingsEntryToFields({ goalName: text || "Goal", amountEur: eur, createdAt: new Date().toISOString().slice(0, 10) }),
         (s) => s.addSavings({
           id: savId,
-          goalName: note || "Goal",
+          goalName: text || "Goal",
           amountEur: eur,
           createdAt: new Date().toISOString(),
         }));
@@ -190,17 +233,18 @@ export default function App() {
     if (mode === "income") {
       const incId = String(Date.now());
       add("income", incId,
-        incomeToFields({ source: note || "Income", amountEur: eur, createdAt: new Date().toISOString().slice(0, 10) }),
+        incomeToFields({ source: text || "Income", amountEur: eur, createdAt: new Date().toISOString().slice(0, 10) }),
         (s) => s.addIncome({
           id: incId,
-          source: note || "Income",
+          source: text || "Income",
           amountEur: eur,
           createdAt: new Date().toISOString(),
         }));
       return;
     }
     if (!expenseDay) return;
-    const expense = { id: String(Date.now()), amountEur: eur, currency: "EUR", category, note, createdAt: expenseDay };
+    const expense = { id: String(Date.now()), amount, amountEur: eur, currency, category,
+      subcategory: draft.subcategory ?? "", description: text, notes: (draft.notes ?? "").trim(), createdAt: expenseDay };
     add("expenses", expense.id, expenseToFields(expense), (s) => s.addExpense(expense));
   };
 
@@ -209,9 +253,10 @@ export default function App() {
       style={{ flex: 1 }}
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
-      <ScrollView ref={pageRef} keyboardShouldPersistTaps="handled" style={{ backgroundColor: colors.background }} contentContainerStyle={st.wrap}>
+      <ScrollView ref={pageRef} onTouchStart={() => { followRef.current = false; }} keyboardShouldPersistTaps="handled" style={{ backgroundColor: colors.background }} contentContainerStyle={st.wrap}>
         {error && <Text style={{ color: colors.danger }}>{error}</Text>}
         <SyncStatus onlyIfNeeded />
+        <CurrencyWarning />
 
         <Panel>
           <View style={st.monthNav}>
@@ -222,17 +267,17 @@ export default function App() {
           <View style={st.monthNumbers}>
             <View style={st.metric}>
               <Text style={[st.metricLabel, { color: colors.muted }]}>Spent</Text>
-              <Text style={[st.metricValue, { color: colors.primary }]}>{formatEuros(summary.spent_eur)}</Text>
+              <Text style={[st.metricValue, { color: colors.primary }]}>{money(summary.spent_eur)}</Text>
             </View>
             <View style={st.metric}>
               <Text style={[st.metricLabel, { color: colors.muted }]}>Net</Text>
               <Text style={[st.metricValue, { color: summary.net_eur >= 0 ? colors.success : colors.danger }]}>
-                {summary.net_eur >= 0 ? "+" : "−"}{formatEuros(Math.abs(summary.net_eur))}
+                {summary.net_eur >= 0 ? "+" : ""}{money(summary.net_eur)}
               </Text>
             </View>
             <View style={st.metric}>
               <Text style={[st.metricLabel, { color: colors.muted }]}>Unallocated · all time</Text>
-              <Text style={[st.metricValue, { color: colors.text }]}>{formatEuros(unallocated.unallocated_eur)}</Text>
+              <Text style={[st.metricValue, { color: colors.text }]}>{money(unallocated.unallocated_eur)}</Text>
             </View>
           </View>
           <View style={st.shortcuts}>
@@ -256,9 +301,9 @@ export default function App() {
             ))}
           </View>
           <View style={st.field}>
-            <Text style={[st.fieldLabel, { color: colors.text }]}>{form.amount}</Text>
+            <Text style={[st.fieldLabel, { color: colors.text }]}>{amountLabel}</Text>
             <TextInput
-              accessibilityLabel={form.amount}
+              accessibilityLabel={amountLabel}
               accessibilityHint={draft.amountError}
               style={[st.input, st.amountInput, { borderColor: draft.amountError ? colors.danger : colors.border, color: colors.text, backgroundColor: colors.field }]}
               placeholder="0.00"
@@ -270,6 +315,16 @@ export default function App() {
             />
           </View>
           {mode === "expense" && (
+            <View style={st.field}>
+              <Text style={[st.fieldLabel, { color: colors.text }]}>Currency</Text>
+              <CategoryPicker label="Currency" title="Choose a currency" value={currency} categories={Object.keys(SUPPORTED_CURRENCIES)}
+                              onChange={(currency) => editDraft({ currency, saveError: undefined })} />
+              {conversion.text && (conversion.eur === null || typed !== undefined) && (
+                <Text style={{ color: conversion.eur === null ? colors.danger : colors.muted }}>{conversion.text}</Text>
+              )}
+            </View>
+          )}
+          {mode === "expense" && (
             <View style={compactFields ? st.fieldRow : st.fieldStack}>
               <View style={[st.field, compactFields && st.fieldHalf]}>
                 <Text style={[st.fieldLabel, { color: colors.text }]}>Date</Text>
@@ -279,7 +334,8 @@ export default function App() {
               <View style={[st.field, compactFields && st.fieldHalf]}>
                 <Text style={[st.fieldLabel, { color: colors.text }]}>Expense category</Text>
                 {categories.length > 0 ? (
-                  <CategoryPicker label="Expense category" value={draft.category} categories={categories} onChange={(category) => editDraft({ category })} />
+                  <CategoryPicker label="Expense category" value={draft.category} categories={categories}
+                                  onChange={(category) => editDraft({ category, subcategory: category === draft.category ? draft.subcategory : undefined })} />
                 ) : (
                   <TextInput
                     accessibilityLabel="Expense category"
@@ -294,15 +350,33 @@ export default function App() {
               </View>
             </View>
           )}
+          {mode === "expense" && (
+            <SubcategoryPicker label="Expense subcategory" value={draft.subcategory ?? ""} choices={bootstrap?.taxonomy.subcategories[draft.category]}
+                               onChange={(subcategory) => editDraft({ subcategory })} />
+          )}
           <View style={st.field}>
-            <Text style={[st.fieldLabel, { color: colors.text }]}>{form.note}</Text>
+            <Text style={[st.fieldLabel, { color: colors.text }]}>{form.text}</Text>
             <TextInput
-              accessibilityLabel={form.note}
+              accessibilityLabel={form.text}
               style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.field }]}
-              value={draft.note}
-              onChangeText={(note) => editDraft({ note })}
+              value={draft.text}
+              onChangeText={(text) => editDraft({ text })}
+              maxLength={mode === "expense" ? MAX_TEXT : undefined}
             />
           </View>
+          {mode === "expense" && (
+            <View style={st.field}>
+              <Text style={[st.fieldLabel, { color: colors.text }]}>Notes (optional)</Text>
+              <TextInput
+                accessibilityLabel="Notes (optional)"
+                style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.field }]}
+                value={draft.notes ?? ""}
+                onChangeText={(notes) => editDraft({ notes })}
+                maxLength={MAX_TEXT}
+                multiline
+              />
+            </View>
+          )}
           {/* Next to the button, because an open keyboard can hide the amount field. */}
           {(draft.amountError || (mode === "expense" && dateError) || draft.saveError) && (
             <View style={[st.feedback, { borderLeftColor: colors.danger, backgroundColor: colors.field }]}>
@@ -311,7 +385,7 @@ export default function App() {
               {draft.saveError && <Text style={{ color: colors.danger }}>{draft.saveError}</Text>}
             </View>
           )}
-          <Button kind="primary" title={form.submit} onPress={submitLedger} />
+          <Button kind="primary" title={mode === "expense" ? "Log expense" : form.submit} onPress={submitLedger} />
           {mode === "expense" && saved && (
             <View style={[st.feedback, { borderLeftColor: colors.success, backgroundColor: colors.field }]}>
               <Text style={{ color: colors.success }}>{saved.text}</Text>
@@ -321,14 +395,17 @@ export default function App() {
             </View>
           )}
         </Panel>
-        <View onLayout={(event) => { historyTop.current = event.nativeEvent.layout.y; }}>
-          <ExpenseHistoryPanel expenses={expenses} month={shownMonth} searchRef={searchRef}
+        <View onLayout={(event) => {
+          historyTop.current = event.nativeEvent.layout.y;
+          if (followRef.current) showHistory();
+        }}>
+          <ExpenseHistoryPanel key={opened?.at} firstCategory={opened?.category} expenses={expenses} month={shownMonth} searchRef={searchRef}
                                onOpen={(id) => openEditor("expense", id)} onCurrentMonth={() => setMonthCursor(null)} />
         </View>
         {inMonthIncomes.length > 0 && (
           <Panel title="Income">
             {[...inMonthIncomes].reverse().map((i) => (
-              <Row key={i.id} name={i.source} note={i.createdAt.slice(0, 10)} value={`+€${i.amountEur.toFixed(2)}`} tone="success"
+              <Row key={i.id} name={i.source} note={i.createdAt.slice(0, 10)} value={`+${money(i.amountEur)}`} tone="success"
                    onPress={() => openEditor("income", i.id)}>
                 <SyncMark table="income" id={i.id} />
               </Row>
@@ -339,7 +416,7 @@ export default function App() {
           <Panel title="Savings moves">
             {[...inMonthSavings].reverse().map((s) => (
               <Row key={s.id} name={s.goalName} note={s.createdAt.slice(0, 10)}
-                   value={`${s.amountEur >= 0 ? "+" : "−"}€${Math.abs(s.amountEur).toFixed(2)}`}
+                   value={`${s.amountEur >= 0 ? "+" : ""}${money(s.amountEur)}`}
                    onPress={() => openEditor("savings", s.id)}>
                 <SyncMark table="savings" id={s.id} />
               </Row>
@@ -350,7 +427,7 @@ export default function App() {
           <Panel title="Term accounts">
             {[...accounts].reverse().map((a) => (
               <Row key={a.id} name={a.goalName} note={a.status === "closed" ? "closed" : undefined}
-                   value={`€${a.amountEur.toFixed(2)}`} tone={a.status === "closed" ? "muted" : undefined}
+                   value={money(a.amountEur)} tone={a.status === "closed" ? "muted" : undefined}
                    onPress={() => openEditor("account", a.id)}>
                 <SyncMark table="savings_accounts" id={a.id} />
               </Row>
@@ -360,7 +437,7 @@ export default function App() {
         {loans.length > 0 && (
           <Panel title="Loans">
             {loans.map((l) => (
-              <Row key={l.id} name={l.name} value={`−€${l.principalEur.toFixed(2)}`} tone="danger"
+              <Row key={l.id} name={l.name} value={money(-l.principalEur)} tone="danger"
                    onPress={() => openEditor("loan", l.id)}>
                 <SyncMark table="loans" id={l.id} />
               </Row>
@@ -370,7 +447,7 @@ export default function App() {
         {holdings.length > 0 && (
           <Panel title="Assets, cost basis">
             {holdings.map((h) => (
-              <Row key={h.id} name={h.symbol} value={`€${h.costEur.toFixed(2)}`} onPress={() => openEditor("holding", h.id)}>
+              <Row key={h.id} name={h.symbol} value={money(h.costEur)} onPress={() => openEditor("holding", h.id)}>
                 <SyncMark table="holdings" id={h.id} />
               </Row>
             ))}

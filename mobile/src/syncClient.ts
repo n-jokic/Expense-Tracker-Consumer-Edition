@@ -137,6 +137,7 @@ export async function listConflicts(
   return Array.isArray(json.conflicts) ? json.conflicts : [];
 }
 
+/** `resolved` is false if the choice was already made elsewhere, for example on the PC. */
 export async function resolveConflict(
   baseUrl: string,
   token: string,
@@ -154,6 +155,7 @@ export async function resolveConflict(
   );
   if (!res.ok) {
     const e = await readError(res);
+    if (e.code === "CONFLICT_ALREADY_RESOLVED" || e.code === "CONFLICT_NOT_FOUND") return { resolved: false, applied: false };
     throw new Error(`resolve failed (${res.status}) ${e.code}: ${e.message}`);
   }
   return (await res.json()) as { resolved: boolean; applied: boolean };

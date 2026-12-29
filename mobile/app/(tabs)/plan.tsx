@@ -1,90 +1,119 @@
+import { useState } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { useApp } from "../../src/AppProvider";
-import { budgetBoardRows, type BudgetBoardRow } from "../../core/src/budgets.ts";
+import { budgetMonth, budgetSource } from "../../core/src/budgets.ts";
 import { pyRound } from "../../core/src/money.ts";
-import { monthBounds, monthLabel } from "../../core/src/periods.ts";
-import { formatEuros, summarizeBudgets, summarizeSavings, type SavingsGoalBalance } from "../../src/planWealth";
+import { monthBounds, monthLabel, shiftMonth } from "../../core/src/periods.ts";
+import { CurrencyWarning, useDisplayMoney } from "../../src/CurrencyWarning";
+import { summarizeSavings, type SavingsGoalBalance } from "../../src/planWealth";
+import { budgetsRefreshed } from "../../src/syncText";
 import { useThemeColors } from "../../src/theme";
-import { Bar, Panel, Row } from "../../src/ui";
+import { Bar, Button, Panel, Row } from "../../src/ui";
+
+const NO_BUDGETS = {
+  unpaired: "Budgets are set on the PC, and this phone is not paired with one. Pair it in Settings to see them here.",
+  not_loaded: "This phone has not received the budgets yet. Sync in Settings to get them.",
+  old_pc: "The PC app is an older version that does not send category budgets. Update it, then sync.",
+};
 
 export default function PlanScreen() {
   const colors = useThemeColors();
-  const { accounts, bootstrap, expenses, savings } = useApp();
-  const travelBudget = Number(bootstrap?.settings.travel_budget ?? 0);
-  const period = monthBounds("current");
-  const [year = 0, month = 0] = period.start.split("-").map(Number);
-  const budgets = budgetBoardRows(
-    expenses.map((row) => ({ date: row.createdAt.slice(0, 10), category: row.category, amount_eur: row.amountEur })),
-    (bootstrap?.budgets ?? []).filter((row) => row.year === year && row.month === month),
-    year, month,
-  );
-  const { budget, spent, remaining, chartMaximum } = summarizeBudgets(budgets);
-  const overspent = remaining < 0;
+  const { accounts, bootstrap, expenses, lastSyncAt, savings, syncToken } = useApp();
+  const { money } = useDisplayMoney();
   const savingsSummary = summarizeSavings(savings, accounts);
-  const budgetDetails = <BudgetDetails budgets={budgets} hasBudgetData={bootstrap?.budgets !== undefined} />;
+  const travelBudget = Number(bootstrap?.settings.travel_budget ?? 0);
+  const current = monthBounds("current").start.slice(0, 7);
+  // null = the current month, also after midnight on its last day.
+  const [chosen, setChosen] = useState<string | null>(null);
+  const source = budgetSource(syncToken !== null, bootstrap);
+  const month = (source === "known" && chosen) || current;
+  const show = (next: string) => setChosen(next === current ? null : next);
+  const { first, last, total, rows } = budgetMonth(bootstrap, expenses.map((row) => ({
+    date: row.createdAt.slice(0, 10), category: row.category, subcategory: row.subcategory, amount_eur: row.amountEur,
+  })), month, current);
+  const refreshed = bootstrap && budgetsRefreshed(bootstrap.server_time, Date.now());
+  const leftText = (left: number) => left < 0 ? `${money(-left)} over` : `${money(left)} left`;
+
+  const savingsPanel = <SavingsAllocation summary={savingsSummary} />;
+  const savingsFirst = total === null && rows.length === 0;
+  const chartMaximum = total && total.budgetEur > 0 && total.spentEur >= 0
+    ? Math.max(total.budgetEur, total.spentEur) : null;
 
   return (
     <ScrollView style={{ backgroundColor: colors.background }} contentContainerStyle={styles.page}>
-      {budgets.length > 0 && (
-        <View style={[styles.summary, { backgroundColor: colors.soft, borderColor: colors.border }]}>
-          <View style={styles.line}>
+      <CurrencyWarning />
+      {savingsFirst && savingsPanel}
+      <Panel title="Budgets">
+        {source === "known" && (
+          <>
+            <View style={styles.months}>
+              <Button title="‹" accessibilityLabel="Previous month" disabled={month <= first} onPress={() => show(shiftMonth(month, -1))} />
+              <Text accessibilityLiveRegion="polite" style={[styles.month, { color: colors.text }]}>{monthLabel(month)}</Text>
+              <Button title="›" accessibilityLabel="Next month" disabled={month >= last} onPress={() => show(shiftMonth(month, 1))} />
+            </View>
+            {month !== current && <Button title="Go to current month" onPress={() => setChosen(null)} />}
+          </>
+        )}
+        {total && (
+          <View style={[styles.summary, { backgroundColor: colors.soft, borderColor: colors.border }]}>
             <Text accessibilityRole="header" style={[styles.heading, { color: colors.text }]}>
-              {overspent ? "Over budget" : "Budget remaining"}
+              {total.kind === "overall" ? "Overall budget" : "Category total"}
             </Text>
-            <Text style={[styles.caption, { color: colors.muted }]}>{monthLabel(period.start)}</Text>
+            <Text style={[styles.heroValue, { color: total.leftEur < 0 ? colors.danger : colors.text }]}>
+              {leftText(total.leftEur)}
+            </Text>
+            <View style={styles.comparison}>
+              <BudgetComparisonRow label="Planned" amount={total.budgetEur} maximum={chartMaximum} tint={colors.teal} />
+              <BudgetComparisonRow label={total.kind === "overall" ? "Spent in all categories" : "Spent in budgeted categories"}
+                                   amount={total.spentEur} maximum={chartMaximum}
+                                   tint={total.leftEur < 0 ? colors.danger : colors.primary} />
+            </View>
           </View>
-          <Text style={[styles.heroValue, { color: overspent ? colors.danger : colors.text }]}>
-            {formatEuros(Math.abs(remaining))}
-          </Text>
-          <View style={styles.comparison}>
-            <BudgetComparisonRow label="Planned" amount={budget} maximum={chartMaximum} tint={colors.teal} />
-            <BudgetComparisonRow label="Spent in these categories" amount={spent} maximum={chartMaximum}
-                                 tint={overspent ? colors.danger : colors.primary} />
-          </View>
-        </View>
-      )}
-      {budgets.length > 0 && budgetDetails}
-      <SavingsAllocation summary={savingsSummary} />
-      {budgets.length === 0 && budgetDetails}
+        )}
+        {source !== "known" && <Text style={{ color: colors.muted }}>{NO_BUDGETS[source]}</Text>}
+        {source === "known" && rows.length === 0 && (
+          <Text style={{ color: colors.muted }}>The PC had no category budgets for {monthLabel(month)} at the last refresh.</Text>
+        )}
+        {rows.map((row) => {
+          const left = pyRound(row.budgetEur - row.spentEur, 2);
+          return (
+            <View key={row.category} style={{ gap: 8 }}>
+              <Row name={row.category} tone={left < 0 ? "danger" : undefined}
+                   note={`${money(row.spentEur)} of ${money(row.budgetEur)} spent`}
+                   value={leftText(left)} />
+              <Bar part={row.pct} over={left < 0} />
+              {row.parts.map((part) => (
+                <Text key={part.subcategory} style={{ color: colors.muted }}>
+                  {part.subcategory}: {part.spentEur === null ? `budget ${money(part.budgetEur)}` : `${money(part.spentEur)} of ${money(part.budgetEur)} spent${part.spentEur > part.budgetEur ? `, ${money(part.spentEur - part.budgetEur)} over` : ""}`}
+                </Text>
+              ))}
+              {row.unusedEur !== null && (
+                <Text style={{ color: colors.muted }}>The subcategory budgets replace the budget of {money(row.unusedEur)} for the whole category.</Text>
+              )}
+            </View>
+          );
+        })}
+        {month !== current && Number(bootstrap?.settings.monthly_budget) > 0 && (
+          <Text style={{ color: colors.muted }}>The PC keeps no history of the overall budget, so it is shown only for the current month.</Text>
+        )}
+        {source !== "unpaired" && !lastSyncAt && <Text style={{ color: colors.warning }}>No sync yet. The spending has only the entries of this phone.</Text>}
+        {refreshed && <Text style={{ color: refreshed.old ? colors.warning : colors.muted }}>{refreshed.text}</Text>}
+      </Panel>
+      {!savingsFirst && savingsPanel}
       {Number.isFinite(travelBudget) && travelBudget > 0 && (
         <Panel title="Travel">
-          <Row name="Annual envelope" value={formatEuros(travelBudget)} />
-          <Text style={[styles.body, { color: colors.muted }]}>Edit trips and view weather on the PC.</Text>
+          <Row name="Annual envelope" value={money(travelBudget)} />
+          <Text style={{ color: colors.muted }}>Trips, their spending and the weather are only on the PC, under Plan, Travel.</Text>
         </Panel>
       )}
     </ScrollView>
   );
 }
 
-function BudgetDetails({ budgets, hasBudgetData }: { budgets: BudgetBoardRow[]; hasBudgetData: boolean }) {
-  const colors = useThemeColors();
-  return (
-    <Panel title="Budgets this month">
-      {budgets.length === 0 && (
-        <Text style={[styles.body, { color: colors.muted }]}>
-          {hasBudgetData
-            ? "No category budgets for this month. Set them on the PC and sync."
-            : "Category budgets appear here after you sync with the PC."}
-        </Text>
-      )}
-      {budgets.map((row) => {
-        const left = pyRound(row.budgetEur - row.spentEur, 2);
-        return (
-          <View key={row.category} style={styles.budgetRow}>
-            <Row name={row.category || "Uncategorized"} tone={left < 0 ? "danger" : undefined}
-                 note={`${formatEuros(row.spentEur)} of ${formatEuros(row.budgetEur)} spent`}
-                 value={`${formatEuros(Math.abs(left))} ${left < 0 ? "over" : "left"}`} />
-            {row.budgetEur > 0 && row.spentEur >= 0 && <Bar part={row.pct} over={left < 0} />}
-          </View>
-        );
-      })}
-    </Panel>
-  );
-}
-
 function SavingsAllocation({ summary }: { summary: ReturnType<typeof summarizeSavings> }) {
   const colors = useThemeColors();
+  const { money } = useDisplayMoney();
   if (summary.goals.length === 0) {
     return (
       <Panel title="Savings goals">
@@ -97,7 +126,7 @@ function SavingsAllocation({ summary }: { summary: ReturnType<typeof summarizeSa
       <View style={[styles.summary, { backgroundColor: colors.soft, borderColor: colors.border }]}>
         <Text accessibilityRole="header" style={[styles.heading, { color: colors.text }]}>Savings goals</Text>
         <Text style={[styles.heroValue, { color: summary.totalSaved < 0 ? colors.danger : colors.text }]}>
-          {formatEuros(summary.totalSaved)}
+          {money(summary.totalSaved)}
         </Text>
         <View style={[styles.savingsLegend, { borderTopColor: colors.border }]}>
           <SavingsAmount label="Liquid savings" amount={summary.liquidSavings} tint={colors.teal} />
@@ -115,19 +144,21 @@ function SavingsAllocation({ summary }: { summary: ReturnType<typeof summarizeSa
 
 function SavingsAmount({ label, amount, tint }: { label: string; amount: number; tint: string }) {
   const colors = useThemeColors();
+  const { money } = useDisplayMoney();
   return (
     <View style={styles.savingsAmount}>
       <View style={styles.legendLabel}>
         <View style={[styles.swatch, { backgroundColor: tint }]} />
         <Text style={[styles.caption, { color: colors.muted }]}>{label}</Text>
       </View>
-      <Text style={[styles.goalName, { color: amount < 0 ? colors.danger : colors.text }]}>{formatEuros(amount)}</Text>
+      <Text style={[styles.goalName, { color: amount < 0 ? colors.danger : colors.text }]}>{money(amount)}</Text>
     </View>
   );
 }
 
 function GoalAllocation({ goal, minimum, maximum }: { goal: SavingsGoalBalance; minimum: number; maximum: number }) {
   const colors = useThemeColors();
+  const { money } = useDisplayMoney();
   const range = maximum - minimum;
   const segments = [
     { key: "liquid", value: goal.liquid, start: Math.min(goal.liquid, 0), tint: colors.teal },
@@ -142,7 +173,7 @@ function GoalAllocation({ goal, minimum, maximum }: { goal: SavingsGoalBalance; 
       <View style={styles.line}>
         <Text style={[styles.goalName, { color: colors.text }]}>{goal.name || "Unnamed goal"}</Text>
         <Text style={[styles.goalName, { color: goal.total < 0 ? colors.danger : colors.text }]}>
-          {formatEuros(goal.total)}
+          {money(goal.total)}
         </Text>
       </View>
       {range > 0 && (
@@ -161,7 +192,7 @@ function GoalAllocation({ goal, minimum, maximum }: { goal: SavingsGoalBalance; 
         </View>
       )}
       <Text style={[styles.caption, { color: colors.muted }]}>
-        Liquid {formatEuros(goal.liquid)} · Term principal {formatEuros(goal.term)}
+        Liquid {money(goal.liquid)} · Term principal {money(goal.term)}
       </Text>
     </View>
   );
@@ -174,11 +205,12 @@ function BudgetComparisonRow({ label, amount, maximum, tint }: {
   tint: string;
 }) {
   const colors = useThemeColors();
+  const { money } = useDisplayMoney();
   return (
     <View style={styles.comparisonRow}>
       <View style={styles.line}>
         <Text style={[styles.caption, { color: colors.muted }]}>{label}</Text>
-        <Text style={[styles.comparisonValue, { color: colors.text }]}>{formatEuros(amount)}</Text>
+        <Text style={[styles.comparisonValue, { color: colors.text }]}>{money(amount)}</Text>
       </View>
       {maximum !== null && (
         <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
@@ -195,7 +227,7 @@ const styles = StyleSheet.create({
   summary: { borderRadius: 18, borderWidth: StyleSheet.hairlineWidth, padding: 16, gap: 5 },
   line: { flexDirection: "row", flexWrap: "wrap", alignItems: "baseline", justifyContent: "space-between", gap: 5 },
   heading: { fontSize: 16, fontWeight: "600" },
-  heroValue: { fontSize: 34, fontWeight: "700", letterSpacing: -1.3, fontVariant: ["tabular-nums"] },
+  heroValue: { fontSize: 30, fontWeight: "700", letterSpacing: -1.1, fontVariant: ["tabular-nums"] },
   caption: { fontSize: 13, fontWeight: "500", flexShrink: 1 },
   body: { fontSize: 14, lineHeight: 20 },
   comparison: { marginTop: 9, gap: 8 },
@@ -203,7 +235,8 @@ const styles = StyleSheet.create({
   comparisonValue: { fontSize: 13, fontWeight: "600", fontVariant: ["tabular-nums"] },
   track: { height: 6, borderRadius: 4, overflow: "hidden" },
   fill: { height: "100%", borderRadius: 4 },
-  budgetRow: { gap: 10 },
+  months: { flexDirection: "row", alignItems: "center", gap: 12 },
+  month: { flex: 1, fontSize: 16, fontWeight: "600", textAlign: "center" },
   savingsLegend: {
     flexDirection: "row", flexWrap: "wrap", columnGap: 18, rowGap: 8, borderTopWidth: StyleSheet.hairlineWidth,
     marginTop: 5, paddingTop: 10,

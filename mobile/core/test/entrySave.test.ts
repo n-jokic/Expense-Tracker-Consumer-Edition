@@ -8,7 +8,7 @@ import { saveNewEntry, saveOutbox } from "../../src/entrySave.ts";
 import { makeSyncStateStore } from "../../src/persist.ts";
 import { initializeEncryptedDatabase, serializeDatabase, SQLiteKV, SQLiteStore } from "../../src/sqliteStore.ts";
 
-const lunch = { amountEur: 12.5, currency: "EUR", category: "Food", note: "Lunch", createdAt: "2026-12-29" };
+const lunch = { amountEur: 12.5, currency: "EUR", category: "Food", description: "Lunch", createdAt: "2026-12-29" };
 
 async function openPhone() {
   const file = new DatabaseSync(":memory:");

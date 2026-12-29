@@ -120,6 +120,19 @@ describe('PlanPage', () => {
     expect(within(savingsTable).getByText('Emergency')).toBeInTheDocument();
     expect(await screen.findByText('Internet')).toBeInTheDocument();
     expect(client.planBudgets).toHaveBeenCalledWith();
+    expect(screen.getByText('1 Aug 2026 – 31 Aug 2026 · planned money and commitments')).toBeInTheDocument();
+  });
+
+  it.each([
+    [100, 0, 'This month, budgeted categories'],
+    [100, 100, 'This month, overall budget'],
+    [0, 0, 'No budget for this month'],
+  ])('names the budget behind "Budget remaining" (%d, overall %d)', async (total, overall, note) => {
+    renderPlanPage(baseClient({
+      plan: vi.fn().mockResolvedValue({ ...data, budget_total_eur: total }),
+      planBudgets: vi.fn().mockResolvedValue({ ...emptyBudgets(), overall_budget_eur: overall }),
+    }));
+    expect(await screen.findByText(note)).toBeInTheDocument();
   });
 
   it('shows the inclusive planning period and exact budget rates on both sides of zero', async () => {
@@ -137,7 +150,7 @@ describe('PlanPage', () => {
     });
     await openPlanPage(client);
 
-    expect(screen.getByText(/Aug\s+1\s*–\s*31,\s*2026/)).toBeInTheDocument();
+    expect(screen.getByText(/1 Aug 2026 – 31 Aug 2026/)).toBeInTheDocument();
     const chart = within(screen.getByRole('region', { name: 'Budgets' }));
     const rows = within(chart.getAllByRole('list')[0]).getAllByRole('listitem');
     expect(rows).toHaveLength(4);
@@ -165,7 +178,7 @@ describe('PlanPage', () => {
     const chart = within(screen.getByRole('region', { name: 'Budgets' }));
     expect(chart.getByRole('status', { name: 'No budgets for this period.' })).toBeInTheDocument();
     expect(chart.getByRole('link', { name: 'Set a category budget' })).toHaveAttribute('href', '#plan-budget-tools');
-    expect(screen.getByText('No spending limit set')).toBeInTheDocument();
+    expect(screen.getByText('No budget for this month')).toBeInTheDocument();
     const allocation = within(screen.getByRole('region', { name: 'Savings allocation' }));
     expect(await allocation.findByText('€902.50')).toBeInTheDocument();
     expect(allocation.getByText('Recorded spending and allocations exceed available funds by €75.00.')).toBeInTheDocument();

@@ -2,15 +2,13 @@ import { useState } from "react";
 import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import { monthLabel } from "../core/src/periods";
-import { formatEuros } from "./planWealth";
-import { spendingScale, type monthlyCashFlow, type SpendingAnalysis, type SpendingCategory } from "./spendingAnalysis";
+import { useDisplayMoney } from "./CurrencyWarning";
+import { spendingScale, type monthlyCashFlow, type SpendingAnalysis } from "./spendingAnalysis";
 import { useThemeColors } from "./theme";
 import { Panel } from "./ui";
 
 const months = new Intl.DateTimeFormat("en", { month: "short", timeZone: "UTC" });
-const compactEuros = new Intl.NumberFormat("en", {
-  style: "currency", currency: "EUR", notation: "compact", maximumFractionDigits: 2,
-});
+const compact = new Intl.NumberFormat("en", { notation: "compact", maximumFractionDigits: 2 });
 const shortMonth = (month: string) => months.format(new Date(`${month}-01T00:00:00Z`));
 const plotHeight = 128;
 const plotInset = 6;
@@ -77,6 +75,10 @@ function DayButton({ label, direction, disabled, onPress }: {
 
 export function SpendingPace({ data }: { data: SpendingAnalysis }) {
   const colors = useThemeColors();
+  const { currency, money, rate } = useDisplayMoney();
+  const compactMoney = /^[A-Z]{3}$/.test(currency)
+    ? new Intl.NumberFormat("en", { style: "currency", currency, notation: "compact", maximumFractionDigits: 2 })
+    : compact;
   const [width, setWidth] = useState(0);
   const [selectedDay, setSelectedDay] = useState<number | null>(null);
   const day = Math.min(selectedDay ?? data.matchedDays, data.current.length);
@@ -85,8 +87,8 @@ export function SpendingPace({ data }: { data: SpendingAnalysis }) {
   const selection = day - 1;
   const difference = data.current[data.matchedDays - 1] - data.previous[data.matchedDays - 1];
   const hasBoth = data.hasMatchedEntries.current && data.hasMatchedEntries.previous;
-  const differenceText = formatEuros(difference) === formatEuros(0) ? "Same net spending"
-    : `${formatEuros(Math.abs(difference))} ${difference > 0 ? "more" : "less"} net spending`;
+  const differenceText = money(difference) === money(0) ? "Same net spending"
+    : `${money(Math.abs(difference))} ${difference > 0 ? "more" : "less"} net spending`;
   const summary = hasBoth ? `${differenceText} through day ${data.matchedDays}.`
     : !data.hasMatchedEntries.previous ? `No expenses recorded through ${previousMonth} ${data.matchedDays}.`
     : `No expenses recorded through ${currentMonth} ${data.matchedDays}.`;
@@ -103,8 +105,8 @@ export function SpendingPace({ data }: { data: SpendingAnalysis }) {
   const shortCurrent = `${currentMonth} ${day}`;
   const shortPrevious = day <= data.previous.length ? `${previousMonth} ${day}` : previousMonth;
   const earlier = day > data.previous.length ? "No matching date"
-    : data.hasEntries.previous ? formatEuros(data.previous[selection]) : "No entries";
-  const current = data.hasEntries.current ? formatEuros(data.current[selection]) : "No entries";
+    : data.hasEntries.previous ? money(data.previous[selection]) : "No entries";
+  const current = data.hasEntries.current ? money(data.current[selection]) : "No entries";
 
   return (
     <Panel title="Spending pace">
@@ -121,7 +123,7 @@ export function SpendingPace({ data }: { data: SpendingAnalysis }) {
               {scale.ticks.map((tick) => (
                 <Text key={tick} maxFontSizeMultiplier={1.15}
                   style={[styles.axisLabel, { color: colors.muted, top: y(tick) - 7 }]}>
-                  {compactEuros.format(tick)}
+                  {compactMoney.format(tick * rate)}
                 </Text>
               ))}
             </View>
@@ -178,96 +180,9 @@ export function SpendingPace({ data }: { data: SpendingAnalysis }) {
   );
 }
 
-function CategoryBar({ value, color, floor, ceiling }: {
-  value: number; color: string; floor: number; ceiling: number;
-}) {
-  const colors = useThemeColors();
-  const span = ceiling - floor || 1;
-  const origin = -floor / span;
-  const end = (value - floor) / span;
-  return (
-    <View style={styles.categoryMeasure}>
-      <View style={[styles.track, { backgroundColor: colors.border }]}>
-        <View style={[styles.fill, {
-          left: `${Math.min(origin, end) * 100}%`, width: `${Math.abs(end - origin) * 100}%`, backgroundColor: color,
-        }]} />
-        {floor < 0 && ceiling > 0 && <View style={[styles.origin, { backgroundColor: colors.muted, left: `${origin * 100}%` }]} />}
-      </View>
-      <Text style={[styles.value, styles.categoryAmount, { color: colors.text }]}>{formatEuros(value)}</Text>
-    </View>
-  );
-}
-
-function changeText(category: SpendingCategory) {
-  return category.change === 0 ? "Same net spending"
-    : `${formatEuros(Math.abs(category.change))} ${category.change > 0 ? "more" : "less"} net spending`;
-}
-
-export function CategorySpending({ data }: { data: SpendingAnalysis }) {
-  const colors = useThemeColors();
-  const [showAll, setShowAll] = useState(false);
-  const [selected, setSelected] = useState<string | null>(null);
-  const { categories } = data;
-  const values = categories.flatMap((category) => [category.current, category.previous]);
-  const floor = Math.min(0, ...values);
-  const ceiling = Math.max(0, ...values);
-  const biggest = categories.reduce<SpendingCategory | null>((best, category) =>
-    best === null || Math.abs(category.change) > Math.abs(best.change) ? category : best, null);
-  const canCompare = data.hasMatchedEntries.current && data.hasMatchedEntries.previous;
-  const showExtra = categories.length > 4;
-
-  return (
-    <Panel title="Spending by category">
-      {categories.length === 0 ? (
-        <Text style={[styles.empty, { color: colors.muted, backgroundColor: colors.field }]}>
-          No expenses recorded in either period through day {data.matchedDays}.
-        </Text>
-      ) : (
-        <>
-          <Text style={[styles.observation, { color: colors.text }]}>
-            {canCompare && biggest?.change
-              ? `${biggest.name} changed most · ${changeText(biggest)}`
-              : canCompare ? "Category spending was steady." : "One period has no recorded expenses."}
-          </Text>
-          <Legend data={data} matched />
-          {categories.slice(0, showAll ? categories.length : 4).map((category) => {
-            const expanded = selected === category.name;
-            return (
-              <Pressable key={category.name} accessibilityRole="button" accessibilityState={{ expanded }}
-                accessibilityLabel={`${category.name}. ${shortMonth(data.currentMonth)}, ${formatEuros(category.current)}. ${shortMonth(data.previousMonth)}, ${formatEuros(category.previous)}.${expanded ? ` ${changeText(category)} through day ${data.matchedDays}.` : ""}`}
-                accessibilityHint={expanded ? "Hides the category change" : "Shows the category change"}
-                onPress={() => setSelected(expanded ? null : category.name)}
-                style={({ pressed }) => [styles.category, {
-                  borderTopColor: colors.border, backgroundColor: pressed || expanded ? colors.field : colors.surface,
-                }]}>
-                <View style={styles.categoryHead}>
-                  <Text style={[styles.categoryName, { color: colors.text }]}>{category.name}</Text>
-                  <Text style={[styles.caption, { color: colors.muted }]}>{expanded ? "−" : "+"}</Text>
-                </View>
-                <CategoryBar value={category.current} color={colors.primary} floor={floor} ceiling={ceiling} />
-                <CategoryBar value={category.previous} color={colors.teal} floor={floor} ceiling={ceiling} />
-                {expanded && (
-                  <Text accessibilityLiveRegion="polite" style={[styles.categoryDetail, { color: colors.text }]}>
-                    {changeText(category)} through day {data.matchedDays}.
-                  </Text>
-                )}
-              </Pressable>
-            );
-          })}
-          {showExtra && (
-            <Pressable accessibilityRole="button" accessibilityState={{ expanded: showAll }}
-              onPress={() => { setShowAll(!showAll); setSelected(null); }} style={styles.showAll}>
-              <Text style={[styles.action, { color: colors.primary }]}>{showAll ? "Show top categories" : `Show all ${categories.length} categories`}</Text>
-            </Pressable>
-          )}
-        </>
-      )}
-    </Panel>
-  );
-}
-
 export function CashFlow({ rows }: { rows: ReturnType<typeof monthlyCashFlow> }) {
   const colors = useThemeColors();
+  const { money } = useDisplayMoney();
   const [selected, setSelected] = useState<string | null>(null);
   const active = rows.find(row => row.month === selected) ?? rows[rows.length - 1];
   const values = rows.map(row => row.net ?? 0);
@@ -286,7 +201,7 @@ export function CashFlow({ rows }: { rows: ReturnType<typeof monthlyCashFlow> })
           const tint = net === null ? colors.muted : net < 0 ? colors.danger : colors.teal;
           return (
             <Pressable key={month} accessibilityRole="button" accessibilityState={{ selected: chosen }}
-              accessibilityLabel={`${monthLabel(month)}, ${net === null ? "No entries" : formatEuros(net)}`}
+              accessibilityLabel={`${monthLabel(month)}, ${net === null ? "No entries" : money(net)}`}
               style={({ pressed }) => [styles.column, { backgroundColor: pressed || chosen ? colors.field : colors.surface }]}
               onPress={() => setSelected(month)}>
               <View style={styles.barSpace}>
@@ -307,11 +222,11 @@ export function CashFlow({ rows }: { rows: ReturnType<typeof monthlyCashFlow> })
         <View style={styles.categoryHead}>
           <Text style={[styles.categoryName, { color: colors.text }]}>{monthLabel(active.month)}</Text>
           <Text style={[styles.value, { color: (active.net ?? 0) < 0 ? colors.danger : colors.text }]}>
-            {active.net === null ? "No entries" : formatEuros(active.net)}
+            {active.net === null ? "No entries" : money(active.net)}
           </Text>
         </View>
         {active.net !== null && <Text style={[styles.caption, { color: colors.muted }]}>
-          Income {formatEuros(active.income)} · Spending {formatEuros(active.spending)}
+          Income {money(active.income)} · Spending {money(active.spending)}
         </Text>}
       </View>
     </Panel>
@@ -323,6 +238,8 @@ const styles = StyleSheet.create({
   column: { flex: 1, alignItems: "center", borderRadius: 9, gap: 9, paddingVertical: 8 },
   barSpace: { height: 98, width: "100%", alignItems: "center", justifyContent: "center" },
   cashBar: { position: "absolute", width: "46%", borderRadius: 4 },
+  categoryHead: { flexDirection: "row", alignItems: "center", gap: 10 },
+  categoryName: { flex: 1, fontWeight: "700", fontSize: 14 },
   cashDetails: { gap: 5, padding: 12, borderRadius: 10 },
   blank: { fontSize: 14 },
   empty: { padding: 12, borderRadius: 10, fontSize: 14, lineHeight: 20 },
@@ -347,15 +264,5 @@ const styles = StyleSheet.create({
   readouts: { flex: 1, flexDirection: "row", flexWrap: "wrap", gap: 5 },
   readout: { flexGrow: 1, flexBasis: 65, alignItems: "center" },
   value: { fontSize: 13, fontWeight: "600", fontVariant: ["tabular-nums"] },
-  category: { gap: 3, borderTopWidth: StyleSheet.hairlineWidth, paddingVertical: 6 },
-  categoryHead: { flexDirection: "row", justifyContent: "space-between", alignItems: "center", gap: 12 },
-  categoryName: { flex: 1, fontSize: 14, fontWeight: "700" },
-  categoryMeasure: { flexDirection: "row", alignItems: "center", gap: 8, minHeight: 18 },
-  track: { flex: 1, height: 5, position: "relative", borderRadius: 3 },
-  fill: { position: "absolute", height: 5, borderRadius: 3 },
-  origin: { position: "absolute", top: -1, width: 1, height: 7 },
-  categoryAmount: { width: "34%", minWidth: 65, textAlign: "right" },
-  categoryDetail: { paddingTop: 5, fontSize: 13, lineHeight: 18 },
-  showAll: { minHeight: 44, justifyContent: "center" },
-  action: { fontSize: 14, fontWeight: "600" },
+
 });

@@ -7,6 +7,7 @@ import {
 import type { ApiClient, HomeChartsResponse } from '../api/client';
 import { SpendingMix } from './SpendingMix';
 import { displayCurrency, fromEur } from './money';
+import { coveredDates } from './period';
 
 const INCOME_COLOR = CHART_TONE_COLORS.positive;
 const EXPENSES_COLOR = CHART_TONE_COLORS.negative;
@@ -36,6 +37,7 @@ export function HomeCharts({ client, period = 'current', cashFlow, monthPlan }: 
 
   return (
     <section aria-label="Home charts">
+      {charts && <p className="muted">Budgets and charts for {coveredDates(charts.period)}</p>}
       <div className="home-plots">
         {cashFlow}
         {error ? <ErrorState message={error} /> : charts
@@ -44,14 +46,14 @@ export function HomeCharts({ client, period = 'current', cashFlow, monthPlan }: 
       </div>
       <div className="home-plots home-budgets">
         {monthPlan}
-        {charts && <Budgets rows={charts.budget_vs_actual} />}
+        {charts && <Budgets rows={charts.budget_vs_actual} monthCount={charts.monthly_trend.length} />}
       </div>
       {charts && <ChartDetails charts={charts} />}
     </section>
   );
 }
 
-function Budgets({ rows }: { rows: HomeChartsResponse['budget_vs_actual'] }) {
+function Budgets({ rows, monthCount }: { rows: HomeChartsResponse['budget_vs_actual']; monthCount: number }) {
   const planned = rows.filter(row => row.budget_eur > 0);
   const outside = rows.filter(row => row.budget_eur <= 0);
   const outsideTotal = outside.reduce((sum, row) => sum + row.actual_eur, 0);
@@ -67,7 +69,12 @@ function Budgets({ rows }: { rows: HomeChartsResponse['budget_vs_actual'] }) {
               <span className="bar" aria-hidden="true">
                 <i style={{ width: Math.max(0, Math.min(100, row.actual_eur / row.budget_eur * 100)) + '%' }} />
               </span>
-              <span className="muted">{fromEur(row.actual_eur)} of {fromEur(row.budget_eur)}</span>
+              <span className="muted">
+                {fromEur(row.actual_eur)} of {fromEur(row.budget_eur)}
+                {row.budget_months < monthCount && (
+                  <><br /><small>{`${row.budget_months} of ${monthCount} months ${row.budget_months === 1 ? 'has' : 'have'} a budget`}</small></>
+                )}
+              </span>
             </li>
           ))}
         </ul>
@@ -85,7 +92,7 @@ function Budgets({ rows }: { rows: HomeChartsResponse['budget_vs_actual'] }) {
 }
 
 function ChartDetails({ charts }: { charts: HomeChartsResponse }) {
-  const trend = charts.monthly_trend;
+  const trend = charts.monthly_trend; // one row for each month of the period
   // Client-derived: cumulative net cash flow = running (income − expenses − savings).
   const cumulative = trend.reduce<Array<{ month: string; value: number }>>((acc, row) => {
     const previous = acc.length > 0 ? acc[acc.length - 1].value : 0;
@@ -108,11 +115,11 @@ function ChartDetails({ charts }: { charts: HomeChartsResponse }) {
       {hasSparklines ? (
         <div className="kpi-grid charts-sparklines">
           <section className="state-card">
-            <p className="muted">Income · daily</p>
+            <p className="muted">Income · daily, at most the last 7 days</p>
             <Sparkline points={charts.sparklines.income} color={INCOME_COLOR} ariaLabel={sparklineLabel('Income', charts.sparklines.income)} />
           </section>
           <section className="state-card">
-            <p className="muted">Expenses · daily</p>
+            <p className="muted">Expenses · daily, at most the last 7 days</p>
             <Sparkline points={charts.sparklines.expenses} color={EXPENSES_COLOR} ariaLabel={sparklineLabel('Expenses', charts.sparklines.expenses)} />
           </section>
         </div>
@@ -167,7 +174,8 @@ function ChartDetails({ charts }: { charts: HomeChartsResponse }) {
         </section>
         <section>
           <h2>Where it is allocated</h2>
-          {charts.allocation.length === 0 ? <EmptyState message="No allocation data for this period." /> : (
+          <p className="muted">All time</p>
+          {charts.allocation.length === 0 ? <EmptyState message="No allocation data yet." /> : (
             <DonutChart
               ariaLabel={`Where it is allocated: ${charts.allocation.map((row) => `${row.label} ${fromEur(row.amount_eur)}`).join('; ')}`}
               slices={charts.allocation.map((row) => ({ label: row.label, value: row.amount_eur }))}
