@@ -99,6 +99,8 @@ export function ExpenseHistory({ client, csrfToken, bootstrap, version, onChange
     client.expenseHistory({ ...filters, limit, offset }).then((result) => {
       if (!current) return;
       setPage(result);
+      // An offset past the end gives the last page: keep that page when the list grows again.
+      setOffset(result.offset);
       setSelected([]);
       setLoadError(null);
     }).catch((reason) => {
@@ -110,7 +112,9 @@ export function ExpenseHistory({ client, csrfToken, bootstrap, version, onChange
   useEffect(() => {
     let current = true;
     client.expenseHistory({ deleted: true, limit: 25, offset: trashOffset }).then((result) => {
-      if (current) setTrash(result);
+      if (!current) return;
+      setTrash(result);
+      setTrashOffset(result.offset);
     }).catch((reason) => {
       if (current) setLoadError(reason instanceof Error ? reason.message : 'Could not load the trash');
     });

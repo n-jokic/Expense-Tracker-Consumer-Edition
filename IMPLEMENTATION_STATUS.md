@@ -647,6 +647,10 @@ expense" link of the menu goes to Description; other navigation, Back and a
 refresh do not move the focus. Edit goes to the first field. Save and Cancel go
 back to the row, or to the next row or the history title if the row is gone.
 
+Paging (NJO-101): when the last row of the last page goes away, the list shows the
+page before it and stays there when the list grows again. The history and the trash
+have separate pages.
+
 ### NJO-90: dates and budgets behind the desktop totals
 
 Evidence: `HomePage.test.tsx`, `period.test.ts`, `desktop_ui/e2e/home.e2e.ts`.
