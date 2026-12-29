@@ -397,8 +397,9 @@ def build_narrative_stats(expenses_df: pd.DataFrame, settings: dict,
                           year: int, month: int) -> dict:
     mom = month_over_month(expenses_df, "amount_eur", year, month)
     stats = {"spent_eur": round(mom["current"], 2),
-             "prev_spent_eur": round(mom["previous"], 2),
-             "change_pct": round(mom["change_pct"], 1)}
+             "prev_spent_eur": round(mom["previous"], 2)}
+    if mom["previous"] > 0:  # else there is no percentage, as on Insights
+        stats["change_pct"] = round(mom["change_pct"], 1)
     top = top_category_this_month(expenses_df, year, month)
     if top:
         stats["top_category"] = f"{top[0]} ({top[1]:.2f} EUR)"
