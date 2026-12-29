@@ -206,9 +206,9 @@ _CREDIT_HEADER = re.compile(
     r"eingang|zugang|uplat|odobren|potraž|potraz|u korist|"
     r"уплат|одобрењ|потраж|у корист")
 _NOT_MONEY_HEADER = re.compile(
-    r"account|\bcard\b|number|\bname|\btype\b|descr|"
-    r"kontonummer|\bkonto\b|račun|racun|broj|naziv|svrha|opis|"
-    r"uplatila|uplatioc|рачун|број|назив|сврха|опис|уплатила|уплатиоц")
+    r"account|\bcard\b|limit|number|\bname|\btype\b|descr|"
+    r"kontonummer|\bkonto\b|(?<!sa )(?<!na )ra[čc]un|broj|naziv|svrha|opis|"
+    r"uplatila|uplatioc|(?<!са )(?<!на )рачун|број|назив|сврха|опис|уплатила|уплатиоц")
 _AMOUNT_HEADER = re.compile(
     r"amount|value|sum|total|bedrag|betrag|umsatz|iznos|износ|"
     r"kwota|montant")
@@ -362,9 +362,13 @@ def normalize_bank_csv(df, bank_format: str):
             names = {c: str(c).lower().replace("_", " ") for c in df.columns}
             balance = [c for c in names if _BALANCE_HEADER.search(names[c])]
             dates = [c for c in names if _DATE_HEADER.search(names[c])]
-            # Columns that can hold money: no balance, no "Value date", and
-            # for debit/credit no "Credit account" or "Svrha uplate" either.
-            money = [c for c in names if c not in balance and c not in dates]
+            numbers = {c: _to_numeric_locale(df[c]) for c in names
+                       if c not in balance and c not in dates}
+            # Columns that can hold money: no balance, no "Value date", no
+            # column with only text such as D/C flags, and for debit/credit
+            # no "Credit account" or "Svrha uplate" either.
+            money = [c for c in numbers
+                     if numbers[c].notna().any() or df[c].isna().all()]
             sided = [c for c in money if not _NOT_MONEY_HEADER.search(names[c])]
             debits = [c for c in sided if _DEBIT_HEADER.search(names[c])]
             credits = [c for c in sided if _CREDIT_HEADER.search(names[c])]
@@ -373,21 +377,26 @@ def normalize_bank_csv(df, bank_format: str):
             plain = [c for c in money if c not in debits and c not in credits
                      and _AMOUNT_HEADER.search(names[c])]
 
-            if debit_col is not None and credit_col is not None:
-                debit = _to_numeric_locale(df[debit_col])
-                credit = _to_numeric_locale(df[credit_col])
+            single = plain or debits or credits
+
+            if (debit_col is not None and credit_col is not None
+                    and (numbers[debit_col].notna().any()
+                         or numbers[credit_col].notna().any())):
+                debit = numbers[debit_col]
+                credit = numbers[credit_col]
                 # Some banks already write the debits with a minus. The
                 # majority decides, because a reversal has the other sign.
                 if (debit > 0).sum() >= (debit < 0).sum():
                     debit = -debit
                 # An empty cell counts as 0; two empty cells stay empty.
                 amount = credit.add(debit, fill_value=0)
-            elif plain or debits or credits:
-                amount = _to_numeric_locale(df[(plain or debits or credits)[0]])
+            elif single:
+                amount = numbers[next((c for c in single if numbers[c].notna().any()),
+                                      single[0])]
             else:
                 raise ImportFileInvalid({
                     "code": "IMPORT_FILE_INVALID",
-                    "message": "Could not find the amount column. The file needs "
+                    "message": "Could not find an amount column with numbers. The file needs "
                                "a column such as Amount, or separate columns "
                                "such as Debit and Credit.",
                     "details": None})

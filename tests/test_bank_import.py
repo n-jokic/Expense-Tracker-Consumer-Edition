@@ -445,6 +445,7 @@ def test_balance_is_not_the_amount():
     "Buchungstag;Verwendungszweck;Soll;Haben;Saldo",
     "Buchungstag;Verwendungszweck;Belastung;Gutschrift;Kontostand",
     "Datum;Text;Ausgang;Eingang;Saldo",
+    "Datum;Opis;Isplata sa računa;Uplata na račun;Stanje",
 ])
 @pytest.mark.parametrize("empty", ["", "0,00"])
 @pytest.mark.parametrize("order", [(0, 1, 2, 3, 4), (0, 1, 3, 2, 4),
@@ -495,6 +496,30 @@ def test_other_columns_are_not_the_amount(header):
            else "777,00" for n in names]
     out = _read(header + "\n" + ";".join(row) + "\n")
     assert out["amount"].tolist() == [-12.5]
+
+
+@pytest.mark.parametrize("text, amounts", [
+    # The layout of a DKB export: "Umsatztyp" holds text, not an amount.
+    ("Buchungsdatum;Wertstellung;Status;Zahlungspflichtige*r;Zahlungsempfänger*in;"
+     "Verwendungszweck;Umsatztyp;Betrag (€);Kundenreferenz\n"
+     "01.12.26;01.12.26;Gebucht;A;Shop;Einkauf;Ausgang;-12,50;\n", [-12.5]),
+    ("Date;Description;Amount;Debit;Credit\n"
+     "2026-12-01;Shop;-12,50;D;\n2026-12-02;Refund;50,00;;C\n", [-12.5, 50.0]),
+    ("Date;Description;Amount;Debit;Credit\n2026-12-01;Shop;-12,50;;\n", [-12.5]),
+    ("Date;Description;Debit currency;Credit currency;Amount\n"
+     "2026-12-01;Shop;EUR;EUR;-12,50\n", [-12.5]),
+    ("Datum;Name;Lastschrifttyp;Gutschriftsart;Betrag\n"
+     "01.12.2026;Shop;Basis;Keine;-12,50\n", [-12.5]),
+    ("Datum;Name;Umsatz;Betrag\n01.12.2026;Shop;;-12,50\n", [-12.5]),
+    ("Date;Description;Debit;Credit limit\n2026-12-01;Shop;12,50;1000\n", [12.5]),
+    ("Datum;Opis;Isplata;Uplata;Stanje\n01.12.2026;Shop;12,50;;500,00\n", [-12.5]),
+])
+def test_amount_columns_must_hold_numbers(text, amounts):
+    assert _read(text)["amount"].tolist() == amounts
+
+
+def test_file_with_only_a_header_has_no_rows():
+    assert _read("Date;Description;Amount\n").empty
 
 
 @pytest.mark.parametrize("balance", ["Stanje", "Saldo", "Balance", "Running balance"])
