@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
-import { BrowserRouter, Link, NavLink, Route, Routes, useLocation } from 'react-router-dom';
+import { BrowserRouter, Link, NavLink, Route, Routes, useLocation, useNavigationType } from 'react-router-dom';
 import { CalendarDays, ChartNoAxesCombined, Home, Plus, Settings, Sparkles, WalletCards } from 'lucide-react';
 import { EmptyState } from '../components/States';
 import { LoadingState, ErrorState } from '../components/States';
 import { createApiClient, type ActivityExpenses, type AskMessage, type Dashboard, type DashboardDataResponse, type DashboardDraftResponse, type DashboardPanel, type Session } from '../api/client';
+import '../styles.css';
+import './overview.css';
 import { TravelPage } from './TravelPage';
 import { LiveActivityPage } from './LiveActivityPage';
 import { ImportPage } from './ImportPage';
@@ -19,8 +21,19 @@ import { AuditLogPage } from './AuditLogPage';
 import { RewardsPage } from './RewardsPage';
 import { CreateAccountPage } from './CreateAccountPage';
 import { SetupPage } from './SetupPage';
-import '../styles.css';
 import { fromEur, setDisplayCurrency } from './money';
+
+function Brand() {
+  return (
+    <div className="brand">
+      <svg aria-hidden="true" width="30" height="30" viewBox="0 0 32 32">
+        <rect width="32" height="32" rx="9" fill="var(--brand)" />
+        <path d="M8 22v-5m8 5V12m8 10V7" stroke="#27170d" strokeWidth="3.5" strokeLinecap="round" />
+      </svg>
+      Expense Tracker
+    </div>
+  );
+}
 
 // The menu: a section with several pages shows them in a second row. The last
 // one, Settings, is at the right.
@@ -50,10 +63,10 @@ function Navigation({ children }: { children: ReactNode }) {
   return (
     <nav className="navigation" aria-label="Primary navigation">
       <div className="topbar">
-        <div className="brand">Expense Tracker</div>
+        <Brand />
         {sections.slice(0, -1).map(menuLink)}
         <div className="nav-end">
-          {pathname !== '/activity' && <Link className="nav-add" to="/activity"><Plus size={17} aria-hidden="true" />Add expense</Link>}
+          {pathname !== '/activity' && <Link className="nav-add" state={{ focusAdd: true }} to="/activity"><Plus size={17} aria-hidden="true" />Add expense</Link>}
           {menuLink(sections[sections.length - 1])}
         </div>
       </div>
@@ -74,6 +87,12 @@ function PlaceholderPage({ label }: { label: string }) {
       <EmptyState message={`${label} is ready for the next feature slice.`} />
     </main>
   );
+}
+
+function LiveActivityRoute({ client, csrfToken }: { client: ReturnType<typeof createApiClient>; csrfToken: string | null }) {
+  const location = useLocation();
+  const focusAdd = useNavigationType() === 'PUSH' && location.state?.focusAdd === true;
+  return <LiveActivityPage client={client} live csrfToken={csrfToken} focusAdd={focusAdd} />;
 }
 
 function ActivityPage({ client, live }: { client: ReturnType<typeof createApiClient>; live: boolean }) {
@@ -119,9 +138,10 @@ function LoginPage({ onLogin, onCreateAccount }: { onLogin: (username: string, p
   }
 
   return (
-    <main className="page" id="main-content">
+    <main className="page sign-in" id="main-content">
+      <Brand />
       <h1>Sign in</h1>
-      <p className="muted">Your local desktop session protects the financial workspace.</p>
+      <p className="muted">Use your local profile on this computer.</p>
       <form className="state-card login-form" onSubmit={submit}>
         <label>Username<input value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="username" /></label>
         <label>Password<input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" /></label>
@@ -304,7 +324,7 @@ function DesktopShell({ client, csrfToken, live, onSignedOut = () => {} }: { cli
         {!currencyReady ? <main className="page" id="main-content"><LoadingState message="Loading your display currency…" /></main> : <Routes>
           <Route path="/" element={<HomePage client={client} live={live} csrfToken={csrfToken} />} />
           {sections.slice(1).flatMap((section) => section.pages).map(({ path, label }) => (
-            <Route key={path} path={path} element={path === '/dashboards' ? <DashboardsPage client={client} csrfToken={csrfToken} live={live} /> : path === '/activity' ? (live ? <LiveActivityPage client={client} live csrfToken={csrfToken} /> : <ActivityPage client={client} live={live} />) : path === '/income' ? <IncomePage client={client} live={live} csrfToken={csrfToken} /> : path === '/import' ? (live ? <ImportPage client={client} csrfToken={csrfToken} live /> : <PlaceholderPage label="Import" />) : path === '/travel' ? <TravelPage client={client} live={live} csrfToken={csrfToken} /> : path === '/plan' ? <PlanPage client={client} live={live} csrfToken={csrfToken} /> : path === '/insights' ? <InsightsPage client={client} live={live} csrfToken={csrfToken} /> : path === '/ask' ? <AskPage client={client} csrfToken={csrfToken} live={live} chat={chat} onChat={setChat} /> : path === '/wealth' ? <WealthPage client={client} live={live} csrfToken={csrfToken} /> : path === '/household' ? <HouseholdPage client={client} live={live} csrfToken={csrfToken} /> : path === '/settings' ? <SettingsPage client={client} live={live} onAccountDeleted={onSignedOut} /> : path === '/audit-log' ? <AuditLogPage client={client} live={live} /> : path === '/rewards' ? <RewardsPage client={client} live={live} csrfToken={csrfToken} /> : <PlaceholderPage label={label} />} />
+            <Route key={path} path={path} element={path === '/dashboards' ? <DashboardsPage client={client} csrfToken={csrfToken} live={live} /> : path === '/activity' ? (live ? <LiveActivityRoute client={client} csrfToken={csrfToken} /> : <ActivityPage client={client} live={live} />) : path === '/income' ? <IncomePage client={client} live={live} csrfToken={csrfToken} /> : path === '/import' ? (live ? <ImportPage client={client} csrfToken={csrfToken} live /> : <PlaceholderPage label="Import" />) : path === '/travel' ? <TravelPage client={client} live={live} csrfToken={csrfToken} /> : path === '/plan' ? <PlanPage client={client} live={live} csrfToken={csrfToken} /> : path === '/insights' ? <InsightsPage client={client} live={live} csrfToken={csrfToken} /> : path === '/ask' ? <AskPage client={client} csrfToken={csrfToken} live={live} chat={chat} onChat={setChat} /> : path === '/wealth' ? <WealthPage client={client} live={live} csrfToken={csrfToken} /> : path === '/household' ? <HouseholdPage client={client} live={live} csrfToken={csrfToken} /> : path === '/settings' ? <SettingsPage client={client} live={live} onAccountDeleted={onSignedOut} /> : path === '/audit-log' ? <AuditLogPage client={client} live={live} /> : path === '/rewards' ? <RewardsPage client={client} live={live} csrfToken={csrfToken} /> : <PlaceholderPage label={label} />} />
           ))}
           <Route path="*" element={<PlaceholderPage label="Page not found" />} />
         </Routes>}

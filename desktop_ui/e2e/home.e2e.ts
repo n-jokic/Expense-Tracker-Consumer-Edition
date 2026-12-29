@@ -15,7 +15,7 @@ const PASSWORD = 'e2e-password-1234';
 
 type HomeChartsPayload = {
   category_totals: Array<{ category: string; amount_eur: number }>;
-  budget_vs_actual: unknown[];
+  budget_vs_actual: Array<{ budget_eur: number }>;
   savings_balance: unknown[];
   allocation: unknown[];
 };
@@ -42,13 +42,13 @@ test('home charts render for the seeded user with per-dataset states', async ({ 
   await expect(page.getByRole('heading', { name: 'Sign in' })).toBeVisible();
   const chartsResponsePromise = page.waitForResponse((response) =>
     response.request().method() === 'GET'
-    && response.url().includes('/api/web/v1/home/charts'));
+    && response.url().includes('/api/web/v1/home/charts?period=current'));
   await page.locator('input[autocomplete="username"]').fill(USERNAME);
   await page.locator('input[type="password"]').fill(PASSWORD);
   await page.getByRole('button', { name: 'Sign in' }).click();
   await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
 
-  // ── The charts section loads via exactly one GET /home/charts call ─────────
+  // The selected-period charts and the rolling cash flow panel have distinct ranges.
   const chartsResponse = await chartsResponsePromise;
   expect(chartsResponse.ok(), 'home charts should load for the signed-in user').toBeTruthy();
   const charts = await chartsResponse.json() as HomeChartsPayload;
@@ -74,7 +74,7 @@ test('home charts render for the seeded user with per-dataset states', async ({ 
   }
 
   // No budgets, savings goals or allocations are seeded for this user.
-  await expect(chartsSection.locator('.budget-bars li')).toHaveCount(charts.budget_vs_actual.length);
+  await expect(chartsSection.locator('.budget-bars li')).toHaveCount(charts.budget_vs_actual.filter(row => row.budget_eur > 0).length);
   await expectChartOrEmpty(
     chartsSection, /Savings balance for/, 'No savings goals yet.',
     charts.savings_balance.length > 0,
@@ -104,4 +104,37 @@ test('home charts render for the seeded user with per-dataset states', async ({ 
   await page.getByLabel('Period type').selectOption('year');
   await page.getByLabel('Year').fill('2001');
   await expect(chartsSection.getByText('No expenses for this period.')).toBeVisible();
+});
+
+test('primary navigation stays together at desktop sizes and remains reachable at zoom widths', async ({ page }) => {
+  await page.goto(`/#startup_secret=${STARTUP_SECRET}`);
+  await page.locator('input[autocomplete="username"]').fill(USERNAME);
+  await page.locator('input[type="password"]').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  const nav = page.getByRole('navigation', { name: 'Primary navigation' });
+  const links = nav.locator('.topbar a');
+  const go = async (name: string) => {
+    await nav.getByRole('link', { name, exact: true }).click();
+    await expect(nav.getByRole('link', { name, exact: true })).toHaveAttribute('aria-current', 'page');
+  };
+  await expect(nav).toBeVisible();
+  for (const width of [960, 1280, 768, 480]) {
+    await page.setViewportSize({ width, height: 640 });
+    for (const name of ['Home', 'Plan', 'Activity', 'Import', 'Income']) {
+      await go(name);
+      await expect(links).toHaveCount(name === 'Activity' ? 6 : 7);
+      const geometry = await links.evaluateAll(elements => elements.map(element => {
+        const { top, left, right } = element.getBoundingClientRect();
+        return { top, fits: left >= 0 && right <= document.documentElement.clientWidth };
+      }));
+      expect(geometry.every(link => link.fits)).toBe(true);
+      if (width >= 960) expect(new Set(geometry.map(link => Math.round(link.top))).size).toBe(1);
+    }
+  }
+  await go('Home');
+  const skip = page.getByRole('link', { name: 'Skip to main content' });
+  await skip.focus();
+  await expect(skip).toBeInViewport();
+  await skip.press('Enter');
+  await expect(page).toHaveURL(/#main-content$/);
 });

@@ -115,6 +115,21 @@ describe('HomePage', () => {
     await waitFor(() => expect(foldHomePart).toHaveBeenLastCalledWith('dash_recent', false, 'csrf', 'l2', expect.any(String)));
   });
 
+  it('never shows a zero budget as spending and removes old totals when a new period fails', async () => {
+    const homeOverview = vi.fn().mockResolvedValueOnce({
+      ...overview, month_plan: { budgets_eur: 0, spent_eur: 0, reserve_eur: 12, unpaid_bills: 1 },
+    }).mockRejectedValueOnce(new Error('Could not load the selected month'));
+    setup({ homeOverview });
+    expect(await screen.findByRole('link', { name: 'Set a budget' })).toBeInTheDocument();
+    expect(screen.queryByText(/€0.00 of €0.00/)).not.toBeInTheDocument();
+    expect(screen.getByText('Bills still to pay €12.00 (1)')).toBeInTheDocument();
+    expect(screen.getByText('-50% vs previous period')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Month'), { target: { value: '2024-02' } });
+    expect(screen.queryByText('-50% vs previous period')).not.toBeInTheDocument();
+    expect(await screen.findByText('Could not load the selected month')).toBeInTheDocument();
+    expect(screen.queryByText('Bills still to pay €12.00 (1)')).not.toBeInTheDocument();
+  });
+
   it('switches to the household and back', async () => {
     const homeHousehold = vi.fn().mockResolvedValue({
       period, spending_eur: 75, member_count: 2,

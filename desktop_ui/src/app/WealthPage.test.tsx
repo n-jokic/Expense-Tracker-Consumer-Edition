@@ -1,15 +1,19 @@
 import { cleanup, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { WealthPage } from './WealthPage';
+import { setDisplayCurrency } from './money';
 import type { ApiClient, PlanSavingsTermsResponse, WealthResponse } from '../api/client';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  setDisplayCurrency('EUR', {});
+});
 
 // Pinned GET /api/web/v1/wealth shape (Wave 5G): KPIs and holdings. The page shows
 // the holdings from /portfolio — term_accounts is GONE; terms come from savingsTerms().
 const data: WealthResponse = {
   as_of: '2026-09-05',
-  net_worth_eur: 12500, savings_eur: 9000, locked_eur: 2000, portfolio_eur: 2500, debt_eur: 1000,
+  net_worth_eur: 10500, savings_eur: 9000, locked_eur: 2000, portfolio_eur: 2500, debt_eur: 1000,
   holdings: [{
     id: 'h-1', symbol: 'VWCE', name: 'FTSE All-World', quantity: 10,
     currency: 'EUR', cost_eur: 1200, last_price: 130, last_price_date: '2026-09-04',
@@ -62,11 +66,58 @@ describe('WealthPage', () => {
     const client = baseClient();
     render(<WealthPage client={client} live />);
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Wealth' })).toBeInTheDocument());
-    expect(screen.getByText('€12,500.00')).toBeInTheDocument();
+    expect(screen.getByText('€10,500.00')).toBeInTheDocument();
     expect(screen.getByText('€9,000.00')).toBeInTheDocument();
     expect(screen.getByText('€2,500.00')).toBeInTheDocument();
     expect(screen.getByText('€1,000.00')).toBeInTheDocument();
     expect(client.wealth).toHaveBeenCalledWith();
+  });
+
+  it('counts locked savings once and excludes debt from the asset shares', async () => {
+    render(<WealthPage client={baseClient()} live />);
+    const worth = within(await screen.findByRole('region', { name: 'Net worth' }));
+    expect(worth.getByText('€11,500.00')).toBeInTheDocument();
+    const mix = within(screen.getByRole('region', { name: 'Asset mix' }));
+    expect(mix.getByText('Liquid savings').parentElement).toHaveTextContent('€7,000.0060.9%');
+    expect(mix.getByText('Locked').parentElement).toHaveTextContent('€2,000.0017.4%');
+    expect(mix.getByText('Portfolio').parentElement).toHaveTextContent('€2,500.0021.7%');
+  });
+
+  it('displays a negative net worth in the chosen currency and still shows positive asset shares', async () => {
+    setDisplayCurrency('USD', { USD: 1.2 });
+    const client = baseClient({
+      wealth: vi.fn().mockResolvedValue({ ...data, net_worth_eur: -500, debt_eur: 12000 }),
+    });
+    render(<WealthPage client={client} live />);
+    const worth = within(await screen.findByRole('region', { name: 'Net worth' }));
+    expect(worth.getByText('-$600.00')).toBeInTheDocument();
+    expect(worth.getByText('$14,400.00')).toBeInTheDocument();
+    const mix = within(screen.getByRole('region', { name: 'Asset mix' }));
+    expect(mix.getByText('$8,400.00')).toBeInTheDocument();
+    expect(mix.getByText('60.9%')).toBeInTheDocument();
+  });
+
+  it('shows signed asset balances without shares when a component is negative', async () => {
+    const client = baseClient({
+      wealth: vi.fn().mockResolvedValue({ ...data, savings_eur: 1500, net_worth_eur: 3000 }),
+    });
+    render(<WealthPage client={client} live />);
+    const mix = within(await screen.findByRole('region', { name: 'Asset mix' }));
+    expect(mix.getByText('-€500.00')).toBeInTheDocument();
+    expect(mix.getByText('Asset shares are unavailable while a balance is negative.')).toBeInTheDocument();
+    expect(mix.queryByText(/%/)).not.toBeInTheDocument();
+  });
+
+  it('leaves asset shares empty when every balance is zero', async () => {
+    const client = baseClient({
+      wealth: vi.fn().mockResolvedValue({
+        ...data, net_worth_eur: 0, savings_eur: 0, locked_eur: 0, portfolio_eur: 0, debt_eur: 0, holdings: [],
+      }),
+    });
+    render(<WealthPage client={client} live />);
+    const mix = within(await screen.findByRole('region', { name: 'Asset mix' }));
+    expect(mix.getByText('No assets to break down yet.')).toBeInTheDocument();
+    expect(mix.queryByText(/%/)).not.toBeInTheDocument();
   });
 
   it('serves term deposits from the canonical terms read, not /wealth', async () => {

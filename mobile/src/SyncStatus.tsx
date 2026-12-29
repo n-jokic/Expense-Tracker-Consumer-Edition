@@ -1,5 +1,5 @@
 import { useRouter } from "expo-router";
-import { Pressable, StyleSheet, Text } from "react-native";
+import { Pressable, StyleSheet, Text, View } from "react-native";
 
 import { useApp } from "./AppProvider";
 import { syncStatus } from "./syncText";
@@ -18,13 +18,18 @@ export function SyncStatus({ onlyIfNeeded = false }: { onlyIfNeeded?: boolean })
   const colors = useThemeColors();
   const router = useRouter();
   const { title, detail, tone } = useSyncStatus();
+  const { syncToken } = useApp();
   if (onlyIfNeeded && tone === "muted") return null;
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={`${title}. ${detail}`} accessibilityHint="Opens Settings"
-               style={[st.status, { backgroundColor: colors.surface, borderLeftColor: tone === "muted" ? colors.border : colors[tone] }]}
+               style={({ pressed }) => [st.status, { backgroundColor: pressed ? colors.soft : colors.surface, borderColor: colors.border }]}
                onPress={() => router.push("/(tabs)/sync-security")}>
-      <Text style={[st.title, { color: tone === "muted" ? colors.text : colors[tone] }]}>{title}</Text>
-      {detail !== "" && <Text style={{ color: colors.muted }}>{detail}</Text>}
+      <View style={[st.dot, { backgroundColor: tone === "muted" ? colors.teal : colors[tone] }]} />
+      <View style={st.copy}>
+        <Text style={[st.title, { color: tone === "muted" ? colors.text : colors[tone] }]}>{title}</Text>
+        {detail !== "" && (syncToken || tone !== "muted") && <Text style={[st.detail, { color: colors.muted }]}>{detail}</Text>}
+      </View>
+      <View style={[st.arrow, { borderColor: colors.muted }]} />
     </Pressable>
   );
 }
@@ -46,6 +51,10 @@ export function SyncMark({ table, id }: { table: string; id: string }) {
 }
 
 const st = StyleSheet.create({
-  status: { minHeight: 44, justifyContent: "center", borderRadius: 14, borderLeftWidth: 4, paddingHorizontal: 16, paddingVertical: 10, gap: 2 },
+  status: { minHeight: 48, flexDirection: "row", alignItems: "center", borderRadius: 16, borderWidth: StyleSheet.hairlineWidth, paddingHorizontal: 15, paddingVertical: 11, gap: 12 },
+  dot: { width: 8, height: 8, borderRadius: 4 },
+  copy: { flex: 1, gap: 2 },
   title: { fontSize: 15, fontWeight: "600" },
+  detail: { fontSize: 13, lineHeight: 18 },
+  arrow: { width: 8, height: 8, borderTopWidth: 1.5, borderRightWidth: 1.5, transform: [{ rotate: "45deg" }] },
 });

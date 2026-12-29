@@ -31,6 +31,11 @@ test('insights: change the method, try a savings scenario, read the model qualit
   await expect(page.getByText('Change fixed bills: 5%')).toBeVisible();
 
   await expect(page.getByText(/Your biggest spend this month is/)).toBeVisible();
+  await expect(page.getByRole('slider', { name: 'Inspect spending by day' })).toBeVisible();
+  await page.getByRole('button', { name: 'Calendar', exact: true }).click();
+  await expect(page.getByRole('group', { name: /daily spending/ })).toBeVisible();
+  await page.getByRole('button', { name: 'Cumulative', exact: true }).click();
+  await page.getByText(/View all \d+ categor/).click();
   await expect(page.getByRole('table', { name: 'Categories by month' }).getByText('Travel')).toBeVisible();
   await page.getByRole('button', { name: 'Add Travel to recurring bills' }).click();
   await expect(page.getByText('Template saved.')).toBeVisible();
@@ -52,6 +57,7 @@ test('insights and ask show the same percentage', async ({ page }) => {
   await expect(page.getByText('-3.4%', { exact: true })).toBeVisible();
   await expect(page.getByText('3.4% less', { exact: true })).toBeVisible();
   await expect(page.getByText(/down 3\.4% vs last month/)).toBeVisible();
+  await page.getByText(/View all \d+ categor/).click();
   await expect(page.getByRole('table', { name: 'Categories by month' }).getByText('▼ 3.4%')).toBeVisible();
 
   await page.getByRole('link', { name: 'Ask', exact: true }).click();

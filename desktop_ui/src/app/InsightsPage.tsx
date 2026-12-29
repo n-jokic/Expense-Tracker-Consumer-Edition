@@ -1,6 +1,9 @@
 import { useEffect, useState } from 'react';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import type { ApiClient, InsightsResponse } from '../api/client';
+import { ArrowUpRight, CalendarDays, ChartSpline, TrendingUpDown } from 'lucide-react';
+import { Metric } from './Metric';
+import { SpendingPace } from './SpendingPace';
 import { InsightsForecast } from './InsightsForecast';
 import { InsightsOverview } from './InsightsOverview';
 import { usePlanActions } from './planActions';
@@ -24,17 +27,28 @@ export function InsightsPage({ client, live, csrfToken }: { client: ApiClient; l
   if (error) return <main className="page" id="main-content"><ErrorState message={error} /></main>;
   if (!insights) return <main className="page" id="main-content"><LoadingState message="Loading insights…" /></main>;
 
+  const start = new Date(insights.period.start + 'T00:00');
+  const end = new Date(insights.period.end_exclusive + 'T00:00');
+  end.setDate(end.getDate() - 1);
+  const dates = new Intl.DateTimeFormat('en', { day: 'numeric', month: 'short', year: 'numeric' });
+  const { current_eur, previous_eur, change_pct } = insights.trend;
+  const delta = current_eur - previous_eur;
+
   return (
-    <main className="page" id="main-content">
-      <h1>Insights</h1>
-      <p className="muted">{insights.period.start} – {insights.period.end_exclusive} · {insights.trend.direction} versus the previous period</p>
-      <div className="kpi-grid">
-        <section className="state-card"><p className="muted">This period</p><strong className="kpi-value">{fromEur(insights.trend.current_eur)}</strong></section>
-        <section className="state-card"><p className="muted">Previous period</p><strong className="kpi-value">{fromEur(insights.trend.previous_eur)}</strong></section>
-        <section className="state-card"><p className="muted">Change</p><strong className="kpi-value">{insights.trend.previous_eur > 0 ? `${insights.trend.change_pct.toFixed(1)}%` : '—'}</strong></section>
-        <section className="state-card"><p className="muted">Next period forecast</p><strong className="kpi-value">{insights.forecast.total_eur === null ? '—' : <>{fromEur(insights.forecast.total_eur)}</>}</strong></section>
+    <main className="page insights-page" id="main-content">
+      <header className="page-head">
+        <h1>Insights</h1>
+        <p className="insights-period"><CalendarDays size={16} aria-hidden="true" />{dates.formatRange(start, end)}</p>
+      </header>
+      <div className="kpi-grid metric-strip">
+        <Metric label="This month" value={fromEur(current_eur)} icon={ArrowUpRight} note="Recorded spending" />
+        <Metric label="Last month" value={fromEur(previous_eur)} icon={CalendarDays} note="Full month" />
+        <Metric label="Change" value={previous_eur > 0 ? change_pct.toFixed(1) + '%' : '—'} icon={TrendingUpDown}
+          note={delta === 0 ? 'No change' : fromEur(Math.abs(delta)) + (delta > 0 ? ' more' : ' less')} />
+        <Metric label="Next month" value={insights.forecast.total_eur === null ? '—' : fromEur(insights.forecast.total_eur)} icon={ChartSpline} note="Spending forecast" />
       </div>
-      <div className="masonry">
+      <div className="insight-panels">
+        <SpendingPace client={client} />
         <InsightsOverview client={client} csrfToken={csrfToken} />
         <section className="panel">
           <h2>Top categories</h2>

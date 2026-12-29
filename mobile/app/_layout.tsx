@@ -1,12 +1,12 @@
 import { Slot } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 import { useState } from "react";
-import { StyleSheet, Text, TextInput } from "react-native";
+import { KeyboardAvoidingView, ScrollView, StyleSheet, Text, TextInput } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { AppProvider, useApp } from "../src/AppProvider";
 import { useThemeColors } from "../src/theme";
-import { Button } from "../src/ui";
+import { BrandMark, Button } from "../src/ui";
 
 function RootGate() {
   const colors = useThemeColors();
@@ -45,29 +45,34 @@ function RootGate() {
   }
   if (!account) {
     return (
-      <SafeAreaView style={gateStyle}>
-        <Text style={[styles.title, { color: colors.text }]}>Expense Tracker</Text>
-        <Text style={{ color: colors.muted }}>Create a private profile stored only on this device.</Text>
-        <TextInput
-          accessibilityLabel="Your name"
-          style={[styles.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.surface }]}
-          placeholder="Your name"
-          placeholderTextColor={colors.muted}
-          value={name}
-          onChangeText={setName}
-          autoCapitalize="words"
-        />
-        <Button
-          kind="primary"
-          title="Create local profile"
-          disabled={!name.trim()}
-          onPress={() => { void createAccount(name); }}
-        />
+      <SafeAreaView style={{ flex: 1, backgroundColor: colors.background }}>
+        <KeyboardAvoidingView style={{ flex: 1 }} behavior="padding">
+          <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={styles.welcome}>
+            <BrandMark />
+            <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]}>Expense Tracker</Text>
+            <Text style={[styles.intro, { color: colors.muted }]}>Create a private profile on this phone. You can pair a computer later in Settings.</Text>
+            <TextInput
+              accessibilityLabel="Your name"
+              style={[styles.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.surface }]}
+              placeholder="Your name"
+              placeholderTextColor={colors.muted}
+              value={name}
+              onChangeText={setName}
+              autoCapitalize="words"
+            />
+            <Button
+              kind="primary"
+              title="Create local profile"
+              disabled={!name.trim()}
+              onPress={() => { void createAccount(name); }}
+            />
+          </ScrollView>
+        </KeyboardAvoidingView>
         <StatusBar style={colors.dark ? "light" : "dark"} />
       </SafeAreaView>
     );
   }
-  return <Slot />;
+  return <><StatusBar style={colors.dark ? "light" : "dark"} /><Slot /></>;
 }
 
 export default function RootLayout() {
@@ -76,6 +81,8 @@ export default function RootLayout() {
 
 const styles = StyleSheet.create({
   gate: { flex: 1, justifyContent: "center", padding: 24, gap: 14 },
-  title: { fontSize: 24, fontWeight: "600" },
-  input: { borderWidth: 1, borderRadius: 8, paddingHorizontal: 12, paddingVertical: 10 },
+  welcome: { flexGrow: 1, justifyContent: "center", padding: 28, gap: 16, width: "100%", maxWidth: 480, alignSelf: "center" },
+  intro: { fontSize: 16, lineHeight: 23, marginBottom: 10 },
+  title: { fontSize: 26, fontWeight: "700", letterSpacing: -0.65 },
+  input: { fontSize: 16, minHeight: 52, borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10 },
 });

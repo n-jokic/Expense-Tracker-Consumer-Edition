@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { CalendarDays, Check, Plus, Sparkles } from 'lucide-react';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { EmailCandidates } from './EmailCandidates';
 import { ExpenseHistory } from './ExpenseHistory';
@@ -9,12 +10,14 @@ import {
   type ReceiptAnalyzeResponse, type ReceiptField,
 } from '../api/client';
 import { fromEur } from './money';
+import './activity.css';
 
 type ReceiptRowState = { description: string; amount: string; keep: boolean };
 
 // Mirrors the backend LOW_CONF gate (ingestion/receipt/confidence.py).
 const CONFIDENT = 0.55;
 const EUR_TOLERANCE = 0.01;
+const periodDates = new Intl.DateTimeFormat('en', { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' });
 
 function round2(value: number): number {
   return Math.round(value * 100) / 100;
@@ -31,11 +34,13 @@ function fieldLabel(label: string, field: ReceiptField): string {
   return `${label}: ${value} · ${Math.round(field.confidence * 100)}%`;
 }
 
-export function LiveActivityPage({ client, live, csrfToken }: {
+export function LiveActivityPage({ client, live, csrfToken, focusAdd = false }: {
   client: ApiClient;
   live: boolean;
   csrfToken: string | null;
+  focusAdd?: boolean;
 }) {
+  const descriptionInput = useRef<HTMLInputElement>(null);
   const [activity, setActivity] = useState<ActivityExpenses | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -92,6 +97,11 @@ export function LiveActivityPage({ client, live, csrfToken }: {
     });
   }, [client, live]);
 
+  const entryReady = live && activity !== null;
+  useEffect(() => {
+    if (entryReady && focusAdd) descriptionInput.current?.focus();
+  }, [entryReady, focusAdd]);
+
   if (!live) return <EmptyState message="Activity is ready for the native session." />;
   if (error && !activity) return <main className="page" id="main-content"><ErrorState message={error} /></main>;
   if (!activity) return <main className="page" id="main-content"><LoadingState message="Loading activity…" /></main>;
@@ -105,6 +115,9 @@ export function LiveActivityPage({ client, live, csrfToken }: {
   const subcategories = bootstrap?.taxonomy.subcategories[category] ?? [];
   const currencies = Object.keys(bootstrap?.rates ?? {}).sort();
   const extrasInUse = [subcategory, notes.trim(), recurring].filter(Boolean).length;
+  const start = new Date(`${activity.period.start}T00:00:00Z`);
+  const inclusiveEnd = new Date(`${activity.period.end_exclusive}T00:00:00Z`);
+  inclusiveEnd.setUTCDate(inclusiveEnd.getUTCDate() - 1);
 
   async function addExpense(rejectDuplicate: boolean) {
     if (!csrfToken || !description.trim() || !amount) return;
@@ -257,19 +270,23 @@ export function LiveActivityPage({ client, live, csrfToken }: {
   }
 
   return (
-    <main className="page" id="main-content">
+    <main className="page activity-page" id="main-content">
       <header className="page-head">
         <h1>Activity</h1>
-        <p className="muted">{activity.period.start} – {activity.period.end_exclusive} · {fromEur(activity.total_eur)} spent</p>
+        <p className="activity-month">
+          <CalendarDays size={16} aria-hidden="true" />
+          <span>{periodDates.formatRange(start, inclusiveEnd)}</span>
+          <strong>{fromEur(activity.total_eur)} spent</strong>
+        </p>
       </header>
       <div className="split activity-split">
       <div className="split-side">
       <form className="state-card activity-form entry-form" aria-label="Add expense" onChange={() => setDuplicate(null)} onSubmit={(event) => { event.preventDefault(); void addExpense(true); }}>
-        <h2>Add expense</h2>
+        <h2><span className="entry-icon"><Plus size={16} aria-hidden="true" /></span>Add expense</h2>
         <div className="entry-fields">
           <div className="entry-description">
             <label htmlFor="expense-description">Description</label>
-            <input id="expense-description" value={description} onChange={(event) => { setDescription(event.target.value); setSuggestion(null); }} maxLength={240} required />
+            <input ref={descriptionInput} id="expense-description" value={description} onChange={(event) => { setDescription(event.target.value); setSuggestion(null); }} maxLength={240} required />
           </div>
           <div className="entry-half entry-amount">
             <label htmlFor="expense-amount">Amount ({currency})</label>
@@ -313,9 +330,11 @@ export function LiveActivityPage({ client, live, csrfToken }: {
             {' '}Also save as recurring template
           </label>
         </div>
-        <div className="inline-form">
+        <div className="inline-form entry-actions">
           <button type="submit" disabled={!csrfToken || busy || !description.trim() || !amount}>{busy ? 'Saving…' : 'Add expense'}</button>
-          <button type="button" onClick={() => void suggestCategoryForDescription()} disabled={suggestBusy || !description.trim()} aria-label="Suggest category">{suggestBusy ? 'Suggesting…' : 'Suggest'}</button>
+          <button type="button" onClick={() => void suggestCategoryForDescription()} disabled={suggestBusy || !description.trim()} aria-label="Suggest category">
+            <Sparkles size={14} aria-hidden="true" />{suggestBusy ? 'Suggesting…' : 'Suggest'}
+          </button>
         </div>
         <div className="entry-result">
           <p role="status" aria-label="Save result">{saved}</p>
@@ -428,7 +447,12 @@ export function LiveActivityPage({ client, live, csrfToken }: {
       </div>
       <div className="split-main">
       {feedbackPlace === 'list' && error && <ErrorState message={error} />}
-      {feedbackPlace === 'list' && undoToken && <p className="undo-bar"><span>Action saved.</span><button type="button" onClick={() => void undoLast()} disabled={busy}>Undo</button></p>}
+      {feedbackPlace === 'list' && undoToken && (
+        <div className="undo-bar">
+          <span><Check size={16} aria-hidden="true" />Action saved.</span>
+          <button type="button" onClick={() => void undoLast()} disabled={busy}>Undo</button>
+        </div>
+      )}
       <ExpenseHistory
         client={client} csrfToken={csrfToken} bootstrap={bootstrap} version={version}
         onChanged={async (token) => {

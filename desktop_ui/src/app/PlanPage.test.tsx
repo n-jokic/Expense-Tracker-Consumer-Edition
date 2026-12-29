@@ -122,6 +122,59 @@ describe('PlanPage', () => {
     expect(client.planBudgets).toHaveBeenCalledWith();
   });
 
+  it('shows the inclusive planning period and exact budget rates on both sides of zero', async () => {
+    const client = baseClient({
+      plan: vi.fn().mockResolvedValue({
+        ...data,
+        budgets: [
+          { category: 'Transport', budgeted_eur: 100, actual_eur: 125, remaining_eur: -25, utilization: 1.25 },
+          { category: 'Credit', budgeted_eur: 40, actual_eur: -40, remaining_eur: 80, utilization: -1 },
+          { category: 'Housing', budgeted_eur: 100, actual_eur: 400, remaining_eur: -300, utilization: 4 },
+          { category: 'Food', budgeted_eur: 100, actual_eur: 0, remaining_eur: 100, utilization: 0 },
+          { category: 'Uncapped', budgeted_eur: 0, actual_eur: 10, remaining_eur: -10, utilization: 0 },
+        ],
+      }),
+    });
+    await openPlanPage(client);
+
+    expect(screen.getByText(/Aug\s+1\s*–\s*31,\s*2026/)).toBeInTheDocument();
+    const chart = within(screen.getByRole('region', { name: 'Budgets' }));
+    const rows = within(chart.getAllByRole('list')[0]).getAllByRole('listitem');
+    expect(rows).toHaveLength(4);
+    expect(rows[0]).toHaveTextContent('Housing400% used');
+    expect(rows[0]).toHaveTextContent('€300.00 over');
+    expect(rows[1]).toHaveTextContent('Transport125% used');
+    expect(rows[2]).toHaveTextContent('Food0% used');
+    expect(rows[3]).toHaveTextContent('Credit100% net credit');
+    expect(rows[3]).toHaveTextContent('-€40.00 net spent');
+    expect(chart.getByText(/Bar lengths are capped at -50% to 200%/)).toBeInTheDocument();
+    expect(chart.getByText('Uncapped')).not.toBeVisible();
+    fireEvent.click(chart.getByText('Show 1 more category'));
+    expect(chart.getByText('Uncapped')).toBeVisible();
+    expect(chart.getByText('No positive limit')).toBeVisible();
+  });
+
+  it('links to existing tools when there are no budgets and explains negative available cash', async () => {
+    const client = baseClient({
+      plan: vi.fn().mockResolvedValue({
+        ...data, budgets: [], budget_total_eur: 0, budget_remaining_eur: 0, unallocated_eur: -75,
+      }),
+    });
+    await openPlanPage(client);
+
+    const chart = within(screen.getByRole('region', { name: 'Budgets' }));
+    expect(chart.getByRole('status', { name: 'No budgets for this period.' })).toBeInTheDocument();
+    expect(chart.getByRole('link', { name: 'Set a category budget' })).toHaveAttribute('href', '#plan-budget-tools');
+    expect(screen.getByText('No spending limit set')).toBeInTheDocument();
+    const allocation = within(screen.getByRole('region', { name: 'Savings allocation' }));
+    expect(await allocation.findByText('€902.50')).toBeInTheDocument();
+    expect(allocation.getByText('Recorded spending and allocations exceed available funds by €75.00.')).toBeInTheDocument();
+    expect(allocation.getByRole('link', { name: 'Manage savings' })).toHaveAttribute('href', '#plan-savings');
+    const shortcuts = within(screen.getByRole('navigation', { name: 'Planning tools' }));
+    expect(shortcuts.getByRole('link', { name: 'Recurring commitments' })).toHaveAttribute('href', '#plan-recurring');
+    expect(screen.getByRole('heading', { name: 'Recurring commitments' }).closest('#plan-recurring')).toBeInTheDocument();
+  });
+
   it('lists every budget row with the whole-category marker', async () => {
     const client = baseClient({
       planBudgets: vi.fn().mockResolvedValue({ ...emptyBudgets(), rows: [budgetRow] }),
@@ -593,8 +646,9 @@ describe('PlanPage term deposits', () => {
     expect(screen.getByRole('button', { name: 'Archive CD-12' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Edit CD-12' })).toBeInTheDocument();
     // The locked KPI comes straight from the GET payload.
-    expect(screen.getByText('Locked (term)')).toBeInTheDocument();
-    expect(screen.getByText('€402.50')).toBeInTheDocument();
+    const termPanel = within(screen.getByRole('region', { name: 'Term deposits' }));
+    expect(termPanel.getByText('Locked (term)')).toBeInTheDocument();
+    expect(termPanel.getByText('€402.50')).toBeInTheDocument();
   });
 
   it('offers the savings goals as the term funding source', async () => {

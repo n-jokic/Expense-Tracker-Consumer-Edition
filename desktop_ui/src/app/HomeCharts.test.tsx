@@ -91,6 +91,16 @@ describe('HomeCharts', () => {
     expect(screen.getByText('€11.25')).toBeInTheDocument();
   });
 
+  it('reports spending outside a budget without drawing empty progress bars', async () => {
+    const mock = vi.fn().mockResolvedValue({ ...emptyData, budget_vs_actual: [
+      { category: 'Health', actual_eur: 20, budget_eur: 0, status: 'on_track' },
+      { category: 'Travel', actual_eur: 85, budget_eur: 0, status: 'on_track' },
+    ] });
+    const { container } = render(<HomeCharts client={clientWith(mock)} />);
+    expect(await screen.findByText('€105.00 in 2 categories without a budget')).toBeInTheDocument();
+    expect(container.querySelectorAll('.budget-bars .bar')).toHaveLength(0);
+  });
+
   it('requests the configured period', async () => {
     const mock = vi.fn().mockResolvedValue(emptyData);
     render(<HomeCharts client={clientWith(mock)} period="2026-08" />);

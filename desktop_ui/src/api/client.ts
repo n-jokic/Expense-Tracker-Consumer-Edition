@@ -433,6 +433,9 @@ export type InsightsOverview = {
   categories: Array<{ category: string; current_eur: number; previous_eur: number; change_pct: number; direction: 'up' | 'down' | 'same' }>;
 };
 export type ForecastMethod = 'average' | 'recent' | 'model';
+export type DailySpending = {
+  through: string; previous_start: string; previous_eur: number[]; current_eur: number[];
+};
 export type InsightsResponse = {
   period: { start: string; end_exclusive: string };
   trend: { current_eur: number; previous_eur: number; change_pct: number; direction: string };
@@ -1198,6 +1201,7 @@ export function createApiClient(baseUrl = '') {
       post<PortfolioImportPreview>('/api/web/v1/portfolio/import/preview', body, csrfToken),
     importPortfolio: (body: PortfolioImportInput, csrfToken: string, idempotencyKey?: string) =>
       post<MutationResponse>('/api/web/v1/portfolio/import', body, csrfToken, idempotencyKey),
+    dailySpending: () => get<DailySpending>('/api/web/v1/insights/daily'),
     insightsOverview: () => get<InsightsOverview>('/api/web/v1/insights/overview'),
     insightsSummary: (csrfToken: string) =>
       post<{ summary: string | null; message: string | null }>('/api/web/v1/insights/summary', {}, csrfToken),

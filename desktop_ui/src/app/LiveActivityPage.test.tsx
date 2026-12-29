@@ -51,6 +51,32 @@ function pageClient(overrides: Record<string, unknown> = {}): ApiClient {
 }
 
 describe('LiveActivityPage', () => {
+  it('shows inclusive spending dates alongside history from earlier months', async () => {
+    const older = { ...history, items: [{ ...history.items[0], date: '2025-02-03' }] };
+    const client = pageClient({ expenseHistory: vi.fn().mockResolvedValue(older) });
+    render(<LiveActivityPage client={client} live csrfToken="csrf-token" />);
+    expect(await screen.findByText(/Aug 1\s*–\s*31, 2026/)).toBeInTheDocument();
+    expect(screen.getByText('€4.50 spent')).toBeInTheDocument();
+    const region = within(screen.getByRole('region', { name: 'Expense history' }));
+    expect(region.getByText('All months · newest first')).toBeInTheDocument();
+    const list = within(await region.findByLabelText('Expense list'));
+    expect(list.getByText('2025-02-03')).toHaveAttribute('datetime', '2025-02-03');
+  });
+
+  it('focuses the entry on request once it is ready', async () => {
+    const client = pageClient();
+    const { rerender } = render(<LiveActivityPage client={client} live csrfToken="csrf-token" focusAdd />);
+    const description = await screen.findByLabelText('Description');
+    expect(description).toHaveFocus();
+
+    const search = screen.getByLabelText('Search descriptions');
+    search.focus();
+    rerender(<LiveActivityPage client={client} live csrfToken="csrf-token" focusAdd={false} />);
+    expect(search).toHaveFocus();
+    rerender(<LiveActivityPage client={client} live csrfToken="csrf-token" focusAdd />);
+    expect(description).toHaveFocus();
+  });
+
   it('adds an expense through the CSRF-protected client', async () => {
     const client = pageClient({
       createExpense: vi.fn().mockResolvedValue({
@@ -230,6 +256,24 @@ describe('LiveActivityPage full log form and history', () => {
     await waitFor(() => expect(updateExpense).toHaveBeenCalledWith(
       'expense-2', { notes: 'three tickets' }, 'csrf-token', 'rev-2', expect.any(String)));
     expect(await screen.findByRole('button', { name: 'Undo' })).toBeInTheDocument();
+  });
+
+  it('protects the active edit and returns focus to its row on Escape', async () => {
+    const updateExpense = vi.fn();
+    await open(pageClient({ updateExpense }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Coffee' }));
+    const edit = within(screen.getByRole('form', { name: 'Edit Coffee' }));
+    const description = edit.getByLabelText('Description');
+    expect(description).toHaveFocus();
+    expect(screen.getByRole('button', { name: 'Edit Museum' })).toBeDisabled();
+    expect(screen.getByLabelText('Search descriptions')).toBeDisabled();
+    fireEvent.change(description, { target: { value: 'Unsaved draft' } });
+
+    fireEvent.keyDown(description, { key: 'Escape' });
+    expect(screen.queryByRole('form', { name: 'Edit Coffee' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Edit Coffee' })).toHaveFocus();
+    expect(screen.getByLabelText('Search descriptions')).toBeEnabled();
+    expect(updateExpense).not.toHaveBeenCalled();
   });
 
   it('closes a stale edit, shows the reason and loads the list again', async () => {

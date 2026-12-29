@@ -46,6 +46,10 @@ const overview: InsightsOverview = {
   categories: [{ category: 'Clothes', current_eur: 30, previous_eur: 40, change_pct: -25, direction: 'down' }],
 };
 const rest = {
+  dailySpending: async () => ({
+    through: '2026-08-02', previous_start: '2026-07-01',
+    current_eur: [5, 20], previous_eur: [10, ...Array(30).fill(0)],
+  }),
   insightsOverview: () => Promise.resolve(overview),
   aiSettings: () => Promise.resolve({ ai_provider: 'none' }),
 };
@@ -65,6 +69,40 @@ describe('InsightsPage', () => {
     expect(screen.getByText('Food')).toBeInTheDocument();
     expect(screen.getByText('€120.00')).toBeInTheDocument();
     expect(screen.getByText('150.0%')).toBeInTheDocument();
+  });
+
+  it('compares matching days, inspects exact totals and switches to daily amounts', async () => {
+    const client = { ...rest, insights: vi.fn().mockResolvedValue(data) } as unknown as ApiClient;
+    render(<InsightsPage client={client} live csrfToken="csrf" />);
+    const inspect = await screen.findByRole('slider', { name: 'Inspect spending by day' });
+    expect(inspect).toHaveAttribute('aria-valuetext', 'Day 2 · Aug €25.00 · Jul €10.00');
+    fireEvent.change(inspect, { target: { value: '1' } });
+    expect(inspect).toHaveAttribute('aria-valuetext', 'Day 1 · Aug €5.00 · Jul €10.00');
+    fireEvent.change(inspect, { target: { value: '3' } });
+    expect(inspect).toHaveAttribute('aria-valuetext', 'Day 3 · Aug — · Jul €10.00');
+    fireEvent.click(screen.getByRole('button', { name: 'Calendar' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Aug 2, €20.00' }));
+    expect(screen.getByText('Aug 2 · €20.00')).toBeInTheDocument();
+  });
+
+  it('compares only shared dates when the previous month is shorter', async () => {
+    const client = { ...rest, insights: vi.fn().mockResolvedValue(data), dailySpending: async () => ({
+      through: '2026-03-31', previous_start: '2026-02-01',
+      current_eur: [10, ...Array(29).fill(0), 90], previous_eur: [10, ...Array(27).fill(0)],
+    }) } as unknown as ApiClient;
+    render(<InsightsPage client={client} live csrfToken="csrf" />);
+    expect(await screen.findByText('Same spending as Feb through day 28')).toBeInTheDocument();
+    const slider = screen.getByRole('slider', { name: 'Inspect spending by day' });
+    fireEvent.change(slider, { target: { value: '31' } });
+    expect(slider).toHaveAttribute('aria-valuetext', 'Day 31 · Mar €100.00 · Feb —');
+  });
+
+  it('keeps other insights available if the daily request fails', async () => {
+    const client = { ...rest, dailySpending: vi.fn().mockRejectedValue(new Error('Daily data unavailable')),
+      insights: vi.fn().mockResolvedValue(data) } as unknown as ApiClient;
+    render(<InsightsPage client={client} live csrfToken="csrf" />);
+    expect(await screen.findByText('Daily data unavailable')).toBeInTheDocument();
+    expect(screen.getByRole('heading', { name: 'Category comparison' })).toBeInTheDocument();
   });
 
   it('renders the salary-cycle forecast section with band and pacing', async () => {
@@ -162,6 +200,7 @@ describe('InsightsPage', () => {
     expect(await screen.findByText(/2026-08-04 · high · 3× your normal Clothes transaction • New merchant/)).toBeInTheDocument();
     expect((await screen.findByText('€50.00')).tagName).toBe('STRONG');
     expect(screen.getByRole('img', { name: 'error' })).toBeInTheDocument();
+    fireEvent.click(screen.getByText(/View all 1 category/));
     expect(screen.getByRole('table', { name: 'Categories by month' })).toHaveTextContent('Clothes€30.00€40.00▼ 25.0%');
     // No provider, so there is no AI summary.
     expect(screen.queryByRole('button', { name: 'Write an AI summary' })).not.toBeInTheDocument();
@@ -175,7 +214,8 @@ describe('InsightsPage', () => {
     } as unknown as ApiClient;
     render(<InsightsPage client={client} live csrfToken="csrf" />);
     expect((await screen.findByText('Change', { selector: 'p' })).parentElement).toHaveTextContent('Change—');
-    expect((await screen.findByRole('table', { name: 'Categories by month' })).querySelector('tbody')).toHaveTextContent(/^Clothes€25.00€0.00▲$/);
+    fireEvent.click(await screen.findByText(/View all 1 category/));
+    expect((await screen.findByRole('table', { name: 'Categories by month' })).querySelector('tbody')).toHaveTextContent(/^Clothes€25.00€0.00No prior spend$/);
   });
 
   it('says what the API provider gets and sends it only on request', async () => {

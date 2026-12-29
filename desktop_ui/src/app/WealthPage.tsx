@@ -1,8 +1,64 @@
 import { useEffect, useState } from 'react';
+import { ArrowDown, CalendarDays, Landmark, Wallet } from 'lucide-react';
 import { PortfolioSection } from './PortfolioSection';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import type { ApiClient, PlanSavingsTermsResponse, WealthResponse } from '../api/client';
 import { fromEur } from './money';
+import './wealth.css';
+
+const shareFormat = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 1 });
+
+function BalanceSheet({ wealth }: { wealth: WealthResponse }) {
+  const assets = wealth.savings_eur + wealth.portfolio_eur;
+  // Wealth's savings subtotal already includes the value of locked deposits.
+  const mix = [
+    { key: 'liquid', label: 'Liquid savings', value: wealth.savings_eur - wealth.locked_eur },
+    { key: 'locked', label: 'Locked', value: wealth.locked_eur },
+    { key: 'portfolio', label: 'Portfolio', value: wealth.portfolio_eur },
+  ];
+  const hasNegativeBalance = mix.some(({ value }) => value < 0);
+  const showShares = assets > 0 && !hasNegativeBalance;
+
+  return (
+    <div className="wealth-overview">
+      <section className="panel wealth-worth" aria-labelledby="wealth-worth-heading">
+        <h2 id="wealth-worth-heading"><Wallet size={18} aria-hidden="true" />Net worth</h2>
+        <strong className="wealth-worth-value" data-negative={wealth.net_worth_eur < 0}>{fromEur(wealth.net_worth_eur)}</strong>
+        <p className="muted">Savings and investments less debt</p>
+        <dl className="wealth-worth-totals">
+          <div><dt>Total assets</dt><dd>{fromEur(assets)}</dd></div>
+          <div><dt>Debt</dt><dd>{fromEur(wealth.debt_eur)}</dd></div>
+        </dl>
+      </section>
+      <section className="panel wealth-composition" aria-labelledby="wealth-mix-heading">
+        <div className="wealth-mix-header">
+          <h2 id="wealth-mix-heading"><Landmark size={17} aria-hidden="true" />Asset mix</h2>
+          <p>Savings <strong>{fromEur(wealth.savings_eur)}</strong></p>
+        </div>
+        {showShares ? (
+          <div className="wealth-mix-bar" aria-hidden="true">
+            {mix.filter(({ value }) => value > 0).map(({ key, value }) => (
+              <span key={key} data-asset={key} style={{ width: `${value / assets * 100}%` }} />
+            ))}
+          </div>
+        ) : (
+          <p className="wealth-mix-note muted">
+            {hasNegativeBalance ? 'Asset shares are unavailable while a balance is negative.' : 'No assets to break down yet.'}
+          </p>
+        )}
+        <dl className="wealth-mix-rows" data-shares={showShares}>
+          {mix.map(({ key, label, value }) => (
+            <div className="wealth-mix-row" data-asset={key} key={key}>
+              <dt><span aria-hidden="true" />{label}</dt>
+              <dd>{fromEur(value)}</dd>
+              {showShares && <dd className="wealth-mix-share" title="Share of total assets">{shareFormat.format(value / assets)}</dd>}
+            </div>
+          ))}
+        </dl>
+      </section>
+    </div>
+  );
+}
 
 export function WealthPage({ client, live, csrfToken = null }: { client: ApiClient; live: boolean; csrfToken?: string | null }) {
   const [wealth, setWealth] = useState<WealthResponse | null>(null);
@@ -32,54 +88,55 @@ export function WealthPage({ client, live, csrfToken = null }: { client: ApiClie
   if (!wealth) return <main className="page" id="main-content"><LoadingState message="Loading your net worth…" /></main>;
 
   return (
-    <main className="page" id="main-content">
-      <h1>Wealth</h1>
-      <p className="muted">{wealth.as_of} · your private balance sheet</p>
-      <div className="kpi-grid">
-        <section className="state-card"><p className="muted">Net worth</p><strong className="kpi-value">{fromEur(wealth.net_worth_eur)}</strong></section>
-        <section className="state-card"><p className="muted">Savings</p><strong className="kpi-value">{fromEur(wealth.savings_eur)}</strong></section>
-        <section className="state-card"><p className="muted">Locked</p><strong className="kpi-value">{fromEur(wealth.locked_eur)}</strong></section>
-        <section className="state-card"><p className="muted">Portfolio</p><strong className="kpi-value">{fromEur(wealth.portfolio_eur)}</strong></section>
-        <section className="state-card"><p className="muted">Debt</p><strong className="kpi-value">{fromEur(wealth.debt_eur)}</strong></section>
+    <main className="page wealth-page" id="main-content">
+      <header className="page-head wealth-header">
+        <h1>Wealth</h1>
+        <p className="wealth-as-of"><CalendarDays size={15} aria-hidden="true" />As of <time dateTime={wealth.as_of}>{wealth.as_of}</time></p>
+      </header>
+      <BalanceSheet wealth={wealth} />
+      <nav className="wealth-jump" aria-label="Wealth sections">
+        <a href="#wealth-portfolio">Portfolio <ArrowDown size={14} aria-hidden="true" /></a>
+        <a href="#wealth-terms">Term deposits <ArrowDown size={14} aria-hidden="true" /></a>
+      </nav>
+      <div className="wealth-portfolio" id="wealth-portfolio" tabIndex={-1}>
+        <PortfolioSection client={client} csrfToken={csrfToken} onChanged={reloadWealth} />
       </div>
-      <PortfolioSection client={client} csrfToken={csrfToken} onChanged={reloadWealth} />
-      <section className="panel">
-        <h2>Term deposits</h2>
-        {termsError && <ErrorState message={termsError} />}
-        {termsError !== null
-          ? null
-          : terms === null
-            ? null
-            : terms.terms.length === 0
-              ? <EmptyState message="No term deposits yet." />
-              : (
-            <div className="table-scroll">
-              <table aria-label="Term deposits" className="import-table">
-                <thead>
-                  <tr>
-                    <th scope="col">Goal</th>
-                    <th scope="col">Name</th>
-                    <th scope="col">Current value</th>
-                    <th scope="col">Maturity value</th>
-                    <th scope="col">Matures</th>
-                    <th scope="col">Status</th>
+      <section className="panel wealth-terms" id="wealth-terms" aria-labelledby="wealth-terms-heading" tabIndex={-1}>
+        <h2 id="wealth-terms-heading">Term deposits</h2>
+        {termsError !== null ? <ErrorState message={termsError} /> : terms === null ? (
+          <LoadingState message="Loading term deposits…" />
+        ) : terms.terms.length === 0 ? <EmptyState message="No term deposits yet." /> : (
+          <div className="table-scroll" role="region" aria-label="Term deposit records" tabIndex={0}>
+            <table aria-label="Term deposits" className="import-table">
+              <thead>
+                <tr>
+                  <th scope="col">Goal</th>
+                  <th scope="col">Name</th>
+                  <th scope="col">Current value</th>
+                  <th scope="col">Maturity value</th>
+                  <th scope="col">Matures</th>
+                  <th scope="col">Status</th>
+                </tr>
+              </thead>
+              <tbody>
+                {terms.terms.map((term) => (
+                  <tr key={term.id}>
+                    <td>{term.goal_name}</td>
+                    <td>{term.name}</td>
+                    <td>{fromEur(term.current_value_eur)}</td>
+                    <td>{fromEur(term.maturity_value_eur)}</td>
+                    <td>
+                      <span className="wealth-maturity" data-matured={term.matured}>
+                        {maturityLabel(term.days_left, term.matured)}
+                      </span>
+                    </td>
+                    <td>{term.status}</td>
                   </tr>
-                </thead>
-                <tbody>
-                  {terms.terms.map((term) => (
-                    <tr key={term.id}>
-                      <td>{term.goal_name}</td>
-                      <td>{term.name}</td>
-                      <td>{fromEur(term.current_value_eur)}</td>
-                      <td>{fromEur(term.maturity_value_eur)}</td>
-                      <td>{maturityChip(term.days_left, term.matured)}</td>
-                      <td>{term.status}</td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-              )}
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
       </section>
     </main>
   );
@@ -87,7 +144,7 @@ export function WealthPage({ client, live, csrfToken = null }: { client: ApiClie
 
 // days-left chip, or the matured flag once the maturity date has passed;
 // undated terms have neither.
-function maturityChip(daysLeft: number | null, matured: boolean): string {
+function maturityLabel(daysLeft: number | null, matured: boolean): string {
   if (matured) return 'Matured';
   if (daysLeft === null) return '—';
   return `${daysLeft} days left`;

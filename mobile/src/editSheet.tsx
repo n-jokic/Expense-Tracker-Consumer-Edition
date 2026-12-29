@@ -1,5 +1,6 @@
 import { useState } from "react";
-import { Alert, Modal, StyleSheet, Text, TextInput, View } from "react-native";
+import { Alert, KeyboardAvoidingView, Modal, Platform, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
 
 import { changedFields, deletionFields, expenseToFields, holdingDeletionFields,
   incomeToFields, loanDeletionFields, loanToFields, savingsEntryToFields,
@@ -21,6 +22,7 @@ export function useEditSheet() {
     { kind: "expense" | "income" | "savings" | "account" | "loan" | "holding"; id: string } | null
   >(null);
   const [editAmount, setEditAmount] = useState("");
+  const [amountError, setAmountError] = useState<string | null>(null);
   const [editLabel, setEditLabel] = useState(""); // category / source / goal
   const [editNote, setEditNote] = useState("");
 
@@ -65,13 +67,17 @@ export function useEditSheet() {
       setEditLabel(h.symbol);
       setEditNote("");
     }
+    setAmountError(null);
     setEditing({ kind, id });
   };
 
   const saveEdit = () => {
     if (!editing || !store) return;
     const eur = Number(editAmount.replace(",", "."));
-    if (!Number.isFinite(eur) || (editing.kind === "savings" ? eur === 0 : eur <= 0)) return;
+    if (editing.kind !== "holding" && (!Number.isFinite(eur) || (editing.kind === "savings" ? eur === 0 : eur <= 0))) {
+      setAmountError(editing.kind === "savings" ? "Enter a nonzero amount in euros." : "Enter an amount greater than zero.");
+      return;
+    }
     // An input the user did not touch must keep its exact stored value.
     const amountOr = (old: number) => eur === old ? old : pyRound(eur, 2);
     const labelOr = (old: string, fallback: string) => editLabel === old ? old : editLabel.trim() || fallback;
@@ -165,67 +171,92 @@ export function useEditSheet() {
   };
 
   const editedDay = editing?.kind === "expense" ? expenses.find((x) => x.id === editing.id)?.createdAt.slice(0, 10) : undefined;
+  const labelName = editing?.kind === "expense" ? "Category" : editing?.kind === "income" ? "Source"
+    : editing?.kind === "savings" ? "Goal" : editing?.kind === "holding" ? "Symbol"
+    : editing?.kind === "loan" ? "Loan name" : "Goal / deposit name";
+  const editTitle = editing?.kind === "savings" ? "savings move" : editing?.kind === "account" ? "term account" : editing?.kind;
   const editSheet = (
     <Modal visible={editing !== null} transparent animationType="slide" onRequestClose={() => setEditing(null)}>
-      <View style={st.sheetWrap}>
-        <View accessibilityViewIsModal style={[st.sheet, { backgroundColor: colors.surface }]}>
-          <Text accessibilityRole="header" style={[st.h1, { color: colors.text }]}>
-            Edit {editing?.kind === "expense" ? "expense" : editing?.kind === "income" ? "income" : editing?.kind === "savings" ? "savings move" : editing?.kind === "account" ? "term account" : editing?.kind}
-          </Text>
-          {editedDay ? <Text style={{ color: colors.muted }}>{dayLabel(editedDay)}</Text> : null}
-          {editing?.kind === "holding" ? (
-            <Text style={{ color: colors.muted }}>Edit quantity and cost basis on desktop to preserve the original position and currency.</Text>
-          ) : (
-            <TextInput
-              accessibilityLabel="Edit amount in euros"
-              style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.field }]}
-              placeholder="Amount (EUR)"
-              placeholderTextColor={colors.muted}
-              keyboardType="decimal-pad"
-              value={editAmount}
-              onChangeText={setEditAmount}
-            />
-          )}
-          {editing?.kind === "expense" && categories.length > 0 ? (
-            <CategoryPicker label="Edit expense category" value={editLabel} categories={categories} onChange={setEditLabel} />
-          ) : <TextInput
-            accessibilityLabel="Edit record label"
-            style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.field }]}
-            placeholder={editing?.kind === "expense" ? "Category" : editing?.kind === "income" ? "Source" : editing?.kind === "savings" ? "Goal" : editing?.kind === "holding" ? "Symbol" : editing?.kind === "loan" ? "Loan name" : "Goal / deposit name"}
-            placeholderTextColor={colors.muted}
-            value={editLabel}
-            onChangeText={setEditLabel}
-            autoCapitalize="words"
-          />}
-          {editing?.kind === "expense" && (
-            <TextInput
-              accessibilityLabel="Edit expense note"
-              style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.field }]}
-              placeholder="Note"
-              placeholderTextColor={colors.muted}
-              value={editNote}
-              onChangeText={setEditNote}
-            />
-          )}
-          <View style={st.actions}>
-            <Button kind="primary" title="Save" onPress={saveEdit} />
-            <Button title="Delete" kind="danger" onPress={confirmDelete} />
-            <Button title="Cancel" onPress={() => setEditing(null)} />
+      <KeyboardAvoidingView style={st.sheetWrap} behavior={Platform.OS === "ios" ? "padding" : undefined}>
+        <SafeAreaView edges={["bottom", "left", "right"]} accessibilityViewIsModal style={[st.sheet, { backgroundColor: colors.surface }]}>
+          <ScrollView keyboardShouldPersistTaps="handled" style={st.scroll} contentContainerStyle={st.content}>
+            <View style={st.field}>
+              <Text accessibilityRole="header" style={[st.h1, { color: colors.text }]}>Edit {editTitle}</Text>
+              {editedDay && <Text style={[st.date, { color: colors.muted }]}>{dayLabel(editedDay)}</Text>}
+            </View>
+            {editing?.kind === "holding" ? (
+              <Text style={{ color: colors.muted }}>Edit quantity and cost basis on desktop to preserve the original position and currency.</Text>
+            ) : (
+              <View style={st.field}>
+                <Text style={[st.label, { color: colors.text }]}>Amount (EUR)</Text>
+                <TextInput
+                  accessibilityLabel="Edit amount in euros"
+                  accessibilityHint={amountError ?? undefined}
+                  style={[st.input, st.amount, { borderColor: amountError ? colors.danger : colors.border, color: colors.text, backgroundColor: colors.field }]}
+                  keyboardType={editing?.kind === "savings" ? "numeric" : "decimal-pad"}
+                  value={editAmount}
+                  onChangeText={(amount) => { setEditAmount(amount); setAmountError(null); }}
+                />
+              </View>
+            )}
+            <View style={st.field}>
+              <Text style={[st.label, { color: colors.text }]}>{labelName}</Text>
+              {editing?.kind === "expense" && categories.length > 0 ? (
+                <CategoryPicker label="Edit expense category" value={editLabel} categories={categories} onChange={setEditLabel} />
+              ) : (
+                <TextInput
+                  accessibilityLabel={`Edit ${labelName.toLowerCase()}`}
+                  style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.field }]}
+                  value={editLabel}
+                  onChangeText={setEditLabel}
+                  autoCapitalize="words"
+                />
+              )}
+            </View>
+            {editing?.kind === "expense" && (
+              <View style={st.field}>
+                <Text style={[st.label, { color: colors.text }]}>Expense note</Text>
+                <TextInput
+                  accessibilityLabel="Edit expense note"
+                  style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.field }]}
+                  value={editNote}
+                  onChangeText={setEditNote}
+                />
+              </View>
+            )}
+          </ScrollView>
+          <View style={[st.footer, { borderTopColor: colors.border }]}>
+            {amountError && <Text accessibilityRole="alert" accessibilityLiveRegion="polite" style={{ color: colors.danger }}>{amountError}</Text>}
+            <View style={st.actions}>
+              <Button title="Delete" kind="danger" onPress={confirmDelete} />
+              <View style={st.mainActions}>
+                <Button title="Cancel" onPress={() => setEditing(null)} />
+                <Button kind="primary" title="Save" onPress={saveEdit} />
+              </View>
+            </View>
           </View>
-        </View>
-      </View>
+        </SafeAreaView>
+      </KeyboardAvoidingView>
     </Modal>
   );
   return { openEditor, editSheet };
 }
 
 const st = StyleSheet.create({
-  h1: { fontSize: 20, fontWeight: "600" },
+  h1: { fontSize: 21, fontWeight: "700" },
+  date: { fontSize: 14 },
+  field: { gap: 4 },
+  label: { fontSize: 13, fontWeight: "600" },
   input: {
     width: "100%", minHeight: 44, borderWidth: 1, borderRadius: 8,
     paddingHorizontal: 12, paddingVertical: 8,
   },
-  actions: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  amount: { fontSize: 18, fontWeight: "600", fontVariant: ["tabular-nums"] },
+  actions: { flexDirection: "row", justifyContent: "space-between", flexWrap: "wrap", gap: 8 },
+  mainActions: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  scroll: { flexGrow: 0, flexShrink: 1 },
+  content: { gap: 10, padding: 16 },
+  footer: { borderTopWidth: StyleSheet.hairlineWidth, padding: 12, gap: 6 },
   sheetWrap: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.4)" },
-  sheet: { padding: 20, gap: 10, borderTopLeftRadius: 16, borderTopRightRadius: 16 },
+  sheet: { maxHeight: "92%", borderTopLeftRadius: 18, borderTopRightRadius: 18 },
 });
