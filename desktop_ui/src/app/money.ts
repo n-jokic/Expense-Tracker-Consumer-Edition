@@ -1,3 +1,5 @@
+import { useSyncExternalStore } from 'react';
+
 // Amounts are stored and calculated in EUR. Only what the user reads is
 // converted, with the rates and the format of the legacy app
 // (domain/money.py to_display, ui/formatting.py).
@@ -7,14 +9,25 @@ const SYMBOLS: Record<string, string> = {
 };
 const WITHOUT_DECIMALS = ['RSD', 'HUF', 'HRK'];
 
-const display = { currency: 'EUR', rate: 1 };
+let display = { currency: 'EUR', rate: 1 };
+const listeners = new Set<() => void>();
 
 /** The user's display currency. A missing or invalid rate falls back to EUR. */
 export function setDisplayCurrency(currency: string | null, rates: Record<string, number>) {
   const rate = currency === 'EUR' ? 1 : rates[currency ?? ''];
   const usable = Number.isFinite(rate) && rate > 0;
-  display.currency = usable && currency ? currency : 'EUR';
-  display.rate = usable ? rate : 1;
+  display = { currency: usable && currency ? currency : 'EUR', rate: usable ? rate : 1 };
+  listeners.forEach((listener) => listener());
+}
+
+function subscribe(listener: () => void) {
+  listeners.add(listener);
+  return () => { listeners.delete(listener); };
+}
+
+/** Draws the calling component again when the display currency or its rate changes. */
+export function useDisplayCurrency() {
+  useSyncExternalStore(subscribe, () => display);
 }
 
 export function displayCurrency(): string {
