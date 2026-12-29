@@ -595,6 +595,14 @@ that the spending is in the budgeted categories. Activity, Plan and Insights sho
 the last day that is included. No calculation changed. Not checked in the real
 Windows window.
 
+### NJO-124: budgets of a longer period on Home
+
+Evidence: `tests/test_desktop_home_activity.py`, `HomeCharts.test.tsx`. For a
+category with a budget, Home counts only the spending in the months that have a
+budget for it, and says "1 of 12 months has a budget" if some months have none.
+This applies to the budget list, "Budget exceeded" and `plan_progress` (without an
+overall monthly budget). A category without a budget still shows all its spending.
+
 ## Accepted slices (pre-incident; work survives in the restored tree)
 
 Wave 0 audit + ledger (0.3/0.4); S1 golden regen; S2 concurrent-seed race fix
