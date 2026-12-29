@@ -21,9 +21,12 @@ export function setPinnedRequest(request: PinnedRequest | null): void {
   pinnedRequest = request;
 }
 
-function cannotReach(address: string, error: unknown): Error {
+/** No answer from the PC. Every other error is a problem that a better connection does not solve. */
+export class CannotReachPc extends Error {}
+
+function cannotReach(address: string, error: unknown): CannotReachPc {
   const detail = error instanceof Error ? error.message : String(error);
-  return new Error(`Cannot reach the PC at ${address}. The phone and the PC must be in the same network: ` +
+  return new CannotReachPc(`Cannot reach the PC at ${address}. The phone and the PC must be in the same network: ` +
     `turn on Wi-Fi, turn off mobile data and any VPN, and check that the PC app is running. (${detail})`);
 }
 

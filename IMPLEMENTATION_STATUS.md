@@ -528,6 +528,11 @@ replaces it. Checked in a browser simulation with a real PC sync API, not on a p
 Since NJO-117 the paired phone also syncs by itself after an app start and after an
 unlock. Before, it did so only when the user came back to an app without the biometric
 lock. Checked in a browser simulation with a real PC sync API, not on a phone (NJO-18).
+Since NJO-132 such a sync that cannot reach the PC is not shown as a problem: the phone
+says "PC not reachable" in a neutral colour. The warning after more than a day without a
+sync stays, and so does an earlier real problem, for example a refused token. A failed
+"Sync now" still shows the full error. Checked in a browser simulation with a real PC
+sync API, not on a phone (NJO-18).
 Since NJO-94 Plan on the phone shows the category budgets of every month that has
 one, read-only and offline, with the budgets of subcategories. It has different
 texts for no pairing, no data yet, a PC app that sends no budgets and an empty
