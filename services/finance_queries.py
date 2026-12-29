@@ -646,17 +646,38 @@ def get_recurring_monthly_total(user_id: int) -> float:
 
 
 def budget_runway(user_id: int, period_start: date, total_budget_eur: float | None = None) -> dict:
-    """Budget depletion estimate using the user's configured monthly budgets."""
-    budgets = get_budget_vs_actual(user_id, period_start.year, period_start.month)
-    total = float(total_budget_eur) if total_budget_eur is not None else sum(
-        row["budgeted_eur"] for row in budgets.values())
-    return {"total_budget_eur": total, "period_start": period_start.isoformat(),
-            "days_remaining": days_until_budget_depleted(db.get_expenses(user_id), total, period_start),
+    """How long a budget lasts at the average spending since ``period_start``.
+
+    The budget is ``total_budget_eur``, else the overall monthly budget, else
+    the category budgets. Those count only the spending in their categories."""
+    budgets = db.get_budgets(user_id)
+    if not budgets.empty:
+        budgets = budgets[(budgets["year"] == period_start.year)
+                          & (budgets["month"] == period_start.month)]
+    by_category = _effective_category_budgets(budgets)
+    overall = float(total_budget_eur if total_budget_eur is not None
+                    else db.get_settings(user_id).get("monthly_budget") or 0.0)
+    expenses = _in_month(db.get_expenses(user_id), period_start,
+                         date.today() + timedelta(days=1))
+    total, spent = budget_total_and_spent(by_category, expenses, overall)
+    if not expenses.empty and not overall > 0:
+        expenses = expenses[expenses["category"].isin(list(by_category))]
+    return {"total_budget_eur": round(total, 2), "spent_eur": round(spent, 2),
+            "remaining_eur": round(total - spent, 2),
+            "period_start": period_start.isoformat(),
+            "days_remaining": days_until_budget_depleted(expenses, total, period_start),
             "depleted": False}
 
 
-def project_savings_goal(user_id: int, goal_name: str) -> dict:
-    return savings_projection(db.get_savings(user_id), goal_name)
+def project_savings_goals(user_id: int, goal_name: str = "") -> list[dict]:
+    """The projection of one goal, or of every goal without a name."""
+    savings = db.get_savings(user_id)
+    if savings.empty:
+        return []
+    wanted = goal_name.strip().casefold()
+    return [{"goal_name": name, **savings_projection(savings, name)}
+            for name in savings["goal_name"].dropna().unique()
+            if not wanted or name.strip().casefold() == wanted]
 
 
 def recurring_costs(user_id: int, limit: int = 100) -> dict:
@@ -678,7 +699,8 @@ def subscription_changes(user_id: int, limit: int = 100) -> list[dict]:
     if df is None or df.empty:
         return []
     rows = []
-    for _, row in df.head(limit).iterrows():
+    # A missing value (NaN) becomes null, because the rows go out as JSON.
+    for _, row in df.astype(object).where(df.notna(), None).head(limit).iterrows():
         item = row.to_dict()
         for key, value in item.items():
             if hasattr(value, "isoformat"):
@@ -697,6 +719,7 @@ def anomalies(user_id: int, multiplier: float = 2.0, limit: int = 100) -> list[d
     import forecasting as fc
 
     flagged = fc.detect_anomalies(db.get_expenses(user_id))
+    flagged = flagged.astype(object).where(flagged.notna(), None)
     rows = []
     for _, row in flagged.head(limit).iterrows():
         item = {k: row[k] for k in

@@ -85,7 +85,7 @@ export function askResult({ answer, error, proposal, requiresLocalModel, toolCal
     return { title: "Nothing was changed", text: `The phone can only ask questions. To ${wanted}, use the PC: Plan, then Budgets.`, sources: [] };
   }
   const sources = toolCalls.map(source);
-  // Without a text for a calculation, the PC sends its raw data.
+  // A PC from before NJO-127 sends its raw data for some calculations.
   if (!answer || answer.startsWith("Based on your data (")) {
     return { title: "No answer in words", text: "The PC has data for this question, but no text that the phone can show. Look for it on the PC.", sources };
   }

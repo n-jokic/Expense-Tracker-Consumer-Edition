@@ -6,9 +6,9 @@ import pandas as pd
 import pytest
 
 import db
-from ai.orchestrator import try_deterministic
+from ai.orchestrator import _deterministic_answer, _execute_tool, try_deterministic
 from ai.router import fast_route, infer_deterministic_args
-from ai.tool_registry import TOOLS
+from ai.tool_registry import MUTATION_TOOLS, TOOL_SCHEMAS, TOOLS
 from services.finance_queries import month_over_month
 from services.insight_cards import insight_cards
 
@@ -233,3 +233,93 @@ def test_a_purchase_names_its_month_and_refuses_a_future_one(user):
 def test_find_my_shop_purchases_searches_for_the_shop(user):
     _spend(user, "Amazon order", 20.0)
     assert "1 matching expense in all months" in _answer(user, "Find my Amazon purchases")
+
+
+def _regular(user, description, amounts, category="Entertainment"):
+    for index, amount in enumerate(reversed(amounts)):
+        _spend(user, description, amount, category, date.today() - timedelta(days=30 * index))
+
+
+def test_the_budget_runway_counts_only_the_spending_of_the_budget(user):
+    assert "No budget is set" in _answer(user, "What is my budget runway?")
+    today = date.today()
+    db.add_budget(user, {"year": today.year, "month": today.month, "category": "Groceries",
+                         "subcategory": "", "budgeted": 100.0, "budgeted_eur": 100.0,
+                         "currency": "EUR"})
+    assert "€100.00 left of €100.00. There is no spending to estimate from yet" in _answer(user, "What is my budget runway?")
+    _spend(user, "Lidl", 10.0)
+    _spend(user, "Rent", 800.0, "Housing & Utilities")
+    days = int(90 / (10 / today.day))
+    answer = _answer(user, "What is my budget runway?")
+    assert "€90.00 left of €100.00" in answer and f"lasts about {days} more day" in answer
+    # An overall budget counts all spending.
+    db.save_settings(user, {"monthly_budget": 1000.0})
+    assert "€190.00 left of €1000.00" in _answer(user, "What is my budget runway?")
+    _spend(user, "Flight", 200.0, "Travel")
+    assert "used up: €1010.00 spent of €1000.00" in _answer(user, "What is my budget runway?")
+
+
+def test_savings_progress_uses_the_goal_of_the_question(user):
+    assert "No savings goal found" in _answer(user, "When will I reach my goal?")
+    today = date.today()
+    for name, deposited, target, day in (
+            ("Trip", 100.0, 1000.0, today - timedelta(days=40)), ("Trip", 100.0, 1000.0, today),
+            ("Trip Japan", 50.0, 50.0, today), ("Boat", 30.0, 0.0, today)):
+        db.add_savings(user, {"date": day, "goal_name": name, "deposited": deposited,
+                              "deposited_eur": deposited, "target": target, "target_eur": target,
+                              "currency": "EUR"})
+    trip = "Trip: €200.00 of €1000.00, reached in about 8 months"
+    japan = "Trip Japan: €50.00 of €50.00, goal reached"
+    boat = "Boat: €30.00 saved, no target is set"
+    for question, shown in (("Savings progress for trip", {trip}),
+                            ("Savings progress for Trip Japan", {japan}),
+                            ("Savings progress for Trip and Boat", {trip, japan, boat}),
+                            ("When will I reach my goal?", {trip, japan, boat})):
+        answer = _answer(user, question)
+        assert {text for text in (trip, japan, boat) if text in answer} == shown, question
+
+
+def test_price_changes_are_named_and_a_stable_price_is_not_one(user):
+    _regular(user, "Gym", [20.0] * 6, "Health")
+    assert "No price change above 1% in 1 regular payment," in _answer(user, "Subscription price increases")
+    _regular(user, "Netflix", [10.0, 10.0, 10.0, 13.0, 13.0, 13.0])
+    answer = _answer(user, "Subscription price increases")
+    assert "Netflix from €10.00 to €13.00" in answer and "Gym" not in answer
+
+
+def test_unusual_expenses_are_listed(user):
+    for index in range(40):
+        _spend(user, "Lidl", 10.0 + index % 5, day=date.today() - timedelta(days=3 * index))
+    _spend(user, "Lidl", 950.0)
+    answer = _answer(user, "Any unusual spending?")
+    assert f"{date.today()} Lidl €950.00 (" in answer and "{" not in answer
+
+
+def test_every_report_has_a_text(user):
+    arguments = {"search_transactions": {"query": "Lidl"}, "project_savings": {"goal_name": "Trip"},
+                 "budget_runway": {"period_start": date.today().replace(day=1).isoformat()},
+                 "loan_scenario": {"principal_eur": 1000, "annual_rate_pct": 5, "term_months": 12,
+                                   "extra_monthly_eur": 50},
+                 "compare_periods": {"start_a": "2026-02-01", "end_a": "2026-03-01",
+                                     "start_b": "2026-01-01", "end_b": "2026-02-01"}}
+    month = {"year": date.today().year, "month": date.today().month}
+    for tool in TOOLS.keys() - MUTATION_TOOLS:
+        args = dict(arguments.get(tool, {}))
+        args.update({key: month[key] for key in TOOL_SCHEMAS[tool]["required"] if key in month})
+        if tool == "purchase_scenario":
+            args["purchase_eur"] = 5
+        result, error = _execute_tool(tool, args, user)
+        assert error is None, (tool, error)
+        text = _deterministic_answer(tool, result)
+        assert "{" not in text and "no text for it" not in text, (tool, text)
+
+
+def test_price_changes_can_be_sent_to_the_page(desktop):
+    # Next to a changed price, a stable one had NaN as its narrative, which JSON cannot carry.
+    _regular(desktop.user_id, "Netflix", [10.0, 10.0, 10.0, 13.0, 13.0, 13.0])
+    _regular(desktop.user_id, "Gym", [20.0] * 6, "Health")
+    response = desktop.post("/ask", {"question": "Subscription price increases"})
+    assert response.status_code == 200, response.text
+    rows = {row["description"]: row for row in response.json()["tool_calls"][0]["result"]["subscriptions"]}
+    assert rows["Gym"]["price_change_narrative"] is None
+    assert "increased from €10.00 to €13.00" in rows["Netflix"]["price_change_narrative"]

@@ -551,6 +551,10 @@ without an AI model, so other questions are left to Ask on the PC. Offline, no a
 30 seconds and an ended pairing have their own texts. The answer is never stored. Checked
 in `mobile/core/test/askText.test.ts` and in a browser simulation with a real PC sync
 API, not on a phone (NJO-18).
+Since NJO-127 every question that the PC answers without an AI model gets a sentence, also
+budget runway, savings progress, unusual expenses and price changes, which gave raw JSON
+(`tests/test_ask_without_ai.py`). The budget runway counts the same budget and spending as
+the Home page: the overall budget, or the category budgets with only their own spending.
 
 ### NJO-14: action coverage of the savings page
 

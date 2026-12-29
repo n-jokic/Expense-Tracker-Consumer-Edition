@@ -5,7 +5,7 @@ tool answers over the caller's own data. LLM-needing questions return
 requires_local_model=true instead of a slow server round-trip.
 """
 
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -63,6 +63,20 @@ def test_deterministic_spending_answer(client, auth_header, test_user):
     assert tcs and tcs[0]["tool"] == "aggregate_spending"
     res = tcs[0]["result"]
     assert abs(float(res.get("total_eur", 0)) - 50.0) < 0.01 or res, res
+
+
+def test_price_changes_reach_the_phone(client, auth_header, test_user):
+    # With one changed and one stable price, the stable one gave NaN and an error 500 (NJO-127).
+    for index in range(6):
+        for description, amount in (("Gym", 20.0), ("Netflix", 13.0 if index < 3 else 10.0)):
+            add_expense(test_user, {"date": date.today() - timedelta(days=30 * index),
+                                    "category": "Health", "subcategory": "",
+                                    "description": description, "amount": amount,
+                                    "currency": "EUR", "amount_eur": amount, "recurring": False})
+    r = client.post("/api/v2/ask", json={"question": "Subscription price increases"},
+                    headers=auth_header)
+    assert r.status_code == 200, r.text
+    assert "Netflix from €10.00 to €13.00" in r.json()["answer"]
 
 
 def test_proposal_not_executed(client, auth_header, test_user):

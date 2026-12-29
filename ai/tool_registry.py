@@ -303,13 +303,13 @@ def savings_status(user_id: int) -> dict:
 
 @_register("project_savings")
 def project_savings(user_id: int, goal_name: str) -> dict:
-    proj = fq.project_savings_goal(user_id, goal_name)
-    proj = dict(proj)
-    # Make projected_date json-safe
-    if proj.get("projected_date") and hasattr(proj["projected_date"], "isoformat"):
-        proj["projected_date"] = proj["projected_date"].isoformat()
-    proj["_provenance"] = _prov("project_savings", filters={"goal_name": goal_name})
-    return proj
+    goals = fq.project_savings_goals(user_id, goal_name)
+    for goal in goals:  # Make projected_date json-safe
+        if goal["projected_date"]:
+            goal["projected_date"] = goal["projected_date"].isoformat()
+    return {"goals": goals,
+            "_provenance": _prov("project_savings", row_count=len(goals),
+                                 filters={"goal_name": goal_name} if goal_name else {})}
 
 
 @_register("debt_summary")
