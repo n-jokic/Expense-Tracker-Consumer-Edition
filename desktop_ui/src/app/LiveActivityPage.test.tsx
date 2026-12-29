@@ -250,7 +250,8 @@ describe('LiveActivityPage full log form and history', () => {
     const client = pageClient({ deleteExpense: vi.fn().mockResolvedValue(saved) });
     const { rerender } = render(<LiveActivityPage client={client} live csrfToken="csrf-token" focusEntry />);
     const description = await screen.findByLabelText('Description');
-    expect(description).toHaveFocus();
+    // The focus moves in an effect, which can run after the form is found.
+    await waitFor(() => expect(description).toHaveFocus());
     const search = screen.getByLabelText('Search descriptions');
     search.focus();
     fireEvent.click(await screen.findByRole('button', { name: /^Delete Coffee/ }));
