@@ -87,9 +87,10 @@ export function ExpenseHistory({ client, csrfToken, bootstrap, version, onChange
     date: '', description: '', category: '', subcategory: '', amount: '', currency: '', notes: '',
   });
   const title = useRef<HTMLHeadingElement>(null);
-  // After an edit: the row and the rows below it, for the keyboard focus. The
-  // list loads again after a save, so the row can go away after it got the focus.
-  const returnTo = useRef<{ ids: string[]; reloading: HistoryPage | null } | null>(null);
+  // After an edit: the row and the rows below it, for the keyboard focus. After a
+  // delete: only the rows below it. The list loads again after a save, so the row
+  // can go away after it got the focus. `index` is the place of the row on the page.
+  const returnTo = useRef<{ ids: string[]; index: number; reloading: HistoryPage | null } | null>(null);
   // Each write reports its undo token to the page, which then changes `version`.
   const { busy, error, message, run } = usePlanActions('activity', async () => undefined);
   const submitted = useRef<HTMLElement | null>(null);
@@ -125,24 +126,30 @@ export function ExpenseHistory({ client, csrfToken, bootstrap, version, onChange
     if (editing) document.getElementById(`edit-description-${editing.id}`)?.focus();
   }, [editing]);
 
-  useEffect(() => {
-    if (editing || !returnTo.current) return;
-    const { ids, reloading } = returnTo.current;
-    // Only a lost focus: during a slow save the user can move on.
-    if (document.activeElement === document.body) {
-      const id = ids.find((candidate) => page?.items.some((item) => item.id === candidate));
-      (id ? document.getElementById(`edit-button-${id}`) : title.current)?.focus();
-    }
-    if (page !== reloading) returnTo.current = null;
-  }, [editing, page]);
-
-  // A failed save: the button was disabled, and so it lost the focus. It can take
-  // the focus again only after the render that enables it.
+  // A failed save or delete: the button was disabled, and so it lost the focus. It
+  // can take the focus again only after the render that enables it. This effect
+  // comes before the next one, which moves a focus that is still lost.
   useEffect(() => {
     if (busy) return;
     if (error && document.activeElement === document.body) submitted.current?.focus();
     submitted.current = null;
   }, [busy, error]);
+
+  useEffect(() => {
+    if (editing || busy || !returnTo.current) return;
+    const { ids, index, reloading } = returnTo.current;
+    // Only a lost focus: during a slow save the user can move on.
+    if (document.activeElement === document.body) {
+      let id = ids.find((candidate) => page?.items.some((item) => item.id === candidate));
+      if (!id && page && reloading) {
+        // The next row can be on the next page: it comes to this place with the reload.
+        if (page === reloading && page.offset + page.items.length < page.total) return;
+        if (page !== reloading && page.offset === reloading.offset) id = page.items[index]?.id;
+      }
+      (id ? document.getElementById(`edit-button-${id}`) : title.current)?.focus();
+    }
+    if (page !== reloading) returnTo.current = null;
+  }, [editing, page, busy]);
 
   const categories = bootstrap?.taxonomy.categories ?? [];
   const currencies = Object.keys(bootstrap?.rates ?? {}).sort();
@@ -194,7 +201,8 @@ export function ExpenseHistory({ client, csrfToken, bootstrap, version, onChange
 
   /** `reloading` is the list on screen if a save will replace it. */
   function closeEdit(rows: HistoryExpense[], reloading: HistoryPage | null) {
-    returnTo.current = { ids: rows.slice(rows.findIndex((item) => item.id === editing?.id)).map((item) => item.id), reloading };
+    const index = rows.findIndex((item) => item.id === editing?.id);
+    returnTo.current = { ids: rows.slice(index).map((item) => item.id), index, reloading };
     setEditing(null);
   }
 
@@ -222,6 +230,14 @@ export function ExpenseHistory({ client, csrfToken, bootstrap, version, onChange
     const outcome = await change(`update:${editing.id}`, (key) =>
       client.updateExpense(editing.id, body, csrfToken, editing.revision, key));
     if (outcome !== 'failed') closeEdit(rows, page);
+  }
+
+  function deleteRow(index: number, button: HTMLElement) {
+    const item = items[index];
+    submitted.current = button;
+    returnTo.current = { ids: items.slice(index + 1).map(({ id }) => id), index, reloading: page };
+    void change(`delete:${item.id}`, (key) =>
+      client.deleteExpense(item.id, csrfToken as string, item.revision, key));
   }
 
   async function downloadAll() {
@@ -367,8 +383,7 @@ export function ExpenseHistory({ client, csrfToken, bootstrap, version, onChange
                   </button>
                   <button type="button" className="icon-button" disabled={!csrfToken || rowActionsLocked}
                           aria-label={`Delete ${names[index]}`} title="Move to trash"
-                          onClick={() => void change(`delete:${item.id}`, (key) =>
-                            client.deleteExpense(item.id, csrfToken as string, item.revision, key))}>
+                          onClick={(event) => deleteRow(index, event.currentTarget)}>
                     <Trash2 size={15} aria-hidden="true" />
                   </button>
                 </div>

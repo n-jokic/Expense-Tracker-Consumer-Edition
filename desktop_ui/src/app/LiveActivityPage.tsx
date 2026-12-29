@@ -42,6 +42,8 @@ export function LiveActivityPage({ client, live, csrfToken, focusEntry = false }
   focusEntry?: boolean;
 }) {
   const descriptionInput = useRef<HTMLInputElement>(null);
+  const addButton = useRef<HTMLButtonElement>(null);
+  const addResult = useRef<'saved' | 'failed' | null>(null);
   const [activity, setActivity] = useState<ActivityExpenses | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -104,6 +106,16 @@ export function LiveActivityPage({ client, live, csrfToken, focusEntry = false }
     if (loaded && focusEntry && document.activeElement === document.body) descriptionInput.current?.focus();
   }, [loaded, focusEntry]);
 
+  // The button was disabled during the save, and so it lost the focus. Not if the
+  // user has moved on, or saved with Enter in a field.
+  useEffect(() => {
+    if (busy || !addResult.current) return;
+    if (document.activeElement === document.body) {
+      (addResult.current === 'saved' ? descriptionInput : addButton).current?.focus();
+    }
+    addResult.current = null;
+  }, [busy]);
+
   if (!live) return <EmptyState message="Activity is ready for the native session." />;
   if (error && !activity) return <main className="page" id="main-content"><ErrorState message={error} /></main>;
   if (!activity) return <main className="page" id="main-content"><LoadingState message="Loading activity…" /></main>;
@@ -125,6 +137,7 @@ export function LiveActivityPage({ client, live, csrfToken, focusEntry = false }
     setError(null);
     setDuplicate(null);
     setSaved(null);
+    addResult.current = 'failed';
     try {
       const input: ExpenseCreateInput = {
         description: description.trim(), amount: Number(amount), currency, category, subcategory,
@@ -139,6 +152,7 @@ export function LiveActivityPage({ client, live, csrfToken, focusEntry = false }
         client.createExpense(input, csrfToken, operationKey('create')));
       setUndoToken(result.undo_token);
       setSaved(result.message);
+      addResult.current = 'saved';
       releaseOperationKey('create');
       // The fields stay open during the save: text of the next entry must stay.
       setDescription((current) => (current === description ? '' : current));
@@ -330,7 +344,7 @@ export function LiveActivityPage({ client, live, csrfToken, focusEntry = false }
           </label>
         </div>
         <div className="inline-form entry-actions">
-          <button type="submit" disabled={!csrfToken || busy || !description.trim() || !amount}>{busy ? 'Saving…' : 'Add expense'}</button>
+          <button ref={addButton} type="submit" disabled={!csrfToken || busy || !description.trim() || !amount}>{busy ? 'Saving…' : 'Add expense'}</button>
           <button type="button" onClick={() => void suggestCategoryForDescription()} disabled={suggestBusy || !description.trim()} aria-label="Suggest category">
             <Sparkles size={14} aria-hidden="true" />{suggestBusy ? 'Suggesting…' : 'Suggest'}
           </button>
