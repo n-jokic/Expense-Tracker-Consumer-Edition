@@ -611,6 +611,15 @@ budget for it, and says "1 of 12 months has a budget" if some months have none.
 This applies to the budget list, "Budget exceeded" and `plan_progress` (without an
 overall monthly budget). A category without a budget still shows all its spending.
 
+### NJO-91: trip spending and all travel spending
+
+Evidence: `TravelPage.test.tsx`, `desktop_ui/e2e/travel.e2e.ts`. The Travel page
+names two totals. "All travel spending" counts the travel categories in the chosen
+period, with or without a trip. "All trips" is above the trips table, counts each
+expense once and does not follow the period. Without a trip, the page says so and
+offers "Create a trip". Without a budget, it shows "Not set" and no balance. Only
+labels and layout changed, no calculation. Not checked in the real Windows window.
+
 ## Accepted slices (pre-incident; work survives in the restored tree)
 
 Wave 0 audit + ledger (0.3/0.4); S1 golden regen; S2 concurrent-seed race fix
