@@ -1,4 +1,5 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { CalendarDays, Check, Plus, Sparkles } from 'lucide-react';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { EmailCandidates } from './EmailCandidates';
 import { ExpenseHistory } from './ExpenseHistory';
@@ -9,6 +10,8 @@ import {
   type ReceiptAnalyzeResponse, type ReceiptField,
 } from '../api/client';
 import { fromEur } from './money';
+import './activity.css';
+import { coveredDates } from './period';
 
 type ReceiptRowState = { description: string; amount: string; keep: boolean };
 
@@ -31,11 +34,14 @@ function fieldLabel(label: string, field: ReceiptField): string {
   return `${label}: ${value} · ${Math.round(field.confidence * 100)}%`;
 }
 
-export function LiveActivityPage({ client, live, csrfToken }: {
+export function LiveActivityPage({ client, live, csrfToken, focusEntry = false }: {
   client: ApiClient;
   live: boolean;
   csrfToken: string | null;
+  /** The user came here to add an expense. */
+  focusEntry?: boolean;
 }) {
+  const descriptionInput = useRef<HTMLInputElement>(null);
   const [activity, setActivity] = useState<ActivityExpenses | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -47,11 +53,14 @@ export function LiveActivityPage({ client, live, csrfToken }: {
   const [date, setDate] = useState(todayIso());
   const [notes, setNotes] = useState('');
   const [recurring, setRecurring] = useState(false);
+  const [showExtras, setShowExtras] = useState(false);
   const [duplicate, setDuplicate] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
   const [bootstrap, setBootstrap] = useState<Bootstrap | null>(null);
   const [version, setVersion] = useState(0);
   const [undoToken, setUndoToken] = useState<string | null>(null);
+  // Undo and page errors are shown where the last action was made.
+  const [feedbackPlace, setFeedbackPlace] = useState<'form' | 'list'>('form');
   const [suggestion, setSuggestion] = useState<CategorySuggestion | null>(null);
   const [suggestBusy, setSuggestBusy] = useState(false);
   const [receiptFile, setReceiptFile] = useState<File | null>(null);
@@ -89,6 +98,12 @@ export function LiveActivityPage({ client, live, csrfToken }: {
     });
   }, [client, live]);
 
+  const loaded = activity !== null;
+  useEffect(() => {
+    // Not if the user has moved on during the load.
+    if (loaded && focusEntry && document.activeElement === document.body) descriptionInput.current?.focus();
+  }, [loaded, focusEntry]);
+
   if (!live) return <EmptyState message="Activity is ready for the native session." />;
   if (error && !activity) return <main className="page" id="main-content"><ErrorState message={error} /></main>;
   if (!activity) return <main className="page" id="main-content"><LoadingState message="Loading activity…" /></main>;
@@ -101,10 +116,12 @@ export function LiveActivityPage({ client, live, csrfToken }: {
   const categories = bootstrap?.taxonomy.categories ?? [];
   const subcategories = bootstrap?.taxonomy.subcategories[category] ?? [];
   const currencies = Object.keys(bootstrap?.rates ?? {}).sort();
+  const extrasInUse = [subcategory, notes.trim(), recurring].filter(Boolean).length;
 
   async function addExpense(rejectDuplicate: boolean) {
     if (!csrfToken || !description.trim() || !amount) return;
     setBusy(true);
+    setFeedbackPlace('form');
     setError(null);
     setDuplicate(null);
     setSaved(null);
@@ -145,6 +162,7 @@ export function LiveActivityPage({ client, live, csrfToken }: {
   async function suggestCategoryForDescription() {
     if (!description.trim()) return;
     setSuggestBusy(true);
+    setFeedbackPlace('form');
     setError(null);
     try {
       const result = await client.suggestCategory(description.trim());
@@ -242,7 +260,7 @@ export function LiveActivityPage({ client, live, csrfToken }: {
       await refresh();
       releaseOperationKey(scope);
       setUndoToken(null);
-      setSaved(null);
+      setSaved(feedbackPlace === 'form' ? result.message : null);
     } catch (reason) {
       setError(reason instanceof Error ? reason.message : 'Could not undo expense');
     } finally {
@@ -251,35 +269,51 @@ export function LiveActivityPage({ client, live, csrfToken }: {
   }
 
   return (
-    <main className="page" id="main-content">
+    <main className="page activity-page" id="main-content">
       <header className="page-head">
         <h1>Activity</h1>
-        <p className="muted">{activity.period.start} – {activity.period.end_exclusive} · {fromEur(activity.total_eur)} spent</p>
+        <p className="activity-month">
+          <CalendarDays size={16} aria-hidden="true" />
+          <span>{coveredDates(activity.period)}</span>
+          <strong>{fromEur(activity.total_eur)} spent</strong>
+        </p>
       </header>
-      <div className="split">
+      <div className="split activity-split">
       <div className="split-side">
-      <form className="state-card activity-form" aria-label="Add expense" onChange={() => setDuplicate(null)} onSubmit={(event) => { event.preventDefault(); void addExpense(true); }}>
-        <h2>Add expense</h2>
-        <label htmlFor="expense-description">Description</label>
-        <input id="expense-description" value={description} onChange={(event) => { setDescription(event.target.value); setSuggestion(null); }} maxLength={240} required />
-        <div className="inline-form">
-          <div>
+      <form className="state-card activity-form entry-form" aria-label="Add expense" onChange={() => setDuplicate(null)} onSubmit={(event) => { event.preventDefault(); void addExpense(true); }}>
+        <h2><span className="entry-icon"><Plus size={16} aria-hidden="true" /></span>Add expense</h2>
+        <div className="entry-fields">
+          <div className="entry-description">
+            <label htmlFor="expense-description">Description</label>
+            <input id="expense-description" ref={descriptionInput} value={description} onChange={(event) => { setDescription(event.target.value); setSuggestion(null); }} maxLength={240} required />
+          </div>
+          <div className="entry-half entry-amount">
             <label htmlFor="expense-amount">Amount ({currency})</label>
             <input id="expense-amount" type="number" min="0.01" max="1000000" step="0.01" value={amount} onChange={(event) => setAmount(event.target.value)} required />
           </div>
-          <div>
+          <div className="entry-half entry-currency">
             <label htmlFor="expense-currency">Currency</label>
             <select id="expense-currency" value={currency} onChange={(event) => setCurrency(event.target.value)}>
               {withCurrent(currencies, currency).map((option) => <option key={option}>{option}</option>)}
             </select>
           </div>
+          <div className="entry-category">
+            <label htmlFor="expense-category">Category</label>
+            <select id="expense-category" value={category} onChange={(event) => { setCategory(event.target.value); setSubcategory(''); }}>
+              {withCurrent(categories, category).map((option) => <option key={option}>{option}</option>)}
+            </select>
+          </div>
+          <div className="entry-half entry-date">
+            <label htmlFor="expense-date">Date</label>
+            <input id="expense-date" type="date" value={date} onChange={(event) => setDate(event.target.value)} required />
+          </div>
         </div>
-        <label htmlFor="expense-category">Category</label>
-        <select id="expense-category" value={category} onChange={(event) => { setCategory(event.target.value); setSubcategory(''); }}>
-          {withCurrent(categories, category).map((option) => <option key={option}>{option}</option>)}
-        </select>
-        <div className="inline-form">
-          <div>
+        {/* Only the compact layout shows this button; the wide form shows all fields. */}
+        <button type="button" className="entry-more" aria-expanded={showExtras} aria-controls="expense-extras" onClick={() => setShowExtras(!showExtras)}>
+          {showExtras ? 'Fewer details' : `More details${extrasInUse ? ` (${extrasInUse} set)` : ''}`}
+        </button>
+        <div id="expense-extras" className={showExtras ? 'entry-extras' : 'entry-extras entry-extras-closed'}>
+          <div className="entry-half">
             <label htmlFor="expense-subcategory">Subcategory</label>
             <select id="expense-subcategory" value={subcategory} onChange={(event) => setSubcategory(event.target.value)}>
               <option value="">None</option>
@@ -287,19 +321,25 @@ export function LiveActivityPage({ client, live, csrfToken }: {
             </select>
           </div>
           <div>
-            <label htmlFor="expense-date">Date</label>
-            <input id="expense-date" type="date" value={date} onChange={(event) => setDate(event.target.value)} required />
+            <label htmlFor="expense-notes">Notes (optional)</label>
+            <input id="expense-notes" value={notes} onChange={(event) => setNotes(event.target.value)} maxLength={1000} />
           </div>
+          <label>
+            <input type="checkbox" checked={recurring} onChange={(event) => setRecurring(event.target.checked)} />
+            {' '}Also save as recurring template
+          </label>
         </div>
-        <label htmlFor="expense-notes">Notes (optional)</label>
-        <input id="expense-notes" value={notes} onChange={(event) => setNotes(event.target.value)} maxLength={1000} />
-        <label>
-          <input type="checkbox" checked={recurring} onChange={(event) => setRecurring(event.target.checked)} />
-          {' '}Also save as recurring template
-        </label>
-        <div className="inline-form">
+        <div className="inline-form entry-actions">
           <button type="submit" disabled={!csrfToken || busy || !description.trim() || !amount}>{busy ? 'Saving…' : 'Add expense'}</button>
-          <button type="button" onClick={() => void suggestCategoryForDescription()} disabled={suggestBusy || !description.trim()} aria-label="Suggest category">{suggestBusy ? 'Suggesting…' : 'Suggest'}</button>
+          <button type="button" onClick={() => void suggestCategoryForDescription()} disabled={suggestBusy || !description.trim()} aria-label="Suggest category">
+            <Sparkles size={14} aria-hidden="true" />{suggestBusy ? 'Suggesting…' : 'Suggest'}
+          </button>
+        </div>
+        <div className="entry-result">
+          <p role="status" aria-label="Save result">{saved}</p>
+          {feedbackPlace === 'form' && undoToken && (
+            <button type="button" onClick={() => void undoLast()} disabled={busy}>{saved ? 'Undo' : 'Undo previous change'}</button>
+          )}
         </div>
         {suggestion && (
           <p className="muted" role="status">
@@ -314,6 +354,7 @@ export function LiveActivityPage({ client, live, csrfToken }: {
             <button type="button" onClick={() => void addExpense(false)} disabled={busy}>Add it anyway</button>
           </div>
         )}
+        {feedbackPlace === 'form' && error && <ErrorState message={error} />}
       </form>
       <details className="state-card receipt-panel">
         <summary>Scan receipt</summary>
@@ -399,18 +440,25 @@ export function LiveActivityPage({ client, live, csrfToken }: {
       <EmailCandidates client={client} csrfToken={csrfToken} currencies={currencies} onBooked={async (token) => {
         setSaved(null);
         setUndoToken(token);
+        setFeedbackPlace('list');
         await refresh();
       }} />
       </div>
       <div className="split-main">
-      {error && <ErrorState message={error} />}
-      {undoToken && <p className="undo-bar"><span>{saved ?? 'Action saved.'}</span><button type="button" onClick={() => void undoLast()} disabled={busy}>Undo</button></p>}
+      {feedbackPlace === 'list' && error && <ErrorState message={error} />}
+      {feedbackPlace === 'list' && undoToken && (
+        <div className="undo-bar">
+          <span><Check size={16} aria-hidden="true" />Action saved.</span>
+          <button type="button" onClick={() => void undoLast()} disabled={busy}>Undo</button>
+        </div>
+      )}
       <ExpenseHistory
         client={client} csrfToken={csrfToken} bootstrap={bootstrap} version={version}
         onChanged={async (token) => {
           if (token !== undefined) {
             setSaved(null);
             setUndoToken(token);
+            setFeedbackPlace('list');
           }
           await refresh();
         }}

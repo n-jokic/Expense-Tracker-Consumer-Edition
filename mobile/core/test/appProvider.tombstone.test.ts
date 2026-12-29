@@ -6,8 +6,8 @@ import { MemoryStore } from "../../src/store.ts";
 
 test("snapshot merge deletes server tombstones and zero-position holdings", async () => {
   const store = new MemoryStore();
-  await store.addExpense({ id: "exp-deleted", amountEur: 10, currency: "EUR", category: "Food", note: "", createdAt: "2026-01-01" });
-  await store.addExpense({ id: "exp-preserve", amountEur: 10, currency: "EUR", category: "Food", note: "", createdAt: "2026-01-01" });
+  await store.addExpense({ id: "exp-deleted", amountEur: 10, currency: "EUR", category: "Food", description: "", createdAt: "2026-01-01" });
+  await store.addExpense({ id: "exp-preserve", amountEur: 10, currency: "EUR", category: "Food", description: "", createdAt: "2026-01-01" });
   await store.addIncome({ id: "inc-deleted", source: "Salary", amountEur: 10, createdAt: "2026-01-01" });
   await store.addSavings({ id: "sav-deleted", goalName: "Emergency", amountEur: 10, createdAt: "2026-01-01" });
   await store.addAccount({ id: "acct-deleted", goalName: "Emergency", amountEur: 10, status: "active" });

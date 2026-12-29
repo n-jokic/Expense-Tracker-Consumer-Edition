@@ -9,8 +9,8 @@ There are two ways to use it. Both work with one database on your PC:
 
 | Interface | What it is | State |
 |---|---|---|
-| **Desktop app** (React, own window) | Runs on your PC, only for this PC | The main app. The open points are in [IMPLEMENTATION_STATUS.md](./IMPLEMENTATION_STATUS.md) |
-| **Phone app** (Expo/React Native) | Works offline and [syncs with the PC](#phone-sync-api-experimental--exporeact-native-companion) | Experimental, not tested on a physical phone |
+| **Desktop app** (React, own window) | Runs on your PC, only for this PC | The default app. The open points are in [IMPLEMENTATION_STATUS.md](./IMPLEMENTATION_STATUS.md) |
+| **Phone app** (Expo/React Native) | Works offline and [syncs with the PC](#phone-sync-api-experimental--exporeact-native-companion) | Experimental. Pairing and sync worked on one Android phone (2026-12-28); the [full phone test](./IMPLEMENTATION_STATUS.md#android-phone-what-was-checked) is open |
 
 ---
 
@@ -66,8 +66,9 @@ the application package does not remove that database or its backups.
 
 </details>
 
-These releases used Streamlit for the pages. The React desktop app has replaced
-it since ([ADR-035](./DECISIONS.md)).
+The notes above describe those releases, which used Streamlit for the pages. The
+React desktop app has replaced it since ([ADR-035](./DECISIONS.md)). The version
+number is still 1.2.1, and there is no published release of the new app.
 
 Release validation of 1.2.0 (August 2026): the full Python suite passed
 (1,097 tests), `pip-audit` reported no known vulnerabilities in the installed
@@ -301,7 +302,7 @@ own encrypted copy of your entries, works offline, and syncs with the PC:
    the PC.
 2. On the PC, open **Settings**, then **Sync**, and create a pairing code.
 3. On the phone, tap the gear (**Settings**), scan the QR code and tap **Pair with this
-   PC**. Then tap **Pull from PC** to copy your entries.
+   PC**. Then tap **Sync now** to copy your entries.
 
 The sync uses HTTPS with a certificate that the PC makes once (see
 [sync transport](./mobile/sync-transport.md)). The PC pages themselves are only
@@ -1245,8 +1246,10 @@ database and never touch `data/expense_tracker.db`.
 
 Active work is tracked in Linear, not here. The next steps are:
 
-- **Windows package** — a test of the installer (NJO-17).
-- **Phone app** — a test on a physical phone (NJO-18).
+- **Release** — the final check of the installer built from `main` (NJO-19).
+- **Windows app** — a test of backup, restore and upgrade in the installed app
+  (NJO-78).
+- **Phone app** — the full test on a physical phone (NJO-18).
 - **OCR** — an optional document model must first pass the
   [receipt benchmark](./reports/ocr-model-evaluation.md).
 - **LLM ideas (the engine is in place)** — anomaly explanations in words and

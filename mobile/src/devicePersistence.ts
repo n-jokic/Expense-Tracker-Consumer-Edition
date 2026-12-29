@@ -5,8 +5,10 @@ import { openDatabaseAsync } from "expo-sqlite";
 import { type KV, SYNC_TOKEN_KEY } from "./persist";
 import {
   initializeEncryptedDatabase,
+  serializeDatabase,
   SQLiteKV,
   SQLiteStore,
+  type TransactionalDatabase,
 } from "./sqliteStore";
 
 const DATABASE_KEY = "expense_tracker.database_key.v1";
@@ -53,10 +55,11 @@ class DeviceKV implements KV {
 export async function openDevicePersistence(): Promise<{
   store: SQLiteStore;
   kv: KV;
+  db: TransactionalDatabase;
 }> {
   const key = await databaseKey();
-  const db = await openDatabaseAsync("expense-tracker.db");
+  const db = serializeDatabase(await openDatabaseAsync("expense-tracker.db"));
   await initializeEncryptedDatabase(db, key);
   const sqliteKV = new SQLiteKV(db);
-  return { store: new SQLiteStore(db), kv: new DeviceKV(sqliteKV) };
+  return { store: new SQLiteStore(db), kv: new DeviceKV(sqliteKV), db };
 }

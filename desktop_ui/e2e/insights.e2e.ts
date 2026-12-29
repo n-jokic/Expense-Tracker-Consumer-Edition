@@ -31,6 +31,11 @@ test('insights: change the method, try a savings scenario, read the model qualit
   await expect(page.getByText('Change fixed bills: 5%')).toBeVisible();
 
   await expect(page.getByText(/Your biggest spend this month is/)).toBeVisible();
+  await expect(page.getByRole('slider', { name: 'Inspect spending by day' })).toBeVisible();
+  await page.getByRole('button', { name: 'Calendar', exact: true }).click();
+  await expect(page.getByRole('group', { name: /daily spending/ })).toBeVisible();
+  await page.getByRole('button', { name: 'Cumulative', exact: true }).click();
+  await page.getByText(/View all \d+ categor/).click();
   await expect(page.getByRole('table', { name: 'Categories by month' }).getByText('Travel')).toBeVisible();
   await page.getByRole('button', { name: 'Add Travel to recurring bills' }).click();
   await expect(page.getByText('Template saved.')).toBeVisible();
@@ -39,4 +44,24 @@ test('insights: change the method, try a savings scenario, read the model qualit
   await page.getByRole('link', { name: 'Insights', exact: true }).click();
   await expect(page.getByText(/Your fixed costs are/)).toBeVisible();
   if (process.env.E2E_SHOT) await page.screenshot({ path: process.env.E2E_SHOT, fullPage: true });
+});
+
+// NJO-84: 280 against 290 was -3.4% on Insights and -3.5% on Ask.
+test('insights and ask show the same percentage', async ({ page }) => {
+  await page.goto('/#startup_secret=e2e-secret');
+  await page.locator('input[autocomplete="username"]').fill('e2e_compare_user');
+  await page.locator('input[type="password"]').fill('e2e-compare-password-1234');
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
+  await page.getByRole('link', { name: 'Insights', exact: true }).click();
+  await expect(page.getByText('-3.4%', { exact: true })).toBeVisible();
+  await expect(page.getByText('3.4% less', { exact: true })).toBeVisible();
+  await expect(page.getByText(/down 3\.4% vs last month/)).toBeVisible();
+  await page.getByText(/View all \d+ categor/).click();
+  await expect(page.getByRole('table', { name: 'Categories by month' }).getByText('▼ 3.4%')).toBeVisible();
+
+  await page.getByRole('link', { name: 'Ask', exact: true }).click();
+  await page.getByLabel('Your question').fill('Compare this month vs last month');
+  await page.getByRole('button', { name: 'Ask', exact: true }).click();
+  await expect(page.getByText(/difference €-10\.00 \(-3\.4%\)/)).toBeVisible();
 });

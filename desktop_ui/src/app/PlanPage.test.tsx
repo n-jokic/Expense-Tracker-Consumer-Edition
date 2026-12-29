@@ -1,5 +1,7 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render as renderBare, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { ReactElement } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { PlanPage } from './PlanPage';
 import type {
   ApiClient, Bootstrap, PlanBudgetsResponse, PlanResponse,
@@ -7,6 +9,8 @@ import type {
 } from '../api/client';
 
 afterEach(cleanup);
+
+const render = (page: ReactElement) => renderBare(page, { wrapper: MemoryRouter });
 
 const data: PlanResponse = {
   period: { start: '2026-08-01', end_exclusive: '2026-09-01' },
@@ -107,6 +111,19 @@ describe('PlanPage', () => {
     expect(screen.getByRole('status', { name: 'Plan is ready for the next feature slice.' })).toBeInTheDocument();
   });
 
+  it('links to every section, and the savings one also while the savings data cannot load', async () => {
+    const client = baseClient({ savingsGoals: vi.fn().mockRejectedValue(new Error('Savings are offline')) });
+    renderBare(<MemoryRouter initialEntries={['/plan#progress']}><PlanPage client={client} live csrfToken="csrf-token" /></MemoryRouter>);
+    const tools = await screen.findByRole('navigation', { name: 'Planning tools' });
+    for (const link of within(tools).getAllByRole('link')) {
+      const name = link.textContent === 'Manage budgets' ? 'Add or update budget' : link.textContent!;
+      const heading = screen.getByRole('heading', { name, level: 2 });
+      expect(link).toHaveAttribute('href', `/plan#${heading.id.replace('-heading', '')}`);
+    }
+    expect(screen.getByRole('heading', { name: 'Savings progress' })).toHaveFocus();
+    expect(await screen.findByText('Not available, because the savings data could not load.')).toBeInTheDocument();
+  });
+
   it('renders service-backed budgets, goals, and commitments', async () => {
     const client = baseClient({
       recurring: vi.fn().mockResolvedValue({ items: [recurringTemplate], order_revision: 'o1', collapsed_groups: [], layout_revision: 'layout-1' }),
@@ -120,6 +137,69 @@ describe('PlanPage', () => {
     expect(within(savingsTable).getByText('Emergency')).toBeInTheDocument();
     expect(await screen.findByText('Internet')).toBeInTheDocument();
     expect(client.planBudgets).toHaveBeenCalledWith();
+    expect(screen.getByText('1 Aug 2026 – 31 Aug 2026 · planned money and commitments')).toBeInTheDocument();
+  });
+
+  it.each([
+    [100, 0, 'This month, budgeted categories'],
+    [100, 100, 'This month, overall budget'],
+    [0, 0, 'No budget for this month'],
+  ])('names the budget behind "Budget remaining" (%d, overall %d)', async (total, overall, note) => {
+    renderPlanPage(baseClient({
+      plan: vi.fn().mockResolvedValue({ ...data, budget_total_eur: total }),
+      planBudgets: vi.fn().mockResolvedValue({ ...emptyBudgets(), overall_budget_eur: overall }),
+    }));
+    expect(await screen.findByText(note)).toBeInTheDocument();
+  });
+
+  it('shows the inclusive planning period and exact budget rates on both sides of zero', async () => {
+    const client = baseClient({
+      plan: vi.fn().mockResolvedValue({
+        ...data,
+        budgets: [
+          { category: 'Transport', budgeted_eur: 100, actual_eur: 125, remaining_eur: -25, utilization: 1.25 },
+          { category: 'Credit', budgeted_eur: 40, actual_eur: -40, remaining_eur: 80, utilization: -1 },
+          { category: 'Housing', budgeted_eur: 100, actual_eur: 400, remaining_eur: -300, utilization: 4 },
+          { category: 'Food', budgeted_eur: 100, actual_eur: 0, remaining_eur: 100, utilization: 0 },
+          { category: 'Uncapped', budgeted_eur: 0, actual_eur: 10, remaining_eur: -10, utilization: 0 },
+        ],
+      }),
+    });
+    await openPlanPage(client);
+
+    expect(screen.getByText(/1 Aug 2026 – 31 Aug 2026/)).toBeInTheDocument();
+    const chart = within(screen.getByRole('region', { name: 'Budgets' }));
+    const rows = within(chart.getAllByRole('list')[0]).getAllByRole('listitem');
+    expect(rows).toHaveLength(4);
+    expect(rows[0]).toHaveTextContent('Housing400% used');
+    expect(rows[0]).toHaveTextContent('€300.00 over');
+    expect(rows[1]).toHaveTextContent('Transport125% used');
+    expect(rows[2]).toHaveTextContent('Food0% used');
+    expect(rows[3]).toHaveTextContent('Credit100% net credit');
+    expect(rows[3]).toHaveTextContent('-€40.00 net spent');
+    expect(chart.getByText(/Bar lengths are capped at -50% to 200%/)).toBeInTheDocument();
+    expect(chart.getByText('Uncapped')).not.toBeVisible();
+    fireEvent.click(chart.getByText('Show 1 more category'));
+    expect(chart.getByText('Uncapped')).toBeVisible();
+    expect(chart.getByText('No positive limit')).toBeVisible();
+  });
+
+  it('links to existing tools when there are no budgets and explains negative available cash', async () => {
+    const client = baseClient({
+      plan: vi.fn().mockResolvedValue({
+        ...data, budgets: [], budget_total_eur: 0, budget_remaining_eur: 0, unallocated_eur: -75,
+      }),
+    });
+    await openPlanPage(client);
+
+    const chart = within(screen.getByRole('region', { name: 'Budgets' }));
+    expect(chart.getByRole('status', { name: 'No budgets for this period.' })).toBeInTheDocument();
+    expect(chart.getByRole('link', { name: 'Set a category budget' })).toHaveAttribute('href', '/#add-budget');
+    expect(screen.getByText('No budget for this month')).toBeInTheDocument();
+    const allocation = within(screen.getByRole('region', { name: 'Savings allocation' }));
+    expect(await allocation.findByText('€902.50')).toBeInTheDocument();
+    expect(allocation.getByText('Recorded spending and allocations exceed available funds by €75.00.')).toBeInTheDocument();
+    expect(allocation.getByRole('link', { name: 'Manage savings' })).toHaveAttribute('href', '/#savings');
   });
 
   it('lists every budget row with the whole-category marker', async () => {
@@ -593,8 +673,9 @@ describe('PlanPage term deposits', () => {
     expect(screen.getByRole('button', { name: 'Archive CD-12' })).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Edit CD-12' })).toBeInTheDocument();
     // The locked KPI comes straight from the GET payload.
-    expect(screen.getByText('Locked (term)')).toBeInTheDocument();
-    expect(screen.getByText('€402.50')).toBeInTheDocument();
+    const termPanel = within(screen.getByRole('region', { name: 'Term deposits' }));
+    expect(termPanel.getByText('Locked (term)')).toBeInTheDocument();
+    expect(termPanel.getByText('€402.50')).toBeInTheDocument();
   });
 
   it('offers the savings goals as the term funding source', async () => {

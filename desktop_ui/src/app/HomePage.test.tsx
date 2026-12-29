@@ -1,7 +1,7 @@
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { MemoryRouter } from 'react-router-dom';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import type { ApiClient, HomeOverview, HomePresets } from '../api/client';
+import type { ApiClient, HomeOverview, HomePresets, PlanBudgetsResponse } from '../api/client';
 import { HomePage } from './HomePage';
 import { todayIso } from './planActions';
 
@@ -26,6 +26,9 @@ const presets: HomePresets = {
   presets: [{ id: 'coffee', label: 'Coffee', amount: 2.5, currency: 'EUR', category: 'Dining Out', subcategory: '', description: 'Coffee' }],
   revision: 'r1', categories: { 'Dining Out': ['Work Lunch'], Travel: [] }, currencies: ['EUR', 'RSD'],
 };
+const budgets: PlanBudgetsResponse = {
+  rows: [], overall_budget_eur: 0, overall_budget_revision: 'o1', month_spent_eur: 280,
+};
 const ok = { changed: true, revision: 1, affected_ids: [], undo_token: null, message: 'Done.' };
 
 function setup(overrides: Partial<Record<keyof ApiClient, ReturnType<typeof vi.fn>>> = {}) {
@@ -36,6 +39,7 @@ function setup(overrides: Partial<Record<keyof ApiClient, ReturnType<typeof vi.f
     }),
     homeOverview: vi.fn().mockResolvedValue(overview),
     homeLayout: vi.fn().mockResolvedValue({ folded: [], revision: 'l1' }),
+    planBudgets: vi.fn().mockResolvedValue(budgets),
     homePresets: vi.fn().mockResolvedValue(presets),
     homeCharts: vi.fn().mockRejectedValue(new Error('no charts in this test')),
     logPreset: vi.fn().mockResolvedValue({ ...ok, message: 'Coffee logged.' }),
@@ -46,15 +50,104 @@ function setup(overrides: Partial<Record<keyof ApiClient, ReturnType<typeof vi.f
   return client;
 }
 
+/** An answer that the test gives later. */
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason: Error) => void;
+  const promise = new Promise<T>((yes, no) => { resolve = yes; reject = no; });
+  return { promise, resolve, reject };
+}
+function pickYear(year: string) {
+  fireEvent.change(screen.getByLabelText('Period type'), { target: { value: 'year' } });
+  fireEvent.change(screen.getByLabelText('Year'), { target: { value: year } });
+}
+const yearOverview = (year: number, expenses_eur: number): HomeOverview => ({
+  ...overview, expenses_eur, period: { start: `${year}-01-01`, end_exclusive: `${year + 1}-01-01` },
+});
+const household = (year: number, spending_eur: number) => ({
+  period: { start: `${year}-01-01`, end_exclusive: `${year + 1}-01-01` },
+  spending_eur, member_count: 2, category_totals: [], top_expenses: [],
+});
+
 describe('HomePage', () => {
+  it('without a budget, shows the setup link, the real spending and the bills', async () => {
+    setup({ homeOverview: vi.fn().mockResolvedValue({ ...overview, month_plan: { budgets_eur: 0, spent_eur: 0, reserve_eur: 100, unpaid_bills: 1 } }) });
+    expect(await screen.findByText('€280.00 spent this month · bills still to pay €100.00 (1)')).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Set a budget' })).toHaveAttribute('href', '/plan#add-budget');
+    expect(screen.queryByText(/€0.00 of €0.00/)).not.toBeInTheDocument();
+  });
+
+  it('names no categories for an overall budget, or if the budget is unknown', async () => {
+    setup({ planBudgets: vi.fn().mockResolvedValue({ ...budgets, overall_budget_eur: 80 }) });
+    const text = '€40.00 of €80.00 spent · bills still to pay €100.00 (1)';
+    expect(await screen.findByText(text)).toBeInTheDocument();
+    cleanup();
+    setup({ planBudgets: vi.fn().mockRejectedValue(new Error('offline')) });
+    expect(await screen.findByText(text)).toBeInTheDocument();
+    expect(screen.queryByText('offline')).not.toBeInTheDocument();
+  });
+
+  it('keeps the old numbers with their own dates until the new period is loaded', async () => {
+    const slow = deferred<HomeOverview>();
+    const homeOverview = vi.fn().mockImplementation((asked: string) => ({
+      2024: slow.promise, 2025: Promise.resolve(yearOverview(2025, 25)),
+    })[asked] ?? Promise.resolve(overview));
+    setup({ homeOverview });
+    expect(await screen.findByText('1 Sep 2026 – 30 Sep 2026', { selector: '[role=status]' })).toBeInTheDocument();
+    pickYear('2024');
+    expect(await screen.findByText('1 Sep 2026 – 30 Sep 2026 · Loading the chosen period…')).toBeInTheDocument();
+    pickYear('2025');
+    expect(await screen.findByText('1 Jan 2025 – 31 Dec 2025', { selector: '[role=status]' })).toBeInTheDocument();
+    slow.resolve(yearOverview(2024, 24)); // the older request answers last
+    await slow.promise;
+    await new Promise((done) => { setTimeout(done); });
+    expect(screen.getByText('1 Jan 2025 – 31 Dec 2025', { selector: '[role=status]' })).toBeInTheDocument();
+    expect(screen.getByText('€25.00')).toBeInTheDocument();
+    expect(screen.queryByText('€24.00')).not.toBeInTheDocument();
+  });
+
+  it('says that a period failed, and clears the error with the next one', async () => {
+    const homeOverview = vi.fn().mockImplementation((asked: string) => (asked === '2024'
+      ? Promise.reject(new Error('no answer')) : Promise.resolve(asked === '2025' ? yearOverview(2025, 25) : overview)));
+    setup({ homeOverview });
+    await screen.findByText('Upcoming bills');
+    pickYear('2024');
+    expect(await screen.findByText('1 Sep 2026 – 30 Sep 2026 · The chosen period could not be loaded.')).toBeInTheDocument();
+    expect(screen.getByRole('alert', { name: 'no answer' })).toBeInTheDocument();
+    pickYear('2025');
+    expect(await screen.findByText('1 Jan 2025 – 31 Dec 2025', { selector: '[role=status]' })).toBeInTheDocument();
+    expect(screen.queryByRole('alert', { name: 'no answer' })).not.toBeInTheDocument();
+  });
+
+  it('never mixes personal and household answers, and hides the household after a failure', async () => {
+    const personal = deferred<HomeOverview>();
+    const homeOverview = vi.fn().mockImplementation((asked: string) => (asked === '2025' ? personal.promise : Promise.resolve(overview)));
+    const homeHousehold = vi.fn().mockImplementation((asked: string) => (asked === '2025'
+      ? Promise.resolve(household(2025, 75)) : Promise.reject(new Error('You are not in a household.'))));
+    setup({ homeOverview, homeHousehold });
+    await screen.findByText('Upcoming bills');
+    pickYear('2025');
+    fireEvent.click(screen.getByRole('button', { name: 'Household' }));
+    expect(await screen.findByText('€75.00')).toBeInTheDocument();
+    personal.resolve(yearOverview(2025, 25)); // a personal answer after the switch
+    await personal.promise;
+    await new Promise((done) => { setTimeout(done); });
+    expect(screen.getByText('1 Jan 2025 – 31 Dec 2025', { selector: '[role=status]' })).toBeInTheDocument();
+    expect(screen.queryByText('Net worth')).not.toBeInTheDocument();
+    expect(screen.queryByText('€25.00')).not.toBeInTheDocument();
+    pickYear('2024');
+    expect(await screen.findByRole('alert', { name: 'You are not in a household.' })).toBeInTheDocument();
+    expect(screen.queryByText('€75.00')).not.toBeInTheDocument();
+  });
+
   it('shows the numbers of the legacy dashboard', async () => {
     setup();
     expect(await screen.findByText('+100% vs previous period')).toBeInTheDocument();
     expect(screen.getByText('-50% vs previous period')).toBeInTheDocument();
-    for (const text of ['25.0% of income', '€1,200.00', 'Debt-free by 2028-03', '-€300.00', 'Rent',
+    for (const text of ['25.0% of income', '€1,200.00', 'Today · debt-free by 2028-03', '-€300.00', 'Rent',
       'Received €100.00 − spent €60.00 − allocated €30.00 = unallocated €10.00',
-      '€40.00 of €80.00 spent · bills still to pay €100.00 (1)',
-      'Fun money €5.00 of €25.00 · incl. +€5.00 milestone bonus']) {
+      '€40.00 of €80.00 spent in budgeted categories · bills still to pay €100.00 (1)',
+      'Fun money this month €5.00 of €25.00 · incl. +€5.00 milestone bonus']) {
       expect(screen.getByText(text)).toBeInTheDocument();
     }
     expect(screen.getByRole('link', { name: 'Where does my money go?' }))
@@ -113,6 +206,22 @@ describe('HomePage', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Show Recent activity' }));
     await waitFor(() => expect(foldHomePart).toHaveBeenLastCalledWith('dash_recent', false, 'csrf', 'l2', expect.any(String)));
+  });
+
+  it('never shows a zero budget as spending and keeps the dated totals when a new period fails', async () => {
+    const homeOverview = vi.fn().mockResolvedValueOnce({
+      ...overview, month_plan: { budgets_eur: 0, spent_eur: 0, reserve_eur: 12, unpaid_bills: 1 },
+    }).mockRejectedValueOnce(new Error('Could not load the selected month'));
+    setup({ homeOverview });
+    expect(await screen.findByRole('link', { name: 'Set a budget' })).toBeInTheDocument();
+    expect(screen.queryByText(/€0.00 of €0.00/)).not.toBeInTheDocument();
+    expect(screen.getByText('€280.00 spent this month · bills still to pay €12.00 (1)')).toBeInTheDocument();
+    expect(screen.getByText('-50% vs previous period')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Month'), { target: { value: '2024-02' } });
+    expect(screen.getByText('1 Sep 2026 – 30 Sep 2026 · Loading the chosen period…')).toBeInTheDocument();
+    expect(await screen.findByText('Could not load the selected month')).toBeInTheDocument();
+    expect(screen.getByText('1 Sep 2026 – 30 Sep 2026 · The chosen period could not be loaded.')).toBeInTheDocument();
+    expect(screen.getByText('-50% vs previous period')).toBeInTheDocument();
   });
 
   it('switches to the household and back', async () => {

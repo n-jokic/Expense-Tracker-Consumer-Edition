@@ -22,6 +22,7 @@ from __future__ import annotations
 import calendar
 import math
 import re
+from collections import Counter
 from dataclasses import dataclass
 from datetime import date, timedelta
 from decimal import Decimal
@@ -76,6 +77,31 @@ def effective_category_budgets_for_period(budgets: pd.DataFrame,
         for category, value in _effective_category_budgets(rows).items():
             totals[category] = totals.get(category, 0.0) + float(value) * weight
     return totals
+
+
+def _budgeted_months(budgets: pd.DataFrame, period: Period) -> set[tuple[int, int, str]]:
+    """(year, month, category) of each budget in the calendar months of a period."""
+    if budgets is None or budgets.empty:
+        return set()
+    return {(year, month, category) for year, month, _ in month_weights(period)
+            for category, value in _effective_category_budgets(
+                budgets[(budgets["year"] == year) & (budgets["month"] == month)]).items()
+            if value > 0}
+
+
+def expenses_in_budgeted_months(budgets: pd.DataFrame, expenses: pd.DataFrame,
+                                period: Period) -> pd.DataFrame:
+    """The expenses of a period in the months that have a budget for their category.
+
+    A budget covers one month. Without this filter, a year with one budget
+    compares the spending of all months with the budget of one (NJO-124).
+    """
+    frame = _period_frame(expenses, period)
+    if frame is None or frame.empty:
+        return frame
+    budgeted = _budgeted_months(budgets, period)
+    return frame[[key in budgeted for key in zip(
+        frame["date"].dt.year, frame["date"].dt.month, frame["category"])]]
 
 
 def budget_total_and_spent(category_budgets: dict[str, float], expenses: pd.DataFrame,
@@ -211,6 +237,7 @@ class SpendingComparison:
     total_b_eur: float
     difference_eur: float
     change_pct: float | None
+    change_pct_display: float | None
     transactions_a: int
     transactions_b: int
 
@@ -225,6 +252,35 @@ def _in_month(df: pd.DataFrame, start: date, end: date) -> pd.DataFrame:
 
 # ── Re-homed pure analysis (from insights.py) ───────────────────────────────
 
+def daily_spending(user_id: int, through: date) -> dict:
+    """Calendar-day totals for the previous month and this month to date.
+
+    Use the full expense ledger, including refunds, independent of the activity
+    page limit. Only return aggregates. Missing days inside the window are zero.
+    """
+    start = through.replace(day=1)
+    previous = (start - timedelta(days=1)).replace(day=1)
+    frame = db.get_expenses(user_id)
+    days = pd.date_range(previous, through, freq="D")
+    totals = pd.Series(0.0, index=days)
+    if not frame.empty:
+        dates = frame["date"].dt.normalize()
+        window = dates.between(days[0], days[-1])
+        totals = (frame.loc[window, "amount_eur"].groupby(dates[window])
+                  .sum().reindex(days, fill_value=0.0))
+    split = (start - previous).days
+    values = totals.round(2).tolist()
+    return {"through": through, "previous_start": previous,
+            "previous_eur": values[:split], "current_eur": values[split:]}
+
+
+def display_change_pct(current: float, previous: float) -> float:
+    """The percentage change that Insights and Ask show, for a ``previous``
+    that is not zero. Pass unrounded totals: this is the only rounding. An
+    exact half goes to the even digit, as on the phone; + 0.0 removes "-0.0"."""
+    return round((current - previous) / previous * 100, 1) + 0.0
+
+
 def month_over_month(df: pd.DataFrame, col: str, current_year: int, current_month: int) -> dict:
     """Compare current month total vs previous month for the given column."""
     if df.empty or col not in df.columns:
@@ -238,9 +294,9 @@ def month_over_month(df: pd.DataFrame, col: str, current_year: int, current_mont
         change_pct = 100.0 if cur > 0 else 0.0
         trend = "up" if cur > 0 else "same"
     else:
-        change_pct = ((cur - prev) / prev) * 100
+        change_pct = display_change_pct(cur, prev)
         trend = "up" if cur > prev else ("down" if cur < prev else "same")
-    return {"current": cur, "previous": prev, "change_pct": round(change_pct, 1), "trend": trend}
+    return {"current": cur, "previous": prev, "change_pct": change_pct, "trend": trend}
 
 
 def top_category_this_month(expenses_df: pd.DataFrame, year: int, month: int):
@@ -936,13 +992,15 @@ def compare_spending_periods(
     diff = total_a - total_b
     if total_b > 0:
         pct = (diff / total_b) * 100
+        shown_pct = display_change_pct(total_a, total_b)
     else:
-        pct = None
+        pct = shown_pct = None
     return SpendingComparison(period_a=period_a, period_b=period_b,
                               total_a_eur=round(total_a, 2),
                               total_b_eur=round(total_b, 2),
                               difference_eur=round(diff, 2),
                               change_pct=round(pct, 2) if pct is not None else None,
+                              change_pct_display=shown_pct,
                               transactions_a=n_a, transactions_b=n_b)
 
 
@@ -1143,8 +1201,9 @@ def budget_vs_actual_for_period(budgets: pd.DataFrame, expenses: pd.DataFrame,
     """Day-prorated budgets vs period actuals with legacy status semantics.
 
     Budgets come from effective_category_budgets_for_period (day-prorated
-    across partial calendar months, dashboard.py:663); actuals from
-    category_totals_for_period. Status ports dashboard.py:1009-1012: 'over'
+    across partial calendar months, dashboard.py:663). The actual of a
+    budgeted category covers only its months with a budget (budget_months);
+    a category without a budget shows all its spending. Status ports dashboard.py:1009-1012: 'over'
     when actual exceeds a positive budget, 'near' at or above
     NEAR_LIMIT_THRESHOLD (legacy dashboard.py:1011 uses >=), else
     'on_track' (zero-budget categories keep the
@@ -1155,12 +1214,15 @@ def budget_vs_actual_for_period(budgets: pd.DataFrame, expenses: pd.DataFrame,
     they actually have spend. Sorted by category for stable rendering.
     """
     prorated = effective_category_budgets_for_period(budgets, period)
+    budget_months = Counter(category for _, _, category in _budgeted_months(budgets, period))
     actuals = {row["category"]: row["amount_eur"]
                for row in category_totals_for_period(expenses, period)}
+    counted = {row["category"]: row["amount_eur"] for row in category_totals_for_period(
+        expenses_in_budgeted_months(budgets, expenses, period), period)}
     rows = []
     for category in sorted(set(prorated) | {cat for cat, amount in actuals.items() if amount > 0}):
         budget_eur = round(float(prorated.get(category, 0.0)), 2)
-        actual_eur = round(float(actuals.get(category, 0.0)), 2)
+        actual_eur = round(float((counted if budget_eur > 0 else actuals).get(category, 0.0)), 2)
         if budget_eur <= 0 and actual_eur <= 0:
             continue
         ratio = (actual_eur / budget_eur) if budget_eur > 0 else 0.0
@@ -1171,7 +1233,8 @@ def budget_vs_actual_for_period(budgets: pd.DataFrame, expenses: pd.DataFrame,
         else:
             status = "on_track"
         rows.append({"category": category, "budget_eur": budget_eur,
-                     "actual_eur": actual_eur, "status": status})
+                     "actual_eur": actual_eur, "status": status,
+                     "budget_months": budget_months[category]})
     return rows
 
 

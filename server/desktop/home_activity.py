@@ -107,6 +107,7 @@ class BudgetVsActualRow(BaseModel):
     budget_eur: float
     actual_eur: float
     status: Literal["over", "near", "on_track"]
+    budget_months: int
 
 
 class MonthlyTrendPoint(BaseModel):
@@ -225,9 +226,11 @@ def register_home_activity_routes(api, current_user: Callable[..., dict[str, Any
         budgets = finance.budget_vs_actual_for_period(budget_rows, expenses, selected)
         spent = float(finance._sum_col(expenses, "amount_eur"))
         months = sum(weight for _, _, weight in month_weights(selected))
+        overall = float(db.get_settings(uid).get("monthly_budget") or 0.0) * months
         budget, budget_spent = finance.budget_total_and_spent(
-            finance.effective_category_budgets_for_period(budget_rows, selected), expenses,
-            float(db.get_settings(uid).get("monthly_budget") or 0.0) * months)
+            finance.effective_category_budgets_for_period(budget_rows, selected),
+            expenses if overall > 0 else finance.expenses_in_budgeted_months(
+                budget_rows, expenses, selected), overall)
         progress = round(budget_spent / budget, 4) if budget > 0 else 0.0
         attention = [
             AttentionItem(

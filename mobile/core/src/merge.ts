@@ -5,6 +5,7 @@
  * created_at so month filtering matches desktop semantics.
  */
 
+import type { RecurringTemplate } from "./recurring.ts";
 import { planSnapshotMerge, type ChangeInput, type SyncSnapshot } from "./sync.ts";
 
 function str(v: unknown, fallback = ""): string {
@@ -38,16 +39,23 @@ function boundedChecklist(v: unknown): Array<{ text: string; done: boolean }> {
     : [];
 }
 
-export type ExpenseRow = { id: string; amountEur: number; currency: string; category: string; note: string; createdAt: string; tripId: string | null };
+export type ExpenseRow = { id: string; amount: number | null; amountEur: number; currency: string; category: string; subcategory: string | null; description: string; notes: string | null; createdAt: string; tripId: string | null; recTemplateId: string | null; recurring: boolean };
 export function rowToExpense(row: Record<string, unknown>): ExpenseRow {
   return {
     id: str(row.id),
+    amount: nullableNum(row.amount),
     amountEur: num(row.amount_eur),
     currency: str(row.currency, "EUR"),
     category: str(row.category),
-    note: str(row.description),
+    // An empty value on the PC is known to be empty. A missing one is unknown.
+    subcategory: row.subcategory === undefined ? null : str(row.subcategory),
+    description: str(row.description),
+    notes: row.notes === undefined ? null : str(row.notes),
     createdAt: str(row.date ?? row.created_at ?? "").slice(0, 10),
     tripId: nullableStr(row.trip_id),
+    // Like the subcategory: "" is no bill, null is unknown.
+    recTemplateId: row.rec_template_id === undefined ? null : str(row.rec_template_id),
+    recurring: row.recurring === true,
   };
 }
 
@@ -61,14 +69,16 @@ export function rowToIncome(row: Record<string, unknown>): IncomeRow {
   };
 }
 
-export type LoanRow = { id: string; name: string; principalEur: number };
+export type LoanRow = { id: string; name: string; principalEur: number; status: string | null };
 export function rowToLoan(row: Record<string, unknown>): LoanRow {
-  return { id: str(row.id), name: str(row.name), principalEur: num(row.principal_eur) };
+  return { id: str(row.id), name: str(row.name), principalEur: num(row.principal_eur),
+    // The PC reads an empty status as active. A missing one is unknown.
+    status: row.status === undefined ? null : str(row.status, "active") };
 }
 
-export type HoldingRow = { id: string; symbol: string; costEur: number };
+export type HoldingRow = { id: string; symbol: string; costEur: number; quantity: number | null };
 export function rowToHolding(row: Record<string, unknown>): HoldingRow {
-  return { id: str(row.id), symbol: str(row.symbol), costEur: num(row.cost_eur) };
+  return { id: str(row.id), symbol: str(row.symbol), costEur: num(row.cost_eur), quantity: nullableNum(row.quantity) };
 }
 
 /** Mirrors finance.without_term_transfers: a move between a goal and its term
@@ -127,6 +137,24 @@ export function rowToTrip(row: Record<string, unknown>): Trip {
   return { id: str(row.id), name: str(row.name), destination: str(row.destination), startDate: nullableStr(row.start_date), endDate: nullableStr(row.end_date), envelopeEur: num(row.envelope_eur), envelopeAmount: nullableNum(row.envelope_amount), envelopeCurrency: nullableStr(row.envelope_currency), envelopeRate: nullableNum(row.envelope_rate), envelopeRateAt: nullableStr(row.envelope_rate_at), destCurrency: str(row.dest_currency, "EUR"), latitude: nullableNum(row.latitude), longitude: nullableNum(row.longitude), geocodedAt: nullableStr(row.geocoded_at), archivedAt: nullableStr(row.archived_at), deletedAt: nullableStr(row.deleted_at), revision: Math.max(0, Math.trunc(num(row.revision))), participants: boundedParticipants(row.participants_json), checklist: boundedChecklist(row.checklist_json) };
 }
 
+/** A recurring bill of the PC. The phone only reads it. */
+export type RecurringRow = RecurringTemplate & {
+  category: string; amount: number | null; amount_eur: number; currency: string;
+};
+export function rowToRecurring(row: Record<string, unknown>): RecurringRow {
+  return {
+    id: str(row.id),
+    description: str(row.description),
+    category: str(row.category),
+    amount: nullableNum(row.amount),
+    currency: str(row.currency, "EUR"),
+    amount_eur: num(row.amount_eur),
+    active: row.active === true,
+    start_month: nullableStr(row.start_month),
+    due_day: nullableNum(row.due_day),
+  };
+}
+
 export type SnapshotStore = {
   upsertSynced(rows: {
     expenses?: ExpenseRow[];
@@ -135,6 +163,7 @@ export type SnapshotStore = {
     accounts?: TermAccountRow[];
     loans?: LoanRow[];
     holdings?: HoldingRow[];
+    recurring?: RecurringRow[];
   }): Promise<void>;
   deleteExpense(id: string): Promise<void>;
   deleteIncome(id: string): Promise<void>;
@@ -142,6 +171,7 @@ export type SnapshotStore = {
   deleteAccount(id: string): Promise<void>;
   deleteLoan(id: string): Promise<void>;
   deleteHolding(id: string): Promise<void>;
+  deleteRecurring(id: string): Promise<void>;
 };
 
 /** True for a server row, or a queued change, that means "deleted".
@@ -173,8 +203,8 @@ export async function applySnapshotRows(
     (by[p.table] ??= []).push(fields ? { ...p.row, ...fields } : p.row);
   }
   // Deliberate silent drop: `by` collects every snapshot table, but only the
-  // six on-device ledger tables are mapped into upsertSynced. Rows for the
-  // remaining server tables (trips, recurring, dashboards — see the fixture's
+  // six on-device ledger tables and the read-only recurring bills are mapped into
+  // upsertSynced. Rows for the remaining server tables (trips, dashboards — see the fixture's
   // snapshot_tables) are intentionally NOT persisted: the phone keeps no local
   // table for them (trips travel via the outbox push path in pushmap.ts;
   // dashboards stay server-authoritative). Extending SnapshotStore.upsertSynced
@@ -186,6 +216,7 @@ export async function applySnapshotRows(
     accounts: (by.savings_accounts ?? []).map(rowToTermAccount),
     loans: (by.loans ?? []).map(rowToLoan),
     holdings: (by.holdings ?? []).map(rowToHolding),
+    recurring: (by.recurring ?? []).map(rowToRecurring),
   });
   for (const tombstone of tombstones) {
     if (tombstone.table === "expenses") await store.deleteExpense(tombstone.id);
@@ -194,5 +225,6 @@ export async function applySnapshotRows(
     else if (tombstone.table === "savings_accounts") await store.deleteAccount(tombstone.id);
     else if (tombstone.table === "loans") await store.deleteLoan(tombstone.id);
     else if (tombstone.table === "holdings") await store.deleteHolding(tombstone.id);
+    else if (tombstone.table === "recurring") await store.deleteRecurring(tombstone.id);
   }
 }

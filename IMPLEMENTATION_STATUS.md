@@ -10,6 +10,74 @@
 
 Legend: `verified` (runtime evidence) · `partial` (gaps listed) · `unverified` · `missing`
 
+## UI redesign verification (2026-12-29, integrated with restore/main at eb8c4c1)
+
+The desktop shell, Home, Activity, Plan, Wealth, Insights and Settings share
+the updated layout. The daily spending chart uses the read-only authenticated
+`GET /api/web/v1/insights/daily` aggregate. Desktop typecheck and build passed,
+with a bundle size warning. Vitest passed 379 tests and Playwright passed
+54 in an isolated run. The populated desktop
+walkthrough also passed. The focused desktop API, Home and Insights suites
+passed 98 tests. Full backend regression remains unverified on this branch.
+
+Mobile typecheck and all 173 tests passed. The installed x86_64 APK matched
+the release build (SHA-256 `d5f62a97daa7232d28ef478ca5bebc0f00a3c6bf9ba721077d7b31f2cf38d648`).
+Checked all six screens on ExpenseTracker_API_36 (Android 16, Pixel 6)
+with a synthetic offline profile. Verified chart inspection by day and month,
+category drilldown into filtered history, entry navigation, edit
+sheet cancellation and dark Home and Insights. Plan showed €925 liquid plus
+€520 in terms. Wealth included €310 of investments for €1,755 in assets.
+Pairing, live sync, biometric authentication and physical devices were
+outside this visual check. No sync or persistence changes.
+
+Desktop and emulator captures are in [docs/ui-redesign](docs/ui-redesign).
+The integration preserves the upstream period labels, Settings focus behavior,
+mobile currency handling and navigation from Insights to Activity.
+
+## Current state (2026-12-29, commit b31247f)
+
+This section replaces the earlier list of open items. The dated sections below are
+records: their results belong to the commit they name.
+
+- **Default app:** the React desktop app (ADR-034). The Streamlit app is removed on
+  purpose and has no fallback (ADR-035).
+- **`main`:** the owner approved the merge of `restore/main` into `main` on
+  2026-12-28. On 2026-12-29, c5f4143 was merged as faaf4c2 ([PR 74](https://github.com/n-jokic/Expense-Tracker-Consumer-Edition/pull/74)).
+  There is no GitHub release, no new tag and no published installer. A later merge into `main` needs a new approval.
+- **After that merge:** PRs 76 to 83 are only in `restore/main`.
+- **CI for c5f4143:** passed, [Python and desktop](https://github.com/n-jokic/Expense-Tracker-Consumer-Edition/actions/runs/52419227049) and
+  [mobile](https://github.com/n-jokic/Expense-Tracker-Consumer-Edition/actions/runs/52419227023).
+
+These points are open for the release. All other active tasks are in Linear.
+
+| Item | Ticket |
+|---|---|
+| Final release check: build the installer from the version in `main`, then check start, one phone sync and the totals on Windows | NJO-19 |
+| Backup, restore and upgrade in the installed Windows app | NJO-78 |
+| Full test on a physical phone and between two devices | NJO-18 |
+
+### Windows package: what was checked
+
+| Check | Result |
+|---|---|
+| `build_exe.bat` on a Windows PC with Inno Setup 6.7.3 | passed with both smoke checks, and made the installer ([PR 71](https://github.com/n-jokic/Expense-Tracker-Consumer-Edition/pull/71)) |
+| Install and start | the owner reported on 2026-12-28 that both work. The commit and the file hash were not recorded |
+| Backup, restore and upgrade in the installed app | **not checked** (NJO-78). NJO-17 is Done, but it has no result for them |
+| Complete database file after a normal close (NJO-79, [PR 73](https://github.com/n-jokic/Expense-Tracker-Consumer-Edition/pull/73)) | passed on Linux, with a script in place of the window. **Not checked** on Windows. A crash can still leave a `-wal` file |
+
+### Android phone: what was checked
+
+The owner reported two checks on a physical phone, both on 2026-12-28. The phone
+model, the Android version and the file hashes were not recorded.
+
+| Check | Result |
+|---|---|
+| Pair with the QR code and sync over HTTPS, release build with [PR 60](https://github.com/n-jokic/Expense-Tracker-Consumer-Edition/pull/60) | the owner reported that it works (also in [PR 62](https://github.com/n-jokic/Expense-Tracker-Consumer-Edition/pull/62)) |
+| Install and use the redesigned app of [PR 69](https://github.com/n-jokic/Expense-Tracker-Consumer-Edition/pull/69) | the owner reported that it works. No single steps were recorded |
+| The new pairing that [PR 64](https://github.com/n-jokic/Expense-Tracker-Consumer-Edition/pull/64) asks for (NJO-76), and a sync after it | **no recorded result** |
+| Phone changes after PR 69: category budgets (NJO-77), and NJO-83, 85, 86, 93, 94, 96, 97, 102 and 111 | **not checked** on a phone |
+| Encrypted storage and lock after a restart, offline edits, lost connection, conflicts, deletions, equal data on both devices | **not checked** on a phone (NJO-18) |
+
 ## Evidence baseline (2026-12-28, commit 2e49be3)
 
 Run in a new clone on Linux with Python 3.12.3 and Node 26.7.0, with the steps
@@ -31,7 +99,8 @@ CI runs the same suites on Windows for each pull request.
 
 **Not proven here:** `run_server.bat`/`.ps1`, `build_exe.bat`, the installer and
 the desktop window (NJO-17), the Docker setup, a physical phone (NJO-18), and
-real AI, mail, GitHub backup and price services.
+real AI, mail, GitHub backup and price services. Later checks of the Windows app and
+the phone are in "Current state".
 
 ## NJO-15: security and regression check (2026-12-28, commit d0cfeed)
 
@@ -66,23 +135,11 @@ Security checks, with two users and invented data:
 | Phone sync over HTTPS | TLS 1.2 and 1.3 only, no answer over HTTP, the pairing code carries the fingerprint of the served certificate |
 
 Fixed during this check: PRs 41, 42, 43, 47, 50 and 59. No Critical or Required
-finding is open. NJO-76 (Optional) is open.
+finding is open. NJO-76 (Optional) is open. (Later: fixed by [PR 64](https://github.com/n-jokic/Expense-Tracker-Consumer-Edition/pull/64).)
 
 Not checked: a physical phone (NJO-18), the Windows package (NJO-17), and real
-AI, mail, GitHub backup and price services.
-
-## Open items
-
-The Streamlit app is removed (ADR-035, section "Removal of the Streamlit app"). These points are open:
-
-| Item | Ticket |
-|---|---|
-| Token of a phone that was paired before HTTPS sync | NJO-76 |
-| HTTPS phone sync: test on a physical phone (new build, new pairing) | NJO-18 |
-| Agent instruction files describe the app of August 2026 | NJO-63 |
-| Windows package, upgrade and recovery | NJO-17 |
-| Physical phone | NJO-18 |
-| The release decision | NJO-19 |
+AI, mail, GitHub backup and price services. Later checks of the Windows app and the
+phone are in "Current state".
 
 ## Earlier baseline (2026-09-08, post-restoration)
 
@@ -123,7 +180,7 @@ was then opened with `launcher.py`: all rows and settings are equal, the key and
 certificate are the same files, and the folded parts of Home, the category order of the
 bills, the one-tap buttons and the allocation rules still apply. Its phone must pair
 once more (NJO-76). The desktop window on Windows, `run_server.bat` and the package are
-not proven (NJO-17).
+not proven (NJO-17). For later checks on Windows, see "Current state".
 
 ## Parity ledger (legacy Streamlit → new frontend)
 
@@ -269,7 +326,7 @@ provider, not with a real key.
 | AI summary of the month | yes, after a click on a button, with a notice of what the provider gets (legacy: sent each time the page opens) |
 | Anomaly scan with severity and reasons | yes. The multiple of the category median is part of the reasons |
 | Subscription watch, add one to the recurring bills | yes |
-| Month-over-month by category | yes |
+| Month-over-month by category | yes. Insights and Ask show one percentage, rounded once to one decimal, and none when the earlier total is not above zero (NJO-84, `tests/test_ask_without_ai.py`) |
 
 ### NJO-47: action coverage of the forecast page
 
@@ -401,6 +458,79 @@ the phone with every sync, read-only, so its Home shows the same "Left to spend"
 as the PC, and its Plan lists the budgets of the month. The new phone
 screens were checked in a browser with invented data. Nikita installed the
 Android build on 2026-12-28 and reported that it works.
+Since NJO-85 the expense form on the phone shows the day it will save: the local
+day in the current month, and a day that the user must choose in another month.
+Income and savings moves still get the UTC day. Checked in a browser simulation
+with a real PC sync API, not on a phone (NJO-18).
+Since NJO-86 the phone finds expenses in its own ledger, offline: a search in the
+note and category, a category filter, and one month or all months. A tap on an
+expense on Home or Activity opens the edit sheet over that screen. There is no
+currency filter yet. Checked in a browser simulation, not on a phone (NJO-18).
+Since NJO-93 the phone shows the sync state on Home, and on Activity when there is
+something to do: changes that are not sent, entries that the PC refused, conflicts,
+a failed sync and an old last sync. Settings has one button, "Sync now", and lists
+what it sends. A refused entry opens in the edit sheet from Settings. Checked in a
+browser simulation with a real PC sync API, not on a phone (NJO-18).
+Since NJO-96 an expense on the phone has a description, notes and a subcategory of
+the PC's list. Before, the phone had one "note", which is the description on the PC.
+The first sync after the update gets all entries once, because the stored expenses
+have no notes. Until then the edit sheet says so and does not offer these two
+fields. The update of an old phone database was checked in a browser simulation
+with the version before and a real PC sync API, not on a phone (NJO-18).
+Since NJO-97 the phone shows amounts in the display currency of the PC, with the
+rate of the last sync and the number format of the PC. Only the shown text is
+converted: stored and queued amounts do not change. `GET /api/v2/bootstrap` also sends `rates_updated_at`. The phone warns when
+the rate is more than 7 days old or has no date, and shows EUR with a warning when
+there is no usable rate. Checked in a browser simulation with a real PC sync API,
+not on a phone (NJO-18).
+Since NJO-102 an expense on the phone has its original amount and currency, in the
+form and in the edit sheet. The other entries are still typed in EUR. The phone
+shows an estimate in EUR with the rate and its day; the PC calculates the final
+value, and Settings says when it differs. Without a rate the phone saves nothing
+and keeps the draft, also after a restart. An expense in the display currency shows
+the typed amount, as on the PC. A repeated change with the same amount and currency
+keeps its EUR value on the PC when the rate has changed. Checked in a browser
+simulation with a real PC sync API and a phone database of the version before, not
+on a phone (NJO-18).
+Since NJO-119 the phone gets the open conflicts with every sync and stores them in
+its encrypted database, so they stay after a restart or a lock, also offline. A
+choice on the phone also starts a sync, so the phone shows the chosen
+version at once. Checked in a browser simulation with a real PC sync API, not on a
+phone (NJO-18).
+Since NJO-110 the edit sheet on the phone has the visible labels and the amount
+rules of the entry form. A wrong amount is not saved, and the sheet stays open and
+says why. An amount that the user did not change keeps its exact stored value.
+Checked in a browser simulation with a real PC sync API, not on a phone (NJO-18).
+Since NJO-94 Plan on the phone shows the category budgets of every month that has
+one, read-only and offline, with the budgets of subcategories. It has different
+texts for no pairing, no data yet, a PC app that sends no budgets and an empty
+month, and shows the time of the last refresh. The PC keeps no history of the
+overall budget, so the phone shows it only for the current month. The spending of a
+subcategory is shown only if the phone knows the subcategory of every expense in that
+category and month. Checked in a browser simulation with a real PC sync API, not on a
+phone (NJO-18).
+Since NJO-95 Insights on the phone compares the spending of a chosen month with the
+month before, in total and for each category, offline and without a model. The
+percentage follows the rule of the PC (NJO-84): rounded once, and none when the
+earlier total is not above zero. Without expenses in the month before it says so. A
+tap on a category opens its expenses of that month in Activity. Checked in
+`mobile/core/test/monthComparison.test.ts` and in a browser simulation with a real PC
+sync API, not on a phone (NJO-18).
+Since NJO-103 a tap on a row in Wealth on the phone opens read-only details: what the
+amount is, active or closed, the units of a holding, and where the values come from.
+The phone stores the units and the loan status for this, only for reading. A holding
+also opens the edit sheet of Activity, which changes only its symbol or deletes it.
+Term deposits and loans have no edit button there: the check of the term rules is
+still open (NJO-18, S3), and the loan editor changes the principal. The details name
+the place on the PC instead. The editors in Activity did not change. Checked in
+`mobile/core/test/wealthDetails.test.ts` and in a browser simulation with a real PC
+sync API, not on a phone (NJO-18).
+Since NJO-105 Plan on the phone shows the recurring bills of the current month,
+read-only and offline: overdue, due, logged, or not started yet. The states follow the
+rules of the PC, checked against states recorded from the PC code
+(`protocol/golden/recurring.json`, `mobile/core/test/recurringBills.test.ts`). A bill
+that was removed on the PC is left out. Logging and changing a bill stay on the PC.
+Checked in a browser simulation with a real PC sync API, not on a phone (NJO-18).
 
 ### NJO-14: action coverage of the savings page
 
@@ -433,7 +563,7 @@ Evidence: `tests/test_desktop_ask.py`, `AskPage.test.tsx`, browser run
 | Chart of the answer | yes, from the rows of the tool, checked by `ai/charts.py` |
 | Save the chart | yes, the same three charts as before; it appears on Home |
 | Chat history, clear chat | yes. It lives until sign-out and is never stored. A model gets the last 4 messages, redacted first |
-| Sources with transactions and raw result, budget proposal | yes |
+| Sources with transactions and raw result, budget proposal | yes. The newest answer or error is directly under the question; earlier messages and the suggestions are closed after the first answer (NJO-82) |
 | Let the model add an expense, income or recurring bill, and change or delete an expense or recurring bill | yes, approved by the owner on 2026-12-28. The model only offers the change (`ai/changes.py`). A card shows the values, and the Confirm button sends it to the endpoint of the normal form, with an Idempotency-Key and, for an edit or a delete, the revision. The old page saves an entry up to the threshold without a question; desktop always asks. If the model answers about a change without an offer, the answer starts with "No entry was changed." |
 | Undo | yes for expenses. Income and recurring bills can be changed on their own pages |
 | Let the model link a planned purchase to a goal | no. No tool shows the purchases to the model, so it could not name one on the old page either. The Plan page has this link |
@@ -465,6 +595,8 @@ converts them for display on every page, with the rates of `GET /bootstrap`
 and the rounding of the legacy `fmt` (`ui/formatting.py`). A record in another
 currency shows the typed amount in brackets. If the typed currency is the
 display currency, only the typed amount is shown, as in legacy `fmt_row`.
+Since NJO-121 an open page is drawn again when the display currency changes, so a
+page opened while Settings still saves shows the new currency when the save ends.
 
 These stay in EUR and say so: input fields for EUR values, the "In EUR" column
 of the import preview, the budget proposal on Ask, setup, error messages of the
@@ -496,6 +628,74 @@ If-Match (428 without it, 409 when stale).
 | Download expenses.xlsx | yes, the `expenses` file of the Settings export. It also holds the trashed rows, marked in `is_deleted` |
 | Paste an order email and book or discard each item | yes, with a currency per item; legacy books every amount as EUR |
 | Fetch unseen emails from the inbox | yes. An email is marked as read only after each of its items is booked or discarded, or if it has none; legacy marks it at once and can lose it |
+
+In a window of 992 px or less (the default is 960), the main fields are one row
+above the history, and subcategory, notes and the recurring choice are under
+"More details" (NJO-81, `desktop_ui/e2e/activity-compact.e2e.ts`).
+
+Keyboard focus (NJO-89, `desktop_ui/e2e/activity-focus.e2e.ts`): the "Add
+expense" link of the menu goes to Description; other navigation, Back and a
+refresh do not move the focus. Edit goes to the first field. Save and Cancel go
+back to the row, or to the next row or the history title if the row is gone.
+
+### NJO-90: dates and budgets behind the desktop totals
+
+Evidence: `HomePage.test.tsx`, `period.test.ts`, `desktop_ui/e2e/home.e2e.ts`.
+Home now starts with the totals of the chosen period and its first and last day;
+"Left to spend this month" comes after them. While a new period loads, or if it
+fails, the old numbers keep their own dates. Without a budget, Home shows the real
+spending of the month and the setup link. With category budgets only, it says
+that the spending is in the budgeted categories. Activity, Plan and Insights show
+the last day that is included. No calculation changed. Not checked in the real
+Windows window.
+
+### NJO-124: budgets of a longer period on Home
+
+Evidence: `tests/test_desktop_home_activity.py`, `HomeCharts.test.tsx`. For a
+category with a budget, Home counts only the spending in the months that have a
+budget for it, and says "1 of 12 months has a budget" if some months have none.
+This applies to the budget list, "Budget exceeded" and `plan_progress` (without an
+overall monthly budget). A category without a budget still shows all its spending.
+
+### NJO-91: trip spending and all travel spending
+
+Evidence: `TravelPage.test.tsx`, `desktop_ui/e2e/travel.e2e.ts`. The Travel page
+names two totals. "All travel spending" counts the travel categories in the chosen
+period, with or without a trip. "All trips" is above the trips table, counts each
+expense once and does not follow the period. Without a trip, the page says so and
+offers "Create a trip". Without a budget, it shows "Not set" and no balance. Only
+labels and layout changed, no calculation. Not checked in the real Windows window.
+
+### NJO-92: links to the sections of Settings
+
+Evidence: `SettingsPage.test.tsx`, `desktop_ui/e2e/settings-sections.e2e.ts`. Settings
+has a list of links to its sections, and each section has its own address, for
+example `/settings#ai`. The link "AI and model settings" on Home uses it. A link, a
+refresh, Back or Forward to such an address shows the section and moves the focus to
+its heading. The section stays in view while other sections load, until the user does
+something. A link opens no form and starts no pairing. Not checked in the real
+Windows window.
+
+### NJO-98: links to the sections of Plan, Income and Insights
+
+Evidence: `PlanPage.test.tsx`, `desktop_ui/e2e/plan-sections.e2e.ts`. The row "Planning
+tools" uses the same links as Settings (NJO-92), for example `/plan#recurring`. They
+replace the `#plan-...` addresses of the redesign, which stopped too early while the
+page still loaded. "Debt", "Recurring / month" and "Manage savings" open their section,
+and "Set a budget" on Home opens the budget form. Back returns the focus to the link
+that was used. Only links, headings and layout changed, no calculation. Not checked in
+the real Windows window.
+
+Income (`IncomePage.test.tsx`, `desktop_ui/e2e/income-sections.e2e.ts`) has the same
+list, for example `/income#history`. "Income in this month" and "Fixed salary" open
+their section. "Raises" has no link, because it is directly under the fixed salary.
+Not checked in the real Windows window.
+
+Insights (`InsightsPage.test.tsx`, `desktop_ui/e2e/insights-sections.e2e.ts`) has the
+same list, for example `/insights#forecast`. "Next month forecast" opens the prediction
+by category. The savings scenario is always on the page and says if the forecast is
+missing. "Spending pace" has no link, because it is always first, and "In short" has
+none, because it is not always on the page. Not checked in the real Windows window.
 
 ## Accepted slices (pre-incident; work survives in the restored tree)
 

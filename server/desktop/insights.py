@@ -33,6 +33,15 @@ class TrendResponse(BaseModel):
     direction: str = Field(max_length=8)
 
 
+class DailySpendingResponse(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    through: Date
+    previous_start: Date
+    previous_eur: list[float] = Field(min_length=28, max_length=31)
+    current_eur: list[float] = Field(min_length=1, max_length=31)
+
+
 class CategoryInsight(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -354,6 +363,11 @@ def register_insights_routes(api, current_user: Callable[..., dict[str, Any]],
             forecast_depth=_forecast_depth(uid),
             subscriptions=_subscriptions(uid, limit),
         )
+
+    @router.get("/insights/daily", response_model=DailySpendingResponse,
+                responses=_ERROR_RESPONSES)
+    def daily(user: dict[str, Any] = Depends(current_user)) -> DailySpendingResponse:
+        return DailySpendingResponse(**finance.daily_spending(int(user["user_id"]), Date.today()))
 
     @router.get("/insights/cycle",
                 response_model=ForecastDepthResponse | None,

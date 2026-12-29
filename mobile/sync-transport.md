@@ -72,10 +72,44 @@ Status: **normative** for the phone client and the desktop API.
    (`bootstrap.taxonomy.categories`). It is free text only before the first pairing.
 10. The category budgets come with every sync in `bootstrap.budgets`, as the
    PC's full list. The phone only reads them; they change on the PC. An older PC
-   sends no list, and the phone then behaves as if no category budget exists. An
-   older phone ignores the list.
+   sends no list. The phone then counts no category budget, and Plan says that the
+   PC app is too old, which is not the same as an empty list. An older phone ignores
+   the list.
 11. An entry that the PC rejects stays queued. The app shows it with the reason
    until the user corrects it.
+12. A new entry and its queued change are stored in one database transaction, and
+   a sync can send the change only after the commit. If the save fails, the PC gets
+   nothing, so a second try cannot create a second entry.
+13. The phone stores the notes and the subcategory of an expense since NJO-96. For a
+   row from before that, both are unknown (`NULL`), which is not the same as empty.
+   The phone never sends an unknown value. While such a row exists, the phone sends
+   `since: 1970-01-01T00:00:00` to get everything once; queued edits keep their
+   `base`, so the conflict check does not change. What is still unknown after a
+   complete snapshot is not on the PC, and becomes empty.
+14. A changed subcategory is sent with its category, because the PC clears the
+   subcategory when only the category arrives.
+15. The phone stores the original amount and currency of an expense since NJO-102. An
+   edit of either sends `amount`, `currency` and `amount_eur` together. `amount_eur` is
+   the estimate of the phone; the PC calculates it again with its own rate. An edit of
+   another field sends none of the three, so the EUR value stays.
+16. For an expense from before that, not in EUR, the original amount is unknown (`NULL`).
+   It is not sent and cannot be edited, and the phone asks for everything as in 13.
+17. If the phone has no rate for the currency, it saves and queues nothing. It never
+   guesses a rate.
+18. When a change repeats the amount and the currency that the PC already has, the PC
+   keeps the stored `amount_eur`. So a retry after a rate change gives no new value and
+   no conflict. A PC version before NJO-102 can record a conflict in this case.
+19. At the end of every sync the phone gets the open conflicts
+   (`GET /api/v2/conflicts?resolved=false`, at most 100) and stores the list. It shows
+   the stored list after a restart or a lock. A new pairing clears it, because the ids
+   belong to the PC. After a choice the phone does a normal sync at once: the queue
+   first, because the cursor must not pass a PC change of an entry whose edit still
+   waits. A choice that was already made on the PC changes nothing there.
+20. The phone stores the recurring bills of the PC since NJO-105, only for reading: it
+   never sends one. The PC sends all of them in every sync, with a delete marker for a
+   deleted one. The phone also stores `rec_template_id` and `recurring` of an expense, to
+   know which bills are logged, and never sends them. For an expense from before that the
+   link is unknown (`NULL`), and the phone asks for everything once, as in 13.
 
 ## Unknown fields
 

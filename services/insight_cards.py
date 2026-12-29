@@ -44,13 +44,16 @@ def insight_cards(expenses_df: pd.DataFrame, income_df: pd.DataFrame,
         cur_str  = money(mom["current"])
         prev_str = money(mom["previous"])
         pct      = abs(mom["change_pct"])
-        if mom["trend"] == "up":
+        if mom["trend"] != "same" and mom["previous"] <= 0:
+            cards.append(("info", f"You've spent **{cur_str}** this month. Last month's "
+                          f"total was {prev_str}, so there is no percentage to compare."))
+        elif mom["trend"] == "up":
             cards.append(("warning", f"You've spent **{cur_str}** this month — "
-                          f"**{pct:.0f}% more** than last month ({prev_str}). "
+                          f"**{pct:.1f}% more** than last month ({prev_str}). "
                           f"Consider reviewing your recent expenses."))
         elif mom["trend"] == "down":
             cards.append(("success", f"Great news! You've spent **{cur_str}** this month — "
-                          f"**{pct:.0f}% less** than last month ({prev_str}). Keep it up!"))
+                          f"**{pct:.1f}% less** than last month ({prev_str}). Keep it up!"))
         else:
             cards.append(("info", f"Your spending this month (**{cur_str}**) "
                           f"is about the same as last month ({prev_str})."))
@@ -62,10 +65,14 @@ def insight_cards(expenses_df: pd.DataFrame, income_df: pd.DataFrame,
         cat_mom = month_over_month(
             expenses_df[expenses_df["category"] == cat], "amount_eur", year, month
         )
-        direction = f"up {cat_mom['change_pct']:.0f}%" if cat_mom["trend"] == "up" \
-                    else (f"down {abs(cat_mom['change_pct']):.0f}%" if cat_mom["trend"] == "down" else "steady")
+        if cat_mom["trend"] == "same":
+            change = "steady vs last month"
+        elif cat_mom["previous"] <= 0:
+            change = f"last month it was {money(cat_mom['previous'])}"
+        else:
+            change = f"{cat_mom['trend']} {abs(cat_mom['change_pct']):.1f}% vs last month"
         cards.append(("info", f"Your biggest spend this month is **{cat}** "
-                     f"at **{money(amt)}** — {direction} vs last month."))
+                     f"at **{money(amt)}** — {change}."))
 
     # ── Insight 3: Unusual expenses ───────────────────────────────────────────
     # research.md M2: one ML anomaly definition everywhere; the caller passes it.

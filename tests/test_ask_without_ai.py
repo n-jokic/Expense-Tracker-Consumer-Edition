@@ -2,11 +2,14 @@
 
 from datetime import date, timedelta
 
+import pandas as pd
 import pytest
 
 import db
 from ai.orchestrator import try_deterministic
 from ai.router import fast_route, infer_deterministic_args
+from ai.tool_registry import TOOLS
+from services.finance_queries import month_over_month
 from services.insight_cards import insight_cards
 
 
@@ -88,8 +91,6 @@ def test_a_price_is_asked_for(user):
 
 
 def test_a_goal_without_a_target_is_not_reached(user):
-    import pandas as pd
-
     def goal(name, target):
         db.add_savings(user, {"date": date.today(), "goal_name": name, "deposited": 50.0,
                               "deposited_eur": 50.0, "target": target, "target_eur": target,
@@ -159,6 +160,61 @@ def test_the_answer_names_the_compared_periods(user):
     _spend(user, "Rent", 800.0, "Housing & Utilities", day=date(2025, 6, 1))
     answer = _answer(user, "Compare my grocery spending June 2024 vs June 2025")
     assert "€30.00 (2024-06-01 to before 2024-07-01) vs €45.00 (2025-06-01 to before 2025-07-01)" in answer
+
+
+# (current, previous, percentage). NJO-84: rounded once from the exact totals.
+@pytest.mark.parametrize("current, previous, shown", [
+    (280.0, 290.0, "-3.4%"),       # -3.448: -3.5 when -3.45 is rounded again
+    (290.0, 280.0, "3.6%"),        # 3.571
+    (1034.6, 1000.0, "3.5%"),      # 3.46: "4%" when 3.5 is rounded again
+    (100.0, 100.0, "0.0%"),
+    (99.99, 100.0, "0.0%"),        # not "-0.0%"
+    (1002.5, 1000.0, "0.2%"),      # an exact half goes to the even digit
+    (1007.5, 1000.0, "0.8%"),
+    (0.0, 50.0, "-100.0%"),
+    (50.0, 0.0, None),             # no percentage of zero
+    (0.0, 0.0, None),
+])
+def test_insights_and_ask_show_the_same_percentage(user, current, previous, shown):
+    today = date.today()
+    last_month = today.replace(day=1) - timedelta(days=1)
+    _spend(user, "Rent", 1.0, "Housing & Utilities", day=date(2020, 1, 1))
+    for amount, day in ((current, today), (previous, last_month)):
+        if amount:
+            _spend(user, "Lidl", amount, day=day)
+    expenses = db.get_expenses(user)
+    insights = month_over_month(expenses, "amount_eur", today.year, today.month)
+    answer = _answer(user, "Compare this month vs last month")
+    difference = f"difference €{current - previous:.2f}"
+    cards = [text for _, text in insight_cards(
+        expenses, pd.DataFrame(), pd.DataFrame(), {}, None, None,
+        pd.DataFrame(), "€{:.2f}".format)]
+    if shown is None:
+        assert f"{difference}. Based on" in answer
+        assert not any("%" in text for text in cards)
+        return
+    assert f"{difference} ({shown}). Based on" in answer
+    assert f"{insights['change_pct']:.1f}%" == shown
+    if current != previous:
+        more = "more" if current > previous else "less"
+        assert f"**{shown.strip('-')} {more}** than last month" in cards[0]
+    if current and current != previous:
+        up = "up" if current > previous else "down"
+        assert f"{up} {shown.strip('-')} vs last month" in cards[1]
+
+
+def test_a_comparison_keeps_its_order_and_its_exact_values(user):
+    _spend(user, "Lidl", 290.0, day=date(2025, 5, 3))
+    _spend(user, "Lidl", 280.0, day=date(2025, 6, 3))
+    may, june = ("2025-05-01", "2025-06-01"), ("2025-06-01", "2025-07-01")
+    down = TOOLS["compare_periods"](user, *june, *may)
+    assert (down["total_eur"], down["previous_eur"], down["difference_eur"],
+            down["change_pct"], down["change_pct_display"]) == (280.0, 290.0, -10.0, -3.45, -3.4)
+    assert down["_provenance"]["currency_basis"] == "EUR"
+    assert down["_provenance"]["period"] == "2025-06-01..2025-07-01"
+    assert "€-10.00 (-3.4%)" in _answer(user, "Compare June 2025 vs May 2025")
+    # The first period of the question stays first.
+    assert "€10.00 (3.6%)" in _answer(user, "Compare May 2025 vs June 2025")
 
 
 def test_a_purchase_names_its_month_and_refuses_a_future_one(user):

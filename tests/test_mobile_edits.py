@@ -13,7 +13,8 @@ from fastapi.testclient import TestClient
 import api
 from auth import hash_password
 from db import (add_trip, complete_pairing, create_pairing_device, create_user,
-                delete_user_account, get_session, get_user_by_username, init_db,
+                delete_user_account, get_session, get_sync_conflicts,
+                get_user_by_username, init_db,
                 save_settings, username_exists)
 from sync_core import SYNC_MODELS, apply_changes
 
@@ -89,3 +90,64 @@ def test_retried_offline_create_with_edits_makes_one_row(phone):
     assert created["description"] == "edited" and created["amount"] == 12
     with get_session() as s:
         assert s.query(SYNC_MODELS["expenses"]).filter_by(user_id=uid).count() == 1
+
+
+@pytest.mark.parametrize("day", ["2026-02-28", "2028-02-29", "2026-03-29",
+                                 "2026-12-31", "2027-01-01"])
+def test_expense_day_from_the_phone_survives_a_round_trip_and_a_label_edit(phone, day):
+    _uid, sync = phone
+    change = {"table": "expenses", "id": "dated-1", "fields": {
+        "date": day, "category": "Groceries", "subcategory": "",
+        "description": "a", "amount": 12, "currency": "EUR",
+        "amount_eur": 12, "is_deleted": False}}
+    edit = {"table": "expenses", "id": "dated-1", "fields": {"description": "b"}}
+    for sent, text in ((change, "a"), (edit, "b")):
+        sync(sent)
+        rows = [r for r in sync()["snapshot"]["expenses"] if r["id"] == "dated-1"]
+        assert [(r["date"][:10], r["description"]) for r in rows] == [(day, text)]
+
+
+def test_foreign_expense_keeps_its_value_when_a_retry_meets_a_new_rate(phone):
+    uid, sync = phone
+    create = {"table": "expenses", "id": "usd-1", "fields": {
+        "date": "2026-01-10", "category": "Groceries", "subcategory": "",
+        "description": "a", "amount": 100, "currency": "USD",
+        "amount_eur": 92.5926, "is_deleted": False, "x_later": 1}}
+    sync(create)
+    created = _row(uid, "expenses", "usd-1")
+    # The PC does not use the estimate of the phone.
+    assert (created["amount"], created["currency"], created["amount_eur"]) == (100, "USD", 80)
+
+    save_settings(uid, {"currency_rates": {"USD": 1.6}})
+    sync(create)  # the first response was lost
+    assert _row(uid, "expenses", "usd-1") == created
+    sync({"table": "expenses", "id": "usd-1", "fields": {"description": "b"}})
+    assert _row(uid, "expenses", "usd-1") == {**created, "description": "b"}
+
+    amount = {"table": "expenses", "id": "usd-1", "fields": {
+        "amount": 160, "currency": "USD", "amount_eur": 128}}
+    for _ in range(2):  # a new amount gets the rate of today, once
+        rows = {r["id"]: r for r in sync(amount)["snapshot"]["expenses"]}
+        assert rows["usd-1"]["amount_eur"] == 100 and rows["usd-1"]["x_later"] == 1
+        save_settings(uid, {"currency_rates": {"USD": 2}})
+
+
+def test_repeated_foreign_create_is_no_conflict_after_a_rate_change(phone):
+    """The row is newer than the cursor of the phone, so its values are compared."""
+    uid, _sync = phone
+    create = {"table": "expenses", "id": "usd-2", "base": "2020-01-01T00:00:00", "fields": {
+        "date": "2026-01-10", "category": "Groceries", "amount": 100,
+        "currency": "USD", "amount_eur": 92.5926}}
+    assert apply_changes(uid, [create], "2020-01-01T00:00:00")["applied"]
+    save_settings(uid, {"currency_rates": {"USD": 1.6}})
+    again = apply_changes(uid, [create], "2020-01-01T00:00:00")
+    assert again["applied"] and not again["conflicts"], again
+    assert _row(uid, "expenses", "usd-2")["amount_eur"] == 80
+
+    # Another amount for a row that changed on the PC is a conflict, with both versions.
+    create["fields"]["amount"] = 50
+    assert apply_changes(uid, [create], "2020-01-01T00:00:00")["conflicts"]
+    assert _row(uid, "expenses", "usd-2")["amount"] == 100
+    device, server = [(v["amount"], v["currency"]) for v in (
+        get_sync_conflicts(uid)[0]["device_value"], get_sync_conflicts(uid)[0]["server_value"])]
+    assert (device, server) == ((50, "USD"), (100, "USD"))

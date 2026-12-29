@@ -47,6 +47,11 @@ function fakeDb() {
           t.columns.push(alter[2]);
           continue;
         }
+        // The app was never paired in these tests, so the old rows have empty details.
+        if (stmt.startsWith("UPDATE expenses SET subcategory")) {
+          for (const row of table("expenses").rows) { row.subcategory ??= ""; row.notes ??= ""; row.rec_template_id ??= ""; }
+          continue;
+        }
         const stamped = stmt.match(/^PRAGMA user_version = (\d+)$/);
         if (stamped) { userVersion = Number(stamped[1]); continue; }
         throw new Error(`fake db: unsupported execAsync statement: ${stmt}`);
@@ -123,7 +128,7 @@ test("sqlite store persists tripId through addExpense/updateExpense", async () =
 
   const expense: Expense = {
     id: "exp-local", amountEur: 30, currency: "EUR", category: "Travel",
-    note: "", createdAt: "2026-02-01", tripId: "trip-9",
+    description: "", createdAt: "2026-02-01", tripId: "trip-9",
   };
   await store.addExpense(expense);
   assert.equal((await store.listExpenses()).find((e) => e.id === "exp-local")?.tripId, "trip-9");
@@ -142,10 +147,10 @@ test("v1 store migrates additively: existing rows read back with tripId null", a
   );
 
   await initializeEncryptedDatabase(db, "a".repeat(64));
-  assert.equal(db.userVersion(), 3);
+  assert.equal(db.userVersion(), 7);
   assert.deepEqual(
     (await db.getAllAsync<{ name: string }>("PRAGMA table_info(expenses);")).map((c) => c.name),
-    ["id", "amount_eur", "currency", "category", "note", "created_at", "trip_id"],
+    ["id", "amount_eur", "currency", "category", "note", "created_at", "trip_id", "subcategory", "notes", "amount", "rec_template_id", "recurring"],
   );
 
   const store = new SQLiteStore(db);
@@ -156,11 +161,11 @@ test("v1 store migrates additively: existing rows read back with tripId null", a
   // Post-migration writes persist the new column; re-initializing is idempotent.
   await store.addExpense({
     id: "exp-new", amountEur: 3, currency: "EUR", category: "Travel",
-    note: "", createdAt: "2026-01-02", tripId: "trip-2",
+    description: "", createdAt: "2026-01-02", tripId: "trip-2",
   });
   await initializeEncryptedDatabase(db, "a".repeat(64));
   assert.equal((await store.listExpenses()).find((e) => e.id === "exp-new")?.tripId, "trip-2");
-  assert.equal(db.userVersion(), 3);
+  assert.equal(db.userVersion(), 7);
 });
 
 test("a move into a term deposit keeps its mark, also in a migrated store", async () => {

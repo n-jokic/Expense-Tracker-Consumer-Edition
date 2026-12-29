@@ -79,6 +79,46 @@ def _expense(uid, d, category, amount, description="x"):
                          "currency": "EUR", "amount_eur": amount})
 
 
+def test_daily_spending_is_scoped_and_excludes_future_dates(users, monkeypatch):
+    class Today(date):
+        @classmethod
+        def today(cls):
+            return cls(2024, 3, 3)
+
+    monkeypatch.setattr("server.desktop.insights.Date", Today)
+    mine, other = users
+    _expense(mine, date(2024, 1, 31), "Food", 300)
+    _expense(mine, date(2024, 2, 29), "Food", 7)
+    _expense(mine, date(2024, 3, 1), "Food", 10.12)
+    _expense(mine, date(2024, 3, 1), "Travel", 2.34)
+    _expense(mine, date(2024, 3, 4), "Food", 200)
+    _expense(other, date(2024, 3, 2), "Food", 500)
+    with _client(mine) as client:
+        response = client.get(_INSIGHTS + "/daily")
+    assert response.status_code == 200
+    assert response.json() == {
+        "through": "2024-03-03", "previous_start": "2024-02-01",
+        "previous_eur": [0.0] * 28 + [7.0], "current_eur": [12.46, 0.0, 0.0],
+    }
+
+
+def test_daily_spending_crosses_year_and_never_truncates_to_the_activity_limit(monkeypatch):
+    import pandas as pd
+
+    rows = pd.DataFrame({
+        "date": pd.to_datetime(["2025-12-31"] * 101 + ["2026-01-01"]),
+        "amount_eur": [1.0] * 101 + [-2.0],
+    })
+    monkeypatch.setattr(db, "get_expenses", lambda uid: rows)
+    data = finance.daily_spending(123, date(2026, 1, 1))
+    assert data["previous_eur"] == [0.0] * 30 + [101.0]
+    assert data["current_eur"] == [-2.0]
+    monkeypatch.setattr(db, "get_expenses", lambda uid: pd.DataFrame())
+    empty = finance.daily_spending(123, date(2026, 1, 1))
+    assert empty["previous_eur"] == [0.0] * 31
+    assert empty["current_eur"] == [0.0]
+
+
 def _seed_six_month_history(uid):
     """2025-09..2026-02, every month non-empty and gap-free (ETS-eligible),
     31 rows total so anomaly scanning (>= 20 rows) is active too."""

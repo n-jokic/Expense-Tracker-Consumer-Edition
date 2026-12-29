@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { BrainCircuit, Database, Fingerprint, SlidersHorizontal, Smartphone, Sparkles, Tags } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import {
   createOperationKeys, withOperationKey,
@@ -11,6 +13,45 @@ import { CategoriesSection } from './CategoriesSection';
 import { DataSection } from './DataSection';
 import { SyncSection } from './SyncSection';
 import { fromEur, setDisplayCurrency } from './money';
+import { useSectionLinks } from './sectionLinks';
+import './settings.css';
+
+const settingsSections = [
+  ['profile', 'Profile & currency', SlidersHorizontal],
+  ['account', 'Account', Fingerprint],
+  ['categories', 'Categories', Tags],
+  ['data', 'Your data', Database],
+  ['sync', 'Phones and sync', Smartphone],
+  ['ai', 'AI assistant', Sparkles],
+  ['ml', 'ML models', BrainCircuit],
+] as const;
+
+function SettingsIndex() {
+  const [current, setCurrent] = useState('profile');
+
+  useEffect(() => {
+    const sections = settingsSections.map(([id]) => document.getElementById(id));
+    function trackSection() {
+      const visible = sections.filter(section => section && section.getBoundingClientRect().top <= 64);
+      setCurrent(visible.at(-1)?.id ?? 'profile');
+    }
+    trackSection();
+    window.addEventListener('scroll', trackSection, { passive: true });
+    return () => {
+      window.removeEventListener('scroll', trackSection);
+    };
+  }, []);
+
+  return (
+    <nav className="settings-index" aria-label="Settings sections">
+      {settingsSections.map(([id, label, Icon]) => (
+        <Link key={id} to={`#${id}`} aria-current={current === id ? 'location' : undefined}>
+          <Icon size={17} aria-hidden="true" />{label}
+        </Link>
+      ))}
+    </nav>
+  );
+}
 
 // Legacy parity (app_pages/settings.py Currency tab): the editor lists every
 // supported currency with EUR first; rates are "1 EUR = ?" for the rest.
@@ -115,6 +156,8 @@ export function SettingsPage({ client, live, onAccountDeleted = () => {} }: { cl
   const [aiKey, setAiKey] = useState('');
   const original = useRef<SettingsView | null>(null);
   const operationKeys = useRef(createOperationKeys('settings')).current;
+
+  useSectionLinks(bootstrap !== null && settings !== null && error === null);
 
   function applySettings(view: SettingsView) {
     setDisplayCurrency(view.default_currency, view.rates);
@@ -356,36 +399,34 @@ export function SettingsPage({ client, live, onAccountDeleted = () => {} }: { cl
     || Object.entries(ratesDraft).some(([code, value]) => value !== view?.rates[code]);
 
   return (
-    <main className="page" id="main-content">
-      <h1>Settings</h1>
-      <div className="masonry">
-      <section className="panel">
-        <h2>Preferences</h2>
-        {rows.length === 0 ? <EmptyState message="No settings configured." /> : rows.map((row) => (
-          <p className="activity-row" key={row.label}><span>{row.label}</span><strong>{row.value}</strong></p>
-        ))}
-      </section>
-      <section className="panel" aria-labelledby="settings-edit-heading">
-        <h2 id="settings-edit-heading">Profile &amp; currency</h2>
-        <p className="muted">Amounts are stored in EUR; the rates convert them for display. They refresh automatically on login when older than 3 days.</p>
-        {formError && <p role="alert" aria-label={formError}>{formError}</p>}
-        {savedMessage && <p role="status" aria-label={savedMessage}>{savedMessage}</p>}
-        <p className="activity-row">
+    <main className="page settings-page" id="main-content">
+      <header className="page-head"><h1>Settings</h1></header>
+      <div className="settings-layout">
+      <SettingsIndex />
+      <div className="settings-content">
+      <section id="profile" tabIndex={-1} className="panel" aria-labelledby="profile-heading">
+        <h2 id="profile-heading">Profile &amp; currency</h2>
+        <div className="settings-fields">
+        <p>
           <label htmlFor="settings-display-name">Display name</label>
           <input id="settings-display-name" value={displayName}
                  onChange={(event) => setDisplayName(event.target.value)} />
         </p>
-        <p className="activity-row">
+        <p>
           <label htmlFor="settings-currency">Default display currency</label>
           <select id="settings-currency" value={currency}
                   onChange={(event) => setCurrency(event.target.value)}>
             {options.map((code) => <option key={code} value={code}>{code}</option>)}
           </select>
         </p>
+        </div>
+        <div className="settings-rates">
         <details className="fold">
           <summary>Rates (1 EUR = ?)</summary>
+          <p className="muted">Amounts are stored in EUR. Rates convert them for display and refresh on login after three days.</p>
+          <div className="settings-fields">
           {options.filter((code) => code !== 'EUR').map((code) => (
-            <p className="activity-row" key={code}>
+            <p key={code}>
               <label htmlFor={`settings-rate-${code}`}>1 EUR = ? {code}</label>
               <input id={`settings-rate-${code}`} type="number" step="0.01" min="0.0001"
                      value={ratesDraft[code] ?? ''}
@@ -393,20 +434,30 @@ export function SettingsPage({ client, live, onAccountDeleted = () => {} }: { cl
                        { ...draft, [code]: Number(event.target.value) }))} />
             </p>
           ))}
+          </div>
         </details>
         <p className="muted">{settings.rates_updated_at
           ? `Rates last updated from the live API: ${settings.rates_updated_at}`
           : 'Rates never fetched from the live API — using built-in defaults.'}</p>
-        <button type="button" onClick={() => void save()}
+        </div>
+        {formError && <p role="alert" aria-label={formError}>{formError}</p>}
+        {savedMessage && <p role="status" aria-label={savedMessage}>{savedMessage}</p>}
+        <div className="settings-actions">
+        <button type="button" className="settings-save" onClick={() => void save()}
                 disabled={!csrfToken || busyScope !== null || !dirty}>Save settings</button>
         <button type="button" onClick={() => void refreshRates()}
                 disabled={!csrfToken || busyScope !== null}>Refresh rates now</button>
+        </div>
+        <h3>Preferences</h3>
+        <dl className="settings-values">
+          {rows.map(row => <div key={row.label}><dt>{row.label}</dt><dd>{row.value}</dd></div>)}
+        </dl>
       </section>
-      <AccountSection client={client} csrfToken={csrfToken} onDeleted={onAccountDeleted} />
-      <CategoriesSection client={client} csrfToken={csrfToken} />
-      <DataSection client={client} csrfToken={csrfToken} />
-      <SyncSection client={client} csrfToken={csrfToken} />
-      <section className="panel" aria-labelledby="ai-heading">
+      <div id="account" tabIndex={-1}><AccountSection client={client} csrfToken={csrfToken} onDeleted={onAccountDeleted} /></div>
+      <div id="categories" tabIndex={-1}><CategoriesSection client={client} csrfToken={csrfToken} /></div>
+      <div id="data" tabIndex={-1}><DataSection client={client} csrfToken={csrfToken} /></div>
+      <div id="sync" tabIndex={-1}><SyncSection client={client} csrfToken={csrfToken} /></div>
+      <section id="ai" tabIndex={-1} className="panel" aria-labelledby="ai-heading">
         <h2 id="ai-heading">AI assistant</h2>
         <p className="muted">{AI_SECTION_CAPTION}</p>
         {aiError && <p className="muted">{`AI assistant unavailable: ${aiError}`}</p>}
@@ -507,7 +558,7 @@ export function SettingsPage({ client, live, onAccountDeleted = () => {} }: { cl
           </>
         )}
       </section>
-      <section className="panel" aria-labelledby="ml-heading">
+      <section id="ml" tabIndex={-1} className="panel" aria-labelledby="ml-heading">
         <h2 id="ml-heading">ML models</h2>
         <p className="muted">Training runs automatically on your labelled expenses and only ever registers a candidate — activation is always your explicit choice. Any category correction produces a new candidate; the previously active model keeps serving until you switch.</p>
         {mlError && <p className="muted">{`ML models unavailable: ${mlError}`}</p>}
@@ -580,6 +631,7 @@ export function SettingsPage({ client, live, onAccountDeleted = () => {} }: { cl
           </>
         )}
       </section>
+      </div>
       </div>
     </main>
   );

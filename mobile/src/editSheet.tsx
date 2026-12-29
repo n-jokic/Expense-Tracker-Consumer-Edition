@@ -1,0 +1,340 @@
+import { useState } from "react";
+import { AccessibilityInfo, Alert, KeyboardAvoidingView, Modal, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { SafeAreaView } from "react-native-safe-area-context";
+
+import { changedFields, deletionFields, expenseToFields, holdingDeletionFields,
+  incomeToFields, loanDeletionFields, loanToFields, savingsEntryToFields,
+  termAccountToFields } from "../core/src/pushmap";
+import { estimateEur, isEstimated, originalAmount } from "../core/src/conversion";
+import { formatAmount } from "../core/src/displayMoney";
+import { SUPPORTED_CURRENCIES } from "../core/src/money";
+import { dayLabel, parseDate } from "../core/src/periods";
+import { useApp } from "./AppProvider";
+import { CategoryPicker, SubcategoryPicker } from "./CategoryPicker";
+import { FORMS, MAX_TEXT, readAmount, readEditedAmount } from "./entryDraft";
+import type { Expense } from "./store";
+import { useThemeColors } from "./theme";
+import { Button } from "./ui";
+
+/** The sheet that edits or deletes one stored record. It opens over the current
+ *  screen, so that screen keeps its position and its filters. */
+export function useEditSheet() {
+  const colors = useThemeColors();
+  const { store, expenses, incomes, savings, accounts, loans, holdings, refreshLedger, queue, bootstrap, pending } = useApp();
+  const categories = bootstrap?.taxonomy.categories ?? [];
+  const [editing, setEditing] = useState<
+    { kind: "expense" | "income" | "savings" | "account" | "loan" | "holding"; id: string } | null
+  >(null);
+  const [editAmount, setEditAmount] = useState("");
+  /** The amount as it was when the sheet opened. */
+  const [openedAmount, setOpenedAmount] = useState(0);
+  const [amountError, setAmountError] = useState<string>();
+  const [editCurrency, setEditCurrency] = useState("EUR");
+  const [editLabel, setEditLabel] = useState(""); // category / source / goal
+  /** The expense as it was when the sheet opened. A sync can change the stored one. */
+  const [opened, setOpened] = useState<Expense | null>(null);
+  const [editSubcategory, setEditSubcategory] = useState("");
+  const [editDescription, setEditDescription] = useState("");
+  const [editNotes, setEditNotes] = useState("");
+
+  const openEditor = (
+    kind: "expense" | "income" | "savings" | "account" | "loan" | "holding",
+    id: string,
+  ) => {
+    const showAmount = (amount: number) => {
+      setEditAmount(String(amount));
+      setOpenedAmount(amount);
+      setAmountError(undefined);
+    };
+    if (kind === "expense") {
+      const e = expenses.find((x) => x.id === id);
+      if (!e) return;
+      showAmount(e.amount ?? e.amountEur);
+      setEditCurrency(e.currency);
+      setEditLabel(e.category);
+      setEditSubcategory(e.subcategory ?? "");
+      setEditDescription(e.description);
+      setEditNotes(e.notes ?? "");
+      setOpened(e);
+    } else if (kind === "income") {
+      const i = incomes.find((x) => x.id === id);
+      if (!i) return;
+      showAmount(i.amountEur);
+      setEditLabel(i.source);
+    } else if (kind === "savings") {
+      const s = savings.find((x) => x.id === id);
+      if (!s) return;
+      showAmount(s.amountEur);
+      setEditLabel(s.goalName);
+    } else if (kind === "account") {
+      const a = accounts.find((x) => x.id === id);
+      if (!a) return;
+      showAmount(a.amountEur);
+      setEditLabel(a.goalName);
+    } else if (kind === "loan") {
+      const l = loans.find((x) => x.id === id);
+      if (!l) return;
+      showAmount(l.principalEur);
+      setEditLabel(l.name);
+    } else if (kind === "holding") {
+      const h = holdings.find((x) => x.id === id);
+      if (!h) return;
+      showAmount(h.costEur);
+      setEditLabel(h.symbol);
+    }
+    setEditing({ kind, id });
+  };
+
+  const kind = editing?.kind ?? "expense";
+  const newCurrency = kind === "expense" && opened?.amount != null && editCurrency !== opened.currency;
+  // With a new currency the amount is sent again, so it must be one that the PC accepts.
+  const typed = newCurrency ? readAmount(editAmount, kind) : readEditedAmount(editAmount, openedAmount, kind);
+  // Amount and currency change together, or both stay as they are stored.
+  const newMoney = opened?.amount != null && (newCurrency || typed.amount !== opened.amount);
+  const conversion = estimateEur(bootstrap, typed.amount ?? 0, editCurrency, parseDate("today"));
+
+  const saveEdit = () => {
+    if (!editing || !store) return;
+    const { amount, error } = typed;
+    if (amount === undefined) { // the sheet stays open and shows why
+      setAmountError(error);
+      AccessibilityInfo.announceForAccessibility(`Not saved. ${error}`);
+      return;
+    }
+    // An input the user did not touch must keep its exact stored value.
+    const amountOr = (old: number) => amount === openedAmount ? old : amount;
+    const labelOr = (old: string, fallback: string) => editLabel === old ? old : editLabel.trim() || fallback;
+    const queueEdit = (table: string, id: string, before: Record<string, unknown>, after: Record<string, unknown>) => {
+      const fields = changedFields(table, before, after);
+      if (Object.keys(fields).length) queue(table, id, fields);
+    };
+    if (editing.kind === "expense") {
+      const e = expenses.find((x) => x.id === editing.id);
+      if (!e || !opened) return;
+      // Compared with what the user saw, so that a value that a sync brought meanwhile stays.
+      if (newMoney && conversion.eur === null) { // the sheet stays open and shows why
+        AccessibilityInfo.announceForAccessibility(`Not saved. ${conversion.text}`);
+        return;
+      }
+      const moved = editLabel !== opened.category || editSubcategory !== (opened.subcategory ?? "");
+      const ue = {
+        ...e, ...(newMoney && conversion.eur !== null ? { amount, currency: editCurrency, amountEur: conversion.eur } : {}),
+        category: moved ? editLabel.trim() : e.category, subcategory: moved ? editSubcategory : e.subcategory,
+        description: editDescription === opened.description ? e.description : editDescription.trim(),
+        notes: editNotes === (opened.notes ?? "") ? e.notes : editNotes.trim(),
+      };
+      queueEdit("expenses", e.id, expenseToFields(e), expenseToFields(ue));
+      void store.updateExpense(ue).then(refreshLedger);
+    } else if (editing.kind === "income") {
+      const i = incomes.find((x) => x.id === editing.id);
+      if (!i) return;
+      const ui = { ...i, amountEur: amountOr(i.amountEur), source: labelOr(i.source, "Income") };
+      queueEdit("income", i.id, incomeToFields(i), incomeToFields(ui));
+      void store.updateIncome(ui).then(refreshLedger);
+    } else if (editing.kind === "savings") {
+      const s = savings.find((x) => x.id === editing.id);
+      if (!s) return;
+      const us = { ...s, amountEur: amountOr(s.amountEur), goalName: labelOr(s.goalName, "Goal") };
+      queueEdit("savings", s.id, savingsEntryToFields(s), savingsEntryToFields(us));
+      void store.updateSavings(us).then(refreshLedger);
+    } else if (editing.kind === "account") {
+      const a = accounts.find((x) => x.id === editing.id);
+      if (!a) return;
+      const ua = { ...a, amountEur: amountOr(a.amountEur), goalName: labelOr(a.goalName, "Deposit") };
+      queueEdit("savings_accounts", a.id, termAccountToFields(a), termAccountToFields(ua));
+      void store.updateAccount(ua).then(refreshLedger);
+    } else if (editing.kind === "loan") {
+      const l = loans.find((x) => x.id === editing.id);
+      if (!l) return;
+      const ul = { ...l, principalEur: amountOr(l.principalEur), name: labelOr(l.name, "Loan") };
+      queueEdit("loans", l.id, loanToFields(l), loanToFields(ul));
+      void store.updateLoan(ul).then(refreshLedger);
+    } else if (editing.kind === "holding") {
+      const h = holdings.find((x) => x.id === editing.id);
+      if (!h) return;
+      const updated = {
+        ...h,
+        symbol: editLabel.trim().toUpperCase() || "ASSET",
+      };
+      queue("holdings", h.id, { symbol: updated.symbol });
+      void store.updateHolding(updated).then(refreshLedger);
+    }
+    setEditing(null);
+  };
+
+  const deleteRow = () => {
+    if (!editing || !store) return;
+    // Every deletion is queued for the PC before the local row is removed.
+    if (editing.kind === "expense" || editing.kind === "income" ||
+        editing.kind === "savings" || editing.kind === "account") {
+      const table = editing.kind === "expense" ? "expenses"
+        : editing.kind === "income" ? "income"
+        : editing.kind === "savings" ? "savings" : "savings_accounts";
+      queue(table, editing.id, deletionFields(new Date().toISOString()));
+    }
+    if (editing.kind === "expense") void store.deleteExpense(editing.id).then(refreshLedger);
+    else if (editing.kind === "income") void store.deleteIncome(editing.id).then(refreshLedger);
+    else if (editing.kind === "savings") void store.deleteSavings(editing.id).then(refreshLedger);
+    else if (editing.kind === "loan") {
+      const l = loans.find((x) => x.id === editing.id);
+      if (l) queue("loans", l.id, loanDeletionFields(l.name, new Date().toISOString()));
+      void store.deleteLoan(editing.id).then(refreshLedger);
+    }
+    else if (editing.kind === "holding") {
+      const h = holdings.find((x) => x.id === editing.id);
+      if (h) queue("holdings", h.id, holdingDeletionFields(h.symbol, new Date().toISOString()));
+      void store.deleteHolding(editing.id).then(refreshLedger);
+    }
+    else void store.deleteAccount(editing.id).then(refreshLedger);
+    setEditing(null);
+  };
+  const confirmDelete = () => {
+    if (!editing) return;
+    Alert.alert(
+      "Delete this record?",
+      "The local record will be removed, and the deletion will be queued for the PC.",
+      [
+        { text: "Cancel", style: "cancel" },
+        { text: "Delete", style: "destructive", onPress: deleteRow },
+      ],
+    );
+  };
+
+  /** What the sheet says about the EUR value of an expense. */
+  const valueNote = () => {
+    if (editing?.kind !== "expense" || !opened) return null;
+    const value = formatAmount(opened.amountEur, "EUR");
+    if (opened.amount == null) return `This expense is in ${opened.currency}, and its original amount is not on this phone yet. Its value is ${value}. Sync with the PC to see and change the amount.`;
+    if (newMoney) {
+      const relabeled = editCurrency !== opened.currency && typed.amount === opened.amount
+        ? `The number is not converted: ${originalAmount(opened.amount, opened.currency)} becomes ${originalAmount(opened.amount, editCurrency)}.` : null;
+      return [relabeled, typed.amount !== undefined || conversion.eur === null ? conversion.text : null].filter(Boolean).join(" ") || null;
+    }
+    if (opened.currency === "EUR") return null;
+    const estimated = pending.some((change) => change.id === opened.id && isEstimated(change));
+    return estimated ? `Value: about ${value}, estimated by this phone. The PC calculates the final value at the sync.`
+      : `Value on the PC: ${value}. It stays the same when you change only other fields.`;
+  };
+  const note = valueNote();
+  const missingRate = newMoney && conversion.eur === null;
+  const editedDay = editing?.kind === "expense" ? expenses.find((x) => x.id === editing.id)?.createdAt.slice(0, 10) : undefined;
+  const amountLabel = kind === "expense" ? `Amount (${editCurrency})` : FORMS[kind].amount;
+  const labelName = kind === "expense" ? "Expense category" : FORMS[kind].text;
+  const editTitle = kind === "savings" ? "savings move" : kind === "account" ? "term account" : kind;
+  const editSheet = (
+    <Modal visible={editing !== null} transparent animationType="slide" onRequestClose={() => setEditing(null)}>
+      <KeyboardAvoidingView behavior="padding" style={st.sheetWrap}>
+        <SafeAreaView edges={["bottom", "left", "right"]} accessibilityViewIsModal style={[st.sheet, { backgroundColor: colors.surface }]}>
+          {/* The buttons stay visible when the fields need more space than the screen has. */}
+          <ScrollView style={st.scroll} contentContainerStyle={st.content} keyboardShouldPersistTaps="handled">
+            <View style={st.field}>
+              <Text accessibilityRole="header" style={[st.h1, { color: colors.text }]}>Edit {editTitle}</Text>
+              {editedDay && <Text style={[st.date, { color: colors.muted }]}>{dayLabel(editedDay)}</Text>}
+            </View>
+            {editing?.kind === "holding" ? (
+              <Text style={{ color: colors.muted }}>Edit quantity and cost basis on desktop to preserve the original position and currency.</Text>
+            ) : editing?.kind === "expense" && opened?.amount == null ? null : (
+              <View style={st.field}>
+                <Text style={[st.label, { color: colors.text }]}>{amountLabel}</Text>
+                <TextInput
+                  accessibilityLabel={amountLabel}
+                  accessibilityHint={amountError}
+                  style={[st.input, st.amount, { borderColor: amountError ? colors.danger : colors.border, color: colors.text, backgroundColor: colors.field }]}
+                  // On Android only "numeric" offers the minus key.
+                  keyboardType={kind === "savings" ? "numeric" : "decimal-pad"}
+                  value={editAmount}
+                  onChangeText={(text) => { setEditAmount(text); setAmountError(undefined); }}
+                />
+              </View>
+            )}
+            {editing?.kind === "expense" && opened?.amount != null && (
+              <View style={st.field}>
+                <Text style={[st.label, { color: colors.text }]}>Currency</Text>
+                <CategoryPicker label="Edit expense currency" title="Choose a currency" value={editCurrency}
+                                categories={Object.keys(SUPPORTED_CURRENCIES)} onChange={setEditCurrency} />
+              </View>
+            )}
+            {note && <Text style={{ color: missingRate ? colors.danger : colors.muted }}>{note}</Text>}
+            <View style={st.field}>
+              <Text style={[st.label, { color: colors.text }]}>{labelName}</Text>
+              {editing?.kind === "expense" && categories.length > 0 ? (
+                <CategoryPicker label="Edit expense category" value={editLabel} categories={categories}
+                                onChange={(category) => { if (category !== editLabel) setEditSubcategory(""); setEditLabel(category); }} />
+              ) : <TextInput
+                accessibilityLabel={labelName}
+                style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.field }]}
+                value={editLabel}
+                onChangeText={setEditLabel}
+                autoCapitalize="words"
+              />}
+            </View>
+            {editing?.kind === "expense" && opened && (
+              <>
+                {opened.notes != null && (
+                  <SubcategoryPicker label="Edit expense subcategory" value={editSubcategory} choices={bootstrap?.taxonomy.subcategories[editLabel]}
+                                     onChange={setEditSubcategory} />
+                )}
+                <View style={st.field}>
+                  <Text style={[st.label, { color: colors.text }]}>Description (optional)</Text>
+                  <TextInput
+                    accessibilityLabel="Edit expense description"
+                    style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.field }]}
+                    value={editDescription}
+                    onChangeText={setEditDescription}
+                    // A longer text from the PC must not be cut.
+                    maxLength={Math.max(MAX_TEXT, opened.description.length)}
+                  />
+                </View>
+                {opened.notes == null ? (
+                  <Text style={{ color: colors.muted }}>The subcategory and the notes of this expense are not on this phone yet. Sync with the PC to see and change them.</Text>
+                ) : (
+                  <View style={st.field}>
+                    <Text style={[st.label, { color: colors.text }]}>Notes (optional)</Text>
+                    <TextInput
+                      accessibilityLabel="Edit expense notes"
+                      style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.field }]}
+                      value={editNotes}
+                      onChangeText={setEditNotes}
+                      maxLength={Math.max(MAX_TEXT, opened.notes.length)}
+                      multiline
+                    />
+                  </View>
+                )}
+              </>
+            )}
+          </ScrollView>
+          <View style={[st.footer, { borderTopColor: colors.border }]}>
+            {amountError && <Text style={{ color: colors.danger }}>{amountError}</Text>}
+            <View style={st.actions}>
+              <Button title="Delete" kind="danger" onPress={confirmDelete} />
+              <View style={st.mainActions}>
+                <Button title="Cancel" onPress={() => setEditing(null)} />
+                <Button kind="primary" title="Save" onPress={saveEdit} />
+              </View>
+            </View>
+          </View>
+        </SafeAreaView>
+      </KeyboardAvoidingView>
+    </Modal>
+  );
+  return { openEditor, editSheet };
+}
+
+const st = StyleSheet.create({
+  h1: { fontSize: 21, fontWeight: "700" },
+  date: { fontSize: 14 },
+  field: { gap: 4 },
+  label: { fontSize: 13, fontWeight: "600" },
+  input: {
+    width: "100%", minHeight: 44, borderWidth: 1, borderRadius: 8,
+    paddingHorizontal: 12, paddingVertical: 8,
+  },
+  amount: { fontSize: 18, fontWeight: "600", fontVariant: ["tabular-nums"] },
+  actions: { flexDirection: "row", justifyContent: "space-between", flexWrap: "wrap", gap: 8 },
+  mainActions: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  scroll: { flexGrow: 0, flexShrink: 1 },
+  content: { gap: 10, padding: 16 },
+  footer: { borderTopWidth: StyleSheet.hairlineWidth, padding: 12, gap: 6 },
+  sheetWrap: { flex: 1, justifyContent: "flex-end", backgroundColor: "rgba(0,0,0,0.4)" },
+  sheet: { maxHeight: "92%", borderTopLeftRadius: 18, borderTopRightRadius: 18 },
+});

@@ -1,9 +1,11 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactNode } from 'react';
-import { BrowserRouter, Link, NavLink, Route, Routes, useLocation } from 'react-router-dom';
+import { BrowserRouter, Link, NavLink, Route, Routes, useLocation, useNavigationType } from 'react-router-dom';
 import { CalendarDays, ChartNoAxesCombined, Home, Plus, Settings, Sparkles, WalletCards } from 'lucide-react';
 import { EmptyState } from '../components/States';
 import { LoadingState, ErrorState } from '../components/States';
 import { createApiClient, type ActivityExpenses, type AskMessage, type Dashboard, type DashboardDataResponse, type DashboardDraftResponse, type DashboardPanel, type Session } from '../api/client';
+import '../styles.css';
+import './overview.css';
 import { TravelPage } from './TravelPage';
 import { LiveActivityPage } from './LiveActivityPage';
 import { ImportPage } from './ImportPage';
@@ -19,10 +21,23 @@ import { AuditLogPage } from './AuditLogPage';
 import { RewardsPage } from './RewardsPage';
 import { CreateAccountPage } from './CreateAccountPage';
 import { SetupPage } from './SetupPage';
-import '../styles.css';
-import { fromEur, setDisplayCurrency } from './money';
+import { fromEur, setDisplayCurrency, useDisplayCurrency } from './money';
+import { coveredDates } from './period';
 
-// The menu: a section with several pages shows them in a second row.
+function Brand() {
+  return (
+    <div className="brand">
+      <svg aria-hidden="true" width="30" height="30" viewBox="0 0 32 32">
+        <rect width="32" height="32" rx="9" fill="var(--brand)" />
+        <path d="M8 22v-5m8 5V12m8 10V7" stroke="#27170d" strokeWidth="3.5" strokeLinecap="round" />
+      </svg>
+      Expense Tracker
+    </div>
+  );
+}
+
+// The menu: a section with several pages shows them in a second row. The last
+// one, Settings, is at the right.
 const sections = [
   { label: 'Home', icon: Home, pages: [{ path: '/', label: 'Home' }] },
   { label: 'Activity', icon: WalletCards, pages: [
@@ -39,18 +54,22 @@ const sections = [
 function Navigation({ children }: { children: ReactNode }) {
   const { pathname } = useLocation();
   const current = sections.find((section) => section.pages.some((page) => page.path === pathname));
+  const menuLink = ({ label, icon: Icon, pages }: typeof sections[number]) => (
+    <Link className="nav-link" to={pages[0].path} key={label}
+      aria-current={current?.label !== label ? undefined : pathname === pages[0].path ? 'page' : 'true'}>
+      <Icon size={17} aria-hidden="true" />
+      <span data-label={label}>{label}</span>
+    </Link>
+  );
   return (
     <nav className="navigation" aria-label="Primary navigation">
       <div className="topbar">
-        <div className="brand">Expense Tracker</div>
-        {sections.map(({ label, icon: Icon, pages }) => (
-          <Link className={label === 'Settings' ? 'nav-link nav-end' : 'nav-link'} to={pages[0].path} key={label}
-            aria-current={current?.label !== label ? undefined : pathname === pages[0].path ? 'page' : 'true'}>
-            <Icon size={17} aria-hidden="true" />
-            <span>{label}</span>
-          </Link>
-        ))}
-        {pathname !== '/activity' && <Link className="nav-add" to="/activity"><Plus size={17} aria-hidden="true" />Add expense</Link>}
+        <Brand />
+        {sections.slice(0, -1).map(menuLink)}
+        <div className="nav-end">
+          {pathname !== '/activity' && <Link className="nav-add" to="/activity" state={{ addExpense: true }}><Plus size={17} aria-hidden="true" />Add expense</Link>}
+          {menuLink(sections[sections.length - 1])}
+        </div>
       </div>
       {current && current.pages.length > 1 && (
         <div className="subnav">
@@ -71,6 +90,13 @@ function PlaceholderPage({ label }: { label: string }) {
   );
 }
 
+function LiveActivityRoute({ client, csrfToken }: { client: ReturnType<typeof createApiClient>; csrfToken: string | null }) {
+  const { state } = useLocation();
+  // The browser keeps the state of the link: a refresh, Back and Forward are 'POP'.
+  const adding = useNavigationType() === 'PUSH' && Boolean(state?.addExpense);
+  return <LiveActivityPage client={client} live csrfToken={csrfToken} focusEntry={adding} />;
+}
+
 function ActivityPage({ client, live }: { client: ReturnType<typeof createApiClient>; live: boolean }) {
   const [activity, setActivity] = useState<ActivityExpenses | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -86,7 +112,7 @@ function ActivityPage({ client, live }: { client: ReturnType<typeof createApiCli
   return (
     <main className="page" id="main-content">
       <h1>Activity</h1>
-      <p className="muted">{activity.period.start} – {activity.period.end_exclusive} · {fromEur(activity.total_eur)} spent</p>
+      <p className="muted">{coveredDates(activity.period)} · {fromEur(activity.total_eur)} spent</p>
       {activity.expenses.length === 0 ? <EmptyState message="No expenses in this period." /> : (
         <div aria-label="Expense list">
           {activity.expenses.map((expense) => (
@@ -114,9 +140,10 @@ function LoginPage({ onLogin, onCreateAccount }: { onLogin: (username: string, p
   }
 
   return (
-    <main className="page" id="main-content">
+    <main className="page sign-in" id="main-content">
+      <Brand />
       <h1>Sign in</h1>
-      <p className="muted">Your local desktop session protects the financial workspace.</p>
+      <p className="muted">Use your local profile on this computer.</p>
       <form className="state-card login-form" onSubmit={submit}>
         <label>Username<input value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="username" /></label>
         <label>Password<input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" /></label>
@@ -267,6 +294,8 @@ function DesktopShell({ client, csrfToken, live, onSignedOut = () => {} }: { cli
   // The pages wait for the display currency, so no amount changes on screen.
   // If it cannot be read, amounts are shown in EUR, as they are stored.
   const [currencyReady, setCurrencyReady] = useState(!live);
+  // A save in Settings can end after the user has opened another page.
+  useDisplayCurrency();
 
   useEffect(() => {
     if (!live) return;
@@ -299,7 +328,7 @@ function DesktopShell({ client, csrfToken, live, onSignedOut = () => {} }: { cli
         {!currencyReady ? <main className="page" id="main-content"><LoadingState message="Loading your display currency…" /></main> : <Routes>
           <Route path="/" element={<HomePage client={client} live={live} csrfToken={csrfToken} />} />
           {sections.slice(1).flatMap((section) => section.pages).map(({ path, label }) => (
-            <Route key={path} path={path} element={path === '/dashboards' ? <DashboardsPage client={client} csrfToken={csrfToken} live={live} /> : path === '/activity' ? (live ? <LiveActivityPage client={client} live csrfToken={csrfToken} /> : <ActivityPage client={client} live={live} />) : path === '/income' ? <IncomePage client={client} live={live} csrfToken={csrfToken} /> : path === '/import' ? (live ? <ImportPage client={client} csrfToken={csrfToken} live /> : <PlaceholderPage label="Import" />) : path === '/travel' ? <TravelPage client={client} live={live} csrfToken={csrfToken} /> : path === '/plan' ? <PlanPage client={client} live={live} csrfToken={csrfToken} /> : path === '/insights' ? <InsightsPage client={client} live={live} csrfToken={csrfToken} /> : path === '/ask' ? <AskPage client={client} csrfToken={csrfToken} live={live} chat={chat} onChat={setChat} /> : path === '/wealth' ? <WealthPage client={client} live={live} csrfToken={csrfToken} /> : path === '/household' ? <HouseholdPage client={client} live={live} csrfToken={csrfToken} /> : path === '/settings' ? <SettingsPage client={client} live={live} onAccountDeleted={onSignedOut} /> : path === '/audit-log' ? <AuditLogPage client={client} live={live} /> : path === '/rewards' ? <RewardsPage client={client} live={live} csrfToken={csrfToken} /> : <PlaceholderPage label={label} />} />
+            <Route key={path} path={path} element={path === '/dashboards' ? <DashboardsPage client={client} csrfToken={csrfToken} live={live} /> : path === '/activity' ? (live ? <LiveActivityRoute client={client} csrfToken={csrfToken} /> : <ActivityPage client={client} live={live} />) : path === '/income' ? <IncomePage client={client} live={live} csrfToken={csrfToken} /> : path === '/import' ? (live ? <ImportPage client={client} csrfToken={csrfToken} live /> : <PlaceholderPage label="Import" />) : path === '/travel' ? <TravelPage client={client} live={live} csrfToken={csrfToken} /> : path === '/plan' ? <PlanPage client={client} live={live} csrfToken={csrfToken} /> : path === '/insights' ? <InsightsPage client={client} live={live} csrfToken={csrfToken} /> : path === '/ask' ? <AskPage client={client} csrfToken={csrfToken} live={live} chat={chat} onChat={setChat} /> : path === '/wealth' ? <WealthPage client={client} live={live} csrfToken={csrfToken} /> : path === '/household' ? <HouseholdPage client={client} live={live} csrfToken={csrfToken} /> : path === '/settings' ? <SettingsPage client={client} live={live} onAccountDeleted={onSignedOut} /> : path === '/audit-log' ? <AuditLogPage client={client} live={live} /> : path === '/rewards' ? <RewardsPage client={client} live={live} csrfToken={csrfToken} /> : <PlaceholderPage label={label} />} />
           ))}
           <Route path="*" element={<PlaceholderPage label="Page not found" />} />
         </Routes>}

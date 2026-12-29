@@ -2,20 +2,84 @@
   "about": "Hand-written contract for phone edits. mobile/core/test/edits.test.ts checks that the phone builds `fields` from `row` + `edit`; tests/test_mobile_edits.py posts `fields` to the real API and checks that only `changed` differs. USD rate: 1.25 per EUR.",
   "cases": [
     {
-      "name": "expense note only",
+      "name": "expense description only",
       "table": "expenses",
       "row": {"date": "2026-01-10", "category": "Groceries", "subcategory": "Groceries", "description": "old", "amount": 100.0, "currency": "USD", "amount_eur": 85.0, "notes": "keep", "trip_id": "TRIP"},
-      "edit": {"note": "new"},
+      "edit": {"description": "new"},
       "fields": {"description": "new"},
       "changed": {"description": "new"}
     },
     {
-      "name": "expense amount",
+      "name": "expense amount keeps its currency, and the PC corrects the estimate",
       "table": "expenses",
       "row": {"date": "2026-01-10", "category": "Groceries", "subcategory": "Groceries", "description": "old", "amount": 100.0, "currency": "USD", "amount_eur": 85.0, "notes": "keep", "trip_id": "TRIP"},
-      "edit": {"amountEur": 90},
-      "fields": {"amount": 90, "currency": "EUR", "amount_eur": 90},
-      "changed": {"amount": 90.0, "currency": "EUR", "amount_eur": 90.0}
+      "edit": {"amount": 90, "amountEur": 81.8182},
+      "fields": {"amount": 90, "currency": "USD", "amount_eur": 81.8182},
+      "changed": {"amount": 90.0, "amount_eur": 72.0}
+    },
+    {
+      "name": "expense currency changed, same number",
+      "table": "expenses",
+      "row": {"date": "2026-01-10", "category": "Groceries", "subcategory": "Groceries", "description": "old", "amount": 100.0, "currency": "USD", "amount_eur": 85.0, "notes": "keep", "trip_id": "TRIP"},
+      "edit": {"currency": "EUR", "amountEur": 100},
+      "fields": {"amount": 100, "currency": "EUR", "amount_eur": 100},
+      "changed": {"currency": "EUR", "amount_eur": 100.0}
+    },
+    {
+      "name": "expense amount and currency changed",
+      "table": "expenses",
+      "row": {"date": "2026-01-10", "category": "Groceries", "subcategory": "Groceries", "description": "old", "amount": 100.0, "currency": "USD", "amount_eur": 85.0, "notes": "keep", "trip_id": "TRIP"},
+      "edit": {"amount": 1170, "currency": "RSD", "amountEur": 10},
+      "fields": {"amount": 1170, "currency": "RSD", "amount_eur": 10},
+      "changed": {"amount": 1170.0, "currency": "RSD", "amount_eur": 10.0}
+    },
+    {
+      "name": "expense in EUR gets its original currency",
+      "table": "expenses",
+      "row": {"date": "2026-01-10", "category": "Groceries", "subcategory": "Groceries", "description": "old", "amount": 23.0, "currency": "EUR", "amount_eur": 23.0, "notes": "keep", "trip_id": "TRIP"},
+      "edit": {"amount": 25, "currency": "USD", "amountEur": 20},
+      "fields": {"amount": 25, "currency": "USD", "amount_eur": 20},
+      "changed": {"amount": 25.0, "currency": "USD", "amount_eur": 20.0}
+    },
+    {
+      "name": "expense notes only, linked row",
+      "table": "expenses",
+      "row": {"date": "2026-01-10", "category": "Groceries", "subcategory": "Groceries", "description": "old", "amount": 100.0, "currency": "USD", "amount_eur": 85.0, "notes": "keep", "trip_id": "TRIP", "recurring": true, "rec_template_id": "tpl-1", "loan_id": "loan-1"},
+      "edit": {"notes": "new"},
+      "fields": {"notes": "new"},
+      "changed": {"notes": "new"}
+    },
+    {
+      "name": "expense notes cleared, linked row",
+      "table": "expenses",
+      "row": {"date": "2026-01-10", "category": "Groceries", "subcategory": "Groceries", "description": "old", "amount": 100.0, "currency": "USD", "amount_eur": 85.0, "notes": "keep", "trip_id": "TRIP", "recurring": true, "rec_template_id": "tpl-1", "loan_id": "loan-1"},
+      "edit": {"notes": ""},
+      "fields": {"notes": ""},
+      "changed": {"notes": ""}
+    },
+    {
+      "name": "expense subcategory only, linked row",
+      "table": "expenses",
+      "row": {"date": "2026-01-10", "category": "Dining Out", "subcategory": "Work Lunch", "description": "old", "amount": 100.0, "currency": "USD", "amount_eur": 85.0, "notes": "keep", "trip_id": "TRIP", "recurring": true, "rec_template_id": "tpl-1", "loan_id": "loan-1"},
+      "edit": {"subcategory": "Coffee & Snacks"},
+      "fields": {"category": "Dining Out", "subcategory": "Coffee & Snacks"},
+      "changed": {"subcategory": "Coffee & Snacks"}
+    },
+    {
+      "name": "expense subcategory cleared, linked row",
+      "table": "expenses",
+      "row": {"date": "2026-01-10", "category": "Groceries", "subcategory": "Groceries", "description": "old", "amount": 100.0, "currency": "USD", "amount_eur": 85.0, "notes": "keep", "trip_id": "TRIP", "recurring": true, "rec_template_id": "tpl-1", "loan_id": "loan-1"},
+      "edit": {"subcategory": ""},
+      "fields": {"category": "Groceries", "subcategory": ""},
+      "changed": {"subcategory": ""}
+    },
+    {
+      "name": "expense category changed, linked row",
+      "table": "expenses",
+      "row": {"date": "2026-01-10", "category": "Groceries", "subcategory": "Groceries", "description": "old", "amount": 100.0, "currency": "USD", "amount_eur": 85.0, "notes": "keep", "trip_id": "TRIP", "recurring": true, "rec_template_id": "tpl-1", "loan_id": "loan-1"},
+      "edit": {"category": "Travel", "subcategory": ""},
+      "fields": {"category": "Travel", "subcategory": ""},
+      "changed": {"category": "Travel", "subcategory": ""}
     },
     {
       "name": "income source only",

@@ -11,6 +11,16 @@ const USERNAME = 'e2e_terms_user';
 const PASSWORD = 'e2e-terms-password-1234';
 const APPLY_PATH = '/api/web/v1/ask/apply';
 
+async function openAsk(page: Page) {
+  await page.goto(`/#startup_secret=${STARTUP_SECRET}`);
+  await page.locator('input[autocomplete="username"]').fill(USERNAME);
+  await page.locator('input[type="password"]').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
+  await page.getByRole('link', { name: 'Insights', exact: true }).click();
+  await page.getByRole('link', { name: 'Ask', exact: true }).click();
+}
+
 async function ask(page: Page, question: string) {
   await page.getByLabel('Your question').fill(question);
   await page.getByRole('button', { name: 'Ask', exact: true }).click();
@@ -132,3 +142,49 @@ test('Ask: a change that the model offers is saved only by Confirm, and can be u
   await expect(card.getByRole('button', { name: 'Undo' })).toHaveCount(0);
   expect(await saved()).toBe(0);
 });
+
+// 768 x 512 is the default window at 125% scaling.
+for (const [width, height] of [[960, 640], [768, 512]]) {
+  test(`Ask: every result starts on screen at ${width} pixels, also in a long chat`, async ({ page }) => {
+    await page.setViewportSize({ width, height });
+    await openAsk(page);
+    const input = page.getByLabel('Your question');
+    const answer = page.getByRole('region', { name: 'Assistant answer' });
+    const questions = ['How much did I spend this month?', 'Show my spending trend chart',
+      'What was my biggest expense category?', 'How does this month compare to last month?',
+      'How much fun money do I have left?', 'Show my category breakdown chart'];
+    for (const question of questions) {
+      await input.fill(question);
+      await input.press('Enter');
+      await expect(answer).toContainText(`You: ${question}`);
+      // No scroll happened: the start of the answer is on the first screen.
+      expect(await page.evaluate(() => window.scrollY)).toBe(0);
+      await expect(answer.getByRole('status')).toBeInViewport({ ratio: 1 });
+      await expect(answer.getByRole('status')).not.toContainText(/\[[a-z]+_[a-z_]+\]/);
+      await expect(input).toBeFocused();
+    }
+
+    // The sources open with the keyboard. The last answer can have a chart button before them.
+    const sources = answer.locator('summary', { hasText: 'Sources' });
+    for (let step = 0; step < 4 && !(await sources.evaluate((node) => node === document.activeElement)); step++) await page.keyboard.press('Tab');
+    await expect(sources).toBeFocused();
+    await page.keyboard.press('Enter');
+    await expect(answer.getByText('Calculation: category_breakdown')).toBeVisible();
+
+    // No AI provider is set up in this test server.
+    await input.fill('What mindset should I have about money?');
+    await input.press('Enter');
+    await expect(answer.getByRole('status')).toContainText('No AI provider is configured');
+    await expect(answer.getByRole('status')).toBeInViewport({ ratio: 1 });
+
+    // A failed request, then the same question again.
+    await page.route('**/api/web/v1/ask', (route) => route.abort('connectionreset'), { times: 1 });
+    await input.fill(questions[0]);
+    await input.press('Enter');
+    await expect(page.getByRole('alert')).toBeInViewport({ ratio: 1 });
+    await expect(input).toHaveValue(questions[0]);
+    await input.press('Enter');
+    await expect(answer).toContainText(`You: ${questions[0]}`);
+    await expect(page.getByRole('alert')).toHaveCount(0);
+  });
+}

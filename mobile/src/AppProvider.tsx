@@ -2,14 +2,19 @@ import { createContext, useCallback, useContext, useEffect, useMemo, useRef, use
 import * as LocalAuthentication from "expo-local-authentication";
 import { AppState } from "react-native";
 
-import type { Account, Expense, Holding, Income, LocalStore, Loan, SavingsEntry, TermAccount } from "./store";
+import type { Account, Expense, Holding, Income, LocalStore, Loan, RecurringBill, SavingsEntry, TermAccount } from "./store";
 import { openDevicePersistence } from "./devicePersistence";
-import { makeBootstrapStore, makeSyncStateStore, type KV } from "./persist";
+import { saveNewEntry, saveOutbox } from "./entrySave";
+import type { TransactionalDatabase } from "./sqliteStore";
+import type { EntryDraft } from "./entryDraft";
+import { makeBootstrapStore, makeDraftStore, makeSyncStateStore, type KV } from "./persist";
 import { Outbox } from "../core/src/outbox";
 import { type BootstrapJson, type ChangeInput, type RejectedEntry, type SyncSnapshot } from "../core/src/sync";
 import { applySnapshotRows } from "../core/src/merge";
+import { correctedEstimates } from "../core/src/conversion";
 import { completeSnapshotPages, getBootstrap, listConflicts, pair, pullAll, pushChanges, resolveConflict, setPinnedRequest, type ConflictJson } from "./syncClient";
 import { pinnedRequest } from "./pinnedHttp";
+import { MAX_CHANGES, syncResult } from "./syncText";
 
 setPinnedRequest(pinnedRequest);
 
@@ -31,6 +36,7 @@ export type AppProviderValue = {
   accounts: TermAccount[];
   loans: Loan[];
   holdings: Holding[];
+  recurring: RecurringBill[];
   loading: boolean;
   startupError: string | null;
   error: string | null;
@@ -46,7 +52,8 @@ export type AppProviderValue = {
   bootstrap: BootstrapJson | null;
   syncBusy: boolean;
   lastSyncAt: string | null;
-  pendingCount: number;
+  /** Changes that wait for the next sync, in the order of the queue. */
+  pending: ChangeInput[];
   conflicts: ConflictJson[];
   /** Entries that the PC refused at the last push. They stay queued until the user corrects them. */
   rejected: RejectedEntry[];
@@ -58,9 +65,14 @@ export type AppProviderValue = {
   toggleBiometric: (enabled?: boolean) => Promise<boolean>;
   createAccount: (name: string) => Promise<Account | null>;
   queue: (table: string, id: string, fields: Record<string, unknown>) => Promise<void>;
+  /** Stores a new entry and queues it for the PC. Rejects if nothing was saved. */
+  saveNew: (table: string, id: string, fields: Record<string, unknown>, write: (store: LocalStore) => Promise<void>) => Promise<void>;
+  /** The expense draft that waits for an exchange rate. It survives a restart. */
+  loadDraft: () => Promise<EntryDraft | null>;
+  keepDraft: (draft: EntryDraft | null) => Promise<void>;
   pair: () => Promise<void>;
-  pull: () => Promise<void>;
-  push: () => Promise<void>;
+  /** Sends the queued changes, then gets the changes of the PC. */
+  sync: () => Promise<void>;
   resolveConflict: (id: number, choice: "device" | "server") => Promise<void>;
 };
 
@@ -75,6 +87,7 @@ export function useApp(): AppProviderValue {
 export function AppProvider({ children }: { children: ReactNode }) {
   const [store, setStore] = useState<LocalStore | null>(null);
   const [deviceKV, setDeviceKV] = useState<KV | null>(null);
+  const dbRef = useRef<TransactionalDatabase | null>(null);
   const syncStoreRef = useRef<ReturnType<typeof makeSyncStateStore> | null>(null);
   const bootstrapStoreRef = useRef<ReturnType<typeof makeBootstrapStore> | null>(null);
   const outboxRef = useRef(new Outbox());
@@ -87,6 +100,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [accounts, setAccounts] = useState<TermAccount[]>([]);
   const [loans, setLoans] = useState<Loan[]>([]);
   const [holdings, setHoldings] = useState<Holding[]>([]);
+  const [recurring, setRecurring] = useState<RecurringBill[]>([]);
   const [loading, setLoading] = useState(true);
   const [startupError, setStartupError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -101,7 +115,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [bootstrap, setBootstrap] = useState<BootstrapJson | null>(null);
   const [syncBusy, setSyncBusy] = useState(false);
   const [lastSyncAt, setLastSyncAt] = useState<string | null>(null);
-  const [pendingCount, setPendingCount] = useState(0);
+  const [pending, setPending] = useState<ChangeInput[]>([]);
   const [conflicts, setConflicts] = useState<ConflictJson[]>([]);
   const [rejected, setRejected] = useState<RejectedEntry[]>([]);
   const [syncError, setSyncError] = useState<string | null>(null);
@@ -110,31 +124,32 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const clearSensitiveState = useCallback(() => {
     setAccount(null); setExpenses([]); setIncomes([]); setSavings([]);
-    setAccounts([]); setLoans([]); setHoldings([]); setBootstrap(null);
+    setAccounts([]); setLoans([]); setHoldings([]); setRecurring([]); setBootstrap(null);
     setConflicts([]); setRejected([]); setSyncInfo(null); setPullInfo(null);
   }, []);
 
   const refreshLedger = useCallback(async () => {
     if (!store || unlockStateRef.current !== "unlocked") return;
     try {
-      const [e, i, s, a, l, h] = await Promise.all([
+      const [e, i, s, a, l, h, r] = await Promise.all([
         store.listExpenses(), store.listIncomes(), store.listSavings(),
-        store.listAccounts(), store.listLoans(), store.listHoldings(),
+        store.listAccounts(), store.listLoans(), store.listHoldings(), store.listRecurring(),
       ]);
       if (unlockStateRef.current !== "unlocked") return;
-      setExpenses(e); setIncomes(i); setSavings(s); setAccounts(a); setLoans(l); setHoldings(h);
+      setExpenses(e); setIncomes(i); setSavings(s); setAccounts(a); setLoans(l); setHoldings(h); setRecurring(r);
       setError(null);
     } catch (e) { setError(message(e)); }
   }, [store]);
 
   useEffect(() => {
     let active = true;
-    openDevicePersistence().then(async ({ store: opened, kv }) => {
+    openDevicePersistence().then(async ({ store: opened, kv, db }) => {
       if (!active) return;
+      dbRef.current = db;
       syncStoreRef.current = makeSyncStateStore(kv); bootstrapStoreRef.current = makeBootstrapStore(kv); setDeviceKV(kv); setStore(opened);
       const savedSync = await syncStoreRef.current.load();
       if (!active) return;
-      outboxRef.current = savedSync.outbox; cursorRef.current = savedSync.cursor; setPendingCount(savedSync.outbox.size);
+      outboxRef.current = savedSync.outbox; cursorRef.current = savedSync.cursor; setPending(savedSync.outbox.toJSON());
       if (savedSync.token) setSyncToken(savedSync.token);
       if (savedSync.token && savedSync.lastSuccessAt) setLastSyncAt(savedSync.lastSuccessAt);
       if (savedSync.url) setSyncUrl(savedSync.url);
@@ -160,10 +175,11 @@ export function AppProvider({ children }: { children: ReactNode }) {
   useEffect(() => {
     if (unlockState !== "unlocked" || !store || !bootstrapStoreRef.current) return;
     let active = true;
-    Promise.all([store.getAccount(), bootstrapStoreRef.current.load()]).then(([savedAccount, savedBootstrap]) => {
+    Promise.all([store.getAccount(), bootstrapStoreRef.current.load(), syncStoreRef.current?.loadConflicts()]).then(([savedAccount, savedBootstrap, savedConflicts]) => {
       if (!active || unlockStateRef.current !== "unlocked") return;
       setAccount(savedAccount);
       if (syncToken && savedBootstrap) setBootstrap(savedBootstrap);
+      setConflicts(syncToken && savedConflicts ? savedConflicts : []);
     }).catch((error) => { if (active) setError(message(error)); });
     return () => { active = false; };
   }, [store, syncToken, unlockState]);
@@ -190,9 +206,21 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const queue = useCallback(async (table: string, id: string, fields: Record<string, unknown>) => {
     if (unlockStateRef.current !== "unlocked") return;
     setRejected((current) => current.filter((entry) => entry.table !== table || entry.id !== id));
-    try { outboxRef.current.push(table, id, fields, cursorRef.current); setPendingCount(outboxRef.current.size); await syncStoreRef.current?.saveOutbox(outboxRef.current); }
+    try { outboxRef.current.push(table, id, fields, cursorRef.current); setPending(outboxRef.current.toJSON()); if (dbRef.current) await saveOutbox(dbRef.current, outboxRef.current); }
     catch (e) { setSyncError(message(e)); }
   }, []);
+
+  const saveNew = useCallback<AppProviderValue["saveNew"]>(async (table, id, fields, write) => {
+    if (!dbRef.current || unlockStateRef.current !== "unlocked") throw new Error("The app is locked");
+    await saveNewEntry(dbRef.current, outboxRef.current, cursorRef.current, table, id, fields, write);
+    setPending(outboxRef.current.toJSON());
+  }, []);
+
+  const loadDraft = useCallback(async () => deviceKV ? makeDraftStore(deviceKV).load() : null, [deviceKV]);
+  const keepDraft = useCallback(async (draft: EntryDraft | null) => {
+    try { if (deviceKV) await makeDraftStore(deviceKV).save(draft); }
+    catch (e) { setError(message(e)); }
+  }, [deviceKV]);
 
   const rememberBootstrap = useCallback(async (value: BootstrapJson) => {
     await bootstrapStoreRef.current?.save(value);
@@ -205,6 +233,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     syncBusyRef.current = true;
     setSyncBusy(true);
     setSyncError(null);
+    setSyncInfo(null);
+    setPullInfo(null);
     try {
       await action();
       if (unlockStateRef.current !== "unlocked") throw new Error("Sync paused because the app locked");
@@ -223,18 +253,27 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (unlockStateRef.current !== "unlocked" || !syncUrl.trim() || !syncCode.trim() || syncBusyRef.current) return;
     syncBusyRef.current = true;
     setSyncBusy(true);
-    try { setSyncError(null); const result = await pair(syncUrl, syncCode); const b = await getBootstrap(syncUrl, result.token); await rememberBootstrap(b); await syncStoreRef.current?.saveToken(syncUrl.trim(), result.token); cursorRef.current = null; if (unlockStateRef.current !== "unlocked") return; setSyncToken(result.token); setSyncInfo(`Paired as user ${b.user_id} - protocol v${b.protocol_version} - revision ${b.revision}`); }
+    try { setSyncError(null); setPullInfo(null); const result = await pair(syncUrl, syncCode); const b = await getBootstrap(syncUrl, result.token); await rememberBootstrap(b); await syncStoreRef.current?.saveToken(syncUrl.trim(), result.token); cursorRef.current = null; if (unlockStateRef.current !== "unlocked") return; setSyncToken(result.token); setSyncCode(""); setSyncInfo("Paired with the PC. Tap Sync now to copy your entries."); }
     catch (e) { setSyncError(message(e)); }
     finally { syncBusyRef.current = false; setSyncBusy(false); }
   }, [rememberBootstrap, syncCode, syncUrl]);
 
-  const applySnapshot = useCallback(async (snapshot: Record<string, unknown>, newIdMap: Array<{ table: string; from: string; to: string }>, preserve: ChangeInput[] = []) => {
+  const applySnapshot = useCallback(async (snapshot: Record<string, unknown>, newIdMap: Array<{ table: string; from: string; to: string }>, preserve: ChangeInput[], complete: boolean) => {
     // Throw, so that the cursor of a snapshot that was not stored is not saved.
     if (!store || unlockStateRef.current !== "unlocked") throw new Error("Sync paused because the app locked");
     for (const m of newIdMap) await store.remapSyncedId(m.table as Parameters<LocalStore["remapSyncedId"]>[0], m.from, m.to);
     await applySnapshotRows(store, snapshot as SyncSnapshot, preserve);
+    if (complete) await store.settleExpenseDetails();
     await refreshLedger();
   }, [refreshLedger, store]);
+
+  /** The cursor to sync from. null asks for everything: at the first sync, and
+   *  once after an app update that added fields the stored expenses do not have. The
+   *  original amount is unknown only for an expense that is not in EUR. */
+  const syncFrom = useCallback(async () => {
+    const rows = await store?.listExpenses() ?? [];
+    return rows.some((row) => row.notes == null || row.amount == null || row.recTemplateId == null) ? null : cursorRef.current;
+  }, [store]);
 
   const rememberCursor = useCallback(async (cursor: string | null) => {
     if (!cursor) return; // an older PC app sends no cursor
@@ -242,17 +281,40 @@ export function AppProvider({ children }: { children: ReactNode }) {
     cursorRef.current = cursor;
   }, []);
 
-  const push = useCallback(async () => {
-    if (unlockStateRef.current !== "unlocked" || !syncToken || !syncUrl.trim()) return;
-    await runSync(async () => { const drained = outboxRef.current.drain(500); const result = await pushChanges(syncUrl, syncToken, drained, cursorRef.current); const complete = await completeSnapshotPages(syncUrl, syncToken, result); await applySnapshot(complete.snapshot, complete.newIdMap, outboxRef.current.pendingAfter(drained, result.newIdMap)); await rememberBootstrap(await getBootstrap(syncUrl, syncToken)); if (unlockStateRef.current !== "unlocked") return; outboxRef.current.ack(result.appliedEntries, drained, result.newIdMap, complete.cursor, result.conflictEntries); setPendingCount(outboxRef.current.size); setRejected(result.failedEntries); await syncStoreRef.current?.saveOutbox(outboxRef.current); await rememberCursor(complete.cursor); setPullInfo(`Pushed ${result.applied}, ${result.conflicts} conflict(s), ${result.failed} failed`); if (result.conflicts) { const nextConflicts = await listConflicts(syncUrl, syncToken); if (unlockStateRef.current === "unlocked") setConflicts(nextConflicts); } });
-  }, [applySnapshot, rememberBootstrap, rememberCursor, runSync, syncToken, syncUrl]);
+  const rememberConflicts = useCallback(async (open: ConflictJson[]) => {
+    await syncStoreRef.current?.saveConflicts(open);
+    if (unlockStateRef.current === "unlocked") setConflicts(open);
+  }, []);
+
+  /** Sends the queue and gets the changes and the open conflicts of the PC. Returns the text about it. */
+  const send = useCallback(async (token: string) => {
+    const from = await syncFrom(); const drained = outboxRef.current.drain(MAX_CHANGES); const result = await pushChanges(syncUrl, token, drained, from); const complete = await completeSnapshotPages(syncUrl, token, result); await applySnapshot(complete.snapshot, complete.newIdMap, outboxRef.current.pendingAfter(drained, result.newIdMap), from === null); await rememberBootstrap(await getBootstrap(syncUrl, token)); if (unlockStateRef.current !== "unlocked") throw new Error("Sync paused because the app locked"); outboxRef.current.ack(result.appliedEntries, drained, result.newIdMap, complete.cursor, result.conflictEntries); setPending(outboxRef.current.toJSON()); setRejected(result.failedEntries); if (dbRef.current) await saveOutbox(dbRef.current, outboxRef.current); await rememberCursor(complete.cursor);
+    let open = result.conflicts; let info = "";
+    try { const list = await listConflicts(syncUrl, token); await rememberConflicts(list); open = list.length; }
+    finally {
+      info = [syncResult(result.applied, open, result.failed), correctedEstimates(drained, result.appliedEntries, result.newIdMap, complete.snapshot as SyncSnapshot)].filter(Boolean).join(" ");
+      if (unlockStateRef.current === "unlocked") setPullInfo(info);
+    }
+    return info;
+  }, [applySnapshot, rememberBootstrap, rememberConflicts, rememberCursor, syncFrom, syncUrl]);
+
+  /** Gets the changes and the open conflicts of the PC, and returns the text about it. */
+  const receive = useCallback(async (token: string) => {
+    const from = await syncFrom(); const result = await pullAll(syncUrl, token, from);
+    await applySnapshot(result.snapshot, result.newIdMap, outboxRef.current.pendingAfter([]), from === null);
+    await rememberBootstrap(await getBootstrap(syncUrl, token)); await rememberCursor(result.cursor);
+    const open = await listConflicts(syncUrl, token); await rememberConflicts(open);
+    return syncResult(0, open.length, 0);
+  }, [applySnapshot, rememberBootstrap, rememberConflicts, rememberCursor, syncFrom, syncUrl]);
+
+  /** Queued edits go first, so that one sync both sends and receives, and so that the
+   *  PC checks a waiting edit before the cursor passes its own change of that entry. */
+  const exchange = useCallback((token: string) => outboxRef.current.size > 0 ? send(token) : receive(token), [receive, send]);
 
   const pull = useCallback(async () => {
     if (unlockStateRef.current !== "unlocked" || !syncToken || !syncUrl.trim()) return;
-    // Queued edits go first, so that one sync both sends and receives.
-    if (outboxRef.current.size > 0) return push();
-    await runSync(async () => { const result = await pullAll(syncUrl, syncToken, cursorRef.current); await applySnapshot(result.snapshot, result.newIdMap, outboxRef.current.pendingAfter([])); await rememberBootstrap(await getBootstrap(syncUrl, syncToken)); await rememberCursor(result.cursor); if (unlockStateRef.current !== "unlocked") return; setPullInfo(`Pulled ${result.pages} page${result.pages === 1 ? "" : "s"}`); });
-  }, [applySnapshot, push, rememberBootstrap, rememberCursor, runSync, syncToken, syncUrl]);
+    await runSync(async () => { const info = await exchange(syncToken); if (unlockStateRef.current === "unlocked") setPullInfo(info); });
+  }, [exchange, runSync, syncToken, syncUrl]);
 
   useEffect(() => {
     const subscription = AppState.addEventListener("change", (state) => {
@@ -261,22 +323,24 @@ export function AppProvider({ children }: { children: ReactNode }) {
         return;
       }
       if (!syncToken || unlockStateRef.current !== "unlocked") return;
-      if (outboxRef.current.size > 0) void push();
-      else void pull();
+      void pull();
     });
     return () => subscription.remove();
-  }, [biometricEnabled, pull, push, syncToken]);
+  }, [biometricEnabled, pull, syncToken]);
 
   const resolve = useCallback(async (id: number, choice: "device" | "server") => {
     if (unlockStateRef.current !== "unlocked" || !syncToken || !syncUrl.trim()) return;
-    try {
-      setSyncError(null); await resolveConflict(syncUrl, syncToken, id, choice);
-      const nextConflicts = await listConflicts(syncUrl, syncToken);
-      if (unlockStateRef.current !== "unlocked") return;
-      setConflicts(nextConflicts); await refreshLedger();
-    }
-    catch (e) { setSyncError(message(e)); }
-  }, [refreshLedger, syncToken, syncUrl]);
+    // The sync is a part of the choice: an edit of the old version on this phone would
+    // be a new conflict.
+    await runSync(async () => {
+      const { resolved } = await resolveConflict(syncUrl, syncToken, id, choice);
+      const saved = resolved ? "Your choice is saved on the PC." : "This choice was already made on the PC, so nothing was changed.";
+      await rememberConflicts((await syncStoreRef.current?.loadConflicts() ?? []).filter((conflict) => conflict.id !== id));
+      let info = "Sync again to show it on this phone.";
+      try { info = await exchange(syncToken); }
+      finally { if (unlockStateRef.current === "unlocked") setPullInfo(`${saved} ${info}`); }
+    });
+  }, [exchange, rememberConflicts, runSync, syncToken, syncUrl]);
 
   const value = useMemo<AppProviderValue>(() => {
     const exposed = unlockState === "unlocked";
@@ -284,13 +348,14 @@ export function AppProvider({ children }: { children: ReactNode }) {
       store: exposed ? store : null, account: exposed ? account : null,
       expenses: exposed ? expenses : [], incomes: exposed ? incomes : [], savings: exposed ? savings : [],
       accounts: exposed ? accounts : [], loans: exposed ? loans : [], holdings: exposed ? holdings : [],
+      recurring: exposed ? recurring : [],
       loading, startupError, error, locked: unlockState === "locked", unlockState, biometricAvailable, biometricEnabled,
       syncUrl, syncCode, setSyncUrl, setSyncCode, syncToken: exposed ? syncToken : null,
       bootstrap: exposed ? bootstrap : null, syncBusy, lastSyncAt,
-      pendingCount, conflicts: exposed ? conflicts : [], rejected: exposed ? rejected : [], syncError, syncInfo: exposed ? syncInfo : null,
-      pullInfo: exposed ? pullInfo : null, refreshLedger, retryUnlock, toggleBiometric, createAccount, queue,
-      pair: pairAction, pull, push, resolveConflict: resolve,
+      pending: exposed ? pending : [], conflicts: exposed ? conflicts : [], rejected: exposed ? rejected : [], syncError, syncInfo: exposed ? syncInfo : null,
+      pullInfo: exposed ? pullInfo : null, refreshLedger, retryUnlock, toggleBiometric, createAccount, queue, saveNew, loadDraft, keepDraft,
+      pair: pairAction, sync: pull, resolveConflict: resolve,
     };
-  }, [account, accounts, biometricAvailable, biometricEnabled, bootstrap, conflicts, createAccount, error, expenses, holdings, incomes, lastSyncAt, loading, loans, pairAction, pendingCount, pull, pullInfo, push, queue, refreshLedger, rejected, resolve, retryUnlock, savings, startupError, store, syncBusy, syncCode, syncError, syncInfo, syncToken, syncUrl, toggleBiometric, unlockState]);
+  }, [account, accounts, biometricAvailable, biometricEnabled, bootstrap, conflicts, createAccount, error, expenses, holdings, incomes, keepDraft, lastSyncAt, loadDraft, loading, loans, pairAction, pending, pull, pullInfo, queue, recurring, refreshLedger, rejected, resolve, retryUnlock, saveNew, savings, startupError, store, syncBusy, syncCode, syncError, syncInfo, syncToken, syncUrl, toggleBiometric, unlockState]);
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 }

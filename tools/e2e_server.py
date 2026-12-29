@@ -20,7 +20,7 @@ import socket
 import sys
 import time
 import uuid
-from datetime import date
+from datetime import date, timedelta
 from pathlib import Path
 
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
@@ -97,6 +97,8 @@ E2E_TRAVEL_PASSWORD = "e2e-travel-password-1234"
 # Kept in sync with desktop_ui/e2e/insights.e2e.ts.
 E2E_INSIGHTS_USERNAME = "e2e_insights_user"
 E2E_INSIGHTS_PASSWORD = "e2e-insights-password-1234"
+E2E_COMPARE_USERNAME = "e2e_compare_user"
+E2E_COMPARE_PASSWORD = "e2e-compare-password-1234"
 
 
 def _configure_environment(db_dir: Path) -> None:
@@ -210,6 +212,19 @@ def _seed_insights_user() -> int:
     return user_id
 
 
+def _seed_compare_user() -> int:
+    """Eighth harness identity: EUR 280 this month, EUR 290 last month."""
+    import db
+    user_id = _seed_income_user(E2E_COMPARE_USERNAME, E2E_COMPARE_PASSWORD,
+                                "E2E Compare User", 1000.0, "e2e compare seed")
+    this_month = date.today().replace(day=1)
+    for day, amount in ((this_month, 280.0), (this_month - timedelta(days=1), 290.0)):
+        db.add_expense(user_id, {
+            "date": day, "description": "Lidl", "amount": amount, "currency": "EUR",
+            "amount_eur": amount, "category": "Groceries"})
+    return user_id
+
+
 def _seed_terms_user() -> int:
     """Third harness identity for desktop_ui/e2e/terms.e2e.ts (dedicated so
     the spec's zero-sum arithmetic never depends on sibling specs)."""
@@ -309,6 +324,7 @@ def main() -> int:
     _seed_account_user()
     _seed_travel_user()
     _seed_insights_user()
+    _seed_compare_user()
     application = create_app(
         session_store=DesktopSessionStore(startup_secret=E2E_SECRET),
         assets_root=assets_root,

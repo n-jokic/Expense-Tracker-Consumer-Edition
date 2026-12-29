@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import {
   createOperationKeys, withOperationKey,
@@ -6,6 +7,13 @@ import {
   type IncomeEntry, type IncomeMutationResponse, type IncomeResponse, type IncomeSetup,
 } from '../api/client';
 import { fromEur, fromRecord } from './money';
+import { useSectionLinks } from './sectionLinks';
+
+// "/income#history" opens the section with the heading id "history-heading".
+const SECTIONS = [
+  ['log', 'Log income'], ['salary', 'My fixed salary'], ['history', 'Income history'],
+  ['cards', 'Recurring income cards'], ['allocation', 'Auto-allocation of income'],
+];
 
 // Same lists as domain/taxonomy.py INCOME_TYPES and services/income_commands.py BUDGETED_TYPES.
 const INCOME_TYPES = ['Salary', 'Hourly', 'Bonus / Raise', 'Freelance', 'Investment', 'Rental', 'Other'];
@@ -46,6 +54,8 @@ export function IncomePage({ client, live, csrfToken }: {
   const [targets, setTargets] = useState<AllocationTarget[]>([]);
   const operationKeys = useMemo(() => createOperationKeys('income'), []);
   const latestLoad = useRef(0);
+
+  useSectionLinks(income !== null && setup !== null);
 
   async function load() {
     const load = ++latestLoad.current;
@@ -194,11 +204,14 @@ export function IncomePage({ client, live, csrfToken }: {
   return (
     <main className="page" id="main-content">
       <h1>Income</h1>
+      <nav className="section-links" aria-label="Income sections">
+        {SECTIONS.map(([name, label]) => <Link to={`#${name}`} key={name}>{label}</Link>)}
+      </nav>
       <div className="kpi-grid">
-        <section className="state-card"><p className="muted">Income in this month</p><strong className="kpi-value">{fromEur(income.total_eur)}</strong></section>
+        <section className="state-card"><p className="muted"><Link to="#history">Income in this month</Link></p><strong className="kpi-value">{fromEur(income.total_eur)}</strong></section>
         <section className="state-card"><p className="muted">Entries</p><strong className="kpi-value">{income.entries.length}</strong></section>
         <section className="state-card"><p className="muted">Unallocated cash</p><strong className="kpi-value">{fromEur(income.unallocated_eur)}</strong></section>
-        <section className="state-card"><p className="muted">Fixed salary</p><strong className="kpi-value">{hasSalary ? money(salary.amount, salary.currency) : 'Off'}</strong></section>
+        <section className="state-card"><p className="muted"><Link to="#salary">Fixed salary</Link></p><strong className="kpi-value">{hasSalary ? money(salary.amount, salary.currency) : 'Off'}</strong></section>
       </div>
 
       {error && <ErrorState message={error} />}
@@ -219,7 +232,7 @@ export function IncomePage({ client, live, csrfToken }: {
       <div className="split">
       <div className="split-side">
       <form className="state-card activity-form" aria-label="Log income" onSubmit={(event) => void logIncome(event)}>
-        <h2>Log income</h2>
+        <h2 id="log-heading">Log income</h2>
         <label htmlFor="income-type">Income type</label>
         <select id="income-type" value={type} onChange={(event) => setType(event.target.value)}>{options(INCOME_TYPES)}</select>
         {type === 'Salary' && hasSalary && (
@@ -263,7 +276,7 @@ export function IncomePage({ client, live, csrfToken }: {
         <button type="submit" disabled={disabled}>{busy ? 'Saving…' : 'Save income'}</button>
       </form>
       <form className="state-card activity-form" key={`salary-${salary.revision}`} aria-label="Fixed salary" onSubmit={saveSalary}>
-        <h2>My fixed salary</h2>
+        <h2 id="salary-heading">My fixed salary</h2>
         <label htmlFor="salary-amount">Monthly salary</label>
         <input id="salary-amount" name="amount" type="number" min="0" max="1000000" step="0.01" defaultValue={salary.amount} required />
         <label htmlFor="salary-currency">Salary currency</label>
@@ -291,7 +304,7 @@ export function IncomePage({ client, live, csrfToken }: {
       </div>
       <div className="split-main">
       <section className="panel">
-        <h2>Income history</h2>
+        <h2 id="history-heading">Income history</h2>
         <label htmlFor="income-month">Month </label>
         <input id="income-month" type="month" value={month} onChange={(event) => { if (event.target.value) setMonth(event.target.value); }} />
         <label htmlFor="income-type-filter"> Type </label>
@@ -359,7 +372,7 @@ export function IncomePage({ client, live, csrfToken }: {
       </section>
 
       <section className="panel">
-        <h2>Recurring income cards</h2>
+        <h2 id="cards-heading">Recurring income cards</h2>
         {setup.cards.length === 0 ? <EmptyState message="No income cards yet." /> : setup.cards.map((card) => (
           <article className="activity-row" key={card.id}>
             <span>{card.description}<small className="muted">{` · ${card.income_type} · ${card.logged_this_month ? 'logged this month' : card.due_day ? `due on day ${card.due_day}` : 'no due day'}`}</small></span>
@@ -399,7 +412,7 @@ export function IncomePage({ client, live, csrfToken }: {
           void change('allocation', (key) => client.saveAllocation({ enabled: rulesOn, targets }, token, allocation.revision, key));
         }}
       >
-        <h2>Auto-allocation of income</h2>
+        <h2 id="allocation-heading">Auto-allocation of income</h2>
         <p>Each logged income is split by these rules. Goals get a deposit, and loans get an early repayment.</p>
         <label><input type="checkbox" checked={rulesOn} onChange={(event) => setRulesOn(event.target.checked)} /> Split every logged income automatically</label>
         {targets.map((target, index) => {
@@ -433,7 +446,7 @@ export function IncomePage({ client, live, csrfToken }: {
           >Add target</button>
           <button type="submit" disabled={disabled}>Save rules</button>
         </div>
-        {setup.goals.length + setup.loans.length === 0 && <p>Create a savings goal on the Plan page first.</p>}
+        {setup.goals.length + setup.loans.length === 0 && <p><Link to="/plan#savings">Create a savings goal</Link> on the Plan page first.</p>}
       </form>
       </div>
       </div>
