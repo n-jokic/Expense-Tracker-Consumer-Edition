@@ -101,12 +101,13 @@ describe('AskPage', () => {
     const input = await screen.findByLabelText('Your question');
     fireEvent.change(input, { target: { value: 'How much did I spend this month?' } });
     fireEvent.click(screen.getByRole('button', { name: 'Ask' }));
-    expect(await screen.findByText('Total €50.00 [aggregate_spending].')).toBeInTheDocument();
+    expect(await screen.findByText('Total €50.00 [Monthly spending].')).toBeInTheDocument();
     expect(client.ask).toHaveBeenCalledWith('How much did I spend this month?', 'csrf', []);
     expect(screen.getByRole('table')).toHaveTextContent('Lidl');
     const sources = screen.getByRole('group', { name: /Sources — how this answer was computed/ });
     expect(sources).toBeInTheDocument();
-    expect(within(sources).getAllByText(/aggregate_spending/).length).toBeGreaterThanOrEqual(1);
+    expect(within(sources).getByText('Monthly spending')).toBeInTheDocument();
+    expect(sources).toHaveTextContent('Calculation: aggregate_spending · Rows: 2 · Period: 2026-10-01..2026-10-31 · Basis: EUR');
     // read-only ask: no mutation call happened
     expect(client.applyAskProposal).not.toHaveBeenCalled();
   });
@@ -219,9 +220,8 @@ describe('AskPage', () => {
     const input = await screen.findByLabelText('Your question');
     fireEvent.change(input, { target: { value: 'What mindset should I have about money?' } });
     fireEvent.click(screen.getByRole('button', { name: 'Ask' }));
-    expect(await screen.findByRole('status', {
-      name: /This question needs an AI model — configure one in Settings/,
-    })).toBeInTheDocument();
+    const message = await screen.findByText(/This question needs an AI model — configure one in Settings/);
+    expect(screen.getByRole('status')).toContainElement(message);
   });
 
   it('prefills the question from a dashboard ?ask= handoff once', () => {
@@ -265,6 +265,64 @@ describe('AskPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Clear chat' }));
     expect(screen.queryByText('Four.')).toBeNull();
     expect(screen.queryByRole('region', { name: 'Earlier in this chat' })).toBeNull();
+  });
+
+  it('puts each answer after the question, says it once, and keeps a new draft', async () => {
+    let reply: (answer: AskResponse) => void = () => {};
+    const client = baseClient({ ask: vi.fn(() => new Promise<AskResponse>((resolve) => { reply = resolve; })) });
+    render(<Page client={client} csrfToken="csrf" live />);
+    const input = await screen.findByLabelText('Your question') as HTMLInputElement;
+    const live = screen.getByRole('status');
+    const suggestions = screen.getByText('Suggestions').closest('details')!;
+    expect(live).toBeEmptyDOMElement();
+    expect(suggestions.open).toBe(true);
+    for (const text of ['First answer.', 'Second answer.']) {
+      fireEvent.change(input, { target: { value: 'A question' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Ask' }));
+      expect(live).toHaveTextContent(/^Thinking…$/);
+      input.focus();
+      fireEvent.change(input, { target: { value: 'My next question' } });
+      reply({ ...deterministicAnswer, answer: text });
+      await screen.findByText(text);
+      // The same live element gets the text, and it holds nothing else.
+      expect(screen.getAllByRole('status')).toEqual([live]);
+      expect(live.textContent).toBe(text);
+      expect(live.closest('section')!.previousElementSibling).toBe(screen.getByRole('form', { name: 'Ask your data' }));
+      expect(input.value).toBe('My next question');
+      expect(input).toHaveFocus();
+      expect(suggestions.open).toBe(false);
+    }
+    const earlier = screen.getByText('Earlier in this chat').closest('details')!;
+    expect(earlier.open).toBe(false);
+    expect(earlier).toHaveTextContent('First answer.');
+  });
+
+  it('shows an error next to the question, and the same question can be sent again', async () => {
+    const client = baseClient({ ask: vi.fn().mockRejectedValueOnce(new Error('Server is not available.')).mockResolvedValue(deterministicAnswer) });
+    render(<Page client={client} csrfToken="csrf" live />);
+    fireEvent.change(await screen.findByLabelText('Your question'), { target: { value: 'Q1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Ask' }));
+    const alert = await screen.findByRole('alert');
+    expect(alert).toHaveTextContent('Server is not available.');
+    expect(alert.previousElementSibling).toBe(screen.getByRole('form', { name: 'Ask your data' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Ask' }));
+    expect(await screen.findByText('Total €50.00 [Monthly spending].')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).toBeNull();
+    expect(client.ask).toHaveBeenNthCalledWith(2, 'Q1', 'csrf', []);
+  });
+
+  it('gives a plain name only to a source that ran, and sends the original text', async () => {
+    const answer = 'Total €50.00 [aggregate_spending]. aggregate_spending [forecast] [other]';
+    const client = baseClient({ ask: vi.fn().mockResolvedValue({ ...deterministicAnswer, answer }) });
+    render(<Page client={client} csrfToken="csrf" live />);
+    fireEvent.change(await screen.findByLabelText('Your question'), { target: { value: 'Q1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Ask' }));
+    const shown = 'Total €50.00 [Monthly spending]. aggregate_spending [forecast] [other]';
+    await screen.findByText(shown);
+    fireEvent.click(screen.getByRole('button', { name: 'Ask' }));
+    await waitFor(() => expect(screen.getByRole('region', { name: 'Earlier in this chat' })).toHaveTextContent(shown));
+    expect(client.ask).toHaveBeenNthCalledWith(2, 'Q1', 'csrf', [
+      { role: 'user', content: 'Q1' }, { role: 'assistant', content: answer }]);
   });
 
   it('draws a chart from the tool rows and saves it to Home', async () => {
