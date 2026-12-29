@@ -473,6 +473,10 @@ its encrypted database, so they stay after a restart or a lock, also offline. A
 choice on the phone also starts a sync, so the phone shows the chosen
 version at once. Checked in a browser simulation with a real PC sync API, not on a
 phone (NJO-18).
+Since NJO-110 the edit sheet on the phone has the visible labels and the amount
+rules of the entry form. A wrong amount is not saved, and the sheet stays open and
+says why. An amount that the user did not change keeps its exact stored value.
+Checked in a browser simulation with a real PC sync API, not on a phone (NJO-18).
 
 ### NJO-14: action coverage of the savings page
 
