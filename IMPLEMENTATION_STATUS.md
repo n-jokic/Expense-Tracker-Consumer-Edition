@@ -540,6 +540,14 @@ Travel page (`protocol/golden/travel.json`, `mobile/core/test/trips.test.ts`). A
 was deleted on the PC leaves the phone, and its expenses stay without the link. Planning a
 trip, the weather and the savings gap stay on the PC. Checked in a browser simulation with
 a real PC sync API, not on a phone (NJO-18).
+Since NJO-104 Insights on the phone opens "Ask the PC", which sends a question to the
+existing `POST /api/v2/ask` of the paired PC and shows the last answer with its source,
+period and currency (always EUR). It is read-only: no part of the app calls
+`/api/v2/ask/apply`, and a budget request only names the place on the PC. The PC answers
+without an AI model, so other questions are left to Ask on the PC. Offline, no answer in
+30 seconds and an ended pairing have their own texts. The answer is never stored. Checked
+in `mobile/core/test/askText.test.ts` and in a browser simulation with a real PC sync
+API, not on a phone (NJO-18).
 
 ### NJO-14: action coverage of the savings page
 
