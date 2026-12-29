@@ -2,7 +2,7 @@ import { MAX_AMOUNT, pyRound } from "../core/src/money.ts";
 
 export type EntryMode = "expense" | "income" | "savings" | "account" | "loan" | "holding";
 export type EntryDraft = { amount: string; text: string; category: string; amountError?: string; saveError?: string;
-  /** The day the user chose (YYYY-MM-DD). Only expenses have it. */
+  /** The day the user chose (YYYY-MM-DD). Only the entry types in `DATED` have it. */
   date?: string; dateError?: string;
   /** Only expenses have these too. Their `text` is the description. */
   subcategory?: string; notes?: string; currency?: string };
@@ -25,6 +25,9 @@ export const FORMS: Record<EntryMode, { title: string; amount: string; text: str
   holding: { title: "Asset", amount: "Cost basis (EUR)", text: "Asset symbol (optional)", submit: "Add asset" },
 };
 
+/** The entry types that have a day, and what the form calls them. */
+export const DATED: Partial<Record<EntryMode, string>> = { expense: "expense", income: "income", savings: "savings move" };
+
 /** The amount in the currency of the form, rounded to cents, or what the user must change. */
 export function readAmount(text: string, mode: EntryMode): { amount: number; error?: undefined } | { amount?: undefined; error: string } {
   if (!text.trim()) return { error: "Enter an amount, for example 12,50." };
@@ -45,7 +48,7 @@ export function readEditedAmount(text: string, stored: number, mode: EntryMode):
   return text.trim() && Number(text.replace(",", ".")) === stored ? { amount: stored } : readAmount(text, mode);
 }
 
-/** The day a new expense gets. In the month of today it is today, unless the user
+/** The day a new entry gets. In the month of today it is today, unless the user
  *  chose a day. In another month the user must choose, so it is undefined. */
 export function entryDay(chosen: string | undefined, shownMonth: string, today: string): string | undefined {
   return chosen ?? (today.startsWith(shownMonth) ? today : undefined);

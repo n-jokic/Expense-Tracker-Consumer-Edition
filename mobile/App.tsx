@@ -16,7 +16,7 @@ import { CategoryPicker, SubcategoryPicker } from "./src/CategoryPicker";
 import { CurrencyWarning, useDisplayMoney } from "./src/CurrencyWarning";
 import { DatePicker } from "./src/DatePicker";
 import { useEditSheet } from "./src/editSheet";
-import { clearSaved, EMPTY_DRAFTS, entryDay, FORMS, MAX_TEXT, readAmount, type EntryDraft, type EntryMode } from "./src/entryDraft";
+import { clearSaved, DATED, EMPTY_DRAFTS, entryDay, FORMS, MAX_TEXT, readAmount, type EntryDraft, type EntryMode } from "./src/entryDraft";
 import { ExpenseHistoryPanel } from "./src/ExpenseHistoryPanel";
 import { estimateEur } from "./core/src/conversion";
 import { formatAmount } from "./core/src/displayMoney";
@@ -57,8 +57,8 @@ export default function App() {
   const searchRef = useRef<TextInput>(null);
   const historyTop = useRef(0);
   const [monthCursor, setMonthCursor] = useState<string | null>(null); // null = current
-  /** The last saved expense, and the month that was shown before it. */
-  const [saved, setSaved] = useState<{ text: string; from: string } | null>(null);
+  /** The last saved entry with a day, and the month that was shown before it. */
+  const [saved, setSaved] = useState<{ mode: EntryMode; text: string; from: string } | null>(null);
   // The day can change while the app is in the background.
   const [, redraw] = useState({});
   useEffect(() => {
@@ -104,8 +104,8 @@ export default function App() {
   const bounds = monthBounds(monthCursor ?? "current");
   const shownMonth = bounds.start.slice(0, 7);
   const today = parseDate("today");
-  const expenseDay = entryDay(drafts.expense.date, shownMonth, today);
-  const dateError = expenseDay ? undefined : drafts.expense.dateError;
+  const day = DATED[mode] && entryDay(draft.date, shownMonth, today);
+  const dateError = day ? undefined : draft.dateError;
   const typed = readAmount(draft.amount, mode).amount;
   const conversion = estimateEur(bootstrap, typed ?? 0, currency, today);
   const summary = expenseSummary(
@@ -144,7 +144,7 @@ export default function App() {
   const submitLedger = () => {
     if (savingRef.current) return; // a double tap must not save the entry twice
     const { amount, error: amountError } = readAmount(draft.amount, mode);
-    const missingDay = mode === "expense" && !expenseDay ? "Choose the day of this expense." : undefined;
+    const missingDay = DATED[mode] && !day ? `Choose the day of this ${DATED[mode]}.` : undefined;
     if (amount === undefined || missingDay) {
       editDraft({ amountError, dateError: missingDay, saveError: undefined });
       AccessibilityInfo.announceForAccessibility([amountError, missingDay].filter(Boolean).join(" "));
@@ -154,7 +154,7 @@ export default function App() {
     if (eur === null) {
       // Nothing is saved. The day is kept too, because "today" can be another day after the sync.
       waitingRef.current = true;
-      editDraft({ date: expenseDay, amountError: undefined, dateError: undefined, saveError: "Not saved yet. Your text stays here, also after a restart of the app." });
+      editDraft({ date: day, amountError: undefined, dateError: undefined, saveError: "Not saved yet. Your text stays here, also after a restart of the app." });
       AccessibilityInfo.announceForAccessibility(`Not saved yet. ${rateText}`);
       return;
     }
@@ -168,11 +168,11 @@ export default function App() {
         waitingRef.current = false;
         void keepDraft(null);
       }
-      if (mode !== "expense" || !expenseDay) return;
+      if (!day) return;
       const about = currency === "EUR" ? "" : ` (about ${formatAmount(eur, "EUR")})`;
-      const text = `Saved ${formatAmount(amount, currency)}${about} on ${dayLabel(expenseDay)}.`;
-      setSaved({ text, from: shownMonth });
-      showMonth(expenseDay.slice(0, 7));
+      const text = `Saved ${formatAmount(amount, currency)}${about} on ${dayLabel(day)}.`;
+      setSaved({ mode, text, from: shownMonth });
+      showMonth(day.slice(0, 7));
       AccessibilityInfo.announceForAccessibility(text);
     };
     const add = (...entry: Parameters<typeof saveNew>) => {
@@ -218,36 +218,43 @@ export default function App() {
         }));
       return;
     }
+    if (!day) return;
     if (mode === "savings") {
       const savId = String(Date.now());
       add("savings", savId,
-        savingsEntryToFields({ goalName: text || "Goal", amountEur: eur, createdAt: new Date().toISOString().slice(0, 10) }),
+        savingsEntryToFields({ goalName: text || "Goal", amountEur: eur, createdAt: day }),
         (s) => s.addSavings({
           id: savId,
           goalName: text || "Goal",
           amountEur: eur,
-          createdAt: new Date().toISOString(),
+          createdAt: day,
         }));
       return;
     }
     if (mode === "income") {
       const incId = String(Date.now());
       add("income", incId,
-        incomeToFields({ source: text || "Income", amountEur: eur, createdAt: new Date().toISOString().slice(0, 10) }),
+        incomeToFields({ source: text || "Income", amountEur: eur, createdAt: day }),
         (s) => s.addIncome({
           id: incId,
           source: text || "Income",
           amountEur: eur,
-          createdAt: new Date().toISOString(),
+          createdAt: day,
         }));
       return;
     }
-    if (!expenseDay) return;
     const expense = { id: String(Date.now()), amount, amountEur: eur, currency, category,
-      subcategory: draft.subcategory ?? "", description: text, notes: (draft.notes ?? "").trim(), createdAt: expenseDay, recTemplateId: "" };
+      subcategory: draft.subcategory ?? "", description: text, notes: (draft.notes ?? "").trim(), createdAt: day, recTemplateId: "" };
     add("expenses", expense.id, expenseToFields(expense), (s) => s.addExpense(expense));
   };
 
+  const dateField = (
+    <View style={[st.field, mode === "expense" && compactFields && st.fieldHalf]}>
+      <Text style={[st.fieldLabel, { color: colors.text }]}>Date</Text>
+      <DatePicker label="Date" value={day} month={shownMonth} today={today} invalid={dateError !== undefined}
+                  onChange={(date) => editDraft({ date, dateError: undefined })} />
+    </View>
+  );
   return (
     <KeyboardAvoidingView
       style={{ flex: 1 }}
@@ -326,11 +333,7 @@ export default function App() {
           )}
           {mode === "expense" && (
             <View style={compactFields ? st.fieldRow : st.fieldStack}>
-              <View style={[st.field, compactFields && st.fieldHalf]}>
-                <Text style={[st.fieldLabel, { color: colors.text }]}>Date</Text>
-                <DatePicker label="Date" value={expenseDay} month={shownMonth} today={today} invalid={dateError !== undefined}
-                            onChange={(date) => editDraft({ date, dateError: undefined })} />
-              </View>
+              {dateField}
               <View style={[st.field, compactFields && st.fieldHalf]}>
                 <Text style={[st.fieldLabel, { color: colors.text }]}>Expense category</Text>
                 {categories.length > 0 ? (
@@ -350,6 +353,7 @@ export default function App() {
               </View>
             </View>
           )}
+          {mode !== "expense" && DATED[mode] && dateField}
           {mode === "expense" && (
             <SubcategoryPicker label="Expense subcategory" value={draft.subcategory ?? ""} choices={bootstrap?.taxonomy.subcategories[draft.category]}
                                onChange={(subcategory) => editDraft({ subcategory })} />
@@ -378,15 +382,15 @@ export default function App() {
             </View>
           )}
           {/* Next to the button, because an open keyboard can hide the amount field. */}
-          {(draft.amountError || (mode === "expense" && dateError) || draft.saveError) && (
+          {(draft.amountError || dateError || draft.saveError) && (
             <View style={[st.feedback, { borderLeftColor: colors.danger, backgroundColor: colors.field }]}>
               {draft.amountError && <Text style={{ color: colors.danger }}>{draft.amountError}</Text>}
-              {mode === "expense" && dateError && <Text style={{ color: colors.danger }}>{dateError}</Text>}
+              {dateError && <Text style={{ color: colors.danger }}>{dateError}</Text>}
               {draft.saveError && <Text style={{ color: colors.danger }}>{draft.saveError}</Text>}
             </View>
           )}
           <Button kind="primary" title={mode === "expense" ? "Log expense" : form.submit} onPress={submitLedger} />
-          {mode === "expense" && saved && (
+          {saved?.mode === mode && (
             <View style={[st.feedback, { borderLeftColor: colors.success, backgroundColor: colors.field }]}>
               <Text style={{ color: colors.success }}>{saved.text}</Text>
               {saved.from !== shownMonth && (
