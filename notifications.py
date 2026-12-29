@@ -1,34 +1,26 @@
 """
 notifications.py — Email alerts and bill reminders for Expense Tracker v3.
 
-SMTP passwords are stored encrypted (Fernet) and emails are sent from a
-background thread so the UI never blocks on a slow SMTP server.
+SMTP passwords are stored encrypted (Fernet). services/alert_emails.py decides
+which emails are due and sends them from the background jobs.
 """
 
 import ssl
-import logging
 import smtplib
-import threading
-import calendar
 from email.message import EmailMessage
-from datetime import date, timedelta
+from datetime import date
 
-import streamlit as st
 import pandas as pd
 
-import queries as q
-from db import get_settings as _db_get_settings, \
-    save_settings as _db_save_settings
-from utils import NEAR_LIMIT_THRESHOLD, fmt, effective_category_budgets
-
-log = logging.getLogger("notifications")
+from domain.periods import unlogged_templates as _unlogged_templates
+from utils import fmt
 
 
 # ── SMTP password encryption (Fernet) ─────────────────────────────────────────
 # Delegates to crypto.py so the SMTP password, the GitHub backup token, and
 # the whole SQLite database are all protected by the same master secret.
 
-from crypto import encrypt_str as _encrypt, decrypt_str as _decrypt
+from crypto import decrypt_str as _decrypt
 
 
 # ── Core email sender ─────────────────────────────────────────────────────────
@@ -55,22 +47,6 @@ def send_email(smtp_host: str, smtp_port: int, smtp_user: str, smtp_password: st
         return True, "OK"
     except Exception as e:
         return False, str(e)
-
-
-def send_email_async(*args, on_done=None):
-    """Send email from a daemon thread; never blocks the UI.
-
-    on_done(ok: bool, error: str) runs in the thread after the attempt —
-    use it to persist "sent" markers ONLY after confirmed delivery.
-    """
-    def _run():
-        ok, err = send_email(*args)
-        if on_done:
-            try:
-                on_done(ok, err)
-            except Exception as e:  # never let a marker failure crash the thread
-                log.warning("marker callback failed: %s", e)
-    threading.Thread(target=_run, daemon=True).start()
 
 
 # ── Email template helpers ────────────────────────────────────────────────────
@@ -179,24 +155,7 @@ def build_weekly_summary_email(display_name: str, week_expenses_df: pd.DataFrame
     return _html_wrap("📊 Your Weekly Summary", body)
 
 
-# ── In-app alert checkers ─────────────────────────────────────────────────────
-
-def _sent_markers(settings: dict) -> dict:
-    return dict(settings.get("sent_markers") or {})
-
-
-def _fresh_markers(user_id: int, settings: dict) -> dict:
-    """Overlay the PERSISTED marker values onto a possibly-stale settings
-    snapshot. Delivery callbacks write markers through the raw DB writer
-    (they run in background threads without a session context), so the
-    caller's snapshot may lag behind — deciding against fresh markers
-    prevents duplicate emails within a session."""
-    fresh = _db_get_settings(user_id) or {}
-    for key in ("sent_markers", "weekly_summary_last_sent"):
-        if key in fresh:
-            settings = {**settings, key: fresh[key]}
-    return settings
-
+# ── Sent markers and due days ─────────────────────────────────────────────────────
 
 def _persist_marker(user_id: int, kind: str, month_key: str,
                     item_key: str) -> dict:
@@ -216,18 +175,6 @@ def _persist_marker(user_id: int, kind: str, month_key: str,
     return atomic_update_setting_json(user_id, "sent_markers", _upd)
 
 
-def _marker_on_delivery(user_id: int, kind: str, month_key: str, item_key: str):
-    """on_done callback for send_email_async: the marker is persisted only
-    after confirmed delivery; failures are logged and retried next time."""
-    def _cb(ok: bool, err: str):
-        if ok:
-            _persist_marker(user_id, kind, month_key, item_key)
-        else:
-            log.warning("email not delivered (%s/%s/%s): %s — will retry",
-                        kind, month_key, item_key, err)
-    return _cb
-
-
 def due_reminder_day(due_day: int, days_before: int, month_length: int) -> int:
     """Day of the month to send a bill reminder, clamped to the month length.
 
@@ -238,49 +185,6 @@ def due_reminder_day(due_day: int, days_before: int, month_length: int) -> int:
     if day < 1:
         day = 1
     return min(day, int(month_length))
-
-
-def _unlogged_templates(recurring_df: pd.DataFrame, expenses_df: pd.DataFrame,
-                        today: date) -> list:
-    """Active templates with no expense logged this month.
-
-    Matching: expense.rec_template_id == template id (new rows), with a
-    description+amount fallback for rows logged before template links existed.
-    Templates whose start_month hasn't arrived yet are never "unlogged".
-    """
-    active = recurring_df[recurring_df["active"] == True]
-    if active.empty:
-        return []
-    from utils import filter_started_templates
-    active = filter_started_templates(active, today.year, today.month)
-    if active.empty:
-        return []
-
-    template_ids = set()
-    desc_amounts = set()
-    if not expenses_df.empty:
-        m_exp = expenses_df[(expenses_df["date"].dt.year == today.year) &
-                             (expenses_df["date"].dt.month == today.month)]
-        if "rec_template_id" in m_exp.columns:
-            template_ids = set(m_exp["rec_template_id"].dropna().astype(str))
-        # Legacy fallback: rows logged from a template BEFORE rec_template_id
-        # links existed. Restrict to recurring-flagged rows so a random manual
-        # expense with the same description+amount can't hide the reminder.
-        legacy = m_exp
-        if "recurring" in m_exp.columns:
-            legacy = m_exp[m_exp["recurring"] == True]
-        desc_amounts = set(zip(legacy["description"].str.strip().str.lower(),
-                               legacy["amount_eur"].round(2)))
-
-    unlogged = []
-    for _, row in active.iterrows():
-        tid = str(row.get("id"))
-        key = (str(row["description"]).strip().lower(),
-               round(float(row["amount_eur"]) if pd.notna(row["amount_eur"]) else 0.0, 2))
-        if tid in template_ids or key in desc_amounts:
-            continue
-        unlogged.append(row)
-    return unlogged
 
 
 def _unlogged_income_templates(tpls_df: pd.DataFrame,
@@ -313,367 +217,3 @@ def _unlogged_income_templates(tpls_df: pd.DataFrame,
             continue
         unlogged.append(row)
     return unlogged
-
-
-def check_and_send_budget_alerts(user_id: int, expenses_df: pd.DataFrame,
-                                  budgets_df: pd.DataFrame, settings: dict,
-                                  rates: dict, DC: str):
-    """Check budget limits and show toasts + optionally send emails."""
-    settings = _fresh_markers(user_id, settings)
-    if expenses_df.empty or budgets_df.empty:
-        return
-
-    today   = date.today()
-    m_exp   = expenses_df[(expenses_df["date"].dt.year == today.year) &
-                           (expenses_df["date"].dt.month == today.month)]
-    m_bud   = budgets_df[(budgets_df["year"] == today.year) &
-                          (budgets_df["month"] == today.month)]
-    if m_exp.empty or m_bud.empty:
-        return
-
-    month_key = f"{today.year}_{today.month}"
-    alerted_key = f"budget_alerted_{month_key}"
-    markers = _sent_markers(settings)
-    alerted = (set(st.session_state.get(alerted_key, set())) |
-               set(markers.get(f"budget_{month_key}", [])))
-
-    ca = m_exp.groupby("category")["amount_eur"].sum()
-    cb = effective_category_budgets(m_bud)
-
-    for cat in ca.index:
-        bud_val = float(cb.get(cat, 0))
-        act_val = float(ca.get(cat, 0))
-        if bud_val <= 0:
-            continue
-        over = act_val > bud_val
-        level = "exceeded" if over else "near"
-        key = f"{cat}:{level}"
-        already = key in alerted or (level == "near" and cat in alerted)
-        if act_val >= bud_val * NEAR_LIMIT_THRESHOLD and not already:
-            alerted.add(key)
-            st.session_state[alerted_key] = alerted
-            icon = "🔴" if over else "🟡"
-            msg  = (f"{icon} **{cat}** budget {'exceeded' if over else 'nearly full'}: "
-                    f"{fmt(act_val, DC, rates)} of {fmt(bud_val, DC, rates)}")
-            st.toast(msg, icon="⚠️")
-
-            # Send email if configured (background thread — never blocks the UI).
-            if (settings.get("email_alerts") and settings.get("alert_email") and
-                    settings.get("smtp_host") and settings.get("smtp_user")):
-                html = build_budget_alert_email(
-                    st.session_state.get("display_name", ""),
-                    cat, act_val, bud_val, rates, DC
-                )
-                send_email_async(
-                    settings["smtp_host"], int(settings.get("smtp_port", 587)),
-                    settings["smtp_user"], _decrypt(settings.get("smtp_password_enc") or ""),
-                    settings["alert_email"],
-                    f"Budget Alert: {cat} at {int(act_val/bud_val*100)}%", html,
-                    on_done=_marker_on_delivery(user_id, "budget", month_key, key),
-                )
-
-
-def check_and_send_bill_reminders(user_id: int, recurring_df: pd.DataFrame,
-                                   expenses_df: pd.DataFrame, settings: dict):
-    """Show sidebar count of unlogged recurring bills and email reminders.
-
-    Templates with a due_day are emailed N days before the due date (setting
-    bill_reminder_days); templates without one keep the old "on/after the 25th"
-    fallback. One email per template per month.
-    """
-    settings = _fresh_markers(user_id, settings)
-    if recurring_df.empty:
-        return
-
-    today   = date.today()
-    unlogged = _unlogged_templates(recurring_df, expenses_df, today)
-    if not unlogged:
-        return
-
-    st.sidebar.warning(f"🔔 **{len(unlogged)} bill(s)** not yet logged this month")
-
-    if not (settings.get("email_alerts") and settings.get("alert_email") and
-            settings.get("smtp_host") and settings.get("smtp_user")):
-        return
-
-    days_before  = int(settings.get("bill_reminder_days", 2) or 2)
-    month_length = calendar.monthrange(today.year, today.month)[1]
-    month_key    = f"{today.year}_{today.month}"
-    sent_key = f"reminder_sent_{month_key}"
-    markers = _sent_markers(settings)
-    sent = (set(st.session_state.get(sent_key, set())) |
-            set(markers.get(f"bill_{month_key}", [])))
-
-    for row in unlogged[:5]:
-        key = str(row.get("id"))
-        if key in sent:
-            continue
-
-        due_day = row.get("due_day")
-        if due_day is not None and not pd.isna(due_day):
-            if today.day != due_reminder_day(int(due_day), days_before, month_length):
-                continue
-            due_note = f"Due {calendar.month_name[today.month]} {int(due_day)}"
-        else:
-            if today.day < 25:
-                continue
-            due_note = "Due this month"
-
-        sent.add(key)
-        st.session_state[sent_key] = sent
-        _amt = row["amount_eur"]
-        amt_str = f"€{float(_amt):,.2f}" if pd.notna(_amt) else "€0.00"
-        html = build_bill_reminder_email(
-            st.session_state.get("display_name", ""),
-            row["description"], amt_str, due_note
-        )
-        send_email_async(
-            settings["smtp_host"], int(settings.get("smtp_port", 587)),
-            settings["smtp_user"], _decrypt(settings.get("smtp_password_enc") or ""),
-            settings["alert_email"],
-            f"Bill Reminder: {row['description']}", html,
-            on_done=_marker_on_delivery(user_id, "bill", month_key, key),
-        )
-
-
-def check_loan_reminders(user_id: int, loans_df: pd.DataFrame,
-                         expenses_df: pd.DataFrame, settings: dict):
-    """Sidebar count + email reminders for loan payments not yet logged.
-
-    Loans with a payment_day are emailed N days before the due day (clamped
-    to the month length); one email per loan per month.
-    """
-    settings = _fresh_markers(user_id, settings)
-    if loans_df is None or loans_df.empty:
-        return
-    today = date.today()
-
-    paid_loan_ids = set()
-    if not expenses_df.empty and "loan_id" in expenses_df.columns:
-        m_exp = expenses_df[(expenses_df["date"].dt.year == today.year) &
-                            (expenses_df["date"].dt.month == today.month)]
-        paid_loan_ids = set(m_exp["loan_id"].dropna().astype(str))
-
-    active = loans_df[loans_df["status"] == "active"]
-    unlogged = [row for _, row in active.iterrows()
-                if str(row["id"]) not in paid_loan_ids]
-    if not unlogged:
-        return
-
-    st.sidebar.warning(f"💳 **{len(unlogged)} loan payment(s)** not logged this month")
-
-    if not (settings.get("email_alerts") and settings.get("alert_email") and
-            settings.get("smtp_host") and settings.get("smtp_user")):
-        return
-
-    days_before  = int(settings.get("bill_reminder_days", 2) or 2)
-    month_length = calendar.monthrange(today.year, today.month)[1]
-    month_key    = f"{today.year}_{today.month}"
-    sent_key = f"loan_reminder_sent_{month_key}"
-    markers = _sent_markers(settings)
-    sent = (set(st.session_state.get(sent_key, set())) |
-            set(markers.get(f"loan_{month_key}", [])))
-
-    from finance import annuity_payment
-    for row in unlogged[:5]:
-        key = str(row["id"])
-        if key in sent:
-            continue
-        payment_day = int(row.get("payment_day")) if pd.notna(row.get("payment_day")) else 1
-        if today.day != due_reminder_day(payment_day, days_before, month_length):
-            continue
-        sent.add(key)
-        st.session_state[sent_key] = sent
-        monthly = annuity_payment(
-            float(row["principal_eur"]) if pd.notna(row["principal_eur"]) else 0.0,
-            float(row["annual_rate"]) if pd.notna(row["annual_rate"]) else 0.0,
-            int(row["term_months"]) if pd.notna(row["term_months"]) else 12)
-        html = build_bill_reminder_email(
-            st.session_state.get("display_name", ""),
-            f"{row['name']} (loan)", f"€{monthly:,.2f}",
-            f"Due {calendar.month_name[today.month]} {payment_day}"
-        )
-        send_email_async(
-            settings["smtp_host"], int(settings.get("smtp_port", 587)),
-            settings["smtp_user"], _decrypt(settings.get("smtp_password_enc") or ""),
-            settings["alert_email"],
-            f"Loan Payment Reminder: {row['name']}", html,
-            on_done=_marker_on_delivery(user_id, "loan", month_key, key),
-        )
-
-
-def check_and_send_weekly_summary(user_id: int, expenses_df: pd.DataFrame,
-                                  settings: dict):
-    """Send the weekly spending summary email on Mondays (once per week)."""
-    # Decide against the LATEST persisted marker: the delivery callback
-    # writes it through the raw DB writer (background thread), which does
-    # not refresh the caller's session snapshot.
-    settings = _fresh_markers(user_id, settings)
-    if not settings.get("weekly_summary"):
-        return
-    if not (settings.get("email_alerts") and settings.get("alert_email") and
-            settings.get("smtp_host") and settings.get("smtp_user")):
-        return
-
-    today  = date.today()
-    if today.weekday() != 0:  # Monday only
-        return
-
-    # Session-level one-shot guard (the DB marker is only written after the
-    # async SMTP delivery, so without this every rerun before delivery
-    # re-sends the summary).
-    if st.session_state.get("weekly_summary_sent") == today:
-        return
-
-    # Skip only when a summary was already sent THIS week. Comparing against
-    # the previous Monday (today - 7d) let last week's send satisfy the check
-    # and silently skipped every second Monday.
-    week_start = today - timedelta(days=6)
-    last = settings.get("weekly_summary_last_sent")
-    if last is not None:
-        try:
-            last = pd.to_datetime(last).date()
-        except Exception:
-            last = None
-        if last is not None and last >= week_start:
-            return
-
-    window = (expenses_df[(expenses_df["date"] >= pd.Timestamp(today - timedelta(days=7)))
-                          & (expenses_df["date"] <= pd.Timestamp(today))]  # future-dated rows don't count
-              if not expenses_df.empty else pd.DataFrame())
-    # AI paragraph stats: this week vs the previous 7 days, top categories.
-    total_eur = float(window["amount_eur"].sum()) if not window.empty else 0.0
-    prev_window = (expenses_df[(expenses_df["date"] >= pd.Timestamp(today - timedelta(days=14)))
-                               & (expenses_df["date"] < pd.Timestamp(today - timedelta(days=6)))]
-                   if not expenses_df.empty else pd.DataFrame())
-    prev_eur = float(prev_window["amount_eur"].sum()) if not prev_window.empty else 0.0
-    top_cats = []
-    if not window.empty:
-        cats = window.groupby("category")["amount_eur"].sum().nlargest(3)
-        top_cats = [f"{cat} ({amt:.2f} EUR)" for cat, amt in cats.items()]
-    ai_paragraph = None
-    try:
-        from llm import generate_summary
-        ai_paragraph = generate_summary(
-            {"total_eur": round(total_eur, 2),
-             "prev_week_eur": round(prev_eur, 2),
-             "top_categories": top_cats},
-            settings)
-    except Exception as e:
-        # The LLM is strictly optional — the email must always go out.
-        log.warning("weekly summary AI paragraph unavailable: %s", e)
-
-    from utils import get_rates
-    rates = get_rates(settings)
-    # NB: the settings key is `default_currency` — reading `display_currency`
-    # here used to make every weekly summary fall back to EUR.
-    dc = settings.get("default_currency") or "EUR"
-    html = build_weekly_summary_email(
-        st.session_state.get("display_name", ""), window, rates, dc,
-        ai_paragraph=ai_paragraph)
-
-    def _on_delivered(ok: bool, err: str):
-        if ok:
-            try:
-                _db_save_settings(user_id, {"weekly_summary_last_sent": today})
-            except Exception:
-                pass
-        else:
-            log.warning("weekly summary not delivered: %s — will retry", err)
-
-    st.session_state["weekly_summary_sent"] = today  # one-shot this session
-    send_email_async(
-        settings["smtp_host"], int(settings.get("smtp_port", 587)),
-        settings["smtp_user"], _decrypt(settings.get("smtp_password_enc") or ""),
-        settings["alert_email"],
-        "Your Weekly Spending Summary", html,
-        on_done=_on_delivered,
-    )
-
-
-# ── Settings UI ───────────────────────────────────────────────────────────────
-
-def render_notification_settings(user_id: int, settings: dict):
-    st.subheader(":material/email: Email notifications")
-    st.caption("Get budget alerts and bill reminders by email.")
-
-    email_on = st.toggle("Enable email notifications",
-                          value=bool(settings.get("email_alerts", False)))
-
-    if email_on:
-        with st.form("notif_form"):
-            alert_email = st.text_input("Send alerts to",
-                                         value=settings.get("alert_email") or "",
-                                         placeholder="you@example.com")
-            c1, c2 = st.columns([3, 1])
-            with c1:
-                smtp_host = st.text_input("SMTP host",
-                                           value=settings.get("smtp_host") or "",
-                                           placeholder="smtp.gmail.com")
-            with c2:
-                smtp_port = st.number_input("Port",
-                                             value=int(settings.get("smtp_port") or 587),
-                                             min_value=1, max_value=65535, step=1)
-            smtp_user = st.text_input("SMTP username / email",
-                                       value=settings.get("smtp_user") or "",
-                                       placeholder="your@gmail.com")
-            smtp_pass = st.text_input("SMTP password / app password",
-                                       type="password",
-                                       placeholder="Leave blank to keep existing password")
-            c3, c4 = st.columns(2)
-            with c3:
-                days_before = st.number_input(
-                    "Bill / loan reminder: days before due",
-                    value=int(settings.get("bill_reminder_days") or 2),
-                    min_value=0, max_value=14, step=1,
-                    help="Bills and loan payments with a due day get an email this many days before they are due.")
-            with c4:
-                weekly = st.toggle("Weekly summary email (Mondays)",
-                                   value=bool(settings.get("weekly_summary", False)))
-            c_save, c_test = st.columns(2)
-            with c_save:
-                saved = st.form_submit_button("Save", type="primary", icon=":material/save:", width="stretch")
-            with c_test:
-                test  = st.form_submit_button("Send test email", icon=":material/send:", width="stretch")
-
-        if saved:
-            updates = {
-                "email_alerts": True,
-                "alert_email": alert_email,
-                "smtp_host": smtp_host,
-                "smtp_port": smtp_port,
-                "smtp_user": smtp_user,
-                "bill_reminder_days": int(days_before),
-                "weekly_summary": bool(weekly),
-            }
-            if smtp_pass:
-                updates["smtp_password_enc"] = _encrypt(smtp_pass)
-            q.save_settings(user_id, updates)
-            st.success("Notification settings saved!", icon=":material/check:")
-            st.rerun()
-
-        if test:
-            host = smtp_host or settings.get("smtp_host")
-            user = smtp_user or settings.get("smtp_user")
-            pwd  = smtp_pass or _decrypt(settings.get("smtp_password_enc") or "")
-            to   = alert_email or settings.get("alert_email")
-            if not all([host, user, pwd, to]):
-                st.error("Please fill in all SMTP fields before testing.")
-            else:
-                with st.spinner("Sending test email..."):
-                    ok, msg = send_email(host, int(smtp_port), user, pwd, to,
-                                          "Test — Expense Tracker Notifications",
-                                          _html_wrap("✅ Test Successful",
-                                                     "<p>Your email notifications are set up correctly!</p>"))
-                if ok:
-                    st.success(f"✅ Test email sent to {to}!")
-                else:
-                    st.error(f"Failed to send: {msg}")
-    else:
-        if st.button("Save (disabled)", icon=":material/save:", width="stretch"):
-            q.save_settings(user_id, {"email_alerts": False})
-            st.success("Email notifications disabled.")
-            st.rerun()
-    # The optional AI assistant section lives in app_pages/settings_ai.py
-    # (render_ai_settings) and is rendered next to this on the Settings page —
-    # kept out of this email module so the LLM stack is never imported here.

@@ -1,6 +1,9 @@
 # Notifications & Market Data — Connectivity Reference
 
-> **Scope:** Email delivery (`notifications.py`), SMTP secrets, budget/bill/loan/weekly alert checkers, settings UI, and portfolio market-data refresh (`market_data.py`). Covers scheduling, dedupe markers, HTML safety, and external price fetchers.
+> **Note (2026-12-28):** the Streamlit app was removed (NJO-19, ADR-035). Passages below about `app.py`, `app_pages/`, `queries.py`,
+> `insights.py`, `st.*` or a rerun are history. `bank_import.py` is now `services/bank_import_commands.py`. The calculations, the rules and the "Desktop app" notes are current.
+
+> **Scope:** Email delivery (`notifications.py`), SMTP secrets, budget/bill/loan/weekly alert checkers, settings UI, and portfolio market-data refresh (`market_data.py`). In the desktop app the same emails go out from `services/alert_emails.py`. Covers scheduling, dedupe markers, HTML safety, and external price fetchers.
 
 ---
 
@@ -14,13 +17,14 @@ In scope: SMTP transport, per-month dedupe markers, HTML escaping, background th
 
 | Component | File | Lines | Role |
 |---|---|---|---|
-| Notifications | `notifications.py` | 652 | `send_email`, `send_email_async`, template builders, 4 checkers (`check_and_send_*`), marker helpers, `render_notification_settings` |
-| Market data | `market_data.py` | 176 | `fetch_price_yahoo`, `fetch_price_stooq`, `fetch_price`, `_fetch_cached` (30m), `prices_are_stale`, `refresh_prices_if_due`, `maybe_refresh_in_background` |
+| Notifications | `notifications.py` | 637 | `send_email`, `send_email_async`, template builders, 4 checkers (`check_and_send_*`, `check_loan_reminders`), marker helpers, `render_notification_settings` |
+| Desktop emails | `services/alert_emails.py`, `services/daily_jobs.py` | 171, 53 | `due_emails` decides, `send_due_emails` sends; the launcher runs `run_due_jobs` at start and each hour |
+| Market data | `market_data.py` | 178 | `fetch_price_yahoo`, `fetch_price_stooq`, `fetch_price`, `_fetch_cached` (30m), `prices_are_stale`, `refresh_prices_if_due`, `maybe_refresh_in_background` |
 | Secrets | `crypto.py` | — | `encrypt_str`/`decrypt_str` (Fernet) used for `smtp_password_enc` — same master secret as DB + GitHub token |
 | DB settings | `db.py` | — | `get_settings`, `save_settings`, `atomic_update_setting_json`, `UserSettings` (`sent_markers`, `weekly_summary_last_sent`, `smtp_*`, `bill_reminder_days`, `weekly_summary`, `alert_email`) |
-| Rates | `utils.py` / `rates.py` | — | `NEAR_LIMIT_THRESHOLD`, `effective_category_budgets`, `get_rates`, `fmt`, `SUPPORTED_CURRENCIES` |
+| Rates | `domain/money.py`, `ui/formatting.py`, `utils.py`, `rates.py` | — | `NEAR_LIMIT_THRESHOLD`, `get_rates`, `SUPPORTED_CURRENCIES` (`domain/money.py`), `fmt` (`ui/formatting.py`), `effective_category_budgets` (`utils.py`) |
 | Loans | `finance.py` | — | `annuity_payment` (used to render loan reminder amount) |
-| Settings UI | `notifications.py:render_notification_settings` + `app_pages/settings_ai.py` | — | Rendered in Settings → Notifications tab; AI paragraph section is adjacent but not part of notifications module |
+| Settings UI | `notifications.py:render_notification_settings` + `app_pages/settings_ai.py` | — | Rendered in Settings → Notifications tab; AI paragraph section is adjacent but not part of notifications module. Desktop: `EmailAlertsForm.tsx`, `POST /api/web/v1/data/email` and `/email/test` (`server/desktop/data.py`) |
 
 ## 3. Data Model & State
 
@@ -35,7 +39,7 @@ smtp_password_enc   str | None      # Fernet ciphertext — never exported
 bill_reminder_days  int default 2   # days before due_day to email (0-14 in UI)
 weekly_summary      bool default False
 weekly_summary_last_sent date | None   # persisted ONLY after confirmed delivery
-sent_markers        JSON | None     # {"budget_2025_7": ["Food"], "bill_2025_7": ["<template_id>"], "loan_2025_7": [...]}
+sent_markers        JSON | None     # {"budget_2025_7": ["Food:near", "Food:exceeded"], "bill_2025_7": ["<template_id>"], "loan_2025_7": [...]}
 
 # Per-session (Streamlit) — supplements persisted markers but never replaces them
 st.session_state["budget_alerted_2025_7"] = set(...)
@@ -53,7 +57,7 @@ Holding.last_price        float
 Holding.last_price_date   datetime (UTC, written with tzinfo)
 Holding.currency          str
 
-# HoldingPrice snapshot (append-only daily)
+# HoldingPrice snapshot (one row per holding and day; a second refresh on a day updates it)
 HoldingPrice.holding_id   FK holdings.id
 HoldingPrice.date         date
 HoldingPrice.price        float
@@ -75,7 +79,7 @@ Checker (budget/bill/loan/weekly)                   send_email_async         sen
   | decide to alert (see §4.2-4.5)                    daemon Thread             |
   | send_email_async(host, port, user, pwd, to, subj, html, on_done=cb)  ──> |
   |                                                             send_email(*args) inside thread
-  |                                                             MIME multipart/alternative
+  |                                                             EmailMessage with an HTML body (_build_email_message)
   |                                                             Subject: str(subject).replace("\r"," ").replace("\n"," ")
   |                                                             STARTTLS with ssl.create_default_context() (CERT_REQUIRED)
   |                                                             login + sendmail
@@ -85,6 +89,8 @@ Checker (budget/bill/loan/weekly)                   send_email_async         sen
   |                                                             else: log.warning + retry next run
   | UI never blocks — thread is daemon; app may exit and lose in-flight send
 ```
+
+Sections 4.2 to 4.5 describe the Streamlit checkers. The desktop app (`services/alert_emails.py`) uses the same builders and the same markers, sends one email after another without a thread, and saves a marker only after delivery. It differs in two rules: a bill or loan reminder also goes out after its reminder day, and "0 days before" means the due day.
 
 ### 4.2 Budget alerts
 
@@ -97,15 +103,14 @@ Every page load → check_and_send_budget_alerts(user_id, expenses_df, budgets_d
   ca = m_exp.groupby(category).sum(amount_eur); cb = effective_category_budgets(m_bud)  // category-level budgets
   For each cat in ca:
     bud>0?  over = act>bud; level = "exceeded"|"near"; key = f"{cat}:{level}"
-    already = key in alerted OR (level=="near" and cat in alerted) // "near" suppressed if already exceeded
-    Threshold: act >= bud * NEAR_LIMIT_THRESHOLD  // from utils, e.g. 0.8
+    already = key in alerted OR (level=="near" and cat in alerted) // a plain category name is an older "near" marker
+    Threshold: act >= bud * NEAR_LIMIT_THRESHOLD  // 0.85, from domain.money
     If not already and threshold:
       session_mark = add key
       toast (icon 🔴 if over else 🟡)
       If email_alerts + alert_email + smtp_host + smtp_user:
-        _persist_marker(user_id,"budget",month_key,cat) // pre-persist dedupe (immediate)
         build_budget_alert_email → HTML (escaped, table with spent/budget, ⚠️ header)
-        send_email_async(..., on_done=_marker_on_delivery(...))  // on_done persists again after delivery
+        send_email_async(..., on_done=_marker_on_delivery(...))  // the marker is saved only after delivery
 ```
 
 ### 4.3 Bill reminders
@@ -117,14 +122,14 @@ check_and_send_bill_reminders(user_id, recurring_df, expenses_df, settings)
     - matching: expense.rec_template_id == template.id OR legacy fallback (description+amount_eur on recurring=True rows)
   If unlogged: sidebar warning "🔔 N bill(s) not yet logged"
   Gate: needs email_alerts + smtp creds
-  days_before = int(settings.bill_reminder_days or 2)  // UI 0-14
+  days_before = int(settings.bill_reminder_days or 2)  // UI 0-14; 0 becomes 2 here
   month_length = calendar.monthrange(year,month)[1]
   For each unlogged row (first 5):
     due_day present?  remind_day = due_reminder_day(due_day, days_before, month_length) // clamp due_day-days_before to [1, month_length]
                       today.day == remind_day? else skip
     no due_day?       today.day <25 → skip; else due_note="Due this month"
     already sent this month? (session ∪ persisted bill_month) → skip
-    persist marker + session mark
+    session mark (the persisted marker follows after delivery)
     amount_str = f"€{amount_eur:,.2f}"
     send_email_async → build_bill_reminder_email(template description, amount_str, due_note)
 ```
@@ -165,7 +170,7 @@ check_and_send_weekly_summary(user_id, expenses_df, settings)
 ### 4.6 Market-data refresh
 
 ```
-App login (queries / app.py) → maybe_refresh_in_background(user_id)
+Streamlit page run (app.py), or a desktop sign-in (POST /api/web/v1/session/login in server/desktop/app.py) → maybe_refresh_in_background(user_id)
   holdings = get_holdings(user_id); if empty or not prices_are_stale → return
   _refresh_lock.acquire(blocking=False) else return (prevents overlap)
   daemon thread _worker:
@@ -195,9 +200,9 @@ prices_are_stale: any holding with last_price_date None/NaT or (now_utc_naive - 
 
 ## 5. API / Interface Contract
 
-**Notifications do not expose an HTTP API** — they are checked inline on each Streamlit page load via `check_and_send_*` calls in the app shell. Settings mutation goes through `save_settings` / `q.save_settings`.
+**The checkers do not have an HTTP API.** Streamlit runs them inline on each page load (`app.py`); the desktop launcher runs `services/daily_jobs.py`. Settings mutation goes through `save_settings` / `q.save_settings`.
 
-**Market data has no REST endpoint** — symbols are `Holding.symbol` (upper-normalised). Callers use `fetch_price(symbol, timeout=4)`, `prices_are_stale(df)`, `refresh_prices_if_due(...)`, `maybe_refresh_in_background(...)`.
+**Market data:** the desktop app has `POST /api/web/v1/portfolio/prices/refresh` (`server/desktop/portfolio.py`). Symbols are `Holding.symbol` (upper-normalised). Callers use `fetch_price(symbol, timeout=4)`, `prices_are_stale(df)`, `refresh_prices_if_due(...)`, `maybe_refresh_in_background(...)`.
 
 **Email contract:** `send_email(smtp_host, smtp_port, smtp_user, smtp_password, to_email, subject, html_body) → (bool, str)`. `send_email_async(*same_args, on_done: (ok,err)->void)` spawns daemon thread; caller must not await.
 
@@ -209,15 +214,15 @@ prices_are_stale: any holding with last_price_date None/NaT or (now_utc_naive - 
 |---|---|---|---|
 | SMTP port | 1–65535 | `render_notification_settings` number_input + `int(settings.smtp_port or 587)` | Fallback 587 |
 | Bill/loan reminder days_before | 0–14 | Settings UI number_input; stored as int | Clamped via `due_reminder_day` |
-| NEAR_LIMIT | ~0.8 (from `utils.NEAR_LIMIT_THRESHOLD`) | `check_and_send_budget_alerts` | `act >= bud*THRESHOLD` triggers near alert |
+| NEAR_LIMIT | 0.85 (`domain.money.NEAR_LIMIT_THRESHOLD`) | `check_and_send_budget_alerts` | `act >= bud*THRESHOLD` triggers near alert |
 | String escape | all user text escaped | `_esc = html.escape(str(s or ""))` in every template | Prevents markup injection |
-| Subject CR/LF strip | `\r\n → space` | `send_email` | Prevents header injection when subject interpolates bill/loan names |
-| Email batch caps | 5 templates / 5 loans per run | `for row in unlogged[:5]` in bill/loan checkers | Prevents email flood if many bills |
+| Subject CR/LF strip | `\r\n → space` | `_build_email_message` | Prevents header injection when subject interpolates bill/loan names |
+| Email batch caps | 5 templates / 5 loans per run | `for row in unlogged[:5]` in the Streamlit bill/loan checkers; `services/alert_emails.py` has no cap | Prevents email flood if many bills |
 | Chunk? | — | — | No chunking — one email per template/loan per month |
-| PRICES_MAX_AGE_DAYS | 1 | `market_data.PRICE_MAX_AGE_DAYS` | Refresh daily |
+| PRICES_MAX_AGE_DAYS | 1 | `market_data.PRICES_MAX_AGE_DAYS` | Refresh daily |
 | Price failure cache | 1800s (30 min) | `@st.cache_data(ttl=1800) _fetch_cached` | Includes None (failed) so a flapping Yahoo doesn't hammer every page load |
 | fetch timeout | 4s per provider | `fetch_price*(timeout=4)`, `_open(..., timeout)` | Short — never blocks UI in background path |
-| Holding amount caps | reuse `MAX_AMOUNT` (from utils, via `add_expense` family) | via holding UI validators | Prevent extreme holding values |
+| Holding amount caps | reuse `MAX_AMOUNT` (from `domain.money`) | via holding UI validators | Prevent extreme holding values |
 | Threading | daemon threads, one price refresh at a time | `_refresh_lock` + `send_email_async daemon=True` | Daemon means app exit can drop in-flight work (intentional) |
 
 ## 7. Trust Boundaries & Threat Model
@@ -225,15 +230,15 @@ prices_are_stale: any holding with last_price_date None/NaT or (now_utc_naive - 
 | Boundary | Threat | Mitigation |
 |---|---|---|
 | User text → email HTML | Markup/XSS in expense description, category, display name, bill name → email client renders as HTML | `_esc` (html.escape) on every interpolation in `build_*_email`; AI paragraph also escaped before embedding |
-| Bill/loan name → email Subject | `Subject: "Bill Reminder: \r\nBcc: evil@x"` → header injection | `send_email` replaces `\r`/`\n` with space in Subject |
+| Bill/loan name → email Subject | `Subject: "Bill Reminder: \r\nBcc: evil@x"` → header injection | `_build_email_message` replaces `\r`/`\n` with space in Subject |
 | SMTP MITM | Downgrade or cert spoof intercepts credentials | `STARTTLS` with `ssl.create_default_context()` → `CERT_REQUIRED` + `check_hostname=True` (`tests/test_notifications.py::test_send_email_verifies_tls_certificates` asserts both) |
 | Stale snapshot clobber | Two checkers in same page load race on `sent_markers` JSON → one overwrites the other's markers → duplicate email next run | `_persist_marker` + `_fresh_markers` use `atomic_update_setting_json(user_id, "sent_markers", merge_fn)` — read fresh DB, merge, write; caller snapshot may be stale but function re-reads (`tests/test_notifications.py::test_persist_marker_reads_fresh_db_state`) |
-| Email-before-marker ghost | Marker persisted even though SMTP failed → user never alerted | `on_done` callback persists ONLY on `ok=True`; pre-persist exists for budget path but is best-effort — `_marker_on_delivery` logs warning and leaves marker for retry if delivery fails |
+| Email-before-marker ghost | Marker persisted even though SMTP failed → user never alerted | `on_done` callback persists ONLY on `ok=True`; `_marker_on_delivery` logs a warning and saves no marker if delivery fails, so the next run tries again |
 | Session vs DB race (weekly) | Rerun before async delivery completes sees no DB marker → re-sends | `weekly_summary_sent` session guard set immediately; DB marker only after delivery; week-window check uses `>= week_start (today-6d)` not `>= today-7d` (which would skip every second Monday) |
 | Market price injection | Stooq/Yahoo CSV/JSON crafted to inject large negative or zero price | Parser returns None for `N/D`, empty, `<=0`; no price update → previous value kept |
 | SSRF via symbol | Crafted symbol like `../../evil` hits arbitrary URL | URL templated with `{sym}` into finance domains only; no redirect follows beyond urlopen default; timeout 4s |
 | Price staleness timing | Local midnight drift causes stale check off by 1 day | `prices_are_stale` compares in UTC (tz-aware conversion) — not `date.today()` |
-| Secrets in exports | Alert email / SMTP creds leak via Excel export | `app_pages/settings.py` Data tab pops `smtp_password_enc, smtp_user, alert_email, smtp_host, smtp_port, gh_token_enc, ai_api_key_enc` before building settings sheet |
+| Secrets in exports | Alert email / SMTP creds leak via Excel export | `app_pages/settings.py` Data tab and `_PRIVATE_SETTINGS` in `services/data_commands.py` (desktop) leave out the SMTP and IMAP account fields, `alert_email`, `gh_token_enc` and `ai_api_key_enc` before building settings sheet |
 
 ## 8. Authentication, Authorization & Secrets
 
@@ -254,7 +259,7 @@ prices_are_stale: any holding with last_price_date None/NaT or (now_utc_naive - 
 | Failure | Handling | Observability |
 |---|---|---|
 | SMTP login/connect/STARTTLS error | `send_email` catches all → `(False, str(e))`; `on_done` logs warning and does NOT persist marker → retry next page load | `log.warning("email not delivered (%s/%s/%s): %s — will retry", kind, month, item, err)` |
-| `_persist_marker` failure | `try: _persist_marker except: pass` (budget path) or warning log | Budget dedupe best-effort; next run will retry |
+| `_persist_marker` failure | `send_email_async` catches it and logs a warning | The session guard still prevents a repeat in this session |
 | AI paragraph failure | `except Exception as e: log.warning("weekly summary AI paragraph unavailable: %s", e)` | Email still sent without AI block |
 | Rates lookup failure | `get_rates` returns defaults; `fmt` fallback | Weekly email still renders in EUR fallback |
 | Market fetch failure | `fetch_price_yahoo/stooq` catch + `logger.warning`, return None; `_fetch_cached` caches None 30m | holdings keep previous `last_price`; `refresh_prices_if_due` returns `(0, False)` |
@@ -267,8 +272,8 @@ prices_are_stale: any holding with last_price_date None/NaT or (now_utc_naive - 
 
 - **Settings keys (UserSettings):** `email_alerts`, `alert_email`, `smtp_host`, `smtp_port`, `smtp_user`, `smtp_password_enc`, `bill_reminder_days`, `weekly_summary`, `weekly_summary_last_sent`, `sent_markers`.
 - **Secrets via crypto:** `encrypt_str`/`decrypt_str` depend on master secret `state_dir()/.secret_key` or `EXPENSE_TRACKER_DB_KEY`. Losing secret → unreadable smtp_password_enc (requires re-entry).
-- **Scheduling:** no cron — checkers run on every Streamlit page load (i.e. every rerun). Cadence enforced by markers + calendar day checks (25th fallback, due_day match, Monday). Market prices refreshed on login / every page load gated by `prices_are_stale`.
-- **Retries:** marker not set on failure → next page load retries. No exponential backoff.
+- **Scheduling:** no cron — in Streamlit the checkers run on every page load (i.e. every rerun); in the desktop app `services/daily_jobs.py` runs at start and each hour. Cadence enforced by markers + calendar day checks (25th fallback, due_day match, Monday). Market prices are refreshed on a Streamlit page run or a desktop sign-in, gated by `prices_are_stale`.
+- **Retries:** marker not set on failure → next page load (or the next hourly run) retries. In Streamlit the session guard stops a repeat in the same session. No exponential backoff.
 - **Env vars:** none for notifications; market data uses no env.
 - **Deployment:** SMTP must allow STARTTLS on chosen port (default 587). Common provider: Gmail App Password (STARTTLS). No relay — direct `smtplib.SMTP`.
 
@@ -276,13 +281,14 @@ prices_are_stale: any holding with last_price_date None/NaT or (now_utc_naive - 
 
 | Suite | Command | What it proves |
 |---|---|---|
-| `tests/test_notifications.py` (10) | `pytest tests/test_notifications.py -v` | `_persist_marker` fresh DB merge, `_marker_on_delivery` only-on-success, weekly every Monday (last week doesn't suppress), `default_currency` not hardcoded EUR, failed send not marked, session guard prevents resend, HTML escape in all builders, subject CR/LF strip, TLS `CERT_REQUIRED`+hostname |
-| `tests/test_market_data.py` (6) | `pytest tests/test_market_data.py -v` | Yahoo regularMarketPrice, fall-back to close, garbage→None, Stooq CSV parse, Stooq N/D→None, `prices_are_stale` empty/None/old logic (UTC) |
+| `tests/test_notifications.py` | `pytest tests/test_notifications.py -v` | `_persist_marker` fresh DB merge, `_marker_on_delivery` only-on-success, weekly every Monday (last week doesn't suppress), `default_currency` not hardcoded EUR, failed send not marked, session guard prevents resend, HTML escape in all builders, subject CR/LF strip, TLS `CERT_REQUIRED`+hostname |
+| `tests/test_alert_emails.py`, `tests/test_desktop_data.py` | `pytest tests/test_alert_emails.py tests/test_desktop_data.py -v` | Desktop emails, markers and the hourly jobs |
+| `tests/test_market_data.py` | `pytest tests/test_market_data.py -v` | Yahoo regularMarketPrice, fall-back to close, garbage→None, Stooq CSV parse, Stooq N/D→None, `prices_are_stale` empty/None/old logic (UTC) |
 | Manual market | `python -c "from market_data import fetch_price; print(fetch_price('AAPL'))"` | Live Yahoo+Stooq path |
 | Manual email | Settings → Notifications → Send test email (spinner) | Sync path via `send_email` (not async) |
 | Manual weekly | Set `weekly_summary` on Monday, trigger page load, check `weekly_summary_last_sent` in DB | Monday guard + session guard + AI paragraph escaped |
 
-Run gate: `pytest tests/test_notifications.py tests/test_market_data.py -q`.
+Run gate: `pytest tests/test_notifications.py tests/test_alert_emails.py tests/test_market_data.py -q`.
 
 ## 13. Pitfalls, TODOs & Guidance for Agents
 
@@ -295,7 +301,7 @@ Run gate: `pytest tests/test_notifications.py tests/test_market_data.py -q`.
 - Keep market refresh in background daemon + lock; never block UI thread on `urlopen`.
 - Use UTC for any price age comparison; never `date.today()` against a UTC timestamp.
 - After fixing marker or window logic, add a Monday-edge-case test (today vs today-6d vs today-7d).
-- Respect `DEFAULT_CURRENCY` (settings key `default_currency`), not any assumed display name.
+- Read the display currency from the settings key `default_currency`. There is no key `display_currency`.
 
 **Don't:**
 
@@ -312,3 +318,5 @@ Run gate: `pytest tests/test_notifications.py tests/test_market_data.py -q`.
 - Weekly summary runs on every page load on Mondays until first send — session guard handles reruns but a multi-tab open Monday morning still sends once (intended) not zero.
 - Market-data 30m cache is persisted across Streamlit's `st.cache_data` — clear with "Clear cache" in Streamlit menu if stale price debugging needed.
 - SMTP errors are not surfaced in UI except via logs — checker silently retries; test email path is the only visible error.
+
+*Last verified on 2026-12-28 against `restore/main` at 617f525.*

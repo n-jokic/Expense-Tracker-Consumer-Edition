@@ -402,6 +402,13 @@ def build_document() -> dict:
             "inputs": _summary_inputs(uid_s),
             "expect": _iso_expect(fq.get_expense_summary(uid_s, m_arg)),
         })
+    # Without an overall budget only the budgeted categories count.
+    db.save_settings(sum_uid, {"monthly_budget": 0})
+    summary_cases.append({
+        "month": "2026-01",
+        "inputs": _summary_inputs(sum_uid),
+        "expect": _iso_expect(fq.get_expense_summary(sum_uid, "2026-01")),
+    })
 
     return {
         "meta": {

@@ -28,6 +28,7 @@ from datetime import date as _date
 from .commands import (
     CommandError,
     CommandResult,
+    ConfirmationRequired,
     _bump,
     _finite_amount,
     _q2,
@@ -124,8 +125,12 @@ def record_portfolio_buy(user_id: int, *, symbol: str, quantity: float,
                          external_id: str | None = None,
                          import_batch_id: str | None = None,
                          dedupe_key: str | None = None,
-                         raw_data: dict | None = None) -> CommandResult:
-    """Record one buy as immutable evidence, one FIFO lot, and one projection."""
+                         raw_data: dict | None = None,
+                         session=None) -> CommandResult:
+    """Record one buy as immutable evidence, one FIFO lot, and one projection.
+
+    With ``session``, the caller owns the transaction: it commits and bumps
+    the revision (also in sell_holding_units)."""
     import uuid
     from datetime import datetime, time, timezone
     from domain.money import SUPPORTED_CURRENCIES
@@ -159,7 +164,7 @@ def record_portfolio_buy(user_id: int, *, symbol: str, quantity: float,
     cost_original = round(gross_original + fee + tax_amount, 6)
     cost_eur = _q2(gross_eur + fees_eur + tax_eur)
 
-    s = _session()
+    s = session or _session()
     try:
         existing = s.query(PortfolioTransaction).filter(
             PortfolioTransaction.dedupe_key == key).first()
@@ -172,11 +177,11 @@ def record_portfolio_buy(user_id: int, *, symbol: str, quantity: float,
                     fees_eur=fees_eur, tax_eur=tax_eur,
                     broker=broker_name, account_ref=account, external_id=ext):
                 raise CommandError("portfolio transaction key conflicts with existing transaction")
-            s.rollback()
             return CommandResult(changed=False, revision=None,
                                  affected_ids=(str(existing.id),))
         holding = (s.query(Holding).filter(
-            Holding.user_id == user_id, Holding.symbol == sym).first())
+            Holding.user_id == user_id, Holding.symbol == sym,
+            Holding.deleted_at.is_(None)).first())
         if holding is not None and str(holding.currency or "EUR") != cur:
             raise CommandError(f"{sym} already exists in {holding.currency}; split-currency symbols are not supported")
         if holding is None:
@@ -221,50 +226,60 @@ def record_portfolio_buy(user_id: int, *, symbol: str, quantity: float,
         log_audit(s, user_id, "CREATE", "portfolio_transactions", tx_id,
                   {"side": "buy", "symbol": sym, "quantity": qty,
                    "cash_eur": -cost_eur, "lot_id": lot_id})
-        s.commit()
+        if session is None:
+            s.commit()
         holding_id = str(holding.id)
     except Exception:
         s.rollback()
         raise
     finally:
-        s.close()
-    return CommandResult(changed=True, revision=_bump(user_id),
+        if session is None:
+            s.close()
+    return CommandResult(changed=True, revision=None if session else _bump(user_id),
                          affected_ids=(tx_id, holding_id, lot_id))
 
 
 def sell_holding_units(user_id: int, holding_id: str, qty: float,
                        price_per_unit: float, *, sell_date=None,
-                       tax_rate=None, withheld_tax_eur=None) -> CommandResult:
+                       tax_rate=None, withheld_tax_eur=None,
+                       reference: str | None = None,
+                       confirmed: bool = False,
+                       session=None) -> CommandResult:
     """Sell qty units at price_per_unit (holding currency), FIFO oldest-first.
 
     Legs (one txn): consume lots, shrink/delete the holding, book ONE income
     row for (net proceeds - consumed EUR basis). Raises CommandError on
-    oversell, non-positive price or a stale quote (>10% off the stored last
-    price when one exists).
+    oversell or non-positive price. A price more than 10% off the stored last
+    price (when one exists) needs ``confirmed``.
+
+    Without ``reference``, a second sale of the same holding, day, quantity
+    and price is a retry and changes nothing. A caller that detects retries
+    itself passes a unique ``reference``.
     """
     import db as _db
     from db import (Holding, HoldingLot, HoldingPrice, Income,
                     PortfolioTransaction, log_audit)
 
-    qty = round(_finite_amount(qty, "Quantity"), 4)
+    qty = round(_finite_amount(qty, "Quantity"), 8)
     price = _finite_amount(price_per_unit, "Price")
-    if qty <= 0:
-        raise CommandError("quantity must be greater than 0")
+    if qty <= LOT_EPS:
+        raise CommandError("quantity must be greater than 0.000001")
     if price <= 0:
         raise CommandError("price must be greater than 0")
     day = sell_date or _date.today()
     ref = ("sell:" + str(holding_id) + ":" + str(day) + ":" +
            str(qty) + ":" + str(price))
+    if reference:
+        ref = "sell:" + str(holding_id) + ":" + reference
     transaction_key = _transaction_key(user_id, "manual", "", None, ref)
 
-    s = _session()
+    s = session or _session()
     try:
         existing_tx = s.query(PortfolioTransaction).filter(
             PortfolioTransaction.dedupe_key == transaction_key).first()
         existing_income = s.query(Income).filter(
             Income.settlement_ref == ref).first()
         if existing_tx is not None or existing_income is not None:
-            s.rollback()
             return CommandResult(changed=False, revision=None,
                                  affected_ids=(str(holding_id),))
 
@@ -279,13 +294,12 @@ def sell_holding_units(user_id: int, holding_id: str, qty: float,
             raise CommandError("cannot sell " + str(qty)
                                + " - you hold " + str(round(held, 4)))
         last = float(h.last_price or 0.0)
-        if last > 0 and abs(price - last) / last > 0.10:
-            raise CommandError(
-                "stale price: your saved quote is "
-                + format(last, ",.4f") + " - refresh prices first or use "
-                "the current quote")
+        if last > 0 and abs(price - last) / last > 0.10 and not confirmed:
+            raise ConfirmationRequired(
+                f"The price {price:,.4f} is more than 10% away from the last "
+                f"known price {last:,.4f}.")
 
-        _db.ensure_holding_lots_backfilled(user_id)
+        _db.ensure_holding_lots_backfilled(user_id, session=s)
         lots = (s.query(HoldingLot)
                 .filter(HoldingLot.holding_id == str(holding_id),
                         HoldingLot.quantity > LOT_EPS)
@@ -308,7 +322,7 @@ def sell_holding_units(user_id: int, holding_id: str, qty: float,
                 "quantity": round(take, 8),
                 "cost_eur": _q2(take * float(lot.cost_eur) / float(lot.quantity)),
             })
-            lot.quantity = round(float(lot.quantity) - take, 6)
+            lot.quantity = round(float(lot.quantity) - take, 8)
             lot.cost_total = round(float(lot.cost_total) * (1 - share), 6)
             lot.cost_eur = round(float(lot.cost_eur) * (1 - share), 6)
             if lot.quantity <= LOT_EPS:
@@ -354,7 +368,7 @@ def sell_holding_units(user_id: int, holding_id: str, qty: float,
                   str(transaction_id), {"side": "sell", "symbol": str(h.symbol),
                                         "quantity": qty, "cash_eur": proceeds_eur - tax_eur})
 
-        new_qty = round(held - qty, 6)
+        new_qty = round(held - qty, 8)
         if new_qty <= LOT_EPS:
             s.query(HoldingPrice).filter(
                 HoldingPrice.holding_id == str(holding_id)).delete()
@@ -362,7 +376,9 @@ def sell_holding_units(user_id: int, holding_id: str, qty: float,
                 HoldingLot.holding_id == str(holding_id)).delete()
             log_audit(s, user_id, "DELETE", "holdings", str(holding_id),
                       {"fully_sold": True})
-            s.delete(h)
+            # Keep the row as a tombstone, so paired phones remove it too.
+            h.quantity = h.cost_eur = h.cost_total = 0.0
+            h.deleted_at = _db._utcnow()
         else:
             h.quantity = new_qty
             h.cost_eur = round(float(h.cost_eur or 0.0) - c_eur, 6)
@@ -371,13 +387,15 @@ def sell_holding_units(user_id: int, holding_id: str, qty: float,
                       {"sold_qty": qty, "price": price,
                        "basis_eur_removed": c_eur,
                        "tax_eur": tax_eur, "ref": ref})
-        s.commit()
+        if session is None:
+            s.commit()
     except Exception:
         s.rollback()
         raise
     finally:
-        s.close()
-    return CommandResult(changed=True, revision=_bump(user_id),
+        if session is None:
+            s.close()
+    return CommandResult(changed=True, revision=None if session else _bump(user_id),
                          affected_ids=(str(holding_id),))
 
 
@@ -415,7 +433,8 @@ def book_unrealized_tax_accrual(user_id: int, year: int, *,
     booked = []
     try:
         holdings = s.query(Holding).filter(
-            Holding.user_id == user_id).all()
+            Holding.user_id == user_id,
+            Holding.deleted_at.is_(None)).all()
         for h in holdings:
             ref = "accrual:" + str(h.id) + ":" + str(year)
             dup = s.query(Income).filter(

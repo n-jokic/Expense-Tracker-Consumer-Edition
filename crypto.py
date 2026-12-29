@@ -11,9 +11,7 @@ Precedence for the secret:
   1. EXPENSE_TRACKER_DB_KEY environment variable
      (64 hex characters, a urlsafe-base64 Fernet key, or any passphrase —
      passphrases are SHA-256-hashed to 32 bytes);
-  2. data/.secret_key — a Fernet key file, auto-generated on first use;
-  3. st.secrets["encryption_key"] (Docker / hosted deployments) — SHA-256
-     digest, matching the app's original SMTP-encryption behavior.
+  2. data/.secret_key — a Fernet key file, auto-generated on first use.
 
 WARNING: losing the secret (key file deleted AND env var unset) makes the
 database and every encrypted field unreadable. Back the key up separately —
@@ -71,17 +69,6 @@ def _file_secret() -> bytes | None:
     return None
 
 
-def _streamlit_secret() -> bytes | None:
-    try:
-        import streamlit as st
-        secret = st.secrets.get("encryption_key")
-    except Exception:
-        return None
-    if secret:
-        return hashlib.sha256(str(secret).encode("utf-8")).digest()
-    return None
-
-
 def _generate_and_store_file_key() -> bytes:
     from cryptography.fernet import Fernet
     key = Fernet.generate_key()
@@ -114,9 +101,6 @@ def get_master_bytes() -> bytes:
     secret = _file_secret()
     if secret is not None:
         return secret
-    secret = _streamlit_secret()
-    if secret is not None:
-        return secret
     return _generate_and_store_file_key()
 
 
@@ -124,8 +108,6 @@ def get_fernet_key() -> bytes:
     """A valid Fernet key derived from the same master secret.
 
     - env var:   urlsafe-base64 of the 32-byte normalized secret;
-    - st.secrets: urlsafe-base64 of the SHA-256 digest (matches the app's
-      original SMTP-encryption behavior exactly);
     - .secret_key file: the file content IS a Fernet key already — returned
       as-is (re-encoding would double-base64 it and break every stored
       SMTP password / GitHub token).
@@ -136,9 +118,6 @@ def get_fernet_key() -> bytes:
     secret = _file_secret()
     if secret is not None:
         return secret
-    secret = _streamlit_secret()
-    if secret is not None:
-        return base64.urlsafe_b64encode(secret)
     return _generate_and_store_file_key()  # a Fernet key by construction
 
 
@@ -166,7 +145,7 @@ def decrypt_str(enc: str) -> str:
     try:
         return Fernet(get_fernet_key()).decrypt(enc.encode("utf-8")).decode("utf-8")
     except Exception as e:
-        # e.g. the key was replaced (secrets vs file): the stored value can no
+        # e.g. the key was replaced (env var vs file): the stored value can no
         # longer be decrypted — log loudly instead of failing silently.
         log.warning("cannot decrypt stored secret (key mismatch?): %s", e)
         return ""

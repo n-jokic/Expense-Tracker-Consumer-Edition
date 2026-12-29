@@ -7,6 +7,7 @@
  * Pinned by protocol/golden/milestones.json.
  */
 import { budgetAdherenceStreak, detectRaise, getLoggingStreak, type SpendRow } from "./gamification.ts";
+import { isTermTransfer } from "./merge.ts";
 import { funSpent, type PoolRow } from "./pools.ts";
 
 export type MilestoneDef = { id: string; icon: string; title: string; desc: string; reward?: number };
@@ -60,7 +61,7 @@ export const MILESTONE_INDEX: Record<string, MilestoneDef> = Object.fromEntries(
 
 export type ExpenseMs = PoolRow & { currency?: string | null; created_at?: string | null };
 export type IncomeMs = { date: string; income_type?: string | null; source?: string | null; actual_eur?: number | null };
-export type SavingsMs = { date: string; goal_name?: string | null; deposited_eur?: number | null; target_eur?: number | null; balance_eur?: number | null };
+export type SavingsMs = { date: string; goal_name?: string | null; deposited_eur?: number | null; target_eur?: number | null; balance_eur?: number | null; notes?: string | null; settlement_ref?: string | null };
 export type BudgetMs = { year: number; month: number; category?: string | null; subcategory?: string | null; budgeted_eur?: number | null };
 export type LoanMs = { id: string; status?: string | null };
 
@@ -93,6 +94,7 @@ export function getEarnedMilestones(
   const exps = expenses ?? [];
   const incs = income ?? [];
   const savs = savings ?? [];
+  const deposits = savs.filter((r) => !isTermTransfer(r));
   const earned: string[] = [];
   const add = (id: string): void => { earned.push(id); };
   if (exps.length) add("first_expense");
@@ -125,7 +127,7 @@ export function getEarnedMilestones(
   }
   if (loans && loans.length && loans.every((l) => l.status === "paid_off")) add("debt_free");
   if (savs.length) {
-    const totalSaved = savs.reduce((s2, r) => s2 + (Number(r.deposited_eur ?? 0) || 0), 0);
+    const totalSaved = deposits.reduce((s2, r) => s2 + (Number(r.deposited_eur ?? 0) || 0), 0);
     if (totalSaved >= 100) add("saver_100");
     if (totalSaved >= 1000) add("saver_1000");
     if (totalSaved >= 10000) add("saver_10000");
@@ -189,7 +191,7 @@ export function getEarnedMilestones(
   // squirrel_mode: net-positive savings months ending at the previous month.
   {
     const netBy: Record<string, number> = {};
-    for (const r of savs) {
+    for (const r of deposits) {
       const k = monthKey(String(r.date ?? ""));
       netBy[k] = (netBy[k] ?? 0) + (Number(r.deposited_eur ?? 0) || 0);
     }

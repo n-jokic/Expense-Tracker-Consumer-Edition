@@ -306,6 +306,13 @@
     },
     {
       "earned_ids": [
+        "saver_100",
+        "squirrel_mode"
+      ],
+      "label": "term_deposit_keeps_saved"
+    },
+    {
+      "earned_ids": [
         "first_expense",
         "no_luxury_month"
       ],

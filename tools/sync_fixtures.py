@@ -14,6 +14,7 @@ import json
 import os  # noqa: E402
 import re  # noqa: E402
 import sys  # noqa: E402
+from datetime import timedelta  # noqa: E402
 from pathlib import Path  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
@@ -33,24 +34,35 @@ OUT = ROOT / 'protocol' / 'golden' / 'sync.json'
 
 # Volatile fields vary per capture run; they are replaced with sentinels so
 # --check stays a pure byte comparison. Everything money-related is kept.
+# deleted_at is value-dependent: see _scrub (live rows pin literal null).
 _VOLATILE = {"created_at": "<ts>", "updated_at": "<ts>",
-             "deleted_at": "<ts-or-null>", "user_id": "<uid>",
-             "device_id": "<uid>"}  # record ids are fixture-fixed
+             "user_id": "<uid>", "device_id": "<uid>"}
 
 
-import re as _re
-_UUID_RE = _re.compile(
-    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", _re.I)
+# Record ids minted by the fixture itself are deterministic (F1): they
+# round-trip verbatim instead of collapsing to "<uuid>", so the artifact
+# pins the v4 UUID identity law end to end (push -> store -> snapshot).
+FIXED_DASHBOARD_ID = "dd000000-0000-4000-8000-0000000000d1"
+_FIXTURE_FIXED_IDS = {FIXED_DASHBOARD_ID}
+_UUID_RE = re.compile(
+    r"^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$", re.I)
 
 
 def _scrub(obj):
     if isinstance(obj, dict):
         out = {}
         for k, v in obj.items():
-            if k in _VOLATILE:
+            if k == "deleted_at":
+                # Tombstone pin: a live row regenerates as literal null;
+                # only an ACTUAL timestamp collapses to the sentinel — a
+                # server regression setting deleted_at on create surfaces
+                # as fixture drift, not a silent match.
+                out[k] = None if v is None else "<ts-or-null>"
+            elif k in _VOLATILE:
                 out[k] = _scrub(_VOLATILE[k])
             elif (k == "id" and isinstance(v, str)
-                  and _UUID_RE.match(v)):
+                  and _UUID_RE.match(v)
+                  and v.casefold() not in _FIXTURE_FIXED_IDS):
                 # Server-minted uuids (e.g. remapped ids) vary per capture.
                 out[k] = "<uuid>"
             else:
@@ -72,7 +84,6 @@ def build_document() -> dict:
     uid2 = db.create_user("sync_fx_other", "other@example.com", "x", "O")
     with db.get_session() as s:
         from db import Expense as _E
-        import uuid as _u
         s.add(_E(id="fx-e1", user_id=uid2,
                  date=__import__("datetime").date(2026, 1, 1),
                  category="Other", subcategory="", description="colliding",
@@ -83,15 +94,25 @@ def build_document() -> dict:
     import auth
     dev_id, code = db.create_pairing_device(uid)
     token = db.complete_pairing(code, "Fixture Phone")
+    import sync_core
     from api import app
+    # Off here: otherwise the speed of the machine decides which rows are sent.
+    sync_core.SNAPSHOT_OVERLAP = timedelta(0)
     with TestClient(app) as client:
         H = {"Authorization": f"Bearer {token}"}
         boot = client.get("/api/v2/bootstrap", headers=H).json()
         changes = [
+            {"table": "trips", "id": "fx-t1", "fields": {
+                "name": "Fixture trip", "destination": "Rome",
+                "start_date": "2026-01-01", "end_date": "2026-01-05"}},
+            {"table": "dashboards",
+             "id": FIXED_DASHBOARD_ID, "fields": {
+                "name": "Fixture dashboard", "scope": "PERSONAL",
+                "definition_json": {"schema_version": 1, "panels": []}}},
             {"table": "expenses", "id": "fx-e1", "fields": {
                 "date": "2026-01-10", "category": "Groceries",
                 "description": "Fixture shop", "amount": 12.5,
-                "currency": "EUR", "amount_eur": 12.5}},
+                "currency": "EUR", "amount_eur": 12.5, "trip_id": "fx-t1"}},
             {"table": "income", "id": "fx-i1", "fields": {
                 "date": "2026-01-25", "source": "Salary",
                 "income_type": "Salary", "actual": 1000.0,
@@ -125,17 +146,19 @@ def build_document() -> dict:
                 "amount": 1000.0, "currency": "EUR", "amount_eur": 1000.0,
                 "annual_rate": 2.5, "status": "active"}},
         ])
-        syncreq = {"since": None, "schema_version": 3, "changes": changes}
+        from sync_core import PROTOCOL_VERSION
+        syncreq = {"since": None, "schema_version": PROTOCOL_VERSION, "changes": changes}
         resp = client.post("/api/v2/sync", json=syncreq, headers=H)
         assert resp.status_code == 200, resp.text
         sync_out = resp.json()
         # First-ever sync: server cursor is null -> FULL snapshot.
         snap = sync_out["snapshot"]
-        # Second sync pins the delta contract: timestamped tables return an
-        # EMPTY delta (cursor advanced past them); stamp-less tables
-        # (loans/holdings/recurring) re-send and rely on id dedup (r16 note).
+        # Second sync (same null `since`) pins the delta contract: the v2
+        # endpoint uses the server-stored device cursor — timestamped tables
+        # return an empty delta; recurring (stamp-less) and loans, holdings
+        # and dashboards (always sent in full) re-send and rely on id dedup.
         delta_resp = client.post("/api/v2/sync", json={
-            "since": None, "schema_version": 3, "changes": []}, headers=H)
+            "since": None, "schema_version": PROTOCOL_VERSION, "changes": []}, headers=H)
         delta = delta_resp.json()["snapshot"]
     expense_applied = next(
         (a for a in sync_out["applied"]
@@ -157,9 +180,9 @@ def build_document() -> dict:
         # Pinned empty: any entry here means the server rejected a valid
         # client change and the fixture documents exactly why.
         "failed_entries": sync_out["failed"],
-        "recomputed_principal_eur_gt_4900": any(
-            r.get("record_id") == "fx-l1" for r in sync_out["applied"])
-            and True,
+        "recomputed_principal_eur_gt_4900": (
+            next((r for r in snap["loans"] if r.get("id") == "fx-l1"), {})
+            .get("principal_eur", 0) > 4900),
         "snapshot_tables": sorted(snap.keys()),
         "snapshot_counts": {t: len(rows) for t, rows in snap.items()},
         "second_sync_delta": {t: len(v) for t, v in delta.items()},
@@ -168,6 +191,10 @@ def build_document() -> dict:
         "expense_row": next(
             (r for r in snap["expenses"]
              if r.get("description") == "Fixture shop"), None),
+        "trip_row": next((r for r in snap["trips"] if r["id"] == "fx-t1"), None),
+        "dashboard_row": next(
+            (r for r in snap["dashboards"]
+             if r["id"] == FIXED_DASHBOARD_ID), None),
         "income_row": next(
             (r for r in snap["income"] if r["id"] == "fx-i1"), None),
         "loan_row": next((r for r in snap["loans"] if r["id"] == "fx-l1"), None),

@@ -217,14 +217,6 @@ def test_bulk_update_expenses_no_poisoning_in_sum(test_user):
 
 
 # ── Batch-editor amount guard (canonical: domain.validation.is_valid_amount) ──
-#
-# The guard used to live on the page and was tested by importing
-# app_pages/log_expense.py in bare mode. A bare page import executes the
-# whole Streamlit script WITHOUT a ScriptRunContext; its top-level
-# st.form("exp_form") then leaks an open form context that made the NEXT
-# AppTest run fail with "Forms cannot be nested" (the recorded order-
-# dependent ocr_review flake). The logic now lives in domain/validation.py,
-# which is Streamlit-free, so these tests import it directly.
 
 
 @pytest.fixture()

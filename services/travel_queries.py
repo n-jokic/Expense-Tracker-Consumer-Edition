@@ -73,3 +73,46 @@ def trip_pace_series(expenses_df, pairs, start: date, end_inclusive: date,
         "spent": [0.0, *daily.cumsum().tolist()],
         "ideal pace": [per_day * i for i in range(len(index))],
     }, index=index)
+
+
+def trip_expenses(expenses_df, pairs, trip_id: str, start: date | None,
+                  through: date | None) -> pd.DataFrame:
+    """What a trip cost: travel-category rows inside its dates (the legacy
+    rule), plus rows linked to it by trip_id. A row that is linked to another
+    trip belongs only to that one."""
+    if expenses_df is None or expenses_df.empty:
+        return pd.DataFrame(columns=["id", "date", "amount_eur"])
+    links = expenses_df["trip_id"].fillna("").astype(str)
+    mask = links == str(trip_id)
+    if start is not None and through is not None and through >= start:
+        window = travel_rows(expenses_df, pairs,
+                             Period(start, through + timedelta(days=1)))
+        mask |= expenses_df.index.isin(window.index) & (links == "")
+    rows = expenses_df[mask].copy()
+    rows["amount_eur"] = pd.to_numeric(rows["amount_eur"],
+                                       errors="coerce").fillna(0.0)
+    return rows
+
+
+def prorated_travel_budget(yearly_eur: float, period: Period) -> float:
+    """The calendar-day share of a yearly budget, across year boundaries."""
+    total = 0.0
+    for year in range(period.start.year, period.end_exclusive.year + 1):
+        year_start, year_end = date(year, 1, 1), date(year + 1, 1, 1)
+        covered = (min(period.end_exclusive, year_end)
+                   - max(period.start, year_start)).days
+        if covered > 0:
+            total += yearly_eur * covered / (year_end - year_start).days
+    return total
+
+
+def vacation_balance(savings_df) -> float | None:
+    """Latest balance of the vacation savings goal; None without the goal."""
+    if savings_df is None or savings_df.empty:
+        return None
+    rows = savings_df[savings_df["goal_name"].isin(
+        ["Vacation / Travel", "Vacation"])]
+    if rows.empty:
+        return None
+    balance = rows.sort_values("date", kind="stable").iloc[-1]["balance_eur"]
+    return float(balance) if pd.notna(balance) else 0.0

@@ -238,12 +238,58 @@ def test_orchestrator_routes_by_api_kind(monkeypatch):
     assert isinstance(p2, OpenAICompatibleProvider)
 
 
-# ── Connection-test disclosure (settings UI) ────────────────────────────────
+# ── Address, model and key of the selected family ───────────────────────────
 
-def test_settings_disclose_what_leaves_the_device():
-    from pathlib import Path
-    src = Path(__file__).resolve().parents[1].joinpath(
-        "app_pages", "settings_ai.py").read_text(encoding="utf-8")
-    assert "What this test sends to the external" in src
-    assert "redacted first. Raw transactions never leave the device." in src
-    assert "Nothing leaves the device with the" in src
+@pytest.mark.parametrize("kind, host, model", [
+    ("openai_compatible", "openrouter.ai", "google/gemma-3-12b-it"),
+    ("anthropic", "api.anthropic.com", "claude-haiku-5-5"),
+    ("gemini", "generativelanguage.googleapis.com", "gemini-3.5-flash-lite"),
+])
+@pytest.mark.parametrize("saved_base, saved_model", [
+    (None, None),
+    ("https://openrouter.ai/api/v1", "google/gemma-3-12b-it"),
+    ("https://api.anthropic.com/", "claude-haiku-5-5"),
+    ("https://generativelanguage.googleapis.com/v1beta", "gemini-3.5-flash-lite"),
+])
+def test_key_goes_only_to_the_selected_family(monkeypatch, kind, host, model,
+                                              saved_base, saved_model):
+    """NJO-29: older settings pages saved the OpenRouter values for Claude."""
+    import requests
+    from urllib.parse import urlsplit
+
+    from ai.orchestrator import _get_provider
+    from crypto import encrypt_str
+
+    sent = []
+
+    def fake_post(url, headers=None, json=None, timeout=None):
+        sent.append((url, json))
+        raise ValueError("stop here")
+
+    monkeypatch.setattr(requests, "post", fake_post)
+    _get_provider({"ai_provider": "api", "ai_api_kind": kind,
+                   "ai_api_key_enc": encrypt_str("test-key"),
+                   "ai_api_base": saved_base, "ai_api_model": saved_model,
+                   }).generate(GenerationRequest(system="s", user="u"))
+    [(url, body)] = sent
+    assert urlsplit(url).hostname == host
+    assert model in (body.get("model") or url)
+
+
+def test_typed_address_and_model_are_used(monkeypatch):
+    import ai.providers.anthropic as ant
+    from crypto import encrypt_str
+
+    sent = []
+    monkeypatch.setattr(ant.requests, "post",
+                        lambda url, headers=None, json=None, timeout=None:
+                        sent.append((url, json)) or AnthropicOk())
+    ant.AnthropicProvider({"ai_api_key_enc": encrypt_str("test-key"),
+                           "ai_api_base": "https://proxy.example/claude",
+                           "ai_api_model": "claude-opus-5-6"}).generate(
+        GenerationRequest(system="s", user="u", max_tokens=256))
+    [(url, body)] = sent
+    assert url == "https://proxy.example/claude/v1/messages"
+    assert body["model"] == "claude-opus-5-6"
+    # Thinking counts toward the cap, so the answer needs room beyond 256.
+    assert body["max_tokens"] > 1024

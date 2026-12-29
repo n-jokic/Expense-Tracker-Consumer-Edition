@@ -15,7 +15,6 @@ Pins the locked financial-model decisions:
 """
 
 import json
-import os
 from datetime import date
 from decimal import Decimal
 
@@ -34,10 +33,6 @@ JAN1 = date(2025, 1, 1)
 FEB1 = date(2025, 2, 1)
 MAR1 = date(2025, 3, 1)
 APR1 = date(2025, 4, 1)
-
-APP_PATH = os.path.abspath(
-    os.path.join(os.path.dirname(__file__), "..", "app_pages", "loans.py"))
-
 
 @pytest.fixture()
 def user():
@@ -300,6 +295,23 @@ def test_unknown_loan_ids_raise_loan_not_found(user):
         cmd.reopen_loan(user, "no-such-loan")
 
 
+def test_soft_deleted_loan_is_invisible_to_loan_commands(user):
+    # Defense-in-depth (E2 parity with _unallocated_eur_in_session): the
+    # in-session loan lookup excludes soft-deleted rows, so a loan removed
+    # via db.delete_loan is unreachable from every mutation entry point —
+    # not just from the UI reads (get_loans hides deleted rows already).
+    lid = _add_loan(user)
+    assert db.delete_loan(user, lid)
+    with pytest.raises(cmd.LoanNotFound):
+        cmd.record_loan_payment(user, lid, 200.0, FEB1)
+    with pytest.raises(cmd.LoanNotFound):
+        cmd.archive_loan(user, lid)
+    with pytest.raises(cmd.LoanNotFound):
+        cmd.reopen_loan(user, lid)
+    # No payment row leaked through against the deleted loan.
+    assert db.get_loan_payments(user, lid).empty
+
+
 # ── Surcharge INCLUSIVE representation, counted exactly once ─────────────────
 
 def test_surcharge_inclusive_counted_once_in_unallocated_funds(user):
@@ -329,69 +341,3 @@ def test_surcharge_inclusive_counted_once_in_unallocated_funds(user):
     assert sched["remaining_balance"] == 0.0
     assert sched["total_surcharge_paid"] == 2.50
     assert sched["total_interest_paid"] == 2.50  # fee booked as interest paid
-
-
-# ── Streamlit page: active → gated archive → Archived → reopen ───────────────
-
-def _loans_page(uid):
-    """Run the loans page standalone under AppTest with a seeded session."""
-    from streamlit.testing.v1 import AppTest
-    import queries as _q
-    for fn in (_q._loans, _q._loan_payments):  # cache persists across runs
-        fn.clear()
-    at = AppTest.from_file(APP_PATH, default_timeout=120)
-    at.session_state["authenticated"] = True
-    at.session_state["user_id"] = uid
-    at.session_state["username"] = U
-    at.session_state["display_name"] = "FIN-08 Tester"
-    at.session_state["household_id"] = None
-    at.session_state["onboarding_complete"] = True
-    at.session_state["dc"] = "EUR"
-    at.session_state["rates"] = {"EUR": 1.0}
-    at.run()
-    for exc in at.exception:
-        # Pre-existing suite-level pollution: an earlier AppTest test (e.g.
-        # the recorded test_ocr_review nested-forms bug) can leave a form
-        # context open in this process, which makes ANY later page's first
-        # st.form raise. Not a loans-page defect — skip, don't fail.
-        if "Forms cannot be nested" in str(getattr(exc, "message", "")):
-            pytest.skip("pre-existing Streamlit nested-forms pollution from "
-                        "an earlier AppTest test in this process")
-    return at
-
-
-def test_loans_page_active_archive_reopen_flow(user):
-    lid = _add_loan(user, principal=100.0, rate=0.0, term=2, day=1)
-    at = _loans_page(user)
-    assert not at.exception, f"loans page failed: {at.exception}"
-    buttons = [el for el in at.main if el.type == "button"]
-    assert "Mark paid off" in [b.label for b in buttons]
-
-    # Gated archive with an outstanding balance -> st.error, status unchanged.
-    mark = [b for b in buttons if b.label == "Mark paid off"][0]
-    mark.click()
-    at.run()
-    assert not at.exception
-    errors = " ".join(str(e.value) for e in at.main if e.type == "error")
-    assert "outstanding" in errors
-    assert _loan_status(user, lid) == "active"
-
-    # Atomic payoff flips the loan; the page renders it under Archived.
-    cmd.record_loan_payment(user, lid, 100.0, FEB1)
-    at = _loans_page(user)
-    assert not at.exception
-    tree = [(el.type, str(getattr(el, "value", "") or getattr(el, "label", "")))
-            for el in at.main]
-    assert any("Archived" in t for _, t in tree), tree
-    buttons = [el for el in at.main if el.type == "button"]
-    assert "Reopen" in [b.label for b in buttons]
-    assert "Mark paid off" not in [b.label for b in buttons]
-
-    # Reopen restores the active calculations (button + status flip back).
-    reopen = [b for b in buttons if b.label == "Reopen"][0]
-    reopen.click()
-    at.run()
-    assert not at.exception
-    assert _loan_status(user, lid) == "active"
-    buttons = [el for el in at.main if el.type == "button"]
-    assert "Mark paid off" in [b.label for b in buttons]

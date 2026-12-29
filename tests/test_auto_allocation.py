@@ -12,7 +12,6 @@ from datetime import date
 import pytest
 
 import db
-import queries as q
 from services.commands import apply_auto_allocations
 from services.finance_queries import unallocated_funds_eur
 from auth import hash_password
@@ -32,20 +31,8 @@ def user():
     db.delete_user_account(uid)
 
 
-def _clear_readers():
-    for n in ("_expenses", "_recurring", "_savings", "_savings_accounts",
-              "_budgets", "_income", "_loans"):
-        fn = getattr(q, n, None)
-        if fn is not None and hasattr(fn, "clear"):
-            try:
-                fn.clear()
-            except Exception:
-                pass
-
-
 def _set_rules(uid, rules):
     db.save_settings(uid, {"auto_alloc_rules": rules})
-    _clear_readers()
 
 
 def _income(uid, amount):
@@ -55,13 +42,6 @@ def _income(uid, amount):
         "actual": amount, "actual_eur": float(amount),
         "currency": "EUR", "notes": "",
     })
-
-
-def _pool_before_after(uid, fn):
-    before = unallocated_funds_eur(uid)
-    summary = fn()
-    _clear_readers()
-    return before, summary, unallocated_funds_eur(uid)
 
 
 def test_disabled_rules_are_noop(user):
@@ -85,7 +65,6 @@ def test_goal_target_deposits_and_keeps_fin01(user):
                      "targets": [{"type": "goal", "ref": "Holiday", "pct": 25}]})
     before = unallocated_funds_eur(uid)
     s = apply_auto_allocations(uid, income_amount_eur=1000.0, income_date=D1)
-    _clear_readers()
     after = unallocated_funds_eur(uid)
     assert [a["amount_eur"] for a in s["applied"]] == [250.0]
     # FIN-01: pool drops by exactly what was allocated.
@@ -93,6 +72,21 @@ def test_goal_target_deposits_and_keeps_fin01(user):
     df = db.get_savings(uid)
     hol = df[df["goal_name"] == "Holiday"]
     assert round(float(hol["deposited_eur"].sum()), 2) == 450.0  # 200 + 250
+
+
+def test_goal_target_keeps_the_goal_target_and_interest_rate(user):
+    """The newest deposit defines both, so an automatic deposit must repeat them."""
+    from services.commands import deposit_to_goal
+    from services.finance_queries import get_savings_summary
+    _income(user, 1000)
+    deposit_to_goal(user, goal_name="Holiday", amount_eur=200.0, entry_date=D1,
+                    target_eur=3000.0, interest_rate=3.65)
+    _set_rules(user, {"enabled": True,
+                      "targets": [{"type": "goal", "ref": "Holiday", "pct": 10}]})
+    apply_auto_allocations(user, income_amount_eur=1000.0, income_date=date(2025, 7, 1))
+    goal = get_savings_summary(user)["goals"][0]
+    assert (goal["balance_eur"], goal["target_eur"], goal["interest_rate_pct"]) \
+        == (300.0, 3000.0, 3.65)
 
 
 def test_loan_target_moves_real_money_capped(user):
@@ -121,7 +115,7 @@ def test_pro_rata_scaling_when_pool_tight(user):
         "currency": "EUR", "amount_eur": 500.0, "recurring": False,
         "notes": "",
     })
-    _clear_readers()                        # pool = 50
+    # pool = 50
     _set_rules(uid, {"enabled": True, "targets": [
         {"type": "goal", "ref": "A", "pct": 50},
         {"type": "goal", "ref": "B", "pct": 50}]})
@@ -130,7 +124,6 @@ def test_pro_rata_scaling_when_pool_tight(user):
     assert s["scaled"] is True
     applied_total = sum(a["amount_eur"] for a in s["applied"])
     assert round(applied_total, 2) <= round(before, 2) + 0.005
-    _clear_readers()
     after = unallocated_funds_eur(uid)
     assert after >= -0.005, "pool must never go negative from auto-alloc"
 

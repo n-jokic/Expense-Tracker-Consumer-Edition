@@ -32,8 +32,9 @@ from ai.router import (
     repair_missing_dates,
 )
 from ai.schemas import AdvisorToolCall, AdvisorResponse
-from ai.safety import sanitize_tool_result
-from ai import prompts as P
+from ai.safety import (is_allowed_tool, sanitize_tool_result,
+                       sanitize_untrusted_text)
+from ai import changes, prompts as P
 
 log = logging.getLogger("ai.orchestrator")
 
@@ -183,6 +184,11 @@ def pop_mutation_offers(user_id: int) -> list:
     return out
 
 
+def _amount_list(amounts: dict) -> str:
+    return ", ".join(f"{name} €{value:.2f}" for name, value
+                     in sorted(amounts.items(), key=lambda item: -item[1]))
+
+
 def _deterministic_answer(tool: str, result: dict) -> str:
     """Fallback plain-text answer when LLM unavailable — no invented numbers."""
     prov = result.get("_provenance", {})
@@ -195,15 +201,64 @@ def _deterministic_answer(tool: str, result: dict) -> str:
             diff = result.get("difference_eur", 0)
             pct = result.get("change_pct")
             pct_s = f" ({pct:.1f}%)" if pct is not None else ""
-            return f"Total €{total:.2f} vs €{prev:.2f} previously — difference €{diff:.2f}{pct_s}. Based on {prov.get('row_count', '?')} transactions [{calc}]."
+            # Name the periods: the question can put the older one first.
+            first, second = prov.get("period"), prov.get("previous_period")
+            periods = (f" ({first.replace('..', ' to before ')})", f" ({second.replace('..', ' to before ')})") \
+                if first and second else ("", "")
+            return f"Total €{total:.2f}{periods[0]} vs €{prev:.2f}{periods[1]} — difference €{diff:.2f}{pct_s}. Based on {prov.get('row_count', '?')} transactions [{calc}]."
         if total is not None:
-            return f"Total €{total:.2f} [{calc}]. Breakdown: {result.get('breakdown', result)}"
-    if tool == "budget_status" or "budgeted_eur" in str(result):
-        return f"Budget status: {json.dumps(result, default=str)[:600]} [{calc}]"
+            return f"Total €{total:.2f} [{calc}]. {_amount_list(result.get('breakdown') or {})}".strip()
+    if tool == "category_breakdown":
+        breakdown = result.get("breakdown") or {}
+        if not breakdown:
+            return f"No expenses in this month [{calc}]."
+        top = max(breakdown, key=breakdown.get)
+        return (f"Biggest category: {top}, €{breakdown[top]:.2f} [{calc}]. "
+                f"{_amount_list(breakdown)}")
+    if tool == "merchant_breakdown":
+        rows = {row["merchant"]: row["amount_eur"] for row in result.get("merchants") or []}
+        return f"{_amount_list(rows) or 'No expenses in this month.'} [{calc}]"
+    if tool == "search_transactions":
+        rows = result.get("expenses") or []
+        if not rows:
+            return f"No matching expenses found [{calc}]."
+        shown = "; ".join(f"{str(row.get('date'))[:10]} {row.get('description')} "
+                          f"€{float(row.get('amount_eur') or 0):.2f}" for row in rows)
+        total = sum(float(row.get("amount_eur") or 0) for row in rows)
+        newest = "The newest " if result.get("_truncated") else ""
+        return (f"{newest}{len(rows)} matching expense{'' if len(rows) == 1 else 's'} in all months, "
+                f"€{total:.2f} in total [{calc}]: {shown}.")
+    if tool == "cashflow_summary":
+        return (f"{result.get('requested_month')}: income €{result.get('income_eur', 0):.2f}, "
+                f"spent €{result.get('spent_eur', 0):.2f}, "
+                f"net €{result.get('net_eur', 0):.2f} [{calc}].")
+    if tool == "purchase_scenario":
+        fits = "fits" if result.get("affordable_from_monthly_cashflow") else "does not fit"
+        return (f"A purchase of €{result['purchase_eur']:.2f} {fits} into the income minus "
+                f"spending of {result['month']} (€{result['projected_free_cash_before_purchase']:.2f}). "
+                f"Savings: €{result['savings_balance_eur']:.2f} [{calc}].")
+    if tool in ("anomalies", "subscription_changes") and not result.get("count"):
+        found = "unusual expenses" if tool == "anomalies" else "subscription price changes"
+        return f"No {found} found [{calc}]."
+    if tool == "fun_money_status" and result["allowance_eur"] <= 0:
+        return (f"No fun money allowance is set. You spent €{result['spent_eur']:.2f} "
+                f"on fun categories this month [{calc}].")
+    if tool == "fun_money_status":
+        return (f"Fun money this month: €{result['left_eur']:.2f} left "
+                f"(€{result['spent_eur']:.2f} of €{result['allowance_eur']:.2f} spent) [{calc}].")
+    if tool == "budget_status":
+        budgets = result.get("budgets") or {}
+        if not budgets:
+            return f"No category budgets for this month [{calc}]."
+        rows = "; ".join(f"{name} €{row['actual_eur']:.2f} of €{row['budgeted_eur']:.2f}"
+                         for name, row in budgets.items())
+        return (f"€{result['remaining_eur']:.2f} left of €{result['total_budgeted_eur']:.2f} "
+                f"in category budgets [{calc}]: {rows}.")
     if tool == "recurring_costs":
         return f"Recurring bills total €{result.get('monthly_total_eur', 0):.2f}/month [{calc}]."
     if tool == "savings_status":
-        return f"Savings: {json.dumps(result, default=str)[:600]} [{calc}]"
+        goals = {goal["goal_name"]: goal["balance_eur"] for goal in result.get("goals") or []}
+        return f"Savings: €{result.get('total_balance_eur', 0):.2f} [{calc}]. {_amount_list(goals)}".strip()
     if tool == "debt_summary":
         return f"Debt: €{result.get('total_debt_eur', 0):.2f} total, €{result.get('monthly_payments_eur', 0):.2f}/month [{calc}]"
     if tool == "forecast":
@@ -265,7 +320,9 @@ def _compose_answer(
         if tc.error:
             parts.append(f"[{tc.tool}] error: {tc.error}")
         elif tc.result:
-            parts.append(_deterministic_answer(tc.tool, tc.result))
+            # Names and descriptions are stored data: keep each answer on one line.
+            parts.append(sanitize_untrusted_text(
+                _deterministic_answer(tc.tool, tc.result), max_len=4000))
     return "\n".join(parts) if parts else None, "deterministic fallback"
 
 
@@ -285,13 +342,13 @@ def try_deterministic(user_id: int, question: str,
     if not q or not q.strip():
         return {"answer": None, "error": "Empty question.", "tool_calls": []}
 
-    proposal = check_mutation_proposal(q)
+    proposal = check_mutation_proposal(q, user_id)
     if proposal is not None:
         return {
             "answer": proposal.get(
                 "message", "Proposed change requires confirmation."),
             "tool_calls": [],
-            "proposal": proposal,
+            "proposal": None if proposal["type"] == "clarification" else proposal,
             "error": None,
         }
 
@@ -308,8 +365,15 @@ def orchestrate(
     question: str,
     settings: dict,
     history: list | None = None,
+    read_only: bool = False,
+    offer_changes: bool = False,
 ) -> dict:
-    """Run one advisor turn. Returns {answer, tool_calls, error, diagnostic, proposal}."""
+    """Run one advisor turn. Returns {answer, tool_calls, error, diagnostic, proposal}.
+
+    With ``read_only`` the planner cannot run a mutation tool, whatever
+    arguments the model sends. With ``offer_changes`` a mutation tool never
+    runs either: whatever the amount, the turn ends with a ``change`` for the
+    user to confirm in the app (ai.changes)."""
     from ai.safety import sanitize_question, check_mutation_proposal
 
     q_raw = question or ""
@@ -318,12 +382,12 @@ def orchestrate(
         return {"answer": None, "error": "Empty question.", "tool_calls": []}
 
     # A7 — mutation proposal: never executed by the model
-    proposal = check_mutation_proposal(q)
+    proposal = check_mutation_proposal(q, user_id)
     if proposal is not None:
         return {
             "answer": proposal.get("message", "Proposed change requires confirmation."),
             "tool_calls": [],
-            "proposal": proposal,
+            "proposal": None if proposal["type"] == "clarification" else proposal,
             "error": None,
         }
 
@@ -434,10 +498,13 @@ def orchestrate(
     # Planner iterations bounded by MAX_TOOL_CALLS
     external = _external_provider(settings)  # AI-01 sanitizer mode
     executed_mutations: list = []             # #26 E4: undo offers for the UI
+    system = P.PLANNER_SYSTEM + (changes.CHANGE_INSTRUCTIONS if offer_changes else "")
     for iteration in range(MAX_TOOL_CALLS):
         # Build planner prompt with context so far
         prior_results = ""
-        if tool_calls:
+        if offer_changes:
+            prior_results, refs = changes.planner_results(tool_calls, external)
+        elif tool_calls:
             prior_results = "\nPRIOR TOOL RESULTS:\n" + "\n".join(
                 f"- {tc.tool}({json.dumps(tc.arguments, default=str)}) -> {json.dumps(sanitize_tool_result(tc.result, external=external), default=str)[:800]}"
                 for tc in tool_calls
@@ -456,9 +523,11 @@ def orchestrate(
         try:
             from ai.providers.base import GenerationRequest
             from ai.router import parse_local_tool_json
+            from ai.tool_registry import MUTATION_TOOLS
 
-            planner_user = P.planner_user_prompt(q, today, hist_block, prior_results)
-            req = GenerationRequest(system=P.PLANNER_SYSTEM, user=planner_user,
+            planner_user = P.planner_user_prompt(q, today, hist_block, prior_results,
+                                                 offer_changes)
+            req = GenerationRequest(system=system, user=planner_user,
                                     max_tokens=256, wants_json=True)
             res = provider.generate(req)
             text = (res.text or "").strip()
@@ -481,7 +550,7 @@ def orchestrate(
                 # One repair attempt — with full context: original question,
                 # tool schema, previous output (AI-02).
                 repair_req = GenerationRequest(
-                    system=P.PLANNER_SYSTEM,
+                    system=system,
                     user=P.repair_prompt(q, text),
                     max_tokens=256, wants_json=True,
                 )
@@ -493,6 +562,21 @@ def orchestrate(
 
             tool = parsed["tool"]
             args = parsed.get("arguments", {})
+            if offer_changes and tool in MUTATION_TOOLS:
+                if any(tc.tool == tool and tc.arguments == args for tc in tool_calls):
+                    break
+                try:
+                    if not is_allowed_tool(tool):
+                        raise ValueError(f"tool not allowed: {tool}")
+                    change = changes.describe_change(user_id, tool, args, refs)
+                except ValueError as exc:
+                    # The next iteration shows the reason to the planner.
+                    tool_calls.append(AdvisorToolCall(
+                        tool=tool, arguments=args, result={"error": str(exc)},
+                        error=str(exc)))
+                    continue
+                return {"answer": None, "error": None, "change": change,
+                        "tool_calls": [tc.__dict__ for tc in tool_calls]}
             # AI-02: deterministic repair FIRST — fill missing year/month
             # from the question/current date and coerce numeric strings.
             # Ambiguous periods (two different months named) become a clear
@@ -518,7 +602,7 @@ def orchestrate(
                 except Exception:
                     pass
                 repair_req = GenerationRequest(
-                    system=P.PLANNER_SYSTEM,
+                    system=system,
                     user=P.repair_prompt(q, text, error=err,
                                          schema_text=schema_text),
                     max_tokens=256, wants_json=True,
@@ -545,11 +629,19 @@ def orchestrate(
                         "diagnostic": "planner clarification: unresolved arguments",
                     }
 
+            # Only the user may confirm, with the button that calls
+            # tool_registry.execute_confirmed_mutation (NJO-28).
+            args.pop("confirm", None)
+
             # Deduplicate: don't call same tool with same args twice
             if any(tc.tool == tool and tc.arguments == args for tc in tool_calls):
                 break
 
-            result, exec_err = _execute_tool(tool, args, user_id)
+            # An offered change has returned above; a repair can still name one.
+            if (read_only or offer_changes) and tool in MUTATION_TOOLS:
+                result, exec_err = None, f"tool not allowed: {tool}"
+            else:
+                result, exec_err = _execute_tool(tool, args, user_id)
             tc = AdvisorToolCall(tool=tool, arguments=args, result=result or {}, error=exec_err)
             tool_calls.append(tc)
             if exec_err:

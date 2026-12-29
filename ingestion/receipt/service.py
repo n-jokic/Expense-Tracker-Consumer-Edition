@@ -292,7 +292,7 @@ def _to_compat_dict(document: OCRDocument, raw_text: str, receipt_result: Receip
                 raise ValueError("low confidence")
         except (ImportError, ValueError):
             try:
-                from bank_import import categorize_expense
+                from services.bank_import_commands import categorize_expense
                 category, subcategory = categorize_expense(merchant)
                 source = "keywords"
                 subcategory_source = "keywords"

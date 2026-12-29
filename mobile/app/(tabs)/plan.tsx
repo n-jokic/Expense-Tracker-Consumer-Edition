@@ -1,56 +1,53 @@
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { useApp } from "../../src/AppProvider";
+import { budgetBoardRows } from "../../core/src/budgets.ts";
+import { pyRound } from "../../core/src/money.ts";
+import { monthBounds } from "../../core/src/periods.ts";
 import { useThemeColors } from "../../src/theme";
+import { Bar, Panel, Row } from "../../src/ui";
 
 export default function PlanScreen() {
   const colors = useThemeColors();
-  const { accounts, bootstrap, holdings, loans, savings } = useApp();
+  const { bootstrap, expenses, savings } = useApp();
   const goals = new Map<string, number>();
   for (const row of savings) goals.set(row.goalName, (goals.get(row.goalName) ?? 0) + row.amountEur);
-  const card = [styles.card, { backgroundColor: colors.surface, borderColor: colors.border }];
   const travelBudget = Number(bootstrap?.settings.travel_budget ?? 0);
+  const [year = 0, month = 0] = monthBounds("current").start.split("-").map(Number);
+  const budgets = budgetBoardRows(
+    expenses.map((row) => ({ date: row.createdAt.slice(0, 10), category: row.category, amount_eur: row.amountEur })),
+    (bootstrap?.budgets ?? []).filter((row) => row.year === year && row.month === month), year, month);
 
   return (
     <ScrollView contentContainerStyle={[styles.page, { backgroundColor: colors.background }]}>
-      <Text accessibilityRole="header" style={[styles.heading, { color: colors.text }]}>Plan</Text>
-      <Text style={{ color: colors.muted }}>Savings, locked funds, debt, and asset cost basis.</Text>
-      <View style={card}>
-        <Text style={[styles.subheading, { color: colors.text }]}>Savings goals</Text>
-        {goals.size === 0 && <Text style={{ color: colors.muted }}>No savings moves yet. Add one from Track.</Text>}
-        {[...goals].map(([name, amount]) => (
-          <Text key={name} style={{ color: colors.text }}>{name} · €{amount.toFixed(2)}</Text>
-        ))}
-      </View>
-      <View style={card}>
-        <Text style={[styles.subheading, { color: colors.text }]}>Term funds</Text>
-        {accounts.length === 0 && <Text style={{ color: colors.muted }}>No term accounts.</Text>}
-        {accounts.map((row) => <Text key={row.id} style={{ color: colors.text }}>{row.goalName} · €{row.amountEur.toFixed(2)} · {row.status}</Text>)}
-      </View>
-      <View style={card}>
-        <Text style={[styles.subheading, { color: colors.text }]}>Debt</Text>
-        {loans.length === 0 && <Text style={{ color: colors.muted }}>No loans.</Text>}
-        {loans.map((row) => <Text key={row.id} style={{ color: colors.danger }}>{row.name} · €{row.principalEur.toFixed(2)}</Text>)}
-      </View>
-      <View style={card}>
-        <Text style={[styles.subheading, { color: colors.text }]}>Assets</Text>
-        {holdings.length === 0 && <Text style={{ color: colors.muted }}>No holdings.</Text>}
-        {holdings.map((row) => <Text key={row.id} style={{ color: colors.text }}>{row.symbol} · cost €{row.costEur.toFixed(2)}</Text>)}
-      </View>
+      <Panel title="Budgets this month">
+        {budgets.length === 0 && <Text style={{ color: colors.muted }}>No category budgets for this month. Set them on the PC and sync.</Text>}
+        {budgets.map((row) => {
+          const left = pyRound(row.budgetEur - row.spentEur, 2);
+          return (
+            <View key={row.category} style={{ gap: 8 }}>
+              <Row name={row.category} tone={left < 0 ? "danger" : undefined}
+                   note={`€${row.spentEur.toFixed(2)} of €${row.budgetEur.toFixed(2)} spent`}
+                   value={left < 0 ? `€${(-left).toFixed(2)} over` : `€${left.toFixed(2)} left`} />
+              <Bar part={row.pct} over={left < 0} />
+            </View>
+          );
+        })}
+      </Panel>
+      <Panel title="Savings goals">
+        {goals.size === 0 && <Text style={{ color: colors.muted }}>No savings moves yet. Add one in Activity.</Text>}
+        {[...goals].map(([name, amount]) => <Row key={name} name={name} value={`€${amount.toFixed(2)}`} />)}
+      </Panel>
       {Number.isFinite(travelBudget) && travelBudget > 0 && (
-        <View style={card}>
-          <Text style={[styles.subheading, { color: colors.text }]}>Travel</Text>
-          <Text style={{ color: colors.text }}>Annual envelope · €{travelBudget.toFixed(2)}</Text>
+        <Panel title="Travel">
+          <Row name="Annual envelope" value={`€${travelBudget.toFixed(2)}`} />
           <Text style={{ color: colors.muted }}>Trip editing and weather remain on the PC until trip rows join Sync v3.</Text>
-        </View>
+        </Panel>
       )}
     </ScrollView>
   );
 }
 
 const styles = StyleSheet.create({
-  page: { flexGrow: 1, padding: 16, gap: 14 },
-  heading: { fontSize: 26, fontWeight: "700" },
-  subheading: { fontSize: 18, fontWeight: "700" },
-  card: { borderWidth: 1, borderRadius: 16, padding: 16, gap: 8 },
+  page: { flexGrow: 1, padding: 16, paddingTop: 4, gap: 12 },
 });

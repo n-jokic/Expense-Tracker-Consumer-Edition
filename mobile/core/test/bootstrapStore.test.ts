@@ -1,11 +1,12 @@
 import assert from "node:assert/strict";
 import test from "node:test";
 
+import { expenseSummary } from "../src/summary.ts";
 import { makeBootstrapStore, makeSyncStateStore, MemoryKV } from "../../src/persist.ts";
 
 const bootstrap = {
   user_id: 7,
-  protocol_version: 3,
+  protocol_version: 4,
   revision: 42,
   settings: { default_currency: "EUR" },
   rates: { EUR: 1, USD: 1.2 },
@@ -34,4 +35,30 @@ test("last successful sync time survives restart and clears with pairing", async
                "2026-08-23T12:34:00Z");
   await store.clear();
   assert.equal((await store.load()).lastSuccessAt, null);
+});
+
+test("the sync cursor survives a restart and a new pairing clears it", async () => {
+  const kv = new MemoryKV();
+  await makeSyncStateStore(kv).saveCursor("2026-01-01T00:00:00");
+  assert.equal((await makeSyncStateStore(kv).load()).cursor, "2026-01-01T00:00:00");
+  await makeSyncStateStore(kv).saveToken("http://pc:8502", "token");
+  assert.equal((await makeSyncStateStore(kv).load()).cursor, null);
+});
+
+test("the budgets of the PC survive a restart and give what is left to spend", async () => {
+  const kv = new MemoryKV();
+  await makeBootstrapStore(kv).save({ ...bootstrap, budgets: [
+    { year: 2026, month: 6, category: "Groceries", subcategory: "", budgeted_eur: 400 },
+    { year: 2026, month: 6, category: "Groceries", subcategory: "Fresh", budgeted_eur: 150 },
+    { year: 2026, month: 7, category: "Groceries", subcategory: "", budgeted_eur: 999 },
+  ] });
+  const saved = await makeBootstrapStore(kv).load();
+  const summary = expenseSummary({
+    expenses: [
+      { date: "2026-06-03", amount_eur: 60, category: "Groceries" },
+      { date: "2026-06-04", amount_eur: 500, category: "Travel" }, // no budget, so it does not count
+    ],
+    income: [], budgets: saved?.budgets ?? [], settings: { fun_money: 0, monthly_budget: 0 },
+  }, "2026-06");
+  assert.equal(summary.budget_remaining_eur, 90);
 });

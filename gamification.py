@@ -5,7 +5,8 @@ gamification.py — Streaks, milestones, and badges for Expense Tracker v3.
 from datetime import date, timedelta
 
 import pandas as pd
-import streamlit as st
+
+from finance import without_term_transfers
 
 
 # ── Milestone definitions ─────────────────────────────────────────────────────
@@ -203,6 +204,7 @@ def _saver_streak(df: pd.DataFrame, n: int = 3) -> bool:
     net deposits were positive. Gaps break the streak: a month with no rows
     counts as net zero, and the streak must reach all the way to the
     previous month."""
+    df = without_term_transfers(df)
     if df.empty:
         return False
     net = df.groupby(df["date"].dt.to_period("M"))["deposited_eur"].sum()
@@ -299,7 +301,7 @@ def get_earned_milestones(expenses_df: pd.DataFrame, income_df: pd.DataFrame,
 
     # savings totals
     if not savings_df.empty:
-        total_saved = float(savings_df["deposited_eur"].sum())
+        total_saved = float(without_term_transfers(savings_df)["deposited_eur"].sum())
         if total_saved >= 100:
             earned.append(MILESTONE_INDEX["saver_100"])
         if total_saved >= 1000:
@@ -311,7 +313,7 @@ def get_earned_milestones(expenses_df: pd.DataFrame, income_df: pd.DataFrame,
         # balance vs the most recent target (a peak-then-withdraw must not
         # still count as reached).
         for goal in savings_df["goal_name"].unique():
-            rows = savings_df[savings_df["goal_name"] == goal].sort_values("date")
+            rows = savings_df[savings_df["goal_name"] == goal].sort_values("date", kind="stable", na_position="first")
             if rows.empty:
                 continue
             latest = rows.iloc[-1]
@@ -441,8 +443,7 @@ def _queue_fun_bonus(user_id: int, bonus: float, settings: dict) -> None:
     (possibly stale) dict — so a catalog award and a custom-milestone award
     in the same rerun both land on the same month key instead of the second
     overwriting the first."""
-    import queries as q
-    from db import get_settings as _db_get_settings
+    from db import get_settings as _db_get_settings, save_settings
     if not (bonus > 0 and bonus == bonus):  # ignore zero/NaN
         return
     today = date.today()
@@ -467,7 +468,7 @@ def _queue_fun_bonus(user_id: int, bonus: float, settings: dict) -> None:
     bonuses = _atomic_json(user_id, "fun_bonuses", _upd_bonuses)
     # Keep legacy columns in sync (best-effort, not racy for readers).
     try:
-        q.save_settings(user_id, {
+        save_settings(user_id, {
             "fun_bonus_amount": bonuses.get(nxt_key, 0.0),
             "fun_bonus_month": nxt_key,
         })
@@ -588,44 +589,3 @@ def _next_milestone_hint(expenses_df: pd.DataFrame, earned_ids: set) -> str | No
     if "expenses_200" not in earned_ids:
         return f"Log {200 - exp_count} more expenses to earn Power Tracker 📈"
     return None
-
-
-# ── Streamlit sidebar renderer ────────────────────────────────────────────────
-
-def render_gamification_sidebar(expenses_df: pd.DataFrame, income_df: pd.DataFrame,
-                                  savings_df: pd.DataFrame, budgets_df: pd.DataFrame,
-                                  settings: dict | None = None,
-                                  loans_df: pd.DataFrame | None = None):
-    """Render streak and badges in the sidebar."""
-    streak  = get_logging_streak(expenses_df)
-    earned  = get_earned_milestones(expenses_df, income_df, savings_df, budgets_df,
-                                    settings=settings, loans_df=loans_df)
-    ids     = {m["id"] for m in earned}
-
-    # Streak display
-    if streak > 0:
-        fire = "🔥" * min(streak // 7 + 1, 5)
-        st.markdown(f"**{fire} {streak}-day streak!**")
-        st.caption("Keep logging daily to grow your streak.")
-    else:
-        st.markdown("**Start your streak today!** Log an expense.")
-
-    # Badge grid
-    if earned:
-        import html as _html
-        st.markdown("**🏅 Badges earned:**")
-        badge_html = " ".join(
-            f'<span class="badge" title="{_html.escape(m["desc"], quote=True)}">{_html.escape(m["icon"])} {_html.escape(m["title"])}</span>'
-            for m in earned
-        )
-        st.markdown(badge_html, unsafe_allow_html=True)
-    else:
-        st.caption("No badges yet — start logging to earn them!")
-
-    # Next milestone hint
-    hint = _next_milestone_hint(expenses_df, ids)
-    if hint:
-        st.caption(f"💡 {hint}")
-
-    # The full wall (badges, fun money, streaks) lives on its own page.
-    st.caption("🎁 Badge wall, fun money & streaks: **Play → Rewards & badges**")

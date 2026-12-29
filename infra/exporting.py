@@ -5,10 +5,13 @@ from __future__ import annotations
 import io
 
 import pandas as pd
+from openpyxl.cell.cell import ILLEGAL_CHARACTERS_RE
 
 _XL_UNSAFE_PREFIXES = ("=", "+", "@")
 
 def _xl_safe(v):
+    if isinstance(v, str):  # openpyxl refuses control characters
+        v = ILLEGAL_CHARACTERS_RE.sub("", v)
     if isinstance(v, str) and v.startswith(_XL_UNSAFE_PREFIXES):
         return "'" + v
     if isinstance(v, str) and len(v) > 1 and v[0] == "-" and v[1].isdigit():

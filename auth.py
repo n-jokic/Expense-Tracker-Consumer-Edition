@@ -10,7 +10,6 @@ import secrets
 from collections import defaultdict, deque
 from datetime import datetime
 
-import streamlit as st
 import bcrypt
 
 from db import (
@@ -59,10 +58,8 @@ def _client_key() -> str:
     """A stable per-client-ish key for login throttling.
 
     X-Forwarded-For is NOT trusted: a client could randomise it on every
-    attempt to bypass throttling entirely. Without a trustworthy socket-peer
-    in Streamlit, all clients of this single-machine app share one bucket —
-    a 60-second lockout after 5 bad guesses, which is the honest trade-off
-    for a home-LAN app.
+    attempt to bypass throttling entirely. All clients of this single-machine
+    app share one bucket: a 60-second lockout after 5 bad guesses.
     """
     return "local"
 
@@ -82,14 +79,9 @@ def _registration_enabled() -> bool:
     """Open registration for family LAN use; disable it when hosting publicly.
 
     Defaults to ENABLED when nothing is configured; set ALLOW_REGISTRATION=false
-    (env var or st.secrets) to close sign-ups.
+    (env var) to close sign-ups.
     """
     val = os.environ.get("ALLOW_REGISTRATION")
-    if val is None:
-        try:
-            val = st.secrets.get("ALLOW_REGISTRATION")
-        except Exception:
-            val = None
     if val is None:
         return True
     return str(val).strip().lower() in ("1", "true", "yes", "on")
@@ -111,6 +103,17 @@ def _valid_password(password: str) -> tuple[bool, str]:
     return True, ""
 
 
+def _valid_registration(username: str, email: str, password: str) -> tuple[bool, str]:
+    """The rules for a new account. The caller normalises the values first."""
+    if len(username) < 3:
+        return False, "Username must be at least 3 characters."
+    if not all(c.isalnum() or c == "_" for c in username):
+        return False, "Username can only contain letters, numbers, and underscores."
+    if not _valid_email(email):
+        return False, "Please enter a valid email address."
+    return _valid_password(password)
+
+
 # ── Core auth functions ───────────────────────────────────────────────────────
 
 def register_user(username: str, email: str, password: str, display_name: str) -> tuple[bool, str]:
@@ -118,14 +121,7 @@ def register_user(username: str, email: str, password: str, display_name: str) -
     email    = email.strip().lower()
     password = password.strip()                  # remove accidental leading/trailing whitespace
 
-    if len(username) < 3:
-        return False, "Username must be at least 3 characters."
-    if not all(c.isalnum() or c == "_" for c in username):
-        return False, "Username can only contain letters, numbers, and underscores."
-    if not _valid_email(email):
-        return False, "Please enter a valid email address."
-
-    ok, msg = _valid_password(password)
+    ok, msg = _valid_registration(username, email, password)
     if not ok:
         return False, msg
 
@@ -170,16 +166,29 @@ def login_user(username: str, password: str) -> tuple[bool, dict | None, str]:
     return True, user, "Welcome back!"
 
 
-def change_password(user_id: int, old_password: str, new_password: str) -> tuple[bool, str]:
+def check_password(user_id: int, password: str) -> tuple[str | None, str]:
+    """Check the password of a signed-in user again. Returns the stored hash,
+    or None and the reason. Wrong attempts count with those of the sign-in."""
     from db import get_session, User
-    old_password = old_password.strip()
-    new_password = new_password.strip()
     with get_session() as s:
-        u = s.query(User).filter(User.id == user_id).first()
-        if not u:
-            return False, "User not found."
-        if not verify_password(old_password, u.password_hash):
-            return False, "Current password is incorrect."
+        row = (s.query(User.username, User.password_hash)
+               .filter(User.id == int(user_id)).first())
+    if not row:
+        return None, "User not found."
+    throttle_key = f"{_client_key()}|{row.username}"
+    if _throttled(throttle_key):
+        return None, "Too many attempts. Please wait a minute and try again."
+    if not verify_password(password.strip(), row.password_hash):  # login strips it too
+        return None, "Current password is incorrect."
+    _attempts.pop(throttle_key, None)
+    return row.password_hash, ""
+
+
+def change_password(user_id: int, old_password: str, new_password: str) -> tuple[bool, str]:
+    new_password = new_password.strip()
+    stored, msg = check_password(user_id, old_password)
+    if stored is None:
+        return False, msg
 
     ok, msg = _valid_password(new_password)
     if not ok:
@@ -187,96 +196,3 @@ def change_password(user_id: int, old_password: str, new_password: str) -> tuple
 
     update_user_password(user_id, hash_password(new_password))
     return True, "Password changed successfully."
-
-
-def logout():
-    for key in ["authenticated", "user_id", "username", "display_name",
-                "household_id", "onboarding_complete", "onboarding_step",
-                "settings", "db_version", "dc", "rates",
-                "pair_code", "weekly_summary_sent"]:
-        st.session_state.pop(key, None)
-    st.cache_data.clear()
-    # The per-user ML categorizer is a cache_resource: data-cache clearing
-    # alone would leave the previous user's trained model resident.
-    try:
-        from forecasting import clear_categorizers
-        clear_categorizers()
-    except Exception:
-        pass
-
-
-# ── Streamlit UI ──────────────────────────────────────────────────────────────
-
-def render_login_page():
-    st.markdown("""
-    <div style="max-width:420px;margin:60px auto 0 auto;text-align:center;">
-        <h1 style="font-size:2.4rem;margin-bottom:4px;">💰 Expense Tracker</h1>
-        <p style="color:#888;margin-bottom:32px;">Track smarter. Save better.</p>
-    </div>
-    """, unsafe_allow_html=True)
-
-    col_left, col_center, col_right = st.columns([1, 2, 1])
-    with col_center:
-        if _registration_enabled():
-            tab_login, tab_register = st.tabs(["🔑 Login", "✨ Create Account"])
-        else:
-            tab_login = st.tabs(["🔑 Login"])[0]
-
-        # ── Login tab ─────────────────────────────────────────────────────────
-        with tab_login:
-            with st.form("login_form"):
-                username = st.text_input("Username", placeholder="your_username")
-                password = st.text_input("Password", type="password", placeholder="••••••••")
-                submitted = st.form_submit_button("Login →", width="stretch", type="primary")
-
-            if submitted:
-                if not username or not password:
-                    st.error("Please enter both username and password.")
-                else:
-                    ok, user, msg = login_user(username, password)
-                    if ok:
-                        st.session_state.authenticated       = True
-                        st.session_state.user_id             = user["id"]
-                        st.session_state.username            = user["username"]
-                        st.session_state.display_name        = user["display_name"]
-                        st.session_state.household_id        = user["household_id"]
-                        st.session_state.onboarding_complete = user["onboarding_complete"]
-                        st.session_state.onboarding_step     = 0
-                        st.rerun()
-                    else:
-                        st.error(f"🔒 {msg}")
-
-        # ── Register tab ──────────────────────────────────────────────────────
-        if _registration_enabled():
-            with tab_register:
-                with st.form("register_form"):
-                    r_display = st.text_input("Your name", placeholder="e.g. Sandra")
-                    r_username = st.text_input("Username", placeholder="min. 3 characters")
-                    r_email    = st.text_input("Email address", placeholder="you@example.com")
-                    r_pass     = st.text_input("Password", type="password",
-                                               placeholder="min. 8 chars, include a number")
-                    r_confirm  = st.text_input("Confirm password", type="password", placeholder="••••••••")
-                    submitted_r = st.form_submit_button("Create Account →",
-                                                        width="stretch", type="primary")
-
-                if submitted_r:
-                    if r_pass != r_confirm:
-                        st.error("Passwords don't match. Please try again.")
-                    else:
-                        ok, msg = register_user(r_username, r_email, r_pass, r_display)
-                        if ok:
-                            st.success(f"✅ {msg} Please log in.")
-                        else:
-                            st.error(f"⚠️ {msg}")
-
-        st.markdown("<br><p style='text-align:center;color:#aaa;font-size:12px;'>"
-                    "Your data is stored on the computer running this app.</p>", unsafe_allow_html=True)
-
-
-def require_auth() -> bool:
-    """Returns True if user is authenticated, else renders login page."""
-    init_db()
-    if st.session_state.get("authenticated"):
-        return True
-    render_login_page()
-    return False

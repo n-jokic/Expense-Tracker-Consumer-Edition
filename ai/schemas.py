@@ -79,7 +79,7 @@ class AdvisorToolCall:
 
 @dataclass
 class AdvisorResponse:
-    """Result of one advisor turn — rendered by app_pages/ask.py."""
+    """Result of one advisor turn — rendered by the desktop Ask page."""
 
     answer: str | None = None
     tool_calls: list[AdvisorToolCall] = field(default_factory=list)

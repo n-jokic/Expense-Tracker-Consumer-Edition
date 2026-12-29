@@ -152,6 +152,14 @@ def test_accrual_projection_and_idempotent_booking(user):
     assert float(h["cost_eur"]) == pytest.approx(1100.0)
 
 
+def test_accrual_booking_skips_deleted_holdings(user):
+    deleted = _holding(user, symbol="OLD", price=150.0)
+    delete_holding(user, deleted)
+    result = book_unrealized_tax_accrual(user, 2026, rate=0.2)
+    assert result.changed is False
+    assert get_income(user).empty
+
+
 def test_delete_holding_cleans_lots(user):
     hid = _holding(user)
     ensure_holding_lots_backfilled(user)

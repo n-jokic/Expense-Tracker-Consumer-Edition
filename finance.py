@@ -60,6 +60,19 @@ def derive_hourly_rate(income_rows, salary_eur: float = 0.0) -> tuple[float, str
     return 0.0, "none"
 
 
+def classify_quadrant(work_hours: float, usage_hours: float,
+                      median_work: float, median_usage: float) -> str:
+    high_usage = usage_hours > median_usage
+    high_work  = work_hours > median_work
+    if high_usage and not high_work:
+        return "Quick wins"
+    if high_usage and high_work:
+        return "Plan & save"
+    if not high_usage and not high_work:
+        return "Maybe later"
+    return "Reconsider"
+
+
 def calculate_early_repayment_surcharge(amount: float, mode: str,
                                         value: float) -> float:
     """Calculate a non-negative surcharge in the same currency as ``amount``."""
@@ -513,3 +526,21 @@ def portfolio_metrics(holdings: list) -> dict:
         "gain_pct": gain_pct,
         "live_count": live_count,
     }
+
+
+TERM_TRANSFER_NOTES = ("Term opened: ", "Term amount changed: ",
+                       "Term settlement: ", "Opening term allocation: ")
+
+
+def without_term_transfers(savings):
+    """The savings entries without the moves between a goal and its term
+    deposits. Locking or releasing money that is already saved is not a
+    deposit or a withdrawal. The interest of a term is a real deposit."""
+    if savings is None or savings.empty or "notes" not in savings.columns:
+        return savings
+    transfer = savings["notes"].fillna("").astype(str).str.startswith(TERM_TRANSFER_NOTES)
+    if "settlement_ref" in savings.columns:
+        # The note of these entries can be edited, the reference cannot.
+        transfer |= savings["settlement_ref"].fillna("").astype(str).str.match(
+            r"term-edit:|term-settle:.*:p$")
+    return savings[~transfer]

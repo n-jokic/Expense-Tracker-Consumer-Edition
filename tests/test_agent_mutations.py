@@ -1,5 +1,6 @@
 """#26 — reversible agent mutations: undo framework, commands, guard rails,
 sanitizer redaction, mail staging."""
+import json
 from datetime import date, datetime, timedelta
 
 import pandas as pd
@@ -127,6 +128,52 @@ def test_threshold_confirmation_gate(user):
                                 confirm=True)
     assert out2.get("changed") is True
     assert C.mutations_last_24h(user) == n_before + 1
+
+
+@pytest.mark.parametrize("tool, arguments", [
+    ("delete_expense", {}),
+    ("update_expense", {"updates": {"amount": 7000}}),
+    ("update_expense", {"updates": {"description": "changed"}}),
+    ("add_expense", {"description": "laptop", "amount_eur": 900.0}),
+])
+@pytest.mark.parametrize("model_confirm", [False, True])
+def test_model_cannot_confirm_for_the_user(user, monkeypatch, tool, arguments,
+                                           model_confirm):
+    from ai import orchestrator
+    from ai.providers.base import GenerationResult
+
+    eid = C.add_expense(user, description="seed", amount_eur=5.0,
+                        category="Other").affected_ids[0]
+    before = get_expenses(user).to_dict("records")
+    arguments = dict(arguments)
+    if tool != "add_expense":
+        arguments["expense_id"] = eid
+    call = {"tool": tool, "arguments": {**arguments, "confirm": model_confirm}}
+
+    class Provider:
+        def generate(self, request):
+            return GenerationResult(json.dumps(call))
+
+    monkeypatch.setattr(orchestrator, "_get_provider", lambda _s: Provider())
+    out = orchestrator.orchestrate(user, "please tidy my ledger", {})
+    assert out["mutation_confirm"]["command"] == tool
+    assert get_expenses(user).to_dict("records") == before
+    # The confirm button still applies exactly this change.
+    done = execute_confirmed_mutation(user, tool, out["mutation_confirm"]["args"])
+    assert done["changed"] is True
+
+
+@pytest.mark.parametrize("tool, extra", [
+    ("update_recurring_template", {"updates": {"description": "changed"}}),
+    ("delete_recurring_template", {}),
+])
+def test_template_dry_run_books_nothing(user, tool, extra):
+    tid = C.add_recurring_template(user, description="Gym", amount_eur=30.0,
+                                   category="Health", due_day=5).affected_ids[0]
+    before = get_recurring(user).to_dict("records")
+    out = TOOLS[tool](user, template_id=tid, dry_run=True, **extra)
+    assert out["needs_confirmation"] is True
+    assert get_recurring(user).to_dict("records") == before
 
 
 def test_confirmed_dispatch_rejects_unallowlisted_service_command(user):

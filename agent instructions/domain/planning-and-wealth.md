@@ -1,8 +1,12 @@
 # Planning & Wealth — Domain Guide
 
+> **Note (2026-12-28):** the Streamlit app was removed (NJO-19, ADR-035). Passages below about `app.py`, `app_pages/`, `queries.py`,
+> `insights.py`, `st.*` or a rerun are history. `bank_import.py` is now `services/bank_import_commands.py`. The calculations, the rules and the "Desktop app" notes are current.
+
 > **Scope:** Budgets, Savings, Loans, Portfolio, Big Purchases, Travel, Forecast.  
-> **Audience:** Agent 5 — Planning & Wealth specialist. All amounts stored as `_eur` base values; display conversion via `utils.get_rates / to_display`.  
-> **Source of truth:** `finance.py`, `market_data.py`, `utils.py`, `db.py`, `app_pages/{budgets,savings,loans,portfolio,big_purchases,travel,forecast,rewards,dashboard}.py`, `insights.py`, `forecasting.py`.
+> **Audience:** Agent 5 — Planning & Wealth specialist. All amounts stored as `_eur` base values; display conversion via `get_rates / to_display` (`domain/money.py`, also exported by `utils.py`).  
+> **Source of truth:** `finance.py`, `market_data.py`, `domain/`, `services/`, `utils.py`, `db.py`, `app_pages/{budgets,savings,loans,portfolio,big_purchases,travel,forecast,rewards,dashboard}.py`, `insights.py`, `forecasting.py`.  
+> **Desktop app:** the same areas are in `desktop_ui/src/app/` (`PlanPage`, `RecurringSection`, `LoansSection`, `PurchasesSection`, `SavingsRecordsSection`, `PortfolioSection`, `WealthPage`, `TravelPage`, `InsightsForecast`) with routes under `/api/web/v1` in `server/desktop/`. Each section below names its service. The pages named `app_pages/...` are the Streamlit app.
 
 ---
 
@@ -14,9 +18,9 @@
 | Budgets | `app_pages/budgets.py` + dashboard | `budgets` + `user_settings.monthly_budget` | `budgeted_eur` |
 | Savings | `app_pages/savings.py` | `savings` + `savings_accounts` | `target_eur`, `deposited_eur`, `balance_eur`, `amount_eur` |
 | Loans | `app_pages/loans.py` | `loans` + `expenses` (payments via `loan_id`) | `principal_eur` |
-| Portfolio | `app_pages/portfolio.py` | `holdings` + `holding_prices` | `cost_eur`, `value_eur` in snapshots |
+| Portfolio | `app_pages/portfolio.py` | `holdings` + `holding_lots` + `portfolio_transactions` + `holding_prices` | `cost_eur`, `value_eur` in snapshots |
 | Big Purchases | `app_pages/big_purchases.py` | `big_purchases` | `price_eur` |
-| Travel | `app_pages/travel.py` | `user_settings.travel_budget` + `travel_categories` | — |
+| Travel | `app_pages/travel.py` | `user_settings.travel_budget` + `travel_categories` + `trips` | `envelope_eur` |
 | Forecast | `app_pages/forecast.py` | reads expenses + budgets | — |
 
 ### 1.2 Currency invariant
@@ -34,8 +38,8 @@ Every monetary write snapshots both the original `amount / currency` and the EUR
 ### 2.1 Overall monthly budget (`user_settings.monthly_budget`)
 - Single scalar `monthly_budget` (EUR, stored via `queries.save_settings`) edited in **Budgets page — Overall monthly budget** (`app_pages/budgets.py`).
 - Form input is in the display currency (`to_display / to_eur` round-trip); cap `MAX_SAVINGS_TARGET` (10M) is also converted to display units to avoid `StreamlitValueAboveMaxError` for weak currencies (e.g. RSD).
-- Dashboard KPI fallback: forecast uses `overall_bud` when >0; otherwise falls back to summed `effective_category_budgets` for the period's month (see §3, §13).
-- Live progress in Budgets page: `spent_eur = expenses[year==today.year & month==today.month].amount_eur.sum()`; bar shows `spent / cur_eur` with remaining = `max(cur_eur - spent, 0)`.
+- Forecast fallback: the Forecast page uses `overall_bud` when >0; otherwise falls back to summed `effective_category_budgets` for the period's month (see §3, §13).
+- Live progress in Budgets page: `spent_eur = expenses[year==today.year & month==today.month].amount_eur.sum()`; bar shows `progress_ratio(spent, cur_eur)`.
 
 ### 2.2 Per-category budgets (`Budget` table)
 ```python
@@ -46,8 +50,9 @@ class Budget(Base):
     id, user_id, year, month, category, subcategory = ""  # "" = whole category
     budgeted_eur: float
 ```
-- One row per **(user, year, month, category, subcategory)** scope. Rows are upserted by `db.add_budget` (`insert … on conflict update`); the unique constraint is enforced after a legacy dedupe migration (`tests/test_budget_scope.py` covers this).
-- UI in `budgets.py`: pickers for category (`CAT_LIST`), subcategory (empty = entire category), year/month, amount in any `SUPPORTED_CURRENCIES` converted to EUR before insert. Stored via `to_eur`.
+- One row per **(user, year, month, category, subcategory)** scope. Rows are upserted by `db.add_budget` (find the row, then update or insert; a lost insert race is retried as an update); the unique constraint is enforced after a legacy dedupe migration (`tests/test_budget_scope.py` covers this).
+- UI in `budgets.py`: pickers for category (the user's own list, `q.effective_categories(user_id)`), subcategory (empty = entire category), year/month, amount in any `SUPPORTED_CURRENCIES` converted to EUR before insert. Stored via `to_eur`. "Suggest from my history" fills values from `forecasting.suggest_budgets`.
+- **Desktop app:** `PlanPage`, routes `/plan/budgets*` in `server/desktop/plan.py`, service `services/budget_commands.py`.
 - Historical: taxonomy migration remaps legacy categories (e.g. `"Housing" → "Housing & Utilities"`, `"Food & Dining" → "Groceries"/"Dining Out"`) so old budget rows still match.
 
 ### 2.3 Where budgets surface
@@ -63,7 +68,7 @@ class Budget(Base):
 ### 3.1 The overlap problem
 A user can create both a whole-category row (`subcategory == ""`) and subcategory-specific rows for the same category/month. Naively summing all rows double-counts. The domain rule (enforced everywhere) is **subcategory rows are authoritative when present**.
 
-### 3.2 `utils.effective_category_budgets(m_bud) -> dict[category, eur]`
+### 3.2 `effective_category_budgets(m_bud) -> dict[category, eur]` (`utils.py`; Streamlit-free copy `_effective_category_budgets` in `services/finance_queries.py`)
 ```python
 def effective_category_budgets(m_bud):
     if m_bud is None or m_bud.empty: return {}
@@ -75,7 +80,8 @@ def effective_category_budgets(m_bud):
         else:
             eff[cat] = float(g["budgeted_eur"].sum())       # whole-category applies
 ```
-- Callers pass **only the month of interest** (already filtered to `year==Y & month==M`). Return is per-category, never per-subcategory.
+- For a period that is not one calendar month, `services.finance_queries.effective_category_budgets_for_period(budgets, period)` adds the months and takes the day share of a partial month. The dashboard uses it.
+- Callers of the function above pass **only the month of interest** (already filtered to `year==Y & month==M`). Return is per-category, never per-subcategory.
 - Test: `"Food & Dining" with {("","100"),("Groceries","30"),("Coffee & Snacks","20")}` ⇒ `eff["Food & Dining"]==50`, not 150 (`test_budget_scope.test_subcategory_rows_authoritative_over_category_row`).
 - Empty / null subcategory handling: `fillna("")` + `strip()` so `None` and `""` and `"  "` all mean "whole category".
 
@@ -84,8 +90,7 @@ def effective_category_budgets(m_bud):
 - Read path via `queries.budgets(user_id)` (cached on `db_version`); callers slice:
   ```python
   dfb[(dfb["year"]==Y) & (dfb["month"]==M)]          # Budgets page current-month progress
-  dfb[(dfb["year"]==sy) & (dfb["month"]==sm)]        # Dashboard selected month
-  dfb[dfb["year"]==sy] & then filter by month       # Dashboard budget-vs-actual outer join
+  effective_category_budgets_for_period(dfb, selected_period)   # Dashboard
   ```
 - Deltas: `delete_budget(uid,bid)` (hard delete) via dialog; no soft-delete for budgets.
 - Migration dedupe: pre-migration tables lacked the unique index; `init_db(force_migrate=True)` keeps the newest row per scope and creates `uq_budget_scope` (`tests/test_budget_scope.test_migration_dedupes_existing_overlaps`).
@@ -98,56 +103,44 @@ def effective_category_budgets(m_bud):
 ## 4. Budget Progress, Alerts & Dashboard Integration
 
 ### 4.1 Budgets page — "This month's category progress"
-```python
-cur_rows = dfb[(dfb["year"]==_today.year) & (dfb["month"]==_today.month)]
-eff = effective_category_budgets(cur_rows)
-exp = dfe[(dfe["date"].dt.year==_today.year) & (dfe["date"].dt.month==_today.month)]
-cats_with_sub = set(cur_rows[cur_rows["subcategory"].str.strip()!="" ]["category"])
-for category, budgeted in eff.items(): ...
-  pct = min(spent_for_cat / budgeted, 1.0); st.progress(pct)
-```
-- Only categories with a budget row render a bar; overspend is clamped to 100% in the bar but shown as `spent of budgeted (pct%)`.
+- One bar per budget row of the current month, with `progress_ratio(spent, budgeted)`. A subcategory row is shown as `Category › Subcategory`; the whole-category row is skipped when the category has subcategory rows.
+- Only budget rows render a bar; overspend is clamped to 100% in the bar.
 
-### 4.2 Dashboard — year/month picker + budget alerts
-- Filters helpers `flt(df)` / `prev_flt(df)` slice expenses/income by the selected `sy` + optional `sm` ("All months").
-- **Alerts** (personal view only, non-empty budgets + non-empty selected-month expenses):
+### 4.2 Dashboard — period picker + budget alerts
+- The filter helper `flt(df, period)` slices expenses, income and savings by the selected half-open `Period` (`domain/periods.py`); the previous period is used for the deltas.
+- `period_budgets = effective_category_budgets_for_period(dfb, selected_period)`.
+- **Alerts** (personal view only, non-empty budgets + non-empty expenses of the period):
   ```python
-  bf = dfb[dfb["year"]==sy];  bf = bf[bf["month"]==sm] if sm>0 else bf
-  cb = effective_category_budgets(bf);  ca = exp.groupby("category")["amount_eur"].sum()
   for c in ca.index:
-    if cb.get(c,0)>0 and ca[c] >= cb[c]*NEAR_LIMIT_THRESHOLD (0.85):
-      level = "error" if ca[c]>cb[c] else "warning"
+    if period_budgets.get(c,0)>0 and ca[c] >= period_budgets[c]*NEAR_LIMIT_THRESHOLD (0.85):
+      level = "error" if ca[c]>period_budgets[c] else "warning"
       # error: "Over by X", warning: "N% used"
   ```
-  Uses `NEAR_LIMIT_THRESHOLD = 0.85` from `utils`.
-- **Progress bars** (personal view, `sm>0`):
-  ```python
-  bf3 = dfb[(dfb["year"]==sy) & (dfb["month"]==sm)]; cb3 = effective_category_budgets(bf3)
-  for c in ca3.index: if cb3.get(c,0)>0: pct=min(ca3[c]/cb3[c],1.0); st.progress(pct)
-  ```
+  `NEAR_LIMIT_THRESHOLD = 0.85` is in `domain/money.py`.
+- **Progress bars** (personal view): one per category with a budget in the period, `progress_ratio(spent, budget)`.
   Household view hides all budgets/progress (personal-only section with caption).
 
 ### 4.3 Dashboard — Budget vs Actual chart + metrics
-- `Budget vs actual` grouped bars: outer join of `exp.groupby("category")` vs `effective_category_budgets(bf2)`; categories with no budget get `budgeted_eur=0`. Color by status: `Over budget (#E94560) / Near limit (#F4A261) / On track (#00B050)`.
-- KPIs: `Income = inc.actual_eur.sum()`, `Expenses = exp.amount_eur.sum()`, `Saved = svyr.deposited_eur.sum()`, `Net = ie - ee - sd`, `Savings rate = sd/ie*100` (all EUR, formatted with `fmt(eur,DC,rates)`).
-- Progress semantics note: Budget progress uses **calendar month** (`date.dt.year/month`). Forecast progress uses **salary cycle** (`compute_salary_cycle` — §5). An agent must not conflate them.
+- `Budget vs actual` grouped bars: outer join of `exp.groupby("category")` vs `period_budgets`; categories with no budget get `budgeted_eur=0`. Color by status: `Over budget (#E94560) / Near limit (#F4A261) / On track (#00B050)`.
+- KPIs: `Income = inc.actual_eur.sum()`, `Expenses = exp.amount_eur.sum()`, `Saved = sv_period.deposited_eur.sum()`, `Net = ie - ee - sd`, `Savings rate = sd/ie*100` (all EUR, formatted with `fmt(eur,DC,rates)`).
+- Progress semantics note: Budgets are per **calendar month**; the dashboard takes the day share of the selected period. Forecast progress uses **salary cycle** (`compute_salary_cycle` — §5). An agent must not conflate them.
 
 ---
 
 ## 5. Salary Cycle & Period Logic
 
-### 5.1 `utils.compute_salary_cycle(today, salary_day=10, latest_salary=None) -> (period_start, period_end)`
+### 5.1 `domain.periods.compute_salary_cycle(today, salary_day=10, latest_salary=None) -> (period_start, period_end)`
 - If `latest_salary` (date of most recent `income_type=="Salary"` or `source=="Primary Salary"`) is provided, `period_start = latest_salary` (real payroll date).
 - Otherwise fallback to a fixed $salary_day$ anchor (default 10):  
   - `today.day >= salary_day` ⇒ start = clamped(today.year, today.month)  
   - `today.month>1` ⇒ start = clamped(today.year, today.month-1)  
   - else ⇒ start = clamped(today.year-1, 12)  
   Clamping uses `min(salary_day, monthrange(y,m)[1])` so days 29–31 never raise.
-- `period_end = date(next_y, next_m, min(start.day, last_day))` minus one day — i.e. the day before the next cycle starts. Hence periods are half-open and month-end days are safe.
-- Consumers: **Forecast** (§13) and **Expenses/Incomes salary-cycle grouping** (not budget progress).
+- `period_end = date(next_y, next_m, min(start.day, last_day))` minus one day — i.e. the day before the next cycle starts. `period_end` is inclusive; month-end days are safe.
+- Consumers: **Forecast** (§13), not budget progress.
 
 ### 5.2 Related helpers
-- `filter_started_templates(df, year, month)`: recurring templates count only from their `start_month` (`"YYYY-MM"`; lexically comparable). `None`/blank = always active (legacy).
+- `domain.periods.filter_started_templates(df, year, month)`: recurring templates count only from their `start_month` (`"YYYY-MM"`; lexically comparable). `None`/blank = always active (legacy).
 - `days_until_budget_depleted` in `insights.py` — burn-rate estimate `remaining_budget / daily_avg` where `daily_avg = spent / max((today-period_start).days+1,1)`; uses `today` date bounds to exclude future-dated expenses.
 
 ---
@@ -161,24 +154,31 @@ class Savings(Base):
     target_eur: float                     # latest target for that goal (copied to each entry)
     deposited, currency, deposited_eur    # one transaction (negative = withdrawal)
     interest_rate: float                  # annual %, latest value per goal
-    balance_eur: float                    # rolled-forward value (computed on read by db layer)
+    balance_eur: float                    # posted balance, recomputed on read (sum of deposits)
+    accrual_key, settlement_ref           # posted interest credits; stable refs of generated rows
     notes
     # soft-delete: is_deleted, deleted_at
-class UserSettings.savings_goals  # optional list overriding SAVINGS_GOALS
+# pending_interest_eur is not a column: it is computed on read
 ```
 - **Goals** are not a separate table — they are the distinct `goal_name` values in `savings`. Known names: `SAVINGS_GOALS = ["Emergency Fund","Vacation / Travel","Investment Account","Down Payment","Other"]` plus user-created names.
-- Each row is a **deposit**; withdrawals are negative `deposited_eur` rows. First deposit creates the goal (form branch `gn_sel=="➕ New goal..."`).
+- Each row is a **deposit**; withdrawals are negative `deposited_eur` rows. First deposit creates the goal (form branch `gn_sel=="New goal..."`).
 - `goal_rows(df, goal_name)` = filtered + `sort_values("date")`; `goal_attrs(rows)` returns `(tgt, rate, currency)` from the latest row (target taken from last non-zero `target_eur`).
 
 ### 6.2 Transaction UX (`savings.py` dialogs)
-- **Deposit dialog** (`deposit_dialog`): inherits goal's current `target_eur / interest_rate / currency`; amount entered in that currency and converted with `to_eur`. Duplicate prevention: check `date==d & goal_name==goal & deposited_eur==de`.
-- **Withdraw dialog** (`withdraw_dialog`): amount capped by `balance_eur` (converted to display); guard `abs(de) > current_bal` prevents negative balance. Logged as negative deposit.
-- **Entry form** (bottom of page): new-goal branch collects `target (display currency) + interest_rate`; existing-goal branch reuses `goal_attrs`. Protection: zero-amount rejected; balance check on negative `de`.
+- Writes go through `services.commands` (`deposit_to_goal`, `withdraw_from_goal`, `update_savings_row_checked`, `soft_delete_savings_row_checked`, `soft_delete_goal_checked`, `restore_savings_row_checked`). They raise `CommandError`, `InsufficientFunds`, or `ConfirmationRequired` when a change would make a balance negative.
+- **Deposit dialog** (`deposit_dialog`): inherits goal's current `target_eur / interest_rate / currency`; amount entered in that currency and converted with `to_eur`.
+- **Withdraw dialog** (`withdraw_dialog`): amount capped by the goal balance. Logged as negative deposit.
+- **Entry form**: new-goal branch collects `target (display currency) + interest_rate`; existing-goal branch reuses `goal_attrs`. Protection: zero-amount rejected; duplicate check on `date + goal_name + deposited_eur`; balance check on negative `de`.
 - **Edit goal** (`edit_goal_dialog`): renames via `rename_savings_goal(uid, old, new)` (fails if name collision — two goals would merge), then `update_savings_goal` bulk-updates `target_eur / interest_rate` across all rows for that goal. Balances recompute automatically on next read — deposited rows are never rewritten.
-- **Delete/Restore**: `soft_delete_savings` / `restore_savings` by entry id; goal deletion is `soft_delete_savings_goal` (marks all rows as deleted).
+- **Desktop app:** goals, deposits and terms in `server/desktop/plan.py` with `services/savings_commands.py`; edits of single rows in `server/desktop/savings_edits.py` with `services/savings_edit_commands.py`.
 
 ### 6.3 Balance computation
-Balances are **not stored naively** — they are recomputed per goal by chaining deposits with monthly compounding at the goal's latest `interest_rate`. The DB layer rolls each entry forward to today at the latest rate, so `rows.iloc[-1].balance_eur` is always the current value in EUR used for KPIs. The insight helper `savings_projection` then extrapolates from the last three deposits' average.
+`db._recompute_savings_balances` rebuilds the balances on every read:
+
+- `balance_eur` = running sum of the goal's deposits in date order (posted principal). Interest is **never** compounded into it, and a negative history is not clamped.
+- `pending_interest_eur` = interest that is not posted yet: daily ACT/365 on the posted balance (`finance.goal_balance_timeline`) minus the credits already posted (rows with `accrual_key`). Every row of the goal carries the same value, so do not add it up over rows.
+
+`savings_projection` then extrapolates from the average deposit of the last three months.
 
 ---
 
@@ -191,12 +191,13 @@ class SavingsAccount(Base):
     id, user_id, goal_name, name
     amount, currency, amount_eur           # locked principal
     annual_rate: float                     # fixed %, compounded monthly
+    early_annual_rate: float | None        # agreed rate for an early withdrawal
     start_date, maturity_date: date
     status: "active" | "closed"
     notes; is_deleted, deleted_at
 ```
 - Lives **under a goal** (`goal_name` FK-like); e.g. "1-year term @ 4%" under "Emergency Fund".
-- Created in `savings.py` under "Term deposits" per goal; edited via `update_savings_account`, soft-deleted via `soft_delete_savings_account`.
+- Opened with `services.commands.open_term_from_goal` (one transaction: the account and the debit of its goal); edited via `update_savings_account`, soft-deleted via `soft_delete_account_checked`.
 
 ### 7.2 Valuation math (`finance.py`)
 ```python
@@ -224,8 +225,9 @@ def accrued_value(amount, annual_rate_pct, start, asof=None):
 
 ### 7.3 Lifecycle
 - **active** → accrues until maturity; value grows via `accrued_value` and contributes to locked total.
-- **closed** → excluded from locked totals; withdrawal into the parent goal is a separate savings deposit (handled by teaching, not by DB cascade).
-- UI: per-goal accordion "Term deposits" showing start/maturity/rate/value; maturity display uses `maturity_value`; current value uses `accrued_value`.
+- **closed** → excluded from locked totals; `settle_term_account` credits the parent goal once and books the interest as income.
+- **Payout** (`finance.calculate_term_payout`): at maturity the full term rate; before maturity the agreed `early_annual_rate` (simple, ACT/365) or the principal only; without dates the principal.
+- UI: one card per account inside its goal panel (accounts without a goal are listed separately), showing start/maturity/rate/value; maturity display uses `maturity_value`; current value uses `accrued_value`.
 
 ---
 
@@ -234,8 +236,8 @@ def accrued_value(amount, annual_rate_pct, start, asof=None):
 ### 8.1 Yearly KPIs (`savings.py` — when `dfs` non-empty)
 ```python
 # per goal (sorted by date)
-bal = rows.iloc[-1].balance_eur; dep_sum = rows["deposited_eur"].sum()
-interest_total += bal - dep_sum;  total_balance += bal
+bal = rows.iloc[-1].balance_eur
+interest_total += posted interest credits + pending_interest_eur;  total_balance += bal
 saved_year = ydf["deposited_eur"].sum()   # ydf = dfs[date.year==today.year]
 locked_eur = sum(accrued_value(a.amount_eur,a.annual_rate,a.start_date,end) for a in accs if status!="closed")
 portfolio_value = sum(qty * (last_price/rate_if_not_EUR) for each holding)
@@ -245,7 +247,7 @@ Metrics row (6 columns):
 |--------|--------|
 | Total balance | `total_balance + locked_eur` |
 | Saved this year | `saved_year` |
-| Interest earned | `interest_total` (balance minus net deposits, across goals) |
+| Interest earned | `interest_total` (posted credits plus pending interest, across goals) |
 | Locked (term) | `locked_eur` |
 | Portfolio | market value from holdings (see §11) |
 | Active goals | `nunique goal_name` |
@@ -253,19 +255,19 @@ Metrics row (6 columns):
 ### 8.2 Goal progress cards
 For each goal (`goals = sorted(nunique)`):
 ```python
-bal, td = rows.iloc[-1].balance_eur, rows["deposited_eur"].sum()
-interest = bal - td
+bal = rows.iloc[-1].balance_eur
+interest = posted interest credits + pending_interest_eur
 tgtv, grat, gcur = goal_attrs(rows)
 g_locked = sum(accrued_value(...) for accs where goal_name==g)
-pct = min((bal+g_locked)/tgtv*100,100) if tgtv>0 else 0
+ratio = progress_ratio(bal + g_locked, tgtv)
 avg_dep = rows["deposited_eur"].tail(3).mean()
 ```
-Card shows: `balance (+ locked), target, interest earned, rate, ~avg/mo` plus `st.progress(pct/100)`. Projection string appended when available.
+Card shows: `balance (+ locked), target, interest earned, rate, ~avg/mo` plus `st.progress(ratio)`. Projection string appended when available.
 
 ### 8.3 Projections (`insights.savings_projection(dfs, goal_name)`)
-- Uses last 3 months' average deposit as monthly run-rate; at goal rate, solves for months to reach `target_eur` from current `balance_eur` (exponential when rate>0, linear otherwise).
-- Returns `{current_balance, target, months_to_goal, projected_date}` rendered as `"🎯 Goal in ~Nmo (Mon YYYY)"`.
-- Guard: returns `months_to_goal=None` when no target or insufficient history.
+- Uses the average of the last 3 months with deposits as monthly run-rate (without the first deposit of the goal); steps month by month at the goal rate until `target_eur` is reached, at most 600 months. The code is in `services/finance_queries.py`.
+- Returns `{current_balance, target, months_to_goal, projected_date}` rendered as `"Goal in ~Nmo (Mon YYYY)"`.
+- Guard: returns `months_to_goal=0` when there is no target or it is reached, and `None` when the run-rate is not positive or 600 months are not enough.
 
 ---
 
@@ -281,10 +283,11 @@ class Loan(Base):
     status: "active" | "paid_off"
     early_repayment_surcharge_type: "fixed" | "percent"
     early_repayment_surcharge_value: float
-    notes
+    notes; deleted_at
 ```
 - Form in `loans.py`: create loan with `principal (any currency → to_eur)`, `annual_rate`, `term_months (1–600)`, `payment_day (1–31 clamped)`, surcharge type/value. Duplicate prevention: same `name + principal_eur rounded 2dp` guarded.
-- Edit via `update_loan` (all scalar fields rewritable); logged payments stay untouched — payoff recomputes. Delete via `delete_loan` (payments as expenses remain).
+- Edit via `update_loan` (not the status); logged payments stay untouched — payoff recomputes. `archive_loan` (allowed when at most €0.01 remains) and `reopen_loan` change the status. Delete via `delete_loan` is soft (`deleted_at`; payments as expenses remain).
+- **Desktop app:** `LoansSection`, routes `/plan/loans*` in `server/desktop/plan_actions.py`, service `services/loan_commands.py`.
 - Payments are **not** rows in `loans` — they are **expenses** with `loan_id` (see §10). This unifies cash-flow tracking.
 
 ### 9.2 Annuity payment (`finance.annuity_payment`)
@@ -364,20 +367,20 @@ while bal>0.005 and k<=max(cur_k,0) and k<1200:
   "total_interest_paid": interest_paid + surcharge_paid,
   "scheduled_interest_paid": interest_paid,
   "total_surcharge_paid": surcharge_paid,
-  "total_interest_remaining": monthly*remaining - bal,
+  "total_interest_remaining": monthly*remaining - bal,   # None when the loan never pays off
   "next_payment_interest": min(max(bal*r,0), monthly),
   "next_payment_principal": min(max(monthly-next_interest,0), bal),
   "months_paid": int,
   "total_cost": principal + total_interest + interest_remaining,
 }
 ```
-- **Surcharge as interest:** `total_interest_paid = scheduled + surcharge`; only `principal_paid = amount - surcharge` reduces `bal`. Overpay with surcharge (e.g. 1000 loan, 1010 payment with 10 surcharge) pays off with 810 bal after 200 total payment, not 800.
+- **Surcharge as interest:** `total_interest_paid = scheduled + surcharge`; only `principal_paid = amount - surcharge` reduces `bal`. Example: a payment of 1,010 with a 10 surcharge pays off a zero-rate loan of 1,000.
 - **Payoff recomputes from real payments:** loans page builds `payments` from **expenses where `expense.loan_id == loan.id`** (via `get_loan_payments` / `queries.loan_payments`). Missed/partial/extra payments automatically extend or shorten `remaining_months` / `payoff_date`. Editing loan terms re-simulates against the same expense history.
 
 ### 10.3 Loans page wiring
 - KPI per loan: remaining balance / remaining months / payoff date / interest paid so far.
-- Payment logging: expenses form with linked `loan_id`; surcharge field computed from loan's surcharge type/value via `calculate_early_repayment_surcharge(amount, type, value)`.
-- Reminder integration: loans expose `payment_day` to notification scheduling (Settings → Notifications, `due_day` within 7 days via `_next_due`).
+- Payment logging: "Log payment" and "Early repayment" call `services.commands.record_loan_payment` (expense, principal/interest split from `finance.loan_payment_split`, and status in one transaction). The early-repayment fee comes from `calculate_early_repayment_surcharge(amount, type, value)`.
+- Reminder integration: loans expose `payment_day` to notification scheduling (one email per loan and month, `bill_reminder_days` before the payment day; `notifications.check_loan_reminders`, `services/alert_emails.py`).
 
 ---
 
@@ -392,14 +395,19 @@ class Holding(Base):
     cost_eur: float                      # EUR base
     last_price: float                    # last known price in holding's currency
     last_price_date: datetime | None     # UTC
+    deleted_at: datetime | None          # soft delete
 class HoldingPrice(Base):
     id, holding_id, date: date, price: float
     quantity: float                      # quantity at snapshot time
     rate: float                          # 1 EUR = X at snapshot time
     value_eur: float                     # quantity*price/rate (exact EUR value then)
+class HoldingLot(Base):                  # open FIFO lots: lot_date, quantity, cost_total, cost_eur, rate_at_buy
+class PortfolioTransaction(Base):        # one row per buy or sell, with fees, tax, basis and dedupe_key
 ```
 - **avg_cost** is not stored as a column — derived as `cost_total / quantity` (or `cost_eur / quantity`).
-- Write: `add_holding` normalizes symbol to upper, stores `cost_eur` via `to_eur`, optionally seeds `last_price` with an immediate fetch. Duplicate guard: same `symbol` per user blocked.
+- Write: `services/portfolio_commands.py`. `record_portfolio_buy` adds the transaction and a lot, `sell_holding_units` sells the oldest lots first (FIFO). Quantity and cost follow from these; the page has no direct edit. `services/portfolio_import.py` previews a broker CSV (generic or IBKR) and imports all accepted trades in one transaction.
+- `delete_holding` is a soft delete.
+- **Desktop app:** `PortfolioSection`, routes `/portfolio*` in `server/desktop/portfolio.py`, service `services/portfolio_actions.py`.
 
 ### 11.2 Pricing — Yahoo primary, Stooq fallback
 ```python
@@ -416,7 +424,7 @@ def refresh_prices_if_due(user_id, force=False, cached=True):
     # batch loops holdings: update_holding(last_price, last_price_date=utcnow) + add_holding_price(snapshot)
     return updated, success
 ```
-- **Last known survives failure:** any network exception or bad Close logs a warning and returns `None`; caller skips `update_holding`, so previous price persists. CSV parsing tolerates missing rows. `.01`
+- **Last known survives failure:** any network exception or bad Close logs a warning and returns `None`; caller skips `update_holding`, so previous price persists. CSV parsing tolerates missing rows.
 - **Failure cache:** `_fetch_cached = st.cache_data(ttl=1800)` caches per-symbol including failures (`None`) for 30 minutes, avoiding hammering.
 - **Rate snapshot:** each price write also records `quantity` and `get_rates()[currency]` so `value_eur` in `holding_prices` stays exact even if holdings or rates change later.
 
@@ -429,12 +437,12 @@ def maybe_refresh_in_background(user_id):
     def _worker():
         try:
             updated, changed = refresh_prices_if_due(user_id, force=False, cached=False)
-            if changed: bump_data_revision(user_id)
+            if changed: bump_data_revision(user_id, include_household=False)
         finally: _refresh_lock.release()
     threading.Thread(target=_worker, daemon=True).start()
 ```
-- Called on login when stale (≥1 day old or missing). Guarded by a process-wide `threading.Lock` preventing overlapping refreshes; daemon thread never blocks UI. On success, `bump_data_revision` invalidates cached query readers so new prices render immediately.
-- Manual refresh button on Portfolio page calls `refresh_prices_if_due(force=True, cached=False)` with spinner and success/error toasts — failures keep last known values.
+- Called by `app.py` and by the desktop server (`server/desktop/app.py`) after sign-in; it does work only when prices are stale (≥1 day old or missing). Guarded by a process-wide `threading.Lock` preventing overlapping refreshes; daemon thread never blocks UI. On success, `bump_data_revision` invalidates cached query readers so new prices render immediately.
+- Manual refresh button on Portfolio page calls `refresh_prices_if_due(force=True, cached=False)` with spinner and a success or error message — failures keep last known values.
 
 ### 11.4 Portfolio math (`finance.portfolio_metrics`)
 ```python
@@ -443,7 +451,7 @@ def portfolio_metrics(holdings):
         qty = float(h.get("quantity") or 0); price = float(h.get("last_price_eur") or 0); cost=float(h.get("cost_eur") or 0)
         value += qty*price; invested += cost; live_count += (price>0)
     gain = value - invested; gain_pct = gain/invested*100 if invested>0 else 0
-    return {"value": value, "invested": invested, "gain": gain, "gain_pct": gain_pct, ...}
+    return {"value": value, "invested": invested, "gain": gain, "gain_pct": gain_pct, "live_count": live_count}
 ```
 - Portfolio page computes per-holding `price_eur = last_price / rates[cur]` (when `cur != EUR`) then `value_eur = qty*price_eur`; feeds dicts with `last_price_eur=price_eur` into `portfolio_metrics` for totals, plus allocation pie and value-over-time chart from `holding_prices`.
 
@@ -454,17 +462,19 @@ def portfolio_metrics(holdings):
 ### 12.1 Data model
 ```python
 class BigPurchase(Base):
-    id, user_id, name, category="Other"   # category from CAT_LIST
+    id, user_id, name, category="Other"   # category from the user's own list
     price (original), currency, price_eur
     usage_hours: float                     # expected use, hours per month
     importance: int 1–5                    # slider (1 nice-to-have → 5 life-changing)
     status: "wishlist" | "saving" | "bought"
     sort_order: int                        # draggable board position
+    funding_source, funding_goal_ref       # unallocated money or a savings goal
+    expense_id, pre_buy_status             # set by the buy command, used by the refund
     notes
 ```
 - Created in `big_purchases.py` with price in any currency (converted to EUR). Duplicate guard on `name+category`.
 
-### 12.2 4-Quadrant priority (`utils.classify_quadrant` + finance hourly rate)
+### 12.2 4-Quadrant priority (`finance.classify_quadrant` + `finance.derive_hourly_rate`)
 ```python
 def derive_hourly_rate(income_rows, salary_eur=0):
     # Only Hourly rows with hours>0 and finite actual_eur contribute, weighted total.
@@ -473,19 +483,21 @@ def derive_hourly_rate(income_rows, salary_eur=0):
 
 def classify_quadrant(work_hours, usage_hours, median_work, median_usage):
     high_usage = usage_hours > median_usage; high_work = work_hours > median_work
-    if high_usage and not high_work: return "Quick wins"    # 🟢
-    if high_usage and high_work:     return "Plan & save"   # 🔵
-    if not high_usage and not high_work: return "Maybe later" # ⚪
-    return "Reconsider"                                      # 🔴
+    if high_usage and not high_work: return "Quick wins"
+    if high_usage and high_work:     return "Plan & save"
+    if not high_usage and not high_work: return "Maybe later"
+    return "Reconsider"
 ```
 - **work_hours** = `price_eur / hourly_rate` where hourly_rate comes from `derive_hourly_rate(income_rows, salary_eur)` (weighted hourly income, else salary/160). If `hourly_rate==0`, matrix is suppressed (no meaningful cost).
 - **Medians** are computed over pending wishlist items (`status!="bought"`); with <2 items defaults `med_work=20, med_usage=10` so single items still land in a quadrant.
 - Scatter matrix: `x=usage_hours`, `y=work_hours`, `color=quadrant`, `size=importance`, median lines as dashed reference. Colors from `QUADRANT_COLORS`.
-- Caption key: 🟢 Quick wins (high use, cheap), 🔵 Plan & save (high use, expensive), ⚪ Maybe later (low use, cheap), 🔴 Reconsider (low use, expensive).
+- Caption key: Quick wins (high use, cheap), Plan & save (high use, expensive), Maybe later (low use, cheap), Reconsider (low use, expensive).
 
 ### 12.3 Wishlist → Expense handoff
-- Confirm dialog (`confirm_purchase_dialog`): marks `status="bought"` and logs an **expense** on today's date: `category` = big purchase category, `description = "{name} (big purchase)"`, `amount/price_eur` recomputed at confirm time with **current rates** (not the stale snapshotted `price_eur`) via `to_eur(price, currency, rates)`.
-- Draggable board: grouped by category with `draggable_card_board(groups)`, validated by `validate_grouped_order` (complete, no duplicates, correct family). Persists `sort_order` + category reassignments via `update_big_purchase`.
+- Confirm dialog (`confirm_purchase_dialog`) calls `services.purchase_commands.buy_wishlist_item`: one transaction checks the funds, logs the **expense** (category of the item, `description = "{name} (big purchase)"`), debits the linked savings goal, and sets `status="bought"`. The EUR amount is recomputed at confirm time with **current rates** (not the stale snapshotted `price_eur`).
+- `refund_wishlist_item` reverses it: the expense and the goal debit are soft-deleted and the previous status comes back. The status selector cannot reach `bought`.
+- Draggable board: `ui.board.grouped_board` (fallback `utils.draggable_card_board`), grouped by category. `services.commands.reorder_big_purchases` persists `sort_order` + category reassignments.
+- **Desktop app:** `PurchasesSection`, routes `/plan/purchases*` in `server/desktop/plan_actions.py`, service `services/planned_purchases.py`.
 
 ---
 
@@ -494,35 +506,24 @@ def classify_quadrant(work_hours, usage_hours, median_work, median_usage):
 ### 13.1 Travel — yearly pool vs yearly budget
 **Settings:** `user_settings.travel_budget` (yearly EUR cap) + `travel_categories` (list of `Category › Subcategory` pairs, bare category, or bare subcategory for backward compat). Defaults `DEFAULT_TRAVEL_CATEGORIES = ["Travel"]`.
 
-**Pool matching (`utils.travel_spent`):**
+**Pool matching (`services/travel_queries.py`: `travel_rows`, `travel_spending(df, pairs, period)`, `travel_spending_year`; `utils.travel_spent` calls the last one):**
 ```python
-def travel_spent(expenses_df, pairs, year):
-    if empty or no pairs: return 0.0
-    y = expenses[date.year==year]
-    mask = False
-    for pair in pairs:
-      if " › " in pair: cat,sub = pair.split(" › ",1)  # trailing " › " means whole category
-        if sub: mask |= (y.category==cat & y.subcategory==sub)
-        else:   mask |= (y.category==cat)
-      else:
-        bare=pair.strip()
-        if bare in CATEGORIES: mask |= (y.category==bare)
-        elif bare in ALL_SUBCATS: mask |= (y.subcategory==bare)
-    return float(y[mask].amount_eur.sum())  # union — never double-count overlapping pairs
+for raw in pairs:
+  value = raw.strip()
+  if "›" in value: cat, sub = split and strip
+    if sub and sub != "(all)": mask |= (category==cat) & (subcategory==sub)
+    else:                      mask |= (category==cat)
+  else:                        mask |= (category==value) | (subcategory==value)
+# union: overlapping pairs never count a row twice
 ```
+- Names are not limited to the built-in taxonomy, because users add and rename categories.
 - Overlapping selectors e.g. `["Travel › ", "Travel › Flights & Trains"]` count flights exactly once (union mask). Stored forms: `"Category › (all)"` in UI ↔ `"Category › "` in DB (mapping helpers `_to_display` / reverse).
 
-**On-pace check (`travel.py`):**
-```python
-budget = float(settings.travel_budget or 0); spent = travel_spent(dfe, pairs, year)
-year_pct   = today.timetuple().tm_yday / (366 if isleap(year) else 365) *100
-budget_pct = spent/budget*100 if budget>0 else 0
-# >100% budget_pct → error "exceeded by X"
-# elif budget_pct > year_pct → warning "spending faster than year passing"
-# else → success "On pace! X left"
-st.progress(min(budget_pct,100)/100, text=f"{budget_pct:.0f}% used")
-```
+**Period view (`travel.py`):** Month, Quarter, Year or Custom. The yearly budget is shared out by calendar days (`prorated_travel_budget` in `services/travel_queries.py` does the same for the desktop app). The page shows spent, budget for the period and the balance, a `progress_ratio` bar, and an error when the budget is exceeded.
 - Monthly breakdown bar chart: groups travel expenses by `date.to_period("M")`.
+
+**Trips (`trips` table):** each trip has dates, an envelope in EUR, participants and a packing checklist. `trip_days`, `trip_badge`, `trip_elapsed_days`, `trip_per_day` and `trip_pace` in `utils.py` give the pace; `trip_spending` sums travel rows inside the dates. Destination search and weather use `services/travel_apis.py`. Deletion is soft (`deleted_at`).
+- **Desktop app:** `TravelPage`, `TravelOverview`, `TripDetails`; routes `/travel*` in `server/desktop/travel.py` and `travel_overview.py`; service `services/travel_commands.py`. There a trip also counts expenses linked by `trip_id` (`trip_expenses`).
 
 **Link to Vacation savings goal:**
 Panel reads `savings` where `goal_name in ["Vacation / Travel","Vacation"]`; shows latest `balance_eur` as "Saved towards vacation" and caption "Deposit into Vacation / Travel to grow this." No automatic transfer — purely informational linkage. Encourages dual tracking: expense pool (consumption) vs savings goal (pre-funding).
@@ -530,16 +531,18 @@ Panel reads `savings` where `goal_name in ["Vacation / Travel","Vacation"]`; sho
 ### 13.2 Forecast — salary-cycle projection vs budget
 **Page:** `app_pages/forecast.py` — projects **current salary-cycle** spending and compares against the monthly budget.
 
+The projection helpers are in `forecasting.py`. The desktop app shows the forecast in `InsightsForecast` (`server/desktop/insights.py`).
+
 **Salary detection:** `salary_rows = income[income_type=="Salary"]; fallback source=="Primary Salary"; if empty → SALARY_DAY=10 fixed`. `compute_salary_cycle(today, SALARY_DAY, latest_salary_date)` gives `(period_start, period_end)`; display includes `days_in_period / days_elapsed / days_remaining`.
 
 **Projection methods** (segmented control):
 | Method | Formula | Fallback |
 |--------|---------|----------|
-| Period average (default) | `daily_avg = total_spent / days_elapsed`; `projected = daily_avg * days_in_period` | — |
-| 7-day average | `daily_avg = sum(last 7d) / min(days_elapsed,7)`; empty window falls back to period average (prevents 0 projection) | period average |
-| ML model (ETS) | `forecast_next_month(dfe)["total"]` over ≥6 months history; shows `80% range lower–upper` | period average when `fallback==True` or insufficient history |
+| Period average (default) | `period_average_projection`: `daily_avg = total_spent / days_elapsed`; `projected = daily_avg * days_in_period` | — |
+| 7-day average | `seven_day_projection`: `daily_avg = sum(last 7d) / min(days_elapsed,7)`; empty window falls back to period average (prevents 0 projection) | period average |
+| ML model (chosen by backtest) | `forecast_next_month(dfe, q.recurring(user_id))["total"]` over ≥6 months history; shows `80% range lower–upper` | period average when `fallback==True` or insufficient history |
 
-All methods operate **only on `period_exp`** = expenses where `period_start <= date <= period_end` (not calendar month).
+The first two methods operate **only on `period_exp`** = expenses where `period_start <= date <= period_end` (not calendar month).
 
 **Budget comparison:**
 ```python
@@ -547,11 +550,12 @@ total_budget = overall_bud if overall_bud>0 else sum(effective_category_budgets(
 # where bf_m = budgets for period_start.year/month
 over_under = projected - total_budget; on_track = total_budget==0 or projected<=total_budget
 # metrics: Spent so far, Daily average, Projected total, Monthly budget (each with alt-currency delta)
-# progress: pct_spent = min(total_spent/total_budget*100,100); st.progress(pct_spent/100)
+# progress: st.progress(progress_ratio(total_spent, total_budget))
 ```
 - No budget → warning "Go to Settings → Budget to set one."
 - On track → success "X under budget."
 - Overspend risk → error "X over budget. Target: (total_budget - total_spent)/max(days_remaining,1) per day".
+- "Savings scenarios" uses `projection_breakdown` (fixed vs discretionary) and `savings_scenario`.
 - Per-category ML table: `ml_result["by_category"]` rendered as dataframe when not fallback.
 
 **Relation to other projections:**
@@ -564,7 +568,7 @@ over_under = projected - total_budget; on_track = total_budget==0 or projected<=
 ## Appendix — Key Imports & Queries
 
 ```python
-# queries (cached on bump_data_revision)
+# queries (cached on db_version)
 from queries import expenses, budgets, savings, savings_accounts, holdings, holding_prices, loans, loan_payments
 
 # utils
@@ -590,3 +594,5 @@ from forecasting import forecast_next_month
 **Tests of record:** `test_finance.py` (annuity, surcharge, loan schedule edge cases incl. burst payments + idempotent early booking + Feb 31 clamping), `test_savings.py` / `test_savings*` (goal roll-forward), `test_budget_scope.py` (effective scope), `test_portfolio_snapshots.py` (quantity/rate snapshot), `test_fun_travel.py` (pool union), `test_market_data.py` (Yahoo→Stooq fallback).
 
 > When in doubt, trust EUR base values and the salary cycle. Calendar-month budgets and salary-cycle forecasts are intentionally different periods — bridging them ad hoc creates phantom overspend or phantom headroom.
+
+*Last verified on 2026-12-28 against `restore/main` at 617f525.*

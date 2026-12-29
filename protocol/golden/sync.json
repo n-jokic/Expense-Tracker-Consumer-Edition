@@ -5,7 +5,7 @@
     "annual_rate": 2.5,
     "created_at": "<ts>",
     "currency": "EUR",
-    "deleted_at": "<ts-or-null>",
+    "deleted_at": null,
     "early_annual_rate": null,
     "goal_name": "Emergency",
     "id": "fx-a1",
@@ -24,6 +24,23 @@
     "revision_is_int": true,
     "taxonomy_len": 13
   },
+  "dashboard_row": {
+    "created_at": "<ts>",
+    "definition_json": {
+      "panels": [],
+      "schema_version": 1
+    },
+    "definition_version": 1,
+    "deleted_at": null,
+    "household_id": null,
+    "id": "dd000000-0000-4000-8000-0000000000d1",
+    "is_default": false,
+    "name": "Fixture dashboard",
+    "revision": 1,
+    "scope": "PERSONAL",
+    "updated_at": "<ts>",
+    "user_id": "<uid>"
+  },
   "expense_new_id_len36": true,
   "expense_remapped": true,
   "expense_row": {
@@ -33,7 +50,7 @@
     "created_at": "<ts>",
     "currency": "EUR",
     "date": "2026-01-10",
-    "deleted_at": "<ts-or-null>",
+    "deleted_at": null,
     "description": "Fixture shop",
     "id": "<uuid>",
     "is_deleted": false,
@@ -54,6 +71,7 @@
     "suggest_subcategory_accepted": null,
     "suggest_subcategory_confidence": null,
     "suggest_subcategory_source": null,
+    "trip_id": "fx-t1",
     "updated_at": "<ts>",
     "user_id": "<uid>"
   },
@@ -63,12 +81,14 @@
     "cost_total": 2000.0,
     "created_at": "<ts>",
     "currency": "USD",
+    "deleted_at": null,
     "id": "fx-h1",
     "last_price": 0.0,
     "last_price_date": null,
     "name": "",
     "quantity": 10.0,
     "symbol": "VWCE",
+    "updated_at": "<ts>",
     "user_id": "<uid>"
   },
   "income_row": {
@@ -79,7 +99,7 @@
     "created_at": "<ts>",
     "currency": "EUR",
     "date": "2026-01-25",
-    "deleted_at": "<ts-or-null>",
+    "deleted_at": null,
     "hours": null,
     "id": "fx-i1",
     "income_type": "Salary",
@@ -96,6 +116,7 @@
     "annual_rate": 4.9,
     "created_at": "<ts>",
     "currency": "EUR",
+    "deleted_at": null,
     "early_repayment_surcharge_type": "fixed",
     "early_repayment_surcharge_value": 0.0,
     "id": "fx-l1",
@@ -107,19 +128,20 @@
     "start_date": null,
     "status": "active",
     "term_months": 36,
+    "updated_at": "<ts>",
     "user_id": "<uid>"
   },
   "meta": {
     "source": "api.py /api/v2/bootstrap + /api/v2/sync"
   },
-  "recomputed_principal_eur_gt_4900": false,
+  "recomputed_principal_eur_gt_4900": true,
   "savings_row": {
     "accrual_key": null,
     "balance_eur": 0.0,
     "created_at": "<ts>",
     "currency": "EUR",
     "date": "2026-01-05",
-    "deleted_at": "<ts-or-null>",
+    "deleted_at": null,
     "deposited": 400.0,
     "deposited_eur": 400.0,
     "goal_name": "Emergency",
@@ -133,32 +155,62 @@
     "user_id": "<uid>"
   },
   "second_sync_delta": {
+    "dashboards": 1,
     "expenses": 0,
     "holdings": 1,
     "income": 0,
     "loans": 1,
     "recurring": 1,
     "savings": 0,
-    "savings_accounts": 0
+    "savings_accounts": 0,
+    "trips": 0
   },
   "snapshot_counts": {
+    "dashboards": 1,
     "expenses": 1,
     "holdings": 1,
     "income": 1,
     "loans": 1,
     "recurring": 1,
     "savings": 1,
-    "savings_accounts": 1
+    "savings_accounts": 1,
+    "trips": 1
   },
   "snapshot_tables": [
+    "dashboards",
     "expenses",
     "holdings",
     "income",
     "loans",
     "recurring",
     "savings",
-    "savings_accounts"
+    "savings_accounts",
+    "trips"
   ],
-  "sync_applied_count": 7,
-  "sync_failed_count": 0
+  "sync_applied_count": 9,
+  "sync_failed_count": 0,
+  "trip_row": {
+    "archived_at": null,
+    "checklist_json": null,
+    "created_at": "<ts>",
+    "deleted_at": null,
+    "dest_currency": "EUR",
+    "destination": "Rome",
+    "end_date": "2026-01-05",
+    "envelope_amount": null,
+    "envelope_currency": null,
+    "envelope_eur": 0.0,
+    "envelope_rate": null,
+    "envelope_rate_at": null,
+    "geocoded_at": null,
+    "id": "fx-t1",
+    "latitude": null,
+    "longitude": null,
+    "name": "Fixture trip",
+    "participants_json": null,
+    "revision": 1,
+    "start_date": "2026-01-01",
+    "updated_at": "<ts>",
+    "user_id": "<uid>"
+  }
 }

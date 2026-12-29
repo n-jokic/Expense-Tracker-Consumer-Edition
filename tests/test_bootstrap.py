@@ -8,6 +8,7 @@ import pytest
 from fastapi.testclient import TestClient
 
 import api
+import db
 from db import (
     init_db, create_user, delete_user_account, username_exists,
     get_user_by_username, create_pairing_device, complete_pairing,
@@ -68,3 +69,21 @@ def test_bootstrap_shape_and_values(client, auth_token, test_user):
     # Settings carry the documented knobs.
     assert "fun_money" in body["settings"]
     assert "monthly_budget" in body["settings"]
+
+
+def test_bootstrap_carries_the_category_budgets(client, auth_token, test_user):
+    db.add_budget(test_user, {"year": 2026, "month": 6, "category": "Groceries",
+                              "subcategory": "Fresh", "budgeted_eur": 250.5})
+    with db.get_session() as s:  # an old row with empty columns
+        s.add(db.Budget(user_id=test_user, year=2026, month=7, category="Transport",
+                        subcategory=None, budgeted_eur=None))
+        s.add(db.Budget(user_id=test_user, category="Dining", budgeted_eur=5.0))
+        s.commit()
+    r = client.get('/api/v2/bootstrap',
+                   headers={"Authorization": f"Bearer {auth_token}"})
+    assert r.status_code == 200
+    assert r.json()["budgets"] == [
+        {"year": 2026, "month": 6, "category": "Groceries", "subcategory": "Fresh",
+         "budgeted_eur": 250.5},
+        {"year": 2026, "month": 7, "category": "Transport", "subcategory": "",
+         "budgeted_eur": 0.0}]

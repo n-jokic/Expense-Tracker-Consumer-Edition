@@ -8,16 +8,16 @@ Two providers, one engine:
     Gemma 2 2B Q4 (~1.6 GB) is the alternative. See the README for download
     links and install commands (llama-cpp-python is OPTIONAL — imported
     lazily, the rest of the app never needs it).
-  • "api"   — any OpenAI-compatible chat-completions endpoint (OpenRouter,
-    Groq, Together, ...) with an API key from settings.
+  • "api"   — the external API family saved in settings (OpenAI-compatible,
+    Anthropic or Gemini), through its adapter in ai/providers.
 
 Every public call returns None on ANY failure, so callers always fall back
 to their existing rule-based text and email sending can never be blocked or
 broken by the LLM. Model output is treated as untrusted: callers must
 HTML-escape it before embedding.
 
-AI-01 privacy boundary: ``_api_chat`` is the single point where a request
-leaves the machine, and it passes every outbound prompt through
+AI-01 privacy boundary: a request leaves the machine only in ``_api_chat``
+or in a native adapter, and each passes every outbound prompt through
 ``ai.safety.sanitize_outbound_text`` (credentials, home/workspace paths, and
 emails redacted; counts logged at DEBUG, never values). The local path
 (``_local_chat``) keeps the user's own context on-device but still strips
@@ -33,14 +33,13 @@ from pathlib import Path
 
 import requests
 
+from ai.providers.base import resolve_endpoint
 from ai.safety import sanitize_outbound_text, strip_credentials
 from crypto import decrypt_str
 from app_paths import model_dir
 
 log = logging.getLogger("llm")
 
-DEFAULT_API_BASE = "https://openrouter.ai/api/v1"
-DEFAULT_API_MODEL = "google/gemma-3-12b-it"
 DEFAULT_LOCAL_MODEL_FILENAME = "google_gemma-3-1b-it-Q4_K_M.gguf"
 
 # The exact command a source run needs to install the optional llama.cpp
@@ -225,8 +224,9 @@ def _api_chat(settings: dict, system: str, user: str, max_tokens: int,
                                    "Settings → Notifications → AI assistant.")
         _last_result = result
         return result
-    base = str(settings.get("ai_api_base") or DEFAULT_API_BASE).rstrip("/")
-    model_name = str(settings.get("ai_api_model") or DEFAULT_API_MODEL)
+    base, model_name = resolve_endpoint(
+        "openai_compatible", settings.get("ai_api_base"),
+        settings.get("ai_api_model"))
     # AI-01 single egress choke point: everything serialized into an external
     # request body passes the sanitizer boundary. Deterministic + idempotent;
     # redaction is logged at debug level as counts only. Retries re-send the
@@ -290,8 +290,9 @@ def _api_chat(settings: dict, system: str, user: str, max_tokens: int,
             diag = "The AI provider could not be reached — check your connection."
             break
         except Exception as e:
-            # Never echo the key: the exception may carry the request URL only.
-            log.warning("LLM API request failed (%s): %s", type(e).__name__, e)
+            # Never log the message: for a malformed key, requests puts the
+            # whole Authorization header into it.
+            log.warning("LLM API request failed (%s)", type(e).__name__)
             diag = ("The API request failed — check the API key and base URL "
                     "in Settings → Notifications → AI assistant.")
             break
@@ -310,7 +311,15 @@ def _generate(settings: dict, system: str, user: str, max_tokens: int = 256) -> 
     if provider == "local":
         return _local_chat(settings, system, user, max_tokens)
     if provider == "api":
-        return _api_chat(settings, system, user, max_tokens)
+        # The adapter of the saved API family, as in the Ask assistant.
+        from ai.orchestrator import _get_provider
+        from ai.providers.base import GenerationRequest
+
+        global _last_result
+        res = _get_provider(settings).generate(
+            GenerationRequest(system=system, user=user, max_tokens=max_tokens))
+        _last_result = LocalResult(res.text, res.diagnostic)
+        return _last_result
     return LocalResult(None, "")
 
 

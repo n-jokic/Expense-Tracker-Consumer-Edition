@@ -35,7 +35,7 @@ from db import (init_db, get_session, User, get_user_by_username, get_settings,
                 bump_data_revision)
 from utils import (CATEGORIES, CAT_LIST, INCOME_TYPES, SUPPORTED_CURRENCIES,
                    MAX_AMOUNT, get_rates, to_eur)
-import services.finance_queries as fq  # canonical finance queries (shared with Streamlit + AI)
+import services.finance_queries as fq  # canonical finance queries (shared with the desktop app + AI)
 
 server = MCPServer(
     name="expense-tracker",
@@ -158,6 +158,7 @@ async def _expense_summary_impl(month: str) -> dict:
         "income_eur": result["income_eur"],
         "net_eur": result["net_eur"],
         "budget_total_eur": result["budget_total_eur"],
+        "budget_spent_eur": result["budget_spent_eur"],
         "budget_remaining_eur": result["budget_remaining_eur"],
         "top_category": result["top_category"],
         "fun_money_eur": result["fun_money_eur"],
@@ -283,7 +284,8 @@ async def _ask_data_impl(question: str) -> dict:
     try:
         from ai.orchestrator import orchestrate
 
-        result = orchestrate(uid, question or "", get_settings(uid))
+        result = orchestrate(uid, question or "", get_settings(uid),
+                             read_only=True)
         if result.get("answer"):
             return {"ok": True, "answer": result["answer"],
                     "tool_calls": result.get("tool_calls", [])}
@@ -299,18 +301,18 @@ async def _add_expense_impl(amount: float, category: str, description: str = "",
                             date_str: str | None = None, subcategory: str = "",
                             currency: str = "EUR") -> dict:
     try:
-        from domain.validation import (validate_amount, validate_category,
-                                       validate_category_subcategory,
+        from db import known_taxonomy
+        from domain.validation import (validate_amount, validate_category_in,
                                        validate_currency, normalize_description)
         from domain.periods import parse_date as _canon_parse_date
         uid = _resolve_user()
         amt = validate_amount(amount, field="amount")
-        cat = validate_category(category)
-        sub_val = (subcategory or "").strip()
-        if sub_val:
-            _, sub = validate_category_subcategory(cat, sub_val)
-        else:
-            sub = ""
+        taxonomy = known_taxonomy(uid)
+        cat = validate_category_in(category, taxonomy)
+        sub = (subcategory or "").strip()
+        if sub and sub not in taxonomy[cat]:
+            raise ValueError(f"unknown subcategory '{sub}' for {cat} "
+                             f"(valid: {', '.join(sorted(taxonomy[cat]))})")
         desc = normalize_description(description, required=True)
         cur = validate_currency(currency or "EUR")
         when = _canon_parse_date(date_str)

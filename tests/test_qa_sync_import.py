@@ -118,7 +118,7 @@ TOKENS = [
 
 
 def test_csv_and_pdf_parsers_agree_on_all_token_forms():
-    from bank_import import _to_numeric_locale
+    from services.bank_import_commands import _to_numeric_locale
     from pdf_import import _parse_amount_core
 
     csv_vals = _to_numeric_locale(pd.Series(TOKENS, dtype=object)).tolist()
@@ -130,7 +130,7 @@ def test_csv_and_pdf_parsers_agree_on_all_token_forms():
 
 
 def test_comma_thousands_never_become_decimals():
-    from bank_import import _to_numeric_locale
+    from services.bank_import_commands import _to_numeric_locale
     out = _to_numeric_locale(pd.Series(["1,234", "12,345"],
                                        dtype=object)).tolist()
     assert out == [1234.0, 12345.0]

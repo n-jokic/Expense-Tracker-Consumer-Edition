@@ -15,8 +15,8 @@ too few rows -> no anomalies, untrained classifier -> keyword-map fallback.
 
 import math
 from dataclasses import dataclass
+from functools import lru_cache
 import pandas as pd
-import streamlit as st
 
 MIN_HISTORY_MONTHS = 6
 MIN_ROWS_FOR_ANOMALIES = 20
@@ -820,27 +820,55 @@ def _categorizer_metrics(expenses_df: pd.DataFrame) -> dict[str, float]:
 
 
 def _active_categorizer(expenses_df: pd.DataFrame, user_id):
-    """Train and register a candidate, but predict only from an active match."""
+    """Train and register a candidate, but predict only from the active version.
+
+    When the expenses changed since the activation, the active version is
+    trained again from the rows stored with it (NJO-62)."""
+    name = "expense_categorizer"
     fp = _dataset_fingerprint(expenses_df)
     model = get_categorizer(user_id, CATEGORIZER_MODEL_VERSION, fp)
     if model.clf is None or model.trained_fingerprint != fp:
         if model.train(expenses_df):
             model.trained_fingerprint = fp
-    if model.clf is None or user_id is None:
-        return model if user_id is None else None, CATEGORY_CONFIDENCE
+    if user_id is None:
+        return model, CATEGORY_CONFIDENCE
     try:
+        from db import add_missing_ml_training_rows, get_ml_training_rows
         from ml.registry import get_active, get_registered, make_model_info, register_model
-        existing = get_registered("expense_categorizer", user_id=user_id)
-        if not any(info.dataset_fingerprint == fp for info in existing):
+        existing = get_registered(name, user_id=user_id)
+        if model.clf is not None and not any(
+                info.dataset_fingerprint == fp for info in existing):
             register_model(make_model_info(
-                "expense_categorizer", 0, model.trained_rows, fp,
-                _categorizer_metrics(expenses_df)), user_id=user_id)
-        active = get_active("expense_categorizer", user_id=user_id)
-        if active is None or active.dataset_fingerprint != fp:
+                name, 0, model.trained_rows, fp,
+                _categorizer_metrics(expenses_df)), user_id=user_id,
+                training_rows=_training_rows(expenses_df))
+        active = get_active(name, user_id=user_id)
+        if active is None:
             return None, CATEGORY_CONFIDENCE
+        if active.dataset_fingerprint == fp:
+            add_missing_ml_training_rows(user_id, name, active.version,
+                                         _training_rows(expenses_df))
+        else:
+            model = get_categorizer(user_id, CATEGORIZER_MODEL_VERSION,
+                                    active.dataset_fingerprint)
+            if model.clf is None:
+                rows = get_ml_training_rows(user_id, name, active.version)
+                if not rows or not model.train(pd.DataFrame(
+                        rows, columns=["description", "category", "subcategory"])):
+                    return None, CATEGORY_CONFIDENCE
+                model.trained_fingerprint = active.dataset_fingerprint
         return model, float(active.metrics.get("auto_threshold", CATEGORY_CONFIDENCE))
     except Exception:
         return None, CATEGORY_CONFIDENCE
+
+
+def _training_rows(expenses_df: pd.DataFrame) -> list[list[str]]:
+    """The labelled rows as [description, category, subcategory], for JSON."""
+    if "subcategory" not in expenses_df.columns:
+        expenses_df = expenses_df.assign(subcategory="")
+    df = expenses_df[["description", "category", "subcategory"]].dropna(
+        subset=["description", "category"])
+    return df.fillna("").astype(str).values.tolist()
 
 
 def _dataset_fingerprint(expenses_df: pd.DataFrame) -> str:
@@ -866,12 +894,12 @@ def _dataset_fingerprint(expenses_df: pd.DataFrame) -> str:
     return f"{len(df)}|{digest}"
 
 
-@st.cache_resource(max_entries=8)
+@lru_cache(maxsize=8)
 def get_categorizer(user_id=None, model_version: int = CATEGORIZER_MODEL_VERSION,
                     fingerprint: str = "") -> _CategorizerModel:
     """One classifier per (user, model version, dataset fingerprint).
 
-    cache_resource keys on all arguments, so when the user corrects or
+    The cache keys on all arguments, so when the user corrects or
     deletes categorised expenses the fingerprint changes and a FRESH model is
     trained on the new labels — no stale suggestions after edits. Accounts
     never leak training data into each other's suggestions."""
@@ -880,7 +908,7 @@ def get_categorizer(user_id=None, model_version: int = CATEGORIZER_MODEL_VERSION
 
 def clear_categorizers():
     """Drop every cached categorizer (e.g. on account deletion)."""
-    get_categorizer.clear()
+    get_categorizer.cache_clear()
 
 
 def suggest_category(expenses_df: pd.DataFrame, text: str,
@@ -915,7 +943,7 @@ def suggest_category_and_subcategory(expenses_df: pd.DataFrame, text: str,
     category, otherwise 0.0 (keyword fallback). sub_conf is the submodel
     probability when the submodel decided the subcategory, otherwise 0.0.
     """
-    from bank_import import categorize_expense
+    from services.bank_import_commands import categorize_expense
 
     kw_cat, kw_sub = categorize_expense(text)
 

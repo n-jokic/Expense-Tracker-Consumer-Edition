@@ -9,6 +9,8 @@ import math
 from dataclasses import dataclass
 from datetime import date, datetime
 
+from domain.money import MAX_SAVINGS_TARGET, SUPPORTED_CURRENCIES
+
 
 REQUIRED = ("trade_date", "side", "symbol", "quantity", "price", "currency")
 FIELDS = REQUIRED + ("name", "fees", "tax", "fx_rate", "account_ref", "broker", "external_id")
@@ -130,7 +132,21 @@ def preview_portfolio_csv(source, *, format: str = "generic", broker: str = "", 
               parse_generic_csv(raw, broker=broker or "generic", account_ref=account_ref))
     accepted, rejected, unsupported, duplicates = [], [], [], []
     seen = {}
+    # The app has no exchange rate for these rows, so it skips them. That is
+    # safe only if no other row of the file trades the same symbol.
+    usable = {row.data["symbol"] for row in parsed
+              if row.error is None and row.data["currency"] in SUPPORTED_CURRENCIES}
     for row in parsed:
+        if row.error is None and row.data["currency"] not in SUPPORTED_CURRENCIES:
+            issue = f"currency {row.data['currency']} is not supported"
+            if row.data["symbol"] in usable:
+                rejected.append(ImportRow(
+                    row.data, row.row_number, row.raw, issue + ", and the file "
+                    f"has other trades of {row.data['symbol']}"))
+            else:
+                unsupported.append(ImportRow(row.data, row.row_number, row.raw,
+                                             issue, True))
+            continue
         if row.unsupported:
             unsupported.append(row)
         elif row.error is not None:
@@ -150,12 +166,15 @@ def preview_portfolio_csv(source, *, format: str = "generic", broker: str = "", 
                          tuple(duplicates), hashlib.sha256(raw).hexdigest())
 
 
-def commit_portfolio_import(user_id: int, preview: PreviewResult):
-    """Atomically apply validated buys/sells; unsupported rows remain preview-only."""
+def commit_portfolio_import(user_id: int, preview: PreviewResult, session=None):
+    """Atomically apply validated buys/sells; unsupported rows remain preview-only.
+
+    With ``session``, the caller commits and bumps the revision."""
     import uuid
+    from contextlib import nullcontext
     from datetime import time, timezone
 
-    from db import (Holding, HoldingLot, HoldingPrice, Income,
+    from db import (_utcnow, Holding, HoldingLot, HoldingPrice, Income,
                     PortfolioTransaction, User, get_session, log_audit)
     from services.commands import CommandError, CommandResult
     from services.portfolio_commands import LOT_EPS, _transaction_key
@@ -173,7 +192,8 @@ def commit_portfolio_import(user_id: int, preview: PreviewResult):
 
     affected = []
     changed = False
-    with get_session() as session:
+    caller_owned = session is not None
+    with (nullcontext(session) if caller_owned else get_session()) as session:
         user = session.query(User).filter(User.id == int(user_id)).first()
         if user is None:
             raise CommandError("User not found.")
@@ -205,7 +225,8 @@ def commit_portfolio_import(user_id: int, preview: PreviewResult):
             gross_eur = round(quantity * price / fx_rate, 2)
             raw_data = {"row_number": row.row_number, "source": row.raw}
             holding = session.query(Holding).filter(
-                Holding.user_id == int(user_id), Holding.symbol == symbol).first()
+                Holding.user_id == int(user_id), Holding.symbol == symbol,
+                Holding.deleted_at.is_(None)).first()
 
             if data["side"] == "buy":
                 if holding is not None and str(holding.currency or "EUR") != currency:
@@ -302,14 +323,22 @@ def commit_portfolio_import(user_id: int, preview: PreviewResult):
                     budgeted=leg_eur, actual=leg_eur, currency="EUR",
                     budgeted_eur=leg_eur, actual_eur=leg_eur,
                     notes=f"Imported {broker} sale of {quantity} {symbol}",
-                    settlement_ref="portfolio-import:" + key))
+                    # user-scoped marker: uq_income_settlement_ref is a GLOBAL
+                    # unique index, so the user id MUST be part of the marker
+                    # (same class as the savings-interest E1 fix in
+                    # services.commands.post_monthly_interest). Re-import dedup
+                    # is unaffected: it matches PortfolioTransaction.dedupe_key,
+                    # never this marker.
+                    settlement_ref=f"portfolio-import:{int(user_id)}:{key}"))
                 new_quantity = round(held - quantity, 8)
                 if new_quantity <= LOT_EPS:
                     session.query(HoldingPrice).filter(
                         HoldingPrice.holding_id == holding.id).delete()
                     session.query(HoldingLot).filter(
                         HoldingLot.holding_id == holding.id).delete()
-                    session.delete(holding)
+                    # Keep the row as a tombstone, so paired phones remove it too.
+                    holding.quantity = holding.cost_eur = holding.cost_total = 0.0
+                    holding.deleted_at = _utcnow()
                 else:
                     holding.quantity = new_quantity
                     holding.cost_eur = round(float(holding.cost_eur or 0) - basis_eur, 6)
@@ -336,7 +365,7 @@ def commit_portfolio_import(user_id: int, preview: PreviewResult):
             affected.append(transaction_id)
             changed = True
 
-        if changed:
+        if changed and not caller_owned:
             user.data_revision = int(user.data_revision or 0) + 1
 
     return CommandResult(changed=changed,
@@ -380,6 +409,9 @@ def _validate(data, number, raw):
             value = float(data.get(key, 0) or 0)
             if not math.isfinite(value) or value < 0: raise ValueError(key + " must be nonnegative and finite")
             data[key] = value
+        total = data["quantity"] * data["price"] + data["fees"] + data["tax"]
+        if total / data["fx_rate"] > MAX_SAVINGS_TARGET:
+            raise ValueError(f"the trade is above {MAX_SAVINGS_TARGET:,.0f} EUR")
     except (TypeError, ValueError) as exc:
         return ImportRow(data, number, raw, str(exc))
     data["symbol"], data["currency"] = str(data["symbol"]).strip().upper(), str(data["currency"]).strip().upper()

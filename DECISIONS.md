@@ -8,6 +8,8 @@
 
 **Reason:** The existing code, command services, sync protocol, and Python/TypeScript golden parity are valuable working assets. Rewrites would delay the requested product improvements without solving a demonstrated framework limitation.
 
+**Status (2026-12-28):** The desktop part is replaced by ADR-034 and ADR-035: the React desktop app (`desktop_ui/`, `server/desktop/`) uses the same Python services, and the Streamlit app is removed. No ADR records why the React app was started. The mobile part is unchanged.
+
 ## ADR-002 — Available cash remains a virtual sources-minus-uses invariant
 
 **Decision:** Keep the existing unallocated-funds calculation as the canonical available-cash model and add a separate net-worth view.
@@ -180,6 +182,8 @@
 
 **Reason:** Rows inserted or updated during offset paging can shift later pages and be skipped permanently. Freezing timestamped membership and walking immutable IDs prevents that shift; changes after the cutoff arrive on the next sync. Keeping keysets server-owned prevents a hostile client from forging a terminal cursor and thereby advancing the server-issued conflict timestamp. This local single-process app does not need a persistent manifest: restart is a recoverable 409, not data loss.
 
+**Update (2026-12-28, NJO-22):** The phone now stores the cursor itself, after it has stored the snapshot, and sends it back with the next request. A lost last response therefore no longer skips rows. The current rules are in `mobile/sync-transport.md`.
+
 ## ADR-022 — Mobile bootstrap is one encrypted cached context
 
 **Decision:** Persist the validated Sync v3 bootstrap document as one versioned encrypted-KV value and expose it through the root provider. Restore it only when a device token also exists; refresh it after pairing and every complete pull/push.
@@ -198,7 +202,7 @@
 
 ## ADR-024 — Mobile keeps Expo/React Native and uses five task-oriented tabs
 
-**Decision:** Retain Expo SDK 57 / React Native and organize the companion as Home, Track, Plan, Insights, and Data. The root provider remains the sole owner of encrypted persistence and sync. New screens derive from existing local records and the validated bootstrap rather than adding route-owned databases or state libraries.
+**Decision:** Retain Expo SDK 57 / React Native and organize the companion as Home, Activity, Plan, Wealth, and Insights, the same names as the desktop menu, with sync and security under Settings (until 2026-12-28: Home, Track, Plan, Insights, and Data). The root provider remains the sole owner of encrypted persistence and sync. New screens derive from existing local records and the validated bootstrap rather than adding route-owned databases or state libraries.
 
 **Alternatives considered:** Rewrite in Flutter/native; retain the two-tab walking skeleton; mirror every desktop page one-for-one; add Redux or another global-state package.
 
@@ -252,6 +256,8 @@
 
 **Reason:** Streamlit already connects the tested Python finance, OCR, ML, and AI services with no translation layer or duplicate desktop domain model. The reported failure was not a demonstrated framework limit: the release retained the old hierarchy and omitted RapidOCR from the bundle. A framework rewrite would delay the repair. If a future design requires offline browser state, fine-grained client routing, complex drag-and-drop composition, or native-window behavior that Streamlit cannot deliver cleanly, revisit the desktop framework with measured requirements.
 
+**Status (2026-12-28):** The React desktop app has replaced Streamlit, see ADR-035. The rule about release claims still applies to it: the packaged app was not tested on Windows yet (NJO-17).
+
 ## ADR-031 — OvisOCR2 is an explicit advanced local runner, not the default
 
 **Decision:** Bundle RapidOCR 3.9.2, ONNX Runtime, and PP-OCRv6-small as the default receipt path. Allow an advanced user to select a separately hosted OvisOCR2-compatible server, but restrict it to unauthenticated HTTP loopback URLs, refuse redirects, retain the existing upload limits/timeouts, and show the engine/model actually used. The app does not download or bundle OvisOCR2.
@@ -259,3 +265,37 @@
 **Alternatives considered:** Keep OvisOCR2 benchmark-only and invisible; bundle the 0.8B model/runtime; accept LAN/cloud endpoints; replace RapidOCR as the default before measurement.
 
 **Reason:** The user explicitly wants a local-ML upgrade path, while ordinary PCs need a small dependable CPU baseline. A visible advanced loopback option makes the existing adapter usable without increasing the base install by a document VLM or allowing receipt images to leave the PC. OvisOCR2 remains benchmark-gated before it can become the default; selection is not an accuracy endorsement.
+
+## ADR-032 — Receipts are not uploaded to cloud OCR
+
+**Decision:** The app has no cloud OCR and no setting that suggests it. Both settings pages lost the "Allow cloud OCR fallback" checkbox, and the desktop API rejects the field. The owner confirmed this on 2026-12-28 for now; uploads may return later as a new feature.
+
+**Alternatives considered:** Keep the checkbox but disable it; store the opt-in now and build the upload later.
+
+**Reason:** The checkbox was never saved and no upload code exists, so it promised something the app cannot do. An upload feature first needs a stored opt-in, a disclosure, a provider and a revocation that takes effect immediately.
+
+## ADR-033 — Phone sync uses HTTPS with a pinned self-signed certificate
+
+**Decision:** The sync API serves HTTPS by default with the certificate that the PC makes once. The pairing QR code carries its SHA-256 fingerprint, and a small native Android module of the phone app accepts only that certificate. `EXPENSE_TRACKER_TLS=0` is the way back to plain HTTP. The owner chose HTTPS on 2026-12-28 (NJO-56).
+
+**Alternatives considered:** Stay on plain HTTP at home; trust the certificate on first use; install a private certificate authority on the phone; a public host name with a CA certificate.
+
+**Reason:** The bearer token and all entries crossed the home network in plain text. The QR code is already a trusted channel from the PC screen to the phone, so pinning needs no extra step from the user and has no first request that could be intercepted. React Native's `fetch` has no pinning, so native code is needed. The module exists only for Android, because the app is built only for Android today.
+
+## ADR-034 — The desktop app is the default, on the same data folder
+
+**Decision:** `run_server.bat`, `launcher.py` and the installed shortcut start the React desktop app. The Streamlit app starts only with `--browser`, until it is removed. The owner decided on 2026-12-28 that the desktop app replaces the browser app and that no fallback is needed, because this is not a live product (NJO-19). From source, the launcher now uses the `data` folder of the checkout, as `run_server.bat` always did.
+
+**Alternatives considered:** Copy `data` to `%LOCALAPPDATA%\ExpenseTracker` on the first start; keep the browser app as the default until the installer is tested (NJO-17).
+
+**Reason:** The old launcher used `%LOCALAPPDATA%\ExpenseTracker` also from source, and copied `data` only into an empty folder. One old log file there was enough to start with an empty database. With one folder there is nothing to copy or merge: entries, key, certificate and paired phones stay as they are. The pages are built from source on start when they are out of date, because old pages against a newer API can fail.
+
+**Status (2026-12-28):** `--browser` and the Streamlit app are removed, see ADR-035.
+
+## ADR-035 — The Streamlit app is removed
+
+**Decision:** The Streamlit pages, their cached readers, and everything that only served them are deleted: `app.py`, `app_pages/`, `onboarding.py`, `queries.py`, `insights.py`, the page parts of `ui/`, `.streamlit/`, and the hosting files (`Dockerfile`, `compose.yaml`, `Caddyfile`, `run_tunnel.bat`). The owner decided on 2026-12-28 that no fallback is needed (NJO-19). `services/`, `domain/`, the models, the sync API and the database stay as they are; no table or stored value changes.
+
+**Alternatives considered:** Keep the old app behind `--browser`; keep only the hosting; make the new pages reachable from other devices.
+
+**Reason:** Every old page has a replacement (parity ledger in `IMPLEMENTATION_STATUS.md`), and two interfaces on one database doubled the work for each change. Three things end with it. Another device can no longer open the app in a browser; a phone uses the phone app. There is no server deployment, because the desktop pages listen only on `127.0.0.1`. The key can no longer come from the Streamlit secret `encryption_key`; `EXPENSE_TRACKER_DB_KEY` with the same text gives the same key, unless the text is itself a 64-digit hex or a 32-byte base64 key.

@@ -32,31 +32,33 @@ TOOL_SCHEMAS: dict[str, dict] = {
     "project_savings": {"required": ["goal_name"], "optional": []},
     "debt_summary": {"required": [], "optional": []},
     "loan_scenario": {"required": ["principal_eur", "annual_rate_pct", "term_months"], "optional": ["extra_monthly_eur"]},
+    "fun_money_status": {"required": [], "optional": []},
     "recurring_costs": {"required": [], "optional": []},
     "subscription_changes": {"required": [], "optional": []},
     "anomalies": {"required": [], "optional": ["multiplier"]},
     "forecast": {"required": [], "optional": []},
     "purchase_scenario": {"required": ["purchase_eur", "year", "month"], "optional": []},
     "spending_series": {"required": [], "optional": ["months"]},
-    # #26 E3 mutations — dry_run/confirm accepted on all of them
+    # #26 E3 mutations — dry_run accepted on all of them. The model must not
+    # send confirm: the planner loop drops it (NJO-28).
     "add_expense": {"required": ["description", "amount_eur"],
-                    "optional": ["category", "subcategory", "date", "notes", "dry_run", "confirm"]},
+                    "optional": ["category", "subcategory", "date", "notes", "dry_run"]},
     "add_income": {"required": ["source", "amount_eur"],
-                   "optional": ["income_type", "date", "notes", "dry_run", "confirm"]},
+                   "optional": ["income_type", "date", "notes", "dry_run"]},
     "update_expense": {"required": ["expense_id", "updates"],
-                       "optional": ["dry_run", "confirm"]},
+                       "optional": ["dry_run"]},
     "delete_expense": {"required": ["expense_id"],
-                       "optional": ["dry_run", "confirm"]},
+                       "optional": ["dry_run"]},
     "add_recurring_template": {"required": ["description", "amount_eur"],
-                               "optional": ["category", "subcategory", "due_day", "dry_run", "confirm"]},
+                               "optional": ["category", "subcategory", "due_day", "dry_run"]},
     "update_recurring_template": {"required": ["template_id", "updates"],
-                                  "optional": ["dry_run", "confirm"]},
+                                  "optional": ["dry_run"]},
     "delete_recurring_template": {"required": ["template_id"],
-                                  "optional": ["dry_run", "confirm"]},
+                                  "optional": ["dry_run"]},
     "link_purchase_to_goal": {"required": ["purchase_id", "goal_ref"],
-                              "optional": ["dry_run", "confirm"]},
+                              "optional": ["dry_run"]},
     "unlink_purchase_from_goal": {"required": ["purchase_id"],
-                                  "optional": ["dry_run", "confirm"]},
+                                  "optional": ["dry_run"]},
 }
 
 MAX_RESULT_ROWS = 100  # enforced by orchestrator too; kept here for reference
@@ -94,24 +96,17 @@ def search_transactions(user_id: int, query: str, limit: int = 20) -> dict:
     limit = max(1, min(int(limit), 100))
     res = fq.search_expenses(user_id, query, limit)
     expenses = res.get("expenses")
-    # Convert DataFrame to records when present (fq returns DF)
+    # The records go out as JSON: a missing value (NaN, NaT) becomes null and
+    # every date becomes text.
     records: list[dict] = []
-    if expenses is not None and hasattr(expenses, "to_dict"):
-        try:
-            import pandas as pd
-            if not expenses.empty:
-                df = expenses.head(limit)
-                records = df.to_dict("records")
-                # Make dates json-safe
-                for r in records:
-                    if "date" in r and hasattr(r["date"], "isoformat"):
-                        try:
-                            r["date"] = r["date"].isoformat()
-                        except Exception:
-                            r["date"] = str(r["date"])
-        except Exception:
-            records = []
-    truncated = res.get("count", 0) > len(records) and len(records) >= limit
+    if expenses is not None and not expenses.empty:
+        df = expenses.head(limit)
+        records = df.astype(object).where(df.notna(), None).to_dict("records")
+        for r in records:
+            for key, value in r.items():
+                if hasattr(value, "isoformat"):
+                    r[key] = value.isoformat()
+    truncated = len(records) >= limit
     return {
         "count": res.get("count", len(records)),
         "expenses": records[:MAX_RESULT_ROWS],
@@ -282,6 +277,18 @@ def cashflow_summary(user_id: int, year: int, month: int) -> dict:
     return result
 
 
+@_register("fun_money_status")
+def fun_money_status(user_id: int) -> dict:
+    import db
+    from services.rewards_commands import fun_money_month
+
+    today = date.today()
+    result = fun_money_month(db.get_settings(user_id), db.get_expenses(user_id), today)
+    result["left_eur"] = round(result["allowance_eur"] - result["spent_eur"], 2)
+    result["_provenance"] = _prov("fun_money_status", period_start=today.replace(day=1))
+    return result
+
+
 # ── Savings / debt ────────────────────────────────────────────────────────
 
 @_register("savings_status")
@@ -369,7 +376,13 @@ def forecast(user_id: int) -> dict:
 
 @_register("purchase_scenario")
 def purchase_scenario(user_id: int, purchase_eur: float, year: int, month: int) -> dict:
+    today = date.today()
+    if (int(year), int(month)) > (today.year, today.month):
+        raise ValueError(
+            f"{int(year)}-{int(month):02d} has no complete income and spending yet. "
+            "Ask without a month to check this month.")
     result = fq.purchase_scenario(user_id, purchase_eur, year, month)
+    result["month"] = f"{int(year)}-{int(month):02d}"
     result["_provenance"] = _prov("purchase_scenario", period_start=date(int(year), int(month), 1))
     return result# ── Mutation tools (#26 E3) ──────────────────────────────────────────────
 # Every mutation goes through services.commands (audit + revision + undo
@@ -517,11 +530,9 @@ def tool_update_expense(user_id: int, expense_id: str, updates: dict,
     blocked = _mutation_guard(user_id, None)
     if blocked:
         return blocked
-    if C.mutation_requires_confirmation(
-            int(user_id),
-            float(updates.get("amount_eur") or 0) +
-            C.confirm_threshold_eur(int(user_id))) \
-            and not confirm and not dry_run:
+    if not confirm and not dry_run:
+        # edits always confirm, like deletes: amount or currency alone can
+        # also change the EUR value, so there is no single amount to compare.
         return {"needs_confirmation": True, "command": "update_expense",
                 "args": {"expense_id": str(expense_id),
                          "updates": dict(updates)},
@@ -596,7 +607,7 @@ def tool_update_recurring_template(user_id: int, template_id: str,
     blocked = _mutation_guard(user_id, None)
     if blocked:
         return blocked
-    if not confirm and not dry_run:
+    if not confirm:  # the command has no dry run; the card is the preview
         return {"needs_confirmation": True,
                 "command": "update_recurring_template",
                 "args": {"template_id": str(template_id),
@@ -619,7 +630,7 @@ def tool_delete_recurring_template(user_id: int, template_id: str,
     blocked = _mutation_guard(user_id, None)
     if blocked:
         return blocked
-    if not confirm and not dry_run:
+    if not confirm:  # the command has no dry run; the card is the preview
         return {"needs_confirmation": True,
                 "command": "delete_recurring_template",
                 "args": {"template_id": str(template_id)},
@@ -639,7 +650,7 @@ def tool_link_purchase_to_goal(user_id: int, purchase_id: str,
     blocked = _mutation_guard(user_id, None)
     if blocked:
         return blocked
-    if not confirm and not dry_run:
+    if not confirm:  # the command has no dry run; the card is the preview
         return {"needs_confirmation": True,
                 "command": "link_purchase_to_goal",
                 "args": {"purchase_id": str(purchase_id),
@@ -662,7 +673,7 @@ def tool_unlink_purchase_from_goal(user_id: int, purchase_id: str,
     blocked = _mutation_guard(user_id, None)
     if blocked:
         return blocked
-    if not confirm and not dry_run:
+    if not confirm:  # the command has no dry run; the card is the preview
         return {"needs_confirmation": True,
                 "command": "unlink_purchase_from_goal",
                 "args": {"purchase_id": str(purchase_id)},

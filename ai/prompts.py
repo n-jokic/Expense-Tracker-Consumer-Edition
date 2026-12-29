@@ -47,13 +47,18 @@ def repair_prompt(question: str, previous_output: str,
     return "\n".join(parts)
 
 
-def planner_tool_reference() -> str:
+def planner_tool_reference(offer_changes: bool = False) -> str:
     """Compact per-tool argument reference rendered into the planner prompt so
-    small models stop guessing argument names."""
+    small models stop guessing argument names. ``offer_changes`` shows the
+    mutation tools with the arguments of ai.changes."""
     try:
-        from ai.tool_registry import TOOL_SCHEMAS
+        from ai.tool_registry import MUTATION_TOOLS, TOOL_SCHEMAS
     except Exception:
         return ""
+    if offer_changes:
+        from ai.changes import CHANGE_SCHEMAS
+        TOOL_SCHEMAS = {**{name: spec for name, spec in TOOL_SCHEMAS.items()
+                           if name not in MUTATION_TOOLS}, **CHANGE_SCHEMAS}
     lines = []
     for name, spec in sorted(TOOL_SCHEMAS.items()):
         req = list(spec.get("required", []))
@@ -64,12 +69,13 @@ def planner_tool_reference() -> str:
 
 
 def planner_user_prompt(question: str, today, history_block: str = "",
-                        prior_results: str = "") -> str:
+                        prior_results: str = "",
+                        offer_changes: bool = False) -> str:
     """Full planner user turn: date anchor + question + schemas + prior calls.
 
     The Today line lets tiny local models resolve "this month" instead of
     guessing a year/month; schemas remove argument-name hallucinations."""
-    schema_block = planner_tool_reference()
+    schema_block = planner_tool_reference(offer_changes)
     parts = [f"Today is {today.isoformat()}."]
     if history_block:
         parts.append(history_block.rstrip())

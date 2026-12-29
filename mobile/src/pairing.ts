@@ -6,7 +6,7 @@ export function parsePairingPayload(raw: string): PairingPayload | null {
   try { value = JSON.parse(raw); } catch { return null; }
   if (!value || typeof value !== "object" || Array.isArray(value)) return null;
 
-  const input = value as { url?: unknown; code?: unknown };
+  const input = value as { url?: unknown; code?: unknown; cert?: unknown };
   if (typeof input.url !== "string" || typeof input.code !== "string") return null;
   const url = input.url.trim();
   const code = input.code.trim();
@@ -19,5 +19,9 @@ export function parsePairingPayload(raw: string): PairingPayload | null {
   if (!["http:", "https:"].includes(parsed.protocol) || !parsed.hostname) return null;
   if (parsed.username || parsed.password || parsed.hash) return null;
 
-  return { url: url.replace(/\/+$/, ""), code };
+  const address = url.replace(/\/+$/, "");
+  if (parsed.protocol === "http:") return { url: address, code };
+  // An HTTPS address carries the certificate fingerprint (see syncClient.ts).
+  if (typeof input.cert !== "string" || !/^[0-9a-f]{64}$/.test(input.cert)) return null;
+  return { url: `${address}#${input.cert}`, code };
 }

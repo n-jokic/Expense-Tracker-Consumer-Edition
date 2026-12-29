@@ -53,8 +53,9 @@
     "expense_summary": [
       {
         "expect": {
-          "budget_remaining_eur": 34.17,
-          "budget_total_eur": 140.0,
+          "budget_remaining_eur": 1094.17,
+          "budget_spent_eur": 105.83,
+          "budget_total_eur": 1200.0,
           "fun_money_eur": 25.5,
           "income_eur": 1500.25,
           "month": "2026-01",
@@ -142,8 +143,9 @@
       },
       {
         "expect": {
-          "budget_remaining_eur": -99.99,
-          "budget_total_eur": 0.0,
+          "budget_remaining_eur": 1100.01,
+          "budget_spent_eur": 99.99,
+          "budget_total_eur": 1200.0,
           "fun_money_eur": 25.5,
           "income_eur": 250.0,
           "month": "2026-02",
@@ -232,6 +234,7 @@
       {
         "expect": {
           "budget_remaining_eur": 0.0,
+          "budget_spent_eur": 0.0,
           "budget_total_eur": 0.0,
           "fun_money_eur": 0.0,
           "income_eur": 0.0,
@@ -249,6 +252,96 @@
           "income": [],
           "settings": {
             "fun_money": 0.0,
+            "monthly_budget": 0.0
+          }
+        },
+        "month": "2026-01"
+      },
+      {
+        "expect": {
+          "budget_remaining_eur": 74.17,
+          "budget_spent_eur": 65.83,
+          "budget_total_eur": 140.0,
+          "fun_money_eur": 25.5,
+          "income_eur": 1500.25,
+          "month": "2026-01",
+          "month_end": "2026-02-01",
+          "month_start": "2026-01-01",
+          "monthly_budget_eur": 0.0,
+          "net_eur": 1394.42,
+          "spent_eur": 105.83,
+          "top_category": {
+            "amount_eur": 45.83,
+            "category": "Groceries"
+          }
+        },
+        "inputs": {
+          "budgets": [
+            {
+              "budgeted_eur": 60.0,
+              "category": "Fun",
+              "month": 1,
+              "subcategory": "",
+              "year": 2026
+            },
+            {
+              "budgeted_eur": 200.0,
+              "category": "Groceries",
+              "month": 1,
+              "subcategory": "",
+              "year": 2026
+            },
+            {
+              "budgeted_eur": 80.0,
+              "category": "Groceries",
+              "month": 1,
+              "subcategory": "Fresh",
+              "year": 2026
+            }
+          ],
+          "expenses": [
+            {
+              "amount_eur": 99.99,
+              "category": "Groceries",
+              "date": "2026-02-05T00:00:00"
+            },
+            {
+              "amount_eur": 20.0,
+              "category": "Fun",
+              "date": "2026-01-21T00:00:00"
+            },
+            {
+              "amount_eur": 40.0,
+              "category": "Dining",
+              "date": "2026-01-15T00:00:00"
+            },
+            {
+              "amount_eur": 33.33,
+              "category": "Groceries",
+              "date": "2026-01-12T00:00:00"
+            },
+            {
+              "amount_eur": 12.5,
+              "category": "Groceries",
+              "date": "2026-01-10T00:00:00"
+            }
+          ],
+          "income": [
+            {
+              "actual_eur": 250.0,
+              "date": "2026-02-01T00:00:00"
+            },
+            {
+              "actual_eur": 500.25,
+              "date": "2026-01-20T00:00:00"
+            },
+            {
+              "actual_eur": 1000.0,
+              "date": "2026-01-01T00:00:00"
+            }
+          ],
+          "settings": {
+            "fun_money": 25.5,
             "monthly_budget": 0.0
           }
         },

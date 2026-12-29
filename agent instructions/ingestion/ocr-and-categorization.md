@@ -1,35 +1,43 @@
 # OCR & Categorization — Receipt Scanning and Learned Category Suggestion
 
+> **Note (2026-12-28):** the Streamlit app was removed (NJO-19, ADR-035). Passages below about `app.py`, `app_pages/`, `queries.py`,
+> `insights.py`, `st.*` or a rerun are history. `bank_import.py` is now `services/bank_import_commands.py`. The calculations, the rules and the "Desktop app" notes are current.
+
 > **Owner:** Agent 6 — Ingestion Pipeline
-> **Sources of truth:** `ocr.py` (217), `forecasting.py` §§ 130-333 (categorizer), `bank_import.py` `KEYWORD_MAP` + `categorize_expense`, `pdf_import.py` `_parse_amount_core`
+> **Sources of truth:** `ingestion/receipt/service.py` (receipt pipeline), `ocr.py` (136, compatibility layer and Tesseract helpers), `forecasting.py` 585-1000 (categorizer), `ml/registry.py` (model versions), `bank_import.py` `KEYWORD_MAP` + `categorize_expense`, `pdf_import.py` `_parse_amount_core`
 
 ## 1. Purpose & Scope
 
 How a receipt photo becomes a single described expense (amount, merchant, category/subcategory) before the user ever confirms it. Two subsystems:
 
-* **OCR** — Tesseract binary resolution, OCR execution with timeout, amount/merchant heuristics.
+* **OCR** — RapidOCR first, Tesseract as the fallback, field extraction with confidence, amount/merchant heuristics.
 * **Categorization** — keyword-map fallback, learned TF-IDF + LogisticRegression classifier + per-category subcategorizers, confidence-gated fallback chain, dataset-fingerprint cache, and invalidation.
 
 Bank CSV/PDF ingestion is in `import-pipeline.md`.
 
+**Desktop app:** `POST /api/web/v1/activity/receipts/analyze` reads an image and saves nothing; `POST /api/web/v1/activity/receipts/items` saves the reviewed rows through `services/receipt_commands.py` (`server/desktop/activity_receipts.py`). `GET /api/web/v1/activity/categorization/suggest` gives one category suggestion. Model versions are managed in Settings through `/api/web/v1/ml/models` (`server/desktop/ml.py`). The legacy page is `app_pages/log_expense.py`.
+
 ## 2. System Diagram
 
 ```
-phone ──POST image_bytes──► server: ocr.analyze_receipt
-                               ├─► ocr_image (Tesseract, 30 s timeout)
-                               ├─► guess_total_amount (total-key proximity)
-                               ├─► guess_merchant (first meaningful line)
-                               └─► forecasting.suggest_category_and_subcategory
-                                    ├─► get_categorizer(user_id, VERSION, fingerprint)
-                                    │     cache_resource(max_entries=8, keyed on user+version+hash)
-                                    └─► categorize_expense (KEYWORD_MAP fallback)
-                               ──► {ok, text, amount, merchant, category, subcategory,
-                                    confidence, source, model_version,
-                                    subcategory_confidence, subcategory_source, reason}
-                               ──► UI prefill (user accepts / edits / rejects; never auto-saved)
+image bytes ──► ingestion.receipt.service.analyze_receipt   (ocr.analyze_receipt delegates to it)
+                 ├─► result cache: 128 images, 15 minutes, key = image hash + engine version
+                 ├─► preprocess_image (limits: 20 MB, 16 MP, 4000 px; bad image -> reason "invalid_image")
+                 ├─► RapidOCR pass 1 (local models)
+                 │     mean confidence < 0.75 or total confidence < 0.80 -> pass 2 with more contrast,
+                 │     the better of the two results wins
+                 ├─► RapidOCR not available -> ocr.ocr_image (Tesseract, 30 s timeout), fallback_code is set
+                 ├─► extractors: total, merchant, date, currency; each with confidence and alternatives
+                 └─► forecasting.suggest_category_and_subcategory(merchant)
+                      ├─► active model version (ml.registry), trained model cached by user+version+fingerprint
+                      └─► categorize_expense (KEYWORD_MAP fallback)
+                ──► {ok, text, amount, merchant, category, subcategory, confidence, source,
+                     model_version, subcategory_confidence, subcategory_source, reason,
+                     fallback_code, elapsed_ms, receipt_result, document}
+                ──► UI prefill (user accepts / edits / rejects; never auto-saved)
 ```
 
-OCR runs **on the server** (phone only uploads bytes); a missing Tesseract binary never crashes the app.
+OCR runs **on the PC**, in the browser app and in the desktop app. The phone app has no receipt upload. A missing OCR engine never crashes the app. `extract_line_items` and `reconcile` (`ingestion/receipt/line_item_extractor.py`) split a receipt into item rows and compare their sum with the total.
 
 ## 3. Tesseract Binary Resolution — `_find_tesseract`
 
@@ -51,7 +59,7 @@ OCR runs **on the server** (phone only uploads bytes); a missing Tesseract binar
 
 Result is assigned to `pytesseract.pytesseract.tesseract_cmd` before `image_to_string`.
 
-## 4. OCR Execution — `ocr_image` (30 s thread timeout)
+## 4. Tesseract Execution — `ocr_image` (30 s process timeout)
 
 ```python
 _OCR_TIMEOUT_S = 30
@@ -60,18 +68,19 @@ def ocr_image(image_bytes: bytes) -> tuple[str|None, str|None]:
     # (text, reason) — reason is None on success
 ```
 
-* Spawns a **daemon** `threading.Thread(target=_run)` so a hung Tesseract call can never freeze the Streamlit script thread.
-* `_run`:
-  1. `import pytesseract`; call `_find_tesseract()` → if `None`: `result = (None, "ocr_not_installed")` and return.
-  2. Set `pytesseract.pytesseract.tesseract_cmd`.
-  3. `PIL.Image.open(io.BytesIO(image_bytes))` → `pytesseract.image_to_string(img)` → `strip()` → `result["text"]` (or `None` if empty), `reason=None`.
-  4. Any exception → `(None, "ocr_failed")`.
-* Join with timeout: `worker.join(_OCR_TIMEOUT_S)`. If still alive → `(None, "ocr_failed")` (daemon dies with process; no orphan).
-* Never raises to the caller — UI maps `(None, reason)` to a hint.
+1. `import pytesseract`; call `_find_tesseract()` → if `None`: return `(None, "ocr_not_installed")`.
+2. Set `pytesseract.pytesseract.tesseract_cmd`.
+3. `preprocess_image(image_bytes, stage="pass2")` applies the same limits as RapidOCR; a `ValueError` → `(None, "invalid_image")`.
+4. `pytesseract.image_to_string(img, timeout=_OCR_TIMEOUT_S)`: the timeout stops the Tesseract process, so no worker thread is needed.
+5. Any other exception, also the timeout → `(None, "ocr_failed")`.
 
-Reason strings surfaced: `"ocr_not_installed"` (binary not found), `"ocr_failed"` (exception or 30 s timeout), `None` on success. `analyze_receipt` normalises a falsy reason to `"ocr_unavailable"`.
+Never raises to the caller — UI maps `(None, reason)` to a hint.
+
+Reason strings surfaced: `"ocr_not_installed"` (binary not found), `"ocr_failed"` (exception or 30 s timeout), `"invalid_image"` (not an image, or over a limit), `None` on success.
 
 ## 5. Amount Extraction
+
+The main pipeline takes the total from `ingestion/receipt/total_extractor.py` (`extract_total_candidates`), which ranks candidates by the words near them. The helpers below live in `ocr.py`; the pipeline uses `guess_total_amount` and `guess_merchant` only when the extractors find nothing.
 
 ### 5.1 Regex & core parser
 
@@ -117,7 +126,7 @@ Returns the raw line (preserving case).
 ```python
 KEYWORD_MAP: dict[str, tuple[str,str]] = {
   "lidl": ("Groceries","Groceries"),
-  # ... 100+ entries ...
+  # ... about 100 entries ...
   "interest": ("Loans & Debt","Interest"),
 }
 def categorize_expense(description: str) -> tuple[str,str]:
@@ -135,7 +144,7 @@ def categorize_expense(description: str) -> tuple[str,str]:
 * **Default fallback**: `("Other","Miscellaneous")` — not a separate "Groceries default"; every unknown merchant maps to Other. The forecasting fallback chain's final fallback is therefore Other, verified in `categorize_expense`.
 * Pure function — safe to call from any thread, no I/O.
 
-## 7. Learned Categorizer — `forecasting.py` §§ 130-333
+## 7. Learned Categorizer — `forecasting.py` 585-1000
 
 ### 7.1 Model classes
 
@@ -146,27 +155,28 @@ def categorize_expense(description: str) -> tuple[str,str]:
 
 | Param | Value |
 |---|---|
-| Vectorizer | `TfidfVectorizer(ngram_range=(1,2), min_df=1)` |
-| Classifier | `LogisticRegression(max_iter=500)` (defaults: lbfgs, L2) |
+| Text | `_prepare_texts`: lower case, with the merchant name from `domain/merchant.py` in front |
+| Vectorizer | `_build_vectorizer`: `FeatureUnion` of word TF-IDF (1-2 grams) and character TF-IDF (`char_wb`, 3-5 grams) |
+| Classifier | `LogisticRegression(max_iter=500, class_weight="balanced")`; subcategory models without the class weight. From 50 rows on (and 3 categories, or 2 subcategories) it is wrapped in `CalibratedClassifierCV(cv=3)` |
 | Min rows (global) | `len(expenses_df) >= 10` **and** `category.nunique() >= 2` **and** `len(df) >= 10` after dropping NA descriptions/categories |
 | Min rows (sub) | `len(df) >= 8`, `subcategory.nunique() >= 2`, and ≥ 8 non-empty subcategories after filtering |
-| Version | `CATEGORIZER_MODEL_VERSION = 3` — bump when training pipeline changes to invalidate all cached models |
-| Thresholds | `CATEGORY_CONFIDENCE = 0.5`, `SUBCATEGORY_CONFIDENCE = 0.4` |
+| Version | `CATEGORIZER_MODEL_VERSION = 4` — bump when training pipeline changes to invalidate all cached models |
+| Thresholds | `CATEGORY_CONFIDENCE = 0.5`, `SUBCATEGORY_CONFIDENCE = 0.4`; the active version can raise the category threshold with its `auto_threshold` metric |
 
 `_CategorizerModel.train(df)`:
 * Ensures `subcategory` column exists (`assign(subcategory="")` if missing).
 * Drops rows with NA description/category.
-* Fits vec on `description.astype(str)` → `LogisticRegression.fit`.
+* Fits the vectorizer on `_prepare_texts(description)` → classifier `fit`.
 * Records `self.categories = list(clf.classes_)`, `trained_rows = len(df)`.
 * Then for each `cat, grp in df.groupby("category")`: `sm = _SubcategorizerModel(); if sm.train(grp): self.sub_models[cat]=sm`.
 
-`_SubcategorizerModel.train(df)` filters `df[df["subcategory"].fillna("").str.strip() != ""]` then fits its own TF-IDF + LR.
+`_SubcategorizerModel.train(df)` filters `df[df["subcategory"].fillna("").str.strip() != ""]` then fits its own vectorizer and classifier.
 
 Both return `False` (no exception) when requirements aren't met or sklearn import fails.
 
 ### 7.3 Prediction
 
-* `_CategorizerModel.predict(text)`: `vec.transform([text]) → clf.predict_proba → argmax` → `(category, prob)`; returns `(None,0.0)` if untrained.
+* `_CategorizerModel.predict(text)`: `vec.transform(_prepare_texts([text])) → clf.predict_proba → argmax` → `(category, prob)`; returns `(None,0.0)` if untrained.
 * `_SubcategorizerModel.predict(text)`: same for subcategories.
 
 ### 7.4 Dataset fingerprint & caching
@@ -181,24 +191,26 @@ def _dataset_fingerprint(expenses_df) -> str:
 
 @st.cache_resource(max_entries=8)
 def get_categorizer(user_id=None, model_version=CATEGORIZER_MODEL_VERSION, fingerprint="") -> _CategorizerModel:
-  return _CategorizerModel()  # train-on-demand; caller checks trained_fingerprint
+  return _CategorizerModel()  # trained on demand by _active_categorizer
 ```
 
 * Fingerprint is over **(description, category, subcategory)** triples, lowercased+stripped, sorted, MD5-hashed, prefixed with row count. Any addition, deletion, or correction (category **or** subcategory) changes the hash.
 * `@st.cache_resource` keys on **all three args** (`user_id`, `model_version`, `fingerprint`): different users never share training data; bumping `CATEGORIZER_MODEL_VERSION` discards all cached models.
-* Train-on-demand: `suggest_category*` fetches the cached model, and if `model.clf is None or model.trained_fingerprint != fp`, calls `model.train` and stamps `model.trained_fingerprint = fp`.
-* `clear_categorizers()` → `get_categorizer.clear()` (drops all 8 entries). Called on account deletion.
+* Train-on-demand: `_active_categorizer` gets the cached model for the current expenses, and if `model.clf is None or model.trained_fingerprint != fp`, calls `model.train` and stamps `model.trained_fingerprint = fp`.
+* **A new model does not serve suggestions by itself.** For a signed-in user, `_active_categorizer` registers each newly trained model as a candidate version in `ml_models` (`ml/registry.py`), together with the rows it was trained on. Suggestions come only from the version that the user activated in Settings. When the expenses changed since the activation, that version is trained again from its stored rows. Without an active version, the keyword map decides.
+* `clear_categorizers()` → `get_categorizer.clear()` (drops all 8 entries). Called on logout and on account deletion.
 
 ### 7.5 Fallback chain — `suggest_category_and_subcategory`
 
 ```
 kw_cat, kw_sub = categorize_expense(text)
 
-if model.clf is None:
+model, threshold = _active_categorizer(expenses_df, user_id)
+if model is None or model.clf is None:   # no active version, or not trained
   return kw_cat, kw_sub, 0.0, 0.0
 
 cat, cat_conf = model.predict(text)
-if cat_conf < CATEGORY_CONFIDENCE (0.5):
+if cat_conf < max(CATEGORY_CONFIDENCE (0.5), threshold):
   return kw_cat, kw_sub, 0.0, 0.0   # classifier not confident → keyword decides BOTH
 
 # classifier wins the category
@@ -216,58 +228,49 @@ return cat, sub, cat_conf, sub_conf
 
 * `cat_conf` is the classifier probability when it decided the category, else `0.0`.
 * `sub_conf` is the submodel probability when it decided the subcategory, else `0.0`.
-* `suggest_category` is a thin wrapper around the same fingerprint logic with a single `min_confidence` threshold.
+* `suggest_category` uses the same `_active_categorizer` with a single `min_confidence` threshold. `pick_manual_suggestion` is the variant for the manual expense form.
 
-> **Fallback summary:** **learned ML (TF-IDF+LR) → keyword map (`KEYWORD_MAP`) → `Other/Miscellaneous`**. The "Groceries default" mentioned in some briefs does **not** exist — the verified default is `Other/Miscellaneous` from `categorize_expense`.
+> **Fallback summary:** **activated ML version (TF-IDF+LR) → keyword map (`KEYWORD_MAP`) → `Other/Miscellaneous`**. The "Groceries default" mentioned in some briefs does **not** exist — the verified default is `Other/Miscellaneous` from `categorize_expense`.
 
 ## 8. Receipt Pipeline — `analyze_receipt`
 
 ```python
-def analyze_receipt(image_bytes, expenses_df=None, user_id=None) -> dict:
-  text, ocr_reason = ocr_image(image_bytes)
-  if text is None:
-    return {"ok":False, "reason": ocr_reason or "ocr_unavailable", "text":None,
-            "amount":None, "merchant":None, "category":None, "subcategory":"",
-            "confidence":0.0, "subcategory_confidence":None, "subcategory_source":None}
-
-  amount   = guess_total_amount(text)
-  merchant = guess_merchant(text)
-  # category block only if merchant is truthy
-  if merchant:
-    try:
-      cat, sub, cat_conf, sub_conf = suggest_category_and_subcategory(expenses_df, merchant, user_id=user_id)
-      if cat_conf >= CATEGORY_CONFIDENCE:
-        category, subcategory, confidence = cat, sub, round(cat_conf,2)
-        source="classifier"; model_version=CATEGORIZER_MODEL_VERSION
-        if sub and sub_conf >= SUBCATEGORY_CONFIDENCE:  subcategory_confidence, subcategory_source = round(sub_conf,2), "classifier"
-        elif sub: subcategory_source="keywords"
-    except Exception: pass
-    if category is None:  # fallback
-      category, subcategory = categorize_expense(merchant); source="keywords"; subcategory_source="keywords"
-  return {"ok":True, "text":text, "amount":amount, "merchant":merchant,
-          "category":category, "subcategory":subcategory, "confidence":confidence, ...}
+def analyze_receipt(image_bytes, expenses_df=None, user_id=None, user_locale=None,
+                    default_currency="EUR", *, ocr_runner=None, ocr_engine_version=None) -> dict
 ```
 
-* Never raises — always returns a dict with `ok`, `reason`.
+The order of the steps is in the diagram in §2. Details:
+
+* `receipt_result` (`ReceiptResult`) holds the best candidate for `total`, `merchant`, `date` and `currency`, each with a confidence and reasons, and up to 3 alternatives. The UI marks fields below `LOW_CONF` (0.55).
+* `amount` and `merchant` come from these candidates. When one is missing, `guess_total_amount` or `guess_merchant` fills it with low confidence.
+* The category block runs only with a merchant. The classifier result is used from `CATEGORY_CONFIDENCE` on, else `categorize_expense(merchant)` with `source="keywords"`.
+* A cached result gets a new category suggestion from the current expenses.
+* An injected `ocr_runner` switches the cache off (used by tests and benchmarks).
+* OCR and image problems do not raise: the function returns a dict with `ok=False` and a `reason`.
 * Telemetry fields: `source` (`"classifier"`|`"keywords"`|`None`), `model_version`, `subcategory_source`/`subcategory_confidence`.
-* UI contract: result is an **editable prefill** — user accepts, edits, or rejects before any `db.add_expense`.
+* UI contract: result is an **editable prefill** — user accepts, edits, or rejects before anything is saved.
 
 Bank import carries its own telemetry per row (`_suggest_source/conf/cat/sub...`) for the same acceptance measurement.
 
 ## 9. Error & Timeout Handling
 
-* Missing Tesseract → `_find_tesseract` returns `None` → `ocr_image` → `(None,"ocr_not_installed")` → `analyze_receipt` → `{ok:False, reason:"ocr_not_installed"}` → UI shows setup hint (`winget install UB-Mannheim.TesseractOCR`).
-* Tesseract exception / 30 s timeout → `(None,"ocr_failed")` → same path, different hint.
+* RapidOCR not available or failed → Tesseract fallback, with `fallback_code` set; the page shows which engine was used.
+* RapidOCR and Tesseract both missing → `{ok:False, reason:"ocr_not_installed"}`.
+* Tesseract exception / 30 s timeout → `(None,"ocr_failed")` → same path.
+* Broken, too large or too long image → `{ok:False, reason:"invalid_image"}` without any OCR.
 * No amount found → `amount=None` (field left blank in prefill).
 * No merchant found → `merchant=None`, category block skipped (category stays `None`).
 * Categorizer untrained / low confidence → keyword fallback; unknown keyword → `Other/Miscellaneous`.
-* Images kept **in memory only** (`io.BytesIO`), never written to disk.
+* Images kept **in memory only**, never written to disk by the app. The result cache holds results, not images.
 
 ## 10. Key Tests
 
 | File | What it proves |
 |---|---|
-| `tests/test_ocr.py` | EU/US/plain/comma-decimal/Serbian-thousands amounts, date stripping, total-key proximity vs largest-amount fallback, merchant noise skipping, Tesseract-mocked `analyze_receipt` without binary, keyword fallback path (`LIDL → Groceries`) |
+| `tests/test_ocr.py` | EU/US/plain/comma-decimal/Serbian-thousands amounts, date stripping, total-key proximity vs largest-amount fallback, merchant noise skipping, `analyze_receipt` without Tesseract, keyword fallback path (`LIDL → Groceries`), process timeout |
+| `tests/test_ocr_extraction.py`, `tests/test_ocr_extractors_v2.py`, `tests/test_ocr_documents.py` | field extractors, confidence and line items |
+| `tests/test_ml_registry_feedback.py`, `tests/test_desktop_ml.py` | versions per user, explicit activation, suggestions of the active version after new expenses |
+| `tests/test_desktop_activity_receipts.py` | desktop receipt routes |
 | `tests/test_categorizer_cache.py` | fingerprint changes on category edit / subcategory edit / row delete, edited labels retrain immediately (no stale cache), cache keyed by `(user_id, version, fingerprint)` with isolation, `clear_categorizers` drops all models |
 
 ## 11. When Changing Categorization or OCR
@@ -275,5 +278,7 @@ Bank import carries its own telemetry per row (`_suggest_source/conf/cat/sub...`
 * **New keyword**: append to `KEYWORD_MAP` — order matters for overlapping substrings; put the more specific multi-word key first; re-run `test_bank_import` keyword tests.
 * **Training change** (vectorizer params, thresholds, model class): **bump** `CATEGORIZER_MODEL_VERSION` so old cached models are discarded; update the thresholds table above; add a version-migration test if needed.
 * **Tesseract path change**: add to `_find_tesseract` candidates or registry enumeration; never remove PATH-first check — it covers Docker/Linux where Registry doesn't exist.
-* **OCR timeout**: `_OCR_TIMEOUT_S` is 30; raising it increases worst-case Streamlit script-thread block time (only the worker is daemonised, the main thread still joins).
+* **OCR timeout**: `_OCR_TIMEOUT_S` is 30; the caller waits for the Tesseract process, so a higher value makes the page or request wait longer in the worst case. Keep the timeout argument: it stops the process.
 * **New total keyword language**: extend `_TOTAL_KEYS` and add an `extract_amounts` + `guess_total_amount` test.
+
+*Last verified on 2026-12-28 against `restore/main` at 617f525.*

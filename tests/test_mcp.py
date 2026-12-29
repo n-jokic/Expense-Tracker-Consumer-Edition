@@ -24,6 +24,9 @@ TEST_EMAIL    = "mcp_test@example.com"
 def test_user(monkeypatch):
     init_db()
     monkeypatch.setattr(mcp, "_USER_ID", None)
+    # Other test modules may leave valid accounts in the isolated database;
+    # keep this fixture's documented target deterministic during full runs.
+    monkeypatch.setattr(mcp, "MCP_USERNAME", TEST_USERNAME)
     if username_exists(TEST_USERNAME):
         delete_user_account(get_user_by_username(TEST_USERNAME)["id"])
     uid = create_user(TEST_USERNAME, TEST_EMAIL, hash_password("test1234"),
@@ -305,3 +308,19 @@ def test_ask_data_tool(test_user, monkeypatch):
     monkeypatch.setattr(advisor, "orchestrate", lambda *args, **kwargs: {"error": "No route"})
     res = run(mcp._ask_data_impl("how much did I spend?"))
     assert res == {"ok": False, "error": "No route"}
+
+
+def test_ask_data_cannot_write(test_user, monkeypatch):
+    import ai.orchestrator as advisor
+    from ai.providers.base import GenerationResult
+
+    class Provider:
+        def generate(self, request):
+            return GenerationResult('{"tool": "add_expense", "arguments": '
+                                    '{"description": "coffee", "amount_eur": 3}}')
+
+    monkeypatch.setattr(mcp, "_USER_ID", test_user)
+    monkeypatch.setattr(advisor, "_get_provider", lambda _s: Provider())
+    before = len(get_expenses(test_user))
+    run(mcp._ask_data_impl("please tidy my ledger"))
+    assert len(get_expenses(test_user)) == before

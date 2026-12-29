@@ -1,70 +1,23 @@
-name: mobile-core-golden
+name: Mobile core and parity
 
-on:
-  push:
-    paths:
-      - "mobile/**"
-      - "protocol/**"
-      - "tools/**"
-      - "domain/**"
-      - ".github/workflows/mobile.yml"
+on: [push, pull_request]
+
+permissions:
+  contents: read
 
 jobs:
-  golden-parity:
-    runs-on: ubuntu-latest
+  mobile:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: mobile
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/checkout@v6
+      - uses: actions/setup-node@v6
         with:
-          node-version: "22"
-      # Zero-dependency core: no npm install required for the parity gate.
-      - run: node --experimental-strip-types mobile/core/test/money.golden.test.ts
-      - run: node --experimental-strip-types mobile/core/test/sync.golden.test.ts
-      - run: node --experimental-strip-types mobile/core/test/ask.golden.test.ts
-      - run: node --experimental-strip-types mobile/core/test/categorizer.golden.test.ts
-      - run: node --experimental-strip-types mobile/core/test/forecast.golden.test.ts
-      - run: node --experimental-strip-types mobile/core/test/insights.golden.test.ts
-      - run: node --experimental-strip-types mobile/core/test/travel.golden.test.ts
-      - run: node --experimental-strip-types mobile/core/test/ask.transport.test.ts
-      - run: node --experimental-strip-types mobile/core/test/income.golden.test.ts
-      - run: node --experimental-strip-types mobile/core/test/rateCache.test.ts
-      - run: node --experimental-strip-types mobile/core/test/gamification.golden.test.ts
-      - run: node --experimental-strip-types mobile/core/test/recurring.golden.test.ts
-      - run: node --experimental-strip-types mobile/core/test/salary.golden.test.ts
-      - run: node --experimental-strip-types mobile/core/test/autoalloc.golden.test.ts
-      - run: node --experimental-strip-types mobile/core/test/savings.golden.test.ts
-      - run: node --experimental-strip-types mobile/core/test/wishlist.golden.test.ts
-      - run: node --experimental-strip-types mobile/core/test/term.golden.test.ts
-      - run: node --experimental-strip-types mobile/core/test/loan.golden.test.ts
-      - run: node --experimental-strip-types mobile/core/test/loansplit.golden.test.ts
-      - run: node --experimental-strip-types mobile/core/test/budgets.golden.test.ts
-      - run: node --experimental-strip-types mobile/core/test/merchant.golden.test.ts
-      - run: node --experimental-strip-types mobile/core/test/bankimport.golden.test.ts
-      - run: node --experimental-strip-types mobile/core/test/pools.golden.test.ts
-      - run: node --experimental-strip-types mobile/core/test/taxonomyMigration.golden.test.ts
-      - run: node --experimental-strip-types mobile/core/test/milestones.golden.test.ts
-      # Regeneration must be a no-op whenever fixtures are committed.
-      - run: python tools/golden_gen.py --check
-      - run: python tools/sync_fixtures.py --check
-      - run: python tools/ask_fixtures.py --check
-      - run: python tools/categorizer_fixtures.py --check
-      - run: python tools/forecast_fixtures.py --check
-      - run: python tools/insights_fixtures.py --check
-      - run: python tools/travel_fixtures.py --check
-      - run: python tools/income_fixtures.py --check
-      - run: python tools/gamification_fixtures.py --check
-      - run: python tools/recurring_fixtures.py --check
-      - run: python tools/salary_fixtures.py --check
-      - run: python tools/autoalloc_fixtures.py --check
-      - run: python tools/savings_fixtures.py --check
-      - run: python tools/wishlist_fixtures.py --check
-      - run: python tools/term_fixtures.py --check
-      - run: python tools/loan_fixtures.py --check
-      - run: python tools/split_fixtures.py --check
-      - run: python tools/budgets_fixtures.py --check
-      - run: python tools/merchant_fixtures.py --check
-      - run: python tools/bankimport_fixtures.py --check
-      - run: python tools/pools_fixtures.py --check
-      - run: python tools/taxonomy_fixtures.py --check
-      - run: python tools/milestones_fixtures.py --check
-        if: runner.os != 'Windows'
+          # Node 22 differs from the Python annuity golden by one rounding step.
+          node-version: "26.7.0"
+          cache: npm
+          cache-dependency-path: mobile/package-lock.json
+      - run: npm ci
+      - run: npm run test

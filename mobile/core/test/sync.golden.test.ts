@@ -11,13 +11,14 @@ const here = dirname(fileURLToPath(import.meta.url));
 const fixturePath = join(here, "..", "..", "..", "protocol", "golden", "sync.json");
 const fx = JSON.parse(readFileSync(fixturePath, "utf-8"));
 
-import { buildSyncRequest, parseBootstrap, planSnapshotMerge, summarizeSyncResult,
+import { buildSyncRequest, MOBILE_PROTOCOL_VERSION, parseBootstrap, planSnapshotMerge, summarizeSyncResult,
   type SyncSnapshot } from "../src/sync.ts";
 import { Outbox } from "../src/outbox.ts";
 import { deletionFields, expenseToFields, incomeToFields, loanToFields,
-  savingsEntryToFields, termAccountToFields } from "../src/pushmap.ts";
+  savingsEntryToFields, termAccountToFields, tripDeletionFields,
+  tripToFields } from "../src/pushmap.ts";
 import { rowToExpense, rowToHolding, rowToIncome, rowToLoan, rowToSavingsEntry,
-  rowToTermAccount } from "../src/merge.ts";
+  rowToTermAccount, rowToTrip } from "../src/merge.ts";
 
 let pass = 0;
 const failures: string[] = [];
@@ -31,10 +32,10 @@ check("fixture: loan principal_eur recomputed to 5000", fx.loan_row.principal_eu
   String(fx.loan_row?.principal_eur));
 check("fixture: holding cost_eur recomputed via USD rate", Math.abs(fx.holding_row.cost_eur - 1851.8519) < 1e-9,
   String(fx.holding_row?.cost_eur));
-check("fixture: all seven changes applied", fx.sync_applied_count === 7 && fx.sync_failed_count === 0);
+check("fixture: all nine changes applied", fx.sync_applied_count === 9 && fx.sync_failed_count === 0);
 check("fixture: colliding create was remapped server-side",
   fx.expense_remapped === true && fx.expense_new_id_len36 === true);
-check("fixture: snapshot carries seven tables", fx.snapshot_tables.length === 7);
+check("fixture: snapshot carries nine tables", fx.snapshot_tables.length === 9);
 
 // -- planSnapshotMerge over real rows -----------------------------------------
 const snap: SyncSnapshot = {};
@@ -48,9 +49,9 @@ check("merge: loan row keeps recomputed eur", loanUpsert?.row.principal_eur === 
 // -- request builder ----------------------------------------------------------
 const req = buildSyncRequest([
   { table: "expenses", id: "e1", fields: { amount: 5, currency: "EUR", amount_eur: 5 } },
-], null, 3);
+], null, 4);
 check("request: first sync has since=null", req.since === null);
-check("request: schema_version carried", req.schema_version === 3);
+check("request: schema_version carried", req.schema_version === MOBILE_PROTOCOL_VERSION);
 check("request: one change with table/id/fields", req.changes.length === 1 && req.changes[0].id === "e1");
 
 // -- summarizeSyncResult against fixture counts -------------------------------
@@ -60,26 +61,45 @@ check("summary: matches fixture counts", summary.applied === 6 && summary.failed
 const bad = summarizeSyncResult({ applied: [], conflicts: [], failed: [{ id: "x" }] });
 check("summary: failed ids surfaced", bad.failedIds.length === 1 && bad.failedIds[0] === "x");
 
+const rejected = summarizeSyncResult({ applied: [], conflicts: [],
+  failed: [{ id: "x", table: "expenses", error: "unknown category" }, { id: null, table: null, error: "missing id" }] });
+check("summary: rejected entry keeps table, id and reason", rejected.failed === 2 && JSON.stringify(rejected.failedEntries) ===
+  JSON.stringify([{ table: "expenses", id: "x", error: "unknown category" }]), JSON.stringify(rejected.failedEntries));
+
 // -- parseBootstrap strictness -------------------------------------------------
 try {
   parseBootstrap({}); check("bootstrap: empty rejected", false);
 } catch { check("bootstrap: empty rejected", true); }
 try {
+  parseBootstrap({
+    user_id: 1, revision: 7, settings: {}, rates: {},
+    taxonomy: { categories: [], subcategories: {} }, server_time: "2026-01-01T00:00:00",
+  });
+  check("bootstrap: missing protocol rejected", false);
+} catch (e) { check("bootstrap: missing protocol rejected", String(e).includes("missing protocol_version")); }
+try {
+  parseBootstrap({
+    user_id: 1, protocol_version: 3, revision: 7, settings: {}, rates: {},
+    taxonomy: { categories: [], subcategories: {} }, server_time: "2026-01-01T00:00:00",
+  });
+  check("bootstrap: mismatched protocol rejected", false);
+} catch (e) { check("bootstrap: mismatched protocol rejected", String(e).includes("expected 4, received 3")); }
+try {
   const b = parseBootstrap({
     user_id: 1, revision: 7, settings: {},
     rates: { EUR: 1 }, taxonomy: { categories: ["A"], subcategories: {} },
-    server_time: "2026-01-01T00:00:00", protocol_version: 3,
+    server_time: "2026-01-01T00:00:00", protocol_version: 4,
   });
-  check("bootstrap: valid parsed with defaults", b.revision === 7 && b.protocol_version === 3);
+  check("bootstrap: valid parsed with defaults", b.revision === 7 && b.protocol_version === 4);
 } catch (e) {
   check("bootstrap: valid parsed with defaults", false, String(e));
 }
 
-// -- outbox: LWW dedupe, drain cap, selective ack ------------------------------
+// -- outbox: per-field LWW dedupe, drain cap, selective ack ------------------------------
 {
   const ob = new Outbox();
   ob.push("expenses", "e1", { amount_eur: 5 });
-  ob.push("expenses", "e1", { amount_eur: 7 }); // LWW replaces
+  ob.push("expenses", "e1", { amount_eur: 7 }); // newest value wins
   ob.push("income", "i1", { actual_eur: 9 });
   check("outbox: last-write-wins per (table,id)", ob.size === 2, String(ob.size));
   const drained = ob.drain(1);
@@ -103,7 +123,11 @@ try {
 {
   const e = rowToExpense(fx.expense_row);
   check("mapper: expense (real row) keeps business date + eur",
-    e.createdAt === "2026-01-10" && e.amountEur === 12.5 && e.category === "Groceries");
+    e.createdAt === "2026-01-10" && e.amountEur === 12.5 && e.category === "Groceries"
+      && e.tripId === "fx-t1");
+  const t = rowToTrip(fx.trip_row);
+  check("mapper: trip (real row) keeps explicit link target",
+    t.id === "fx-t1" && t.destination === "Rome" && t.revision === 1 && t.geocodedAt === null);
   const i = rowToIncome(fx.income_row);
   check("mapper: income (real row) maps actual_eur",
     i.source === "Salary" && i.amountEur === 1000.0 && i.createdAt === "2026-01-25");
@@ -133,6 +157,9 @@ if (fx.holding_row) {
   const e = expenseToFields({ amountEur: 12.5, category: "Groceries", note: "x", createdAt: "2026-01-10" });
   check("push: expense keys subset of accepted", sorted(e).join(",") ===
     "amount,amount_eur,category,currency,date,description,is_deleted,subcategory");
+  const linked = expenseToFields({ amountEur: 12.5, category: "Travel", createdAt: "2026-01-10", tripId: "trip-1" });
+  check("push: expense keeps explicit trip link",
+    linked.trip_id === "trip-1" && Object.keys(linked).includes("trip_id"));
   const i = incomeToFields({ source: "Salary", amountEur: 9, createdAt: "2026-01-25" });
   check("push: income keys subset of accepted", sorted(i).join(",") ===
     "actual,actual_eur,currency,date,income_type,is_deleted,source");
@@ -147,6 +174,18 @@ if (fx.holding_row) {
     "currency,name,principal,principal_eur");
   const d = deletionFields("2026-01-01T00:00:00Z");
   check("push: delete marker shape", d.is_deleted === true && typeof d.deleted_at === "string");
+  const t = tripToFields({ name: "Rome", destination: "Italy", participants: ["A"], checklist: [{ text: "Pack", done: false }] });
+  check("push: trip fields are bounded and server-shaped", t.name === "Rome" && t.start_date === null && Array.isArray(t.participants_json));
+  check("push: trip key set is exactly the server-accepted trips fields (TRIP_SYNC_FIELDS minus protected)", sorted(t).join(",") ===
+    "archived_at,checklist_json,dest_currency,destination,end_date,envelope_amount,envelope_currency,envelope_eur,envelope_rate,geocoded_at,latitude,longitude,name,participants_json,start_date");
+  const capped = tripToFields({
+    name: "Cap",
+    checklist: Array.from({ length: 101 }, (_, i) => ({ text: `item ${i}`, done: false })),
+  });
+  check("push: checklist capped at the server limit of 100", Array.isArray(capped.checklist_json)
+    && (capped.checklist_json as unknown[]).length === 100);
+  const tomb = tripDeletionFields("2026-01-01T00:00:00Z");
+  check("push: trips tombstone sends only deleted_at (trips schema has no is_deleted)", sorted(tomb).join(",") === "deleted_at");
 }
 
 // delta contract pinned by the capture itself
@@ -155,6 +194,8 @@ check("delta: stamped tables empty on second sync",
   fx.second_sync_delta.savings === 0 && fx.second_sync_delta.savings_accounts === 0);
 check("delta: stamp-less tables re-send",
   fx.second_sync_delta.loans >= 1 && fx.second_sync_delta.recurring >= 1);
+check("delta: dashboards remain authoritative",
+  fx.second_sync_delta.dashboards >= 1);
 
 if (failures.length) {
   console.error(`SYNC PARITY FAILED (${failures.length} of ${pass + failures.length}):`);

@@ -7,7 +7,8 @@ from datetime import date
 import pandas as pd
 import pytest
 
-from insights import month_over_month, unusual_expenses, days_until_budget_depleted, savings_projection
+from services.finance_queries import (days_until_budget_depleted, month_over_month,
+                                      savings_projection, unusual_expenses)
 
 
 def _df(rows):

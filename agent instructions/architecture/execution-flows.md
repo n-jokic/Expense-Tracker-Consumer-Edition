@@ -1,38 +1,33 @@
 # Execution Flows — Cross-Domain Runtime Sequences
 
-> Each flow traces an actual code path with file:line anchors. Load the primary + supporting docs listed per flow before changing that path.
+> **Note (2026-12-28):** the Streamlit app was removed (NJO-19, ADR-035). Passages below about `app.py`, `app_pages/`, `queries.py`,
+> `insights.py`, `st.*` or a rerun are history. `bank_import.py` is now `services/bank_import_commands.py`. The calculations, the rules and the "Desktop app" notes are current.
+
+> Each flow traces an actual code path with file and function names. Load the primary + supporting docs listed per flow before changing that path.
 
 ---
 
-## Flow 1 — Fresh Boot to Dashboard (shell orchestration)
+## Flow 1 — Start to Home
 
 ```mermaid
 sequenceDiagram
-  participant U as Browser
-  participant S as app.py
-  participant DB as db.py
-  participant A as auth.py
-  participant R as rates.py
-  participant GH as github_backup
-  participant NS as notifications+market_data
-  participant PG as dashboard.py
-  S->>S: st.set_page_config + inject_mobile_css (utils)
-  S->>DB: init_db() — create_all, _migrate, _wait_for_migration_lock(.db-encrypting 600s), backup_db 30d
-  S->>A: require_auth() — bcrypt verify, _throttled 5/60s shared local bucket
-  alt not authenticated
-    S-->>U: st.stop() (login/register form)
-  end
-  S->>S: onboarding_complete? else render_onboarding() — st.stop()
-  S->>DB: get_settings(user_id) → st.session_state.settings
-  S->>R: refresh_rates_if_due(settings) — Frankfurter→open.er-api, 3d staleness, 30m failure cache
-  S->>GH: maybe_auto_backup() — daemon thread, chunk 50MB, manifest last
-  S->>S: snapshots q.expenses/income/savings/budgets/loans → gamification → toasts/balloons
-  S->>S: sidebar — DC select (q.save_settings race: re-read fresh_rates), rate form, QR get_lan_urls/TLS_ENABLED
-  S->>NS: check_and_send_* (bill/budget/loan/weekly) + maybe_refresh_in_background (market_data Yahoo→StooQ)
-  S->>PG: st.navigation → dashboard renders KPIs/budget alerts via q.budgets+q.expenses + utils fmt
+  participant L as launcher.py
+  participant API as sync API :8502
+  participant S as server/desktop/app.py
+  participant J as services/daily_jobs.py
+  participant W as Window (desktop_ui)
+  L->>L: data folder, single-instance guard, free loopback port
+  L->>API: start child process, wait for its health check
+  L->>S: start page server, wait for its health check
+  L->>J: start background loop (now, then every hour)
+  J->>J: init_db, backup_db; for each user: GitHub backup, rates older than 3 days, alert emails, milestones
+  L->>W: open window
+  W->>S: POST /api/web/v1/session/login: throttle 5/60s, bcrypt, session cookie + CSRF token
+  S->>S: price refresh in a background thread after the sign-in
+  W->>S: read Home with the session cookie
 ```
 
-**Docs:** primary `app-shell/shell-and-navigation.md` + `auth-and-onboarding.md`; supporting `persistence/caching-and-revision.md`, `domain/currency-and-taxonomy.md`, `connectivity/notifications-and-market-data.md`.
+**Docs:** `app-shell/shell-and-navigation.md`, `app-shell/auth-and-onboarding.md`.
 
 ---
 
@@ -99,11 +94,13 @@ sequenceDiagram
 
 ---
 
-## Flow 4 — Phone Sync Push/Pull (v2) + Household Aggregate
+## Flow 4 — Phone Sync Push/Pull (v4) + Household Aggregate
+
+> The current rules for paging, the cursor and unknown fields are in `mobile/sync-transport.md`.
 
 ```mermaid
 sequenceDiagram
-  participant P as Phone PWA
+  participant P as Phone app
   participant API as api.py :8502
   participant SC as sync_core.py
   participant DB as db.py
@@ -111,15 +108,15 @@ sequenceDiagram
   API->>DB: complete_pairing(code) → token
   P->>API: POST /api/v2/sync Bearer token {since=last_sync_at, changes:[{table, id, fields}..≤500]}
   API->>SC: _auth(Bearer) → device record → parse_since(since)
-  SC->>SC: validate_fields(fields) — whitelist per FIELD_SCHEMAS, type coercion date/float/bool/str 500ch, unknown REJECT, category remap via remap_category_subcategory
+  SC->>SC: validate_fields(fields) — whitelist per FIELD_SCHEMAS, type coercion date/float/bool/str 500ch, unknown fields stored beside the record, category remap via remap_category_subcategory
   SC->>DB: atomic session — for each change: load server row, compare updated_at vs since, if server newer && values differ → add_sync_conflict (conflicts table) else apply, log_audit, touch_device_sync
   SC->>DB: bump_data_revision(user_id, include_household=true)
-  API-->>P: {applied, conflicts, snapshot:{expenses, income, savings, savings_accounts ≤5000 each}}
+  API-->>P: {applied, conflicts, snapshot of 9 tables ≤5000 rows each per page, cursor on the last page}
   P->>P: store snapshot, update last_sync_at = server-issued timestamp (never client-chosen)
   Note over DB: Settings→Sync UI lists sync_conflicts for manual resolution; household_expenses aggregates all members' expenses for the shared view
 ```
 
-Deprecated `POST /api/sync` (v1) remains but validates client-provided `sync_token` loosely — v2 is the secure path.
+The old `POST /api/sync` (v1) was removed.
 
 **Docs:** primary `connectivity/sync-and-household.md`; supporting `persistence/encryption-and-crypto.md`, `domain/currency-and-taxonomy.md`, `persistence/caching-and-revision.md`.
 

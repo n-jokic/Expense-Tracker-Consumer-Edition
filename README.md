@@ -1,17 +1,45 @@
-# 💰 Expense Tracker — Consumer Edition (v1.2.0)
+# 💰 Expense Tracker — Consumer Edition (v1.2.1)
 
 A personal finance app with expense/income/savings logging, budgets, forecasting,
 auto-insights, gamification, bank-statement import, households, email alerts, a
 stock portfolio tracker, and an (experimental) phone sync API — all in one
 self-hosted Python app.
 
-The app runs as a **server on one computer** (your PC). Any phone, tablet, or
-laptop **on the same Wi-Fi network** opens it in a browser — all devices share
-the same database, so there is nothing to sync and no conflicts.
+There are two ways to use it. Both work with one database on your PC:
+
+| Interface | What it is | State |
+|---|---|---|
+| **Desktop app** (React, own window) | Runs on your PC, only for this PC | The main app. The open points are in [IMPLEMENTATION_STATUS.md](./IMPLEMENTATION_STATUS.md) |
+| **Phone app** (Expo/React Native) | Works offline and [syncs with the PC](#phone-sync-api-experimental--exporeact-native-companion) | Experimental, not tested on a physical phone |
 
 ---
 
-## What's new in 1.2.0
+## What's new in 1.2.1
+
+This is a reliability and hardening release for the packaged desktop app:
+
+- **Reliable packaged startup** — the Windows launchers validate a
+  repo-local interpreter before starting, the packaged executable reports
+  diagnostics (`--smoke`, `--ocr-smoke`), and the single-instance /
+  clean-upgrade guards keep older launcher instances from fighting the new
+  release.
+- **Explicit receipt OCR policy** — the receipt page keeps calling the
+  service-owned RapidOCR pipeline directly and discloses the typed local
+  fallback in the review UI; receipt images are never uploaded.
+- **Safer upgrades** — the installer preserves user data under
+  `%LOCALAPPDATA%\ExpenseTracker`, never deletes user data on
+  uninstall/install, detects the WebView2 Evergreen runtime through the
+  official registry keys, and only then downloads the evergreen
+  bootstrapper with an explicit offline failure path.
+- **Sync v4 groundwork** — the sync service and protocol contract move to
+  the v4 document shape with golden-fixture drift gates.
+- The application remains Streamlit-based in 1.2.1 — no framework rewrite;
+  the release focuses on packaged startup, upgrades, and protocol hardening.
+
+<details>
+<summary>What's new in 1.2.0</summary>
+
+
 
 This is the corrected visible feature release. It makes the desktop app feel
 like one product while keeping the local services that already have coverage:
@@ -36,17 +64,16 @@ like one product while keeping the local services that already have coverage:
 Upgrade preserves user data under `%LOCALAPPDATA%\ExpenseTracker`; reinstalling
 the application package does not remove that database or its backups.
 
-Streamlit was kept because it reuses the tested local Python finance/ML
-services and keeps the desktop/server and companion workflows aligned. We will
-reconsider that choice if the product needs offline browser state, complex drag-drop
-interactions, or native-window requirements that Streamlit cannot
-support cleanly.
+</details>
 
-Release validation: the full Python suite passes (1,097 tests), the installed
-dependency set has no known vulnerabilities reported by `pip-audit`, and the
-packaged executable passes its app, OCR, Streamlit, and phone-sync API checks.
-The Windows 1.2.0 installer is available at
-`dist\installer\ExpenseTracker-Setup.exe`.
+These releases used Streamlit for the pages. The React desktop app has replaced
+it since ([ADR-035](./DECISIONS.md)).
+
+Release validation of 1.2.0 (August 2026): the full Python suite passed
+(1,097 tests), `pip-audit` reported no known vulnerabilities in the installed
+dependencies, and the packaged executable passed its app, OCR, Streamlit, and
+phone-sync API checks. The installer is not in the repository; `build_exe.bat`
+creates it.
 
 ---
 
@@ -97,7 +124,7 @@ app is used every day without claiming a complete visual reskin:
 
 ### Source preview versus the installed desktop app
 
-The browser view started by `run_server.bat` reads the current checkout. An
+The app started by `run_server.bat` reads the current checkout. An
 already-installed `ExpenseTracker.exe` reads the files bundled when that
 installer was built, so editing the repository—or restarting an old shortcut—
 does not update its UI. Use the source preview while developing; rebuild and
@@ -130,9 +157,10 @@ boundary and validated charts.
 can log expenses and income, edit or soft-delete entries, manage
 recurring templates, and link purchases to goals through nine audited,
 **undoable** mutation commands. Guard rails: a confirmation card for
-amounts over your threshold (default EUR 500, configurable), a 20-per-day
-rate cap, a kill-switch allowlist, dry-run previews, and undo/redo cards
-in the chat. Nothing books silently.
+new entries over your threshold (default EUR 500) and for every edit and
+delete, a 20-per-day rate cap, a kill-switch allowlist, dry-run previews, and
+undo/redo cards in the chat. A new entry up to the threshold is booked at once
+and shown with an Undo card.
 
 **Capture** — receipt OCR with line-item review and reconciliation,
 bank-statement import with a learned merchant/category classifier, and
@@ -172,8 +200,8 @@ shells, shared palette enforced by tests).
 11. [Configuration](#configuration)
 12. [Project structure](#project-structure)
 13. [Running tests](#running-tests)
-14. [Hosting (VPS / server)](#hosting-later-vps--server)
-15. [Roadmap](#roadmap)
+14. [Roadmap](#roadmap)
+15. [Documentation map](#documentation-map)
 
 ---
 
@@ -190,11 +218,20 @@ run_server.bat
 ```
 
 `run_server.bat` (or `run_server.ps1`) validates `.venv` (then
-`.venv-managed`), can create `.venv` with `uv` when neither is usable, installs
-missing dependencies, and starts the server on `0.0.0.0:8501` over plain
-**HTTP**. It does not silently use an unrelated global Python interpreter.
+`.venv-managed`), can create `.venv` with `uv` when neither is usable, and
+installs missing dependencies. It does not silently use an unrelated global
+Python interpreter. Then it starts the desktop app:
 
-Open **http://localhost:8501** on the PC.
+- The app opens in its own window. It also starts the phone sync API on port
+  8502 and stops it when you close the window.
+- The pages need [Node.js](https://nodejs.org/) (CI uses 26.7.0). The script
+  builds them on the first start and after each update of the source files.
+- **It uses the same data as before:** the `data\` folder of the checkout, with
+  the same entries, key, certificate and paired phones. Set
+  `EXPENSE_TRACKER_DATA_DIR` to use another folder.
+- An installed copy keeps its own data in `%LOCALAPPDATA%\ExpenseTracker`. To
+  move there from a checkout, close both apps and copy the content of `data\`
+  into that folder, **before** the installed copy has entries of its own.
 
 > **First run on an existing installation:** the database is encrypted once,
 > automatically (SQLCipher, AES-256). The key lives in `data/.secret_key` —
@@ -219,21 +256,23 @@ py -3.12 -m venv .venv
 .venv\Scripts\python.exe -m pip install -r requirements.txt
 ```
 
-Then preview the current source with `run_server.bat` and open
-`http://localhost:8501`. If `py -3.12` is unavailable, install `uv` and let
+Then start the current source with `run_server.bat`. If `py -3.12` is unavailable, install `uv` and let
 the launcher create `.venv` with `uv venv --clear --python 3.12 .venv`.
 If the launcher reports a missing interpreter or dependency, repair the
 environment first instead of falling back to an older packaged executable.
 
 ### 🖥️ Windows installer (optional — no terminal needed)
 
-Build `dist\installer\ExpenseTracker-Setup.exe` once (Python 3.12 and Inno Setup 6 required):
+Build `dist\installer\ExpenseTracker-Setup.exe` once. It needs Python 3.12,
+Node.js with npm (the build includes the new desktop app) and Inno Setup 6.
+Without Inno Setup the build stops after the program folder
+`dist\ExpenseTracker`:
 
 ```bat
 build_exe.bat
 ```
 
-Run the installer — it bundles the current checkout's Python/Streamlit app and
+Run the installer — it bundles the current checkout's desktop app and
 SQLCipher, installs under Program Files, and starts the app plus the phone-sync
 API without a system Python. The optional local-AI runtime is bundled only when
 `requirements-ai.txt` was installed in the build environment before running
@@ -243,8 +282,7 @@ API without a system Python. The optional local-AI runtime is bundled only when
 To make repository changes visible in the installed desktop app, close the old
 launcher, run `build_exe.bat` from this checkout, and run the newly generated
 `dist\installer\ExpenseTracker-Setup.exe`. The build performs its packaged
-smoke check before producing the installer; it requires Python 3.12 and Inno
-Setup 6. Reinstalling the package does not mean deleting
+smoke check before producing the installer. Reinstalling the package does not mean deleting
 `%LOCALAPPDATA%\ExpenseTracker`—that is where the user database and backups
 live.
 
@@ -254,65 +292,54 @@ live.
 > run the verified source build, or sign the release artifacts with a publisher
 > certificate trusted by that policy before distributing them.
 
-> The desktop launcher always serves **plain HTTP** on your home network.
-> Want HTTPS instead? Use `run_server.bat` / `run_server.ps1` with
-> `EXPENSE_TRACKER_TLS=1` set — the script generates a self-signed
-> certificate in `data/certs/` (once) and serves the app and the sync API
-> over HTTPS. Your browser/phone will ask you to accept the self-signed
-> certificate the first time.
-
 ## 📱 Using it from your phone
 
-1. Make sure the phone is on the **same Wi-Fi** as the PC.
-2. Start the server with `run_server.bat`.
-3. In the app sidebar you'll see a **QR code** under "Phone access" — scan it
-   with the phone camera (Android: Google Lens; iOS: camera app) and the app
-   opens in the phone's browser.
-4. You can also type the address shown when the server starts, e.g.
-   `http://192.168.1.23:8501` or `http://DESKTOP-NAME:8501`.
+Install the [phone app](./mobile/README.md) (Android; experimental). It keeps its
+own encrypted copy of your entries, works offline, and syncs with the PC:
+
+1. Make sure the phone is on the **same Wi-Fi** as the PC, and start the app on
+   the PC.
+2. On the PC, open **Settings**, then **Sync**, and create a pairing code.
+3. On the phone, tap the gear (**Settings**), scan the QR code and tap **Pair with this
+   PC**. Then tap **Pull from PC** to copy your entries.
+
+The sync uses HTTPS with a certificate that the PC makes once (see
+[sync transport](./mobile/sync-transport.md)). The PC pages themselves are only
+for the PC: another device cannot open them in a browser.
 
 **First run only:** if Windows Firewall asks, allow access on **Private
 networks**. If no prompt appears and the phone can't connect, allow the port
 manually (run as Administrator):
 
 ```bat
-netsh advfirewall firewall add rule name="Expense Tracker 8501" dir=in action=allow protocol=TCP localport=8501 profile=private
+netsh advfirewall firewall add rule name="Expense Tracker 8502" dir=in action=allow protocol=TCP localport=8502 profile=private
 ```
 
-**Tip:** give the PC a fixed IP (DHCP reservation in your router) so the URL
-stays the same forever.
+**Tip:** give the PC a fixed IP (DHCP reservation in your router) so the
+address in the pairing stays valid.
 
-> The server must be running on the PC for the phone to connect. Data lives in
+> The app must be running on the PC when the phone syncs. Data lives in
 > `%LOCALAPPDATA%\ExpenseTracker\expense_tracker.db` for the installed app
 > (automatic daily backups are saved to `backups/`). Source installs continue
 > to use `data/`.
 
 ## 🌍 Using the app outside your home network
 
-Three options, in order of simplicity:
-
-1. **Tailscale (recommended, free).** Install Tailscale on the PC and on the
-   phone; both join your private encrypted network. From anywhere, open the
-   app at the PC's tailnet address (e.g. `http://pc-name:8501`) — exactly like
-   being on the home Wi-Fi. Nothing is exposed to the public internet.
-2. **Cloudflare Tunnel (browser only, free).** Run `run_tunnel.bat` after
-   installing `cloudflared` — you get a public `https://…trycloudflare.com`
-   URL that works from any network. ⚠️ The URL is public: set
-   `ALLOW_REGISTRATION=false` first (env var or `.streamlit/secrets.toml`).
-3. **Self-host on a VPS.** `docker compose up -d`, put Caddy (see `Caddyfile`)
-   or nginx in front for HTTPS, set a domain, and optionally point
-   `DATABASE_URL` at a PostgreSQL instance. Disable open registration.
+The phone app works offline everywhere and syncs when you are home again. To sync
+from another network, install [Tailscale](https://tailscale.com/) on the PC and
+on the phone, so that both are in one private encrypted network, and use the
+Tailscale address of the PC for the sync. Do not open port 8502 to the internet.
 
 ---
 
 ## Feature guide
 
-The app is organised into five navigation groups: **Overview**, **Track**,
-**Plan**, **Understand**, and **Household & Data**. Your panel collapse/layout
-choices are saved per account (atomically); if a change cannot be saved, a
-small warning tells you it will reset on reload instead of failing silently.
+The page names below are the ones in the sidebar of the desktop app. This guide was
+first written for the old browser app; where a detail differs,
+[IMPLEMENTATION_STATUS.md](./IMPLEMENTATION_STATUS.md) is right, because it lists
+each action with its evidence.
 
-### Overview — Dashboard
+### Home — overview
 
 - **KPI cards** for the selected period (month / quarter / year / custom): income,
   expenses, saved, net balance, and savings rate — with period-over-period
@@ -322,13 +349,14 @@ small warning tells you it will reset on reload instead of failing silently.
   **Recent activity** (your 5 latest expenses) — all visible even when you
   have no data yet.
 - **One-tap logging**: ☕ Coffee, 🍔 Lunch, and 🚌 Transit buttons log a preset
-  everyday expense in a single click (amounts fixed in EUR, logged under the
-  matching category/subcategory, editable later like any expense).
+  everyday expense in a single click (logged under the matching
+  category/subcategory, editable later like any expense). You can change the
+  buttons and their amounts.
 - **Last 7 days**: a mini sparkline of daily spending right under the KPIs.
 - **Net worth strip**: today's savings balances + portfolio value − total
   debt, so the whole financial picture is one glance away.
 - **Budget alerts & progress bars** for the current month, including the
-  "near limit" (≥ 90 %) and "exceeded" states.
+  "near limit" (≥ 85 %) and "exceeded" states.
 - **🎈 Fun money**: a guilt-free monthly allowance across categories you pick;
   milestone bonuses are added automatically in the month they're earned.
 - **Charts**: spending by category (pie), budget vs actual, top-10 largest
@@ -343,7 +371,7 @@ small warning tells you it will reset on reload instead of failing silently.
 
 ### Track — logging
 
-**Log expense** (`app_pages/log_expense.py`)
+**Log expense** (page **Activity**)
 
 - Multi-currency amounts with subcategories and notes; the EUR base value is
   computed from the current rate table and stored **together with the original
@@ -358,15 +386,14 @@ small warning tells you it will reset on reload instead of failing silently.
   when the rows don't sum to the receipt total (or document confidence is
   low) the page says so and requires an explicit "import anyway"
   confirmation. A saved receipt becomes one atomic multi-item expense group
-  with the source total retained. Images are kept in memory only; a cloud
-  vision fallback exists but stays **off unless you enable it** (Settings →
-  AI).
+  with the source total retained. Images are kept in memory only and are
+  never uploaded to a cloud service.
 - **History editor**: search and filter all expenses, edit any field inline
   (paginated, "Showing X–Y of N"), and trash/restore rows. Deleted rows are
   **soft-deleted** and can be restored; the data is never silently destroyed.
 - Excel export of the expense list (formula-safe, see Security).
 
-**Log income** (`app_pages/log_income.py`)
+**Log income** (page **Income**)
 
 - Income types: **Salary, Hourly, Bonus/Raise, Freelance, Investment, Rental,
   Other**. Hourly entries store hours × rate and compute the total.
@@ -381,7 +408,7 @@ small warning tells you it will reset on reload instead of failing silently.
   dialog — and editing touches only that row.
 - Soft-delete + restore, like expenses.
 
-**Savings** (`app_pages/savings.py`)
+**Savings** (page **Plan**)
 
 - Named goals with a target; log **deposits and withdrawals** (balances are
   computed from the entry history and displayed verbatim — a legacy negative
@@ -441,7 +468,7 @@ Deletions are equally careful: expenses/income/savings are **soft-deleted**
 purchase confirmation, budget rows, device revocation, account deletion)
 require confirmation dialogs. Every change is written to the **audit log**.
 
-**Bank import** (`app_pages/bank_import_view.py`)
+**Bank import** (page **Import**)
 
 - CSV import for **Revolut, N26, Wise, and generic** formats, plus **PDF bank
   statements** (pdfplumber extracts both tables and free text).
@@ -463,7 +490,7 @@ require confirmation dialogs. Every change is written to the **audit log**.
 
 ### Plan — budgets & commitments
 
-**Budgets** (Plan → **Budgets** — its own page, no longer buried in Settings)
+**Budgets** (page **Plan**)
 
 - **Overall monthly budget** entered in your display currency with a live EUR
   preview (stored as the EUR base value), plus a live progress bar of this
@@ -478,7 +505,7 @@ require confirmation dialogs. Every change is written to the **audit log**.
 - Budgets feed the dashboard progress bars, in-app toasts, and optional email
   alerts.
 
-**Recurring expenses** (`app_pages/recurring.py`)
+**Recurring expenses** (page **Plan**)
 
 - Templates with category, subcategory, description, **typical amount and
   currency**, optional **due day**, optional **start month**, notes, and
@@ -499,7 +526,7 @@ require confirmation dialogs. Every change is written to the **audit log**.
   that arrangement persists across sessions too. Moving a template clears a
   subcategory that is not valid for its new category.
 
-**Loans** (`app_pages/loans.py`)
+**Loans** (page **Plan**)
 
 - Principal (any currency), annual interest rate, term in months, start date,
   and payment day.
@@ -530,7 +557,7 @@ require confirmation dialogs. Every change is written to the **audit log**.
 - Email reminders N days before the due day; deleting a loan keeps its payment
   expenses.
 
-**Big purchases** (`app_pages/big_purchases.py`)
+**Big purchases** (page **Plan**)
 
 - Wishlist items with price, expected usage (hours/month), and importance
   (1–5), plotted on a **4-quadrant priority matrix** (Quick wins / Plan & save /
@@ -547,13 +574,13 @@ require confirmation dialogs. Every change is written to the **audit log**.
 - Name, category, price, usage, importance, and notes are editable; deleting a
   wishlist row never touches the expense logged at purchase time.
 
-**Travel budget** (`app_pages/travel.py`)
+**Travel budget** (page **Travel**)
 
 - A yearly allowance (custom amount per year) with a category pool for flights,
   hotels, and vacation spending; Month/Quarter/Year/Custom filters prorate the
   allowance by covered calendar days and report on-pace/over-budget status.
 
-**Portfolio** (`app_pages/portfolio.py`)
+**Portfolio** (page **Wealth**)
 
 - Track stocks/ETFs by symbol with quantity, currency, and cost basis. The
   page leads with Generic and IBKR CSV import: preview rows before commit,
@@ -572,7 +599,7 @@ require confirmation dialogs. Every change is written to the **audit log**.
 
 ### Understand — analysis
 
-**Forecast** (`app_pages/forecast.py`)
+**Forecast** (page **Insights**)
 
 - Projects this month's total spending with three methods: period average,
   last-7-days burn rate, or the **ETS machine-learning forecast** (see ML
@@ -580,7 +607,7 @@ require confirmation dialogs. Every change is written to the **audit log**.
 - Salary-cycle awareness: spending between paychecks is scaled to the salary
   period.
 
-**Insights** (`app_pages/insights_view.py`)
+**Insights** (page **Insights**)
 
 - Month-over-month comparisons, top merchants, no-spend days, savings
   projection, raise/bonus highlights, subscription detection, anomaly scan,
@@ -589,7 +616,7 @@ require confirmation dialogs. Every change is written to the **audit log**.
 - With an AI provider configured, an optional **"In short"** narrative
   summarizes the month in plain language on top of the cards.
 
-**Ask your data** (`app_pages/ask.py`)
+**Ask your data** (page **Ask**)
 
 - A chat with your own finances, powered by the same AI assistant: ask
   "how much did I spend this month?", "what was my biggest category?", or
@@ -609,7 +636,7 @@ require confirmation dialogs. Every change is written to the **audit log**.
 
 ### Household & Data
 
-**Household** (`app_pages/household.py`)
+**Household** (page **Household**)
 
 - Create a household with a **shareable invite code** (always visible with a
   copy block after creation, plus a **Regenerate** button to revoke a leaked
@@ -631,7 +658,7 @@ phone sync. Budgets and fun money live on their own pages (see above).
 
 ### Gamification & fun money
 
-**Rewards & badges** (Play → **Rewards** — its own page)
+**Rewards & badges** (page **Rewards**)
 
 - **Fun money**: allowance and the fun-category pool are edited right on the
   page (no more digging through Settings), with this month's spend progress and
@@ -682,7 +709,7 @@ phone sync. Budgets and fun money live on their own pages (see above).
 ### Notifications & email alerts
 
 - **Budget alerts**: toast (and optional email) when a category budget is
-  ≥ 90 % used or exceeded.
+  ≥ 85 % used or exceeded.
 - **Bill reminders**: email N days before a recurring bill's due day (N is a
   setting, default 2); templates without a due day use the old "on/after the
   25th" fallback.
@@ -716,6 +743,16 @@ phone sync. Budgets and fun money live on their own pages (see above).
 - **Off-site backups**: Settings → Data can push the encrypted database to a
   **private GitHub repository** automatically (once a day) or on demand — see
   [Backing up to GitHub](#-backing-up-to-github-free).
+
+**Restoring a local backup:**
+
+1. Close the app. Copy the whole data folder to a safe place: `data\` for a
+   checkout, `%LOCALAPPDATA%\ExpenseTracker` for the installed app.
+2. In the data folder, delete `expense_tracker.db` and, if they exist,
+   `expense_tracker.db-wal` and `expense_tracker.db-shm`. An old `-wal` file
+   next to a restored database damages it.
+3. Copy the file you want from `backups\` into the data folder, name it
+   `expense_tracker.db`, and start the app. Do not change `.secret_key`.
 
 ### ☁️ Backing up to GitHub (free)
 
@@ -861,10 +898,12 @@ app with a one-time code (Settings → Sync) and accepts device changes with
 conflict detection: records edited on both sides since the last sync are
 parked in Settings → Sync for manual resolution (keep device / keep server).
 
-The Sync v3 protocol is security-hardened:
+The Sync v4 protocol is security-hardened:
 
-- every change is validated against **per-table field schemas** (unknown
-  fields, protected fields, wrong types, and oversized strings are rejected);
+- every change is validated against **per-table field schemas** (protected
+  fields, wrong types, and oversized strings are rejected); fields from a later
+  app version are stored separately and returned unchanged, and never reach a
+  database column;
   creates carrying a derived `*_eur` value without its base amount are
   rejected outright — the server always computes EUR values itself;
 - the sync cursor is the device's **server-recorded last-sync time** — a
@@ -878,21 +917,21 @@ The Sync v3 protocol is security-hardened:
   SHA-256-hashed, expire after 90 days, and are refreshed by use.
 
 The syncable tables are expenses, income, savings, term-deposit accounts,
-loans, holdings, and recurring templates. Budgets remain server-owned because
+loans, holdings, recurring templates, trips, and custom dashboards. Budgets remain server-owned because
 their integer identifiers are not safe for offline client creation. Every
 sync-originated create/update is written to the **audit log** (marked "via
 sync"). A standalone offline-first Expo/React Native phone app (under
 `mobile/`) uses this contract. It stores its local ledger encrypted, supports
 offline edits, and syncs in the foreground when paired and unlocked; it is not
-a second desktop database.
+a second desktop database. To build and run it, see
+[mobile/README.md](./mobile/README.md).
 
 ### Receipt OCR setup
 
 The packaged/default path is RapidOCR with the small PP-OCRv6 model. If the
 typed local fallback is needed, the receipt review identifies the fallback
-engine. Receipt images stay on the server PC and no cloud upload path is
-enabled by default; the separate cloud OCR opt-in remains explicit in AI
-settings. OvisOCR2 remains a loopback adapter for internal/benchmark use and
+engine. Receipt images stay on the server PC; there is no cloud upload path.
+OvisOCR2 remains a loopback adapter for internal/benchmark use and
 is not selectable in the receipt UI.
 
 ### 🤖 AI assistant access (OpenClaw / MCP)
@@ -938,8 +977,8 @@ Notes:
 
 - The server targets one account: `EXPENSE_TRACKER_MCP_USERNAME`, or the
   first-created account when unset.
-- Writes bump the shared cache revision, so open browser sessions pick them
-  up on their next refresh; every write lands in the audit log with its
+- Writes bump the shared cache revision, so the open app picks them
+  up on its next refresh; every write lands in the audit log with its
   MCP origin.
 - Stdio mode (the default, and the OpenClaw setup above) trusts the local
   machine only. An optional HTTP mode (`python mcp_server.py --http`, port
@@ -955,19 +994,23 @@ Every model runs **on the server** (the phone only renders results), so they
 work identically on any device, including budget Android phones. All models
 are local to your data, degrade gracefully, and never block the UI.
 
-### 1. Next-month spending forecast (ETS / Holt-Winters)
+### 1. Next-month spending forecast (tested candidates, ETS)
 
 - **What it does:** predicts next month's total spending (and per-category
   totals) from your own expense history.
-- **Algorithm:** `statsmodels` Exponential Smoothing with an additive trend
-  (`ExponentialSmoothing(..., trend="add")`), fitted to your monthly EUR
-  totals.
+- **Algorithm:** the app compares simple candidates on your own past months:
+  last month, 3-month mean, 6-month mean, weighted average (EWMA), ETS
+  (`statsmodels` Exponential Smoothing with an additive trend), and a version
+  that uses your recurring bills. Last month is the baseline. Another candidate
+  wins only if its mean absolute error (MAE) is at least 5 % lower, over at
+  least 3 test months. The totals per category always use ETS.
 - **Data rules:** it requires **6 elapsed calendar months** of history, and
   the months must be **contiguous** — a missing month means the model refuses
   to guess instead of interpolating spending that never happened (sparse
   multi-year purchases do *not* become artificial continuous spending).
-- **Intervals:** the forecast is reported with a ±2 standard-deviation band
-  from the model's residuals.
+- **Intervals:** ETS reports a band from its residuals. The other candidates
+  use ±1.28 × MAE (about 80 %, and never less than ±10 %), or ±20 % with fewer
+  than 3 test months.
 - **Fallback:** with too little or gappy history, the page uses the period
   average or the 7-day burn rate instead, and labels the result accordingly.
 
@@ -976,8 +1019,10 @@ are local to your data, degrade gracefully, and never block the UI.
 - **What it does:** flags unusual transactions for review on the Insights
   page.
 - **Algorithm:** scikit-learn `IsolationForest` (contamination 5 %, fixed
-  random seed for reproducibility) over features derived from each expense:
-  EUR amount, day of week, month, and category.
+  random seed for reproducibility) over standardized features of each expense:
+  the EUR amount and its ratio to your usual amounts (overall, in the category,
+  at the merchant), how often and how recently you used the merchant, and the
+  date.
 - **Explanation:** each flagged row is annotated with how many times larger it
   is than the **median amount of its own category** (e.g. "6.2× your usual
   groceries"), so the flag is explainable rather than a black box.
@@ -987,25 +1032,26 @@ are local to your data, degrade gracefully, and never block the UI.
 
 - **What it does:** suggests a category for a merchant description in bank
   import and receipt OCR, learned **from your own labelled expenses only**.
-- **Algorithm:** TF-IDF character features (word and 2-word n-grams) fed to a
-  multinomial Logistic Regression.
+- **Algorithm:** TF-IDF features (words, 2-word groups, and groups of 3 to 5
+  characters) fed to a multinomial Logistic Regression.
 - **Training:** on demand, from your expense descriptions and the categories
   you (or the app) assigned. It needs at least 10 rows across at least 2
   categories; below that it stays silent and the keyword map is used.
 - **Per-user isolation:** one model per account — training data never leaks
   between users.
 - **Freshness:** the model is cached per
-  `(user, model version, dataset fingerprint)`. **Any correction, addition, or
-  deletion of an expense changes the fingerprint and retrains the model
-  immediately**, so it never serves stale suggestions after you fix a wrong
-  category. Account deletion clears the cache.
+  `(user, model version, dataset fingerprint)`. Any correction, addition, or
+  deletion of an expense changes the fingerprint and trains a new candidate.
+  The active version keeps the expenses it was trained on in the database, so it
+  gives the same suggestions until you activate another version. Account deletion
+  clears the cache. A version activated before this was added can need one more
+  activation of the newest candidate.
 - **Precedence:** classifier → keyword map → manual review. You always see and
   can change the suggestion before anything is saved.
 - **Telemetry (measurement-first):** every suggestion records its source
   (classifier/keywords), confidence, model version, normalized merchant, and
-  whether you accepted or corrected it — the basis for measuring correction
-  rate and deciding when the model is good enough to extend (subcategory
-  prediction, character n-grams, higher training floor).
+  whether you accepted or corrected it — the basis for measuring the
+  correction rate.
 
 ### Model versions you control (Settings → ML)
 
@@ -1020,8 +1066,8 @@ ML tab shows exactly one of these states:
   **Discard**. Training never activates anything by itself.
 - **Active**: the live version with its metrics; if your data changed since
   it was trained, the tab says so ("your data changed since training"). A new
-  automatic training run registers a **new candidate** — the active model
-  keeps serving until you switch. **Deactivate** turns suggestions off
+  automatic training run registers a **new candidate**. Until you activate it,
+  the active version keeps giving suggestions. **Deactivate** turns suggestions off
   without deleting anything; **Discard** removes one non-active candidate
   only. Every activate/deactivate/discard is audited.
 
@@ -1077,7 +1123,7 @@ silently interpreted as a 1:1 conversion.
 
 - **The whole database is encrypted at rest** (SQLCipher 4, AES-256). The key
   is derived from the master secret in `data/.secret_key` (or
-  `EXPENSE_TRACKER_DB_KEY` / the `encryption_key` Streamlit secret). An
+  `EXPENSE_TRACKER_DB_KEY`). An
   existing plaintext database is migrated automatically on first start, with
   verification and crash-safe rollback. **Back up `data/.secret_key`
   separately** — without it the database, the backups, the SMTP password, and
@@ -1088,22 +1134,18 @@ silently interpreted as a 1:1 conversion.
   with the same master key (and none of them are ever included in exports).
 - **Backups are ciphertext** — local `data/backups/` files and GitHub uploads
   contain no readable data, and the key is never included.
-- LAN traffic is plain HTTP by default (suitable for a trusted home network).
-  For encrypted traffic, set `EXPENSE_TRACKER_TLS=1` — the launchers generate
-  a self-signed certificate and serve the app and the sync API over HTTPS.
-  (The certificate is self-signed, so trust it once on each device; when you
-  later host publicly, terminate TLS with a real certificate at the reverse
-  proxy instead.)
+- The phone sync uses HTTPS. The pairing QR code holds the fingerprint of the
+  PC's self-signed certificate, and the phone accepts no other certificate.
+- The desktop pages are served only on `127.0.0.1`, so no other device can open
+  them. Only the sync API (port 8502) is reachable on your network.
 - SMTP STARTTLS verifies the mail server's certificate and hostname by default.
 - Device tokens are stored hashed (SHA-256), expire after 90 days without use,
   and pairing codes are single-use, 10-minute, rate-limited (5 tries / 10 min).
 - Spreadsheet exports escape formula-like cells (=, +, -, @) so user-entered
   text can't execute when the file is opened.
-- Anyone on your network can create an account while registration is open.
-  When hosting publicly, set `ALLOW_REGISTRATION=false` (env var or
-  `st.secrets`) — the Docker Compose default is already `false`, and the
-  Streamlit port is bound to loopback with Caddy as the only public endpoint.
-- Login attempts are throttled (5 per minute per client).
+- Anyone who can use the app on this PC can create an account while registration
+  is open. Set the environment variable `ALLOW_REGISTRATION=false` to close it.
+- Login attempts are throttled (5 per minute for each username).
 - The sync API is schema-validated and conflict-protected (see the sync
   section above).
 
@@ -1111,54 +1153,45 @@ silently interpreted as a 1:1 conversion.
 
 | Variable | Meaning | Default |
 |---|---|---|
-| `ALLOW_REGISTRATION` | `false` hides the create-account tab | `true` (app) / `false` (Docker) |
+| `ALLOW_REGISTRATION` | `false` hides the create-account tab | `true` |
 | `DATABASE_URL` | SQLAlchemy URL (e.g. PostgreSQL) | SQLite `data/expense_tracker.db` |
 | `DB_PATH` / `BACKUP_DIR` | SQLite file / backup location overrides (used by tests) | `data/…` |
 | `EXPENSE_TRACKER_DB_KEY` | Master secret override (64 hex chars, a base64 key, or a passphrase — hashed) | `data/.secret_key` |
 | `EXPENSE_TRACKER_NO_ENCRYPT` | `1` disables SQLCipher (escape hatch; encryption is the default) | unset (encrypted) |
 | `EXPENSE_TRACKER_MCP_USERNAME` | Account the MCP server reads/writes | first-created account |
-| `EXPENSE_TRACKER_TLS` | `1` serves the app/API over HTTPS (self-signed cert) and advertises `https://` LAN URLs | unset (plain HTTP) |
-| `STREAMLIT_SERVER_PORT` | Streamlit port | 8501 |
+| `EXPENSE_TRACKER_TLS` | `0` serves the phone sync API over plain HTTP | unset (HTTPS) |
+| `EXPENSE_TRACKER_DATA_DIR` | Folder for the database, key, certificates, backups and models | `data/` from source; `%LOCALAPPDATA%\ExpenseTracker` for the installed app |
+| `EXPENSE_TRACKER_API_PORT` | Port of the phone sync API (older name: `EXPENSE_TRACKER_SYNC_PORT`) | 8502 |
 
 ## Project structure
 
 ```
-app.py                  # entry: auth/onboarding gates, sidebar, alerts, nav
-auth.py                 # login/registration (throttled), password hashing
-onboarding.py           # 2-step first-run wizard
-db.py                   # SQLAlchemy models, migrations, CRUD, backups, devices
-queries.py              # cached readers keyed by a shared DB revision
-utils.py                # currency engine, formatting, categories, CSS, helpers
-finance.py              # loan amortization + portfolio math (pure, tested)
-services/               # canonical money commands (atomic, audited):
-                        #   commands.py — savings/loans/income/receipts,
-                        #   purchase_commands.py — wishlist buy/refund/funding
-ai/                     # assistant stack: router, orchestrator loop,
-                        #   providers (llama.cpp / OpenAI-compatible / Anthropic),
-                        #   safety sanitizer, chart-spec validation
-ingestion/receipt/      # OCR document model + line-item extraction + reconcile
-ml/                     # model registry (ModelInfo) + evaluation helpers
-market_data.py          # Yahoo/Stooq price fetching + background refresh
-rates.py                # live exchange-rate refresh (frankfurter / er-api)
-forecasting.py          # ML: ETS forecast, anomalies, categorizer, KMeans, ...
-insights.py             # Insights page renderer
+auth.py                 # accounts, passwords, login throttle
+desktop_ui/             # desktop app: React pages, unit and browser tests
+server/desktop/         # its local API (sessions, CSRF, one module per page)
+launcher.py             # starts the desktop app and the sync API
+mobile/                 # phone app (Expo/React Native) and its shared core
+api.py, sync_core.py    # phone sync API (port 8502) and sync protocol v4
+protocol/               # API contracts and golden files shared by PC and phone
+services/               # all writes and shared reads (atomic, audited)
+domain/                 # money, periods, categories, validation, API errors
+infra/, ui/             # export helpers; money and date formatting
+db.py                   # models, migrations, backups
+crypto.py               # master key: SQLCipher key + Fernet field encryption
+finance.py              # loan amortization + portfolio math
+forecasting.py, ml/     # forecast, anomalies, categorizer; model versions
+ai/, llm.py             # assistant: router, providers, safety, charts
 gamification.py         # milestones, streaks, badges, fun-money rewards
 notifications.py        # email alerts/reminders/weekly summary
-ocr.py                  # Tesseract receipt pipeline (amount/merchant/category)
-pdf_import.py           # PDF bank-statement extraction
-bank_import.py          # CSV import + review + dedupe
-sync_core.py            # sync protocol: schemas, cursor, atomic apply, snapshot
-api.py                  # FastAPI sync API (port 8502), pairing, rate limits
-crypto.py               # master key: SQLCipher DB key + Fernet field encryption
-llm.py                  # optional LLM: local Gemma (llama.cpp) or API key
-models/                 # optional local Gemma GGUF files (ignored)
-mcp_server.py           # MCP server for OpenClaw / AI assistants (stdio or HTTP)
+ingestion/, ocr.py      # receipt OCR (RapidOCR, Tesseract as fallback)
+pdf_import.py           # PDF bank statements (CSV: services/)
+market_data.py, rates.py       # price and exchange-rate refresh
+mcp_server.py           # MCP server for AI assistants (stdio or local HTTP)
 github_backup.py        # encrypted backups to GitHub + restore CLI
-make_cert.py            # one-shot self-signed certificate generator
-run_server.bat/.ps1     # HTTPS launchers (cert + app + API)
-compose.yaml/Caddyfile  # secure Docker deployment
-app_pages/*.py          # UI pages (Budgets, Rewards & badges, Ask your data, …)
-tests/                  # 1,000+ pytest regression/AppTest checks
+make_cert.py            # self-signed certificate generator
+run_server.bat/.ps1     # start the desktop app + sync API from source
+build_exe.bat, ExpenseTracker.spec, installer.iss  # Windows package
+tests/, tools/          # Python tests; golden-file and test helpers
 ```
 
 ## Running tests
@@ -1166,12 +1199,31 @@ tests/                  # 1,000+ pytest regression/AppTest checks
 ```bat
 .venv\Scripts\python.exe -m pip install -r requirements-dev.txt
 .venv\Scripts\python.exe -m pytest tests -q
+
+:: desktop app
+cd desktop_ui
+npm ci
+npm run typecheck
+npm run test
+npm run build
+npx playwright install chromium
+npm run e2e
+
+:: phone app (types and shared core, no device)
+cd ..\mobile
+npm ci
+npm run test
 ```
+
+The browser tests use the Python in `.venv`; set `E2E_PYTHON` to use another
+one. Use Node 26.7.0 as CI does: with Node 22 one phone test differs in the last
+digit. The latest results are in
+[IMPLEMENTATION_STATUS.md](./IMPLEMENTATION_STATUS.md).
 
 Run pytest scoped to the `tests` directory — a bare `pytest` from the repo
 root fails on sandbox/temp directories.
 
-The suite (1,000+ checks) covers the currency engine, the canonical savings/
+The Python suite (2,400+ checks) covers the currency engine, the canonical savings/
 loan/purchase money commands (posted balances, daily accrual with monthly
 posting, early-withdrawal policy, atomic multi-item receipt saves), loan
 amortization edge cases (including interest booked when payments are applied
@@ -1185,42 +1237,18 @@ providers), portfolio snapshots, budget scoping, entry editing (including the
 formula-injection safety, cache invalidation, gamification achievements,
 database encryption (creation, plaintext→ciphertext migration, wrong keys,
 encrypted backups), GitHub backups (chunking, checksums, retention, error
-paths — with mocked HTTP), the MCP tools, the optional LLM layer, plus
-Streamlit AppTest smoke tests that run every page. Tests use a throwaway
+paths — with mocked HTTP), the MCP tools, and the optional LLM
+layer. Tests use a throwaway
 database and never touch `data/expense_tracker.db`.
-
-## Hosting later (VPS / server)
-
-The data layer is SQLAlchemy, so SQLite → PostgreSQL is configuration, not code:
-
-```bash
-docker compose up -d --build        # SQLite in a named volume; app on loopback,
-                                    # Caddy is the only public endpoint
-```
-
-```bash
-# or with PostgreSQL:
-export DATABASE_URL=postgresql+psycopg2://user:pass@host:5432/expenses
-export ALLOW_REGISTRATION=false
-pip install psycopg2-binary
-streamlit run app.py --server.address 0.0.0.0
-```
-
-For a public deployment, terminate HTTPS with a reverse proxy (Caddy, nginx,
-Cloudflare Tunnel) and disable open registration as above.
 
 ## Roadmap
 
-- **Standalone phone app** — offline-first React Native companion
-  (`mobile/`), parity-tested against golden fixtures; optional PC sync via
-  the existing API or Tailscale. The old PWA idea is superseded.
-- **ML upgrades, measurement-first** — the suggestion telemetry collected
-  today will drive: subcategory prediction, character n-grams, a higher
-  training floor, ETS backtesting against seasonal-naive baselines, and
-  explainable median/MAD anomaly rules before IsolationForest.
-- **OCR upgrade (optional)** — benchmark Tesseract against the small
-  `latin_PP-OCRv5_mobile_rec` model (supports Serbian and other Latin-script
-  languages); PP-Structure for table-heavy PDFs only where parsing fails.
+Active work is tracked in Linear, not here. The next steps are:
+
+- **Windows package** — a test of the installer (NJO-17).
+- **Phone app** — a test on a physical phone (NJO-18).
+- **OCR** — an optional document model must first pass the
+  [receipt benchmark](./reports/ocr-model-evaluation.md).
 - **LLM ideas (the engine is in place)** — anomaly explanations in words and
   OCR/bank-import merchant & category normalization when the trained
   classifier is unsure. Insights/MCP narratives and the ask-your-data chat
@@ -1242,8 +1270,8 @@ monthly interest posting plus an explicit early-withdrawal policy; term
 deposits nested under goals with end-of-term payout; funding-linked atomic
 wishlist buy/refund; loan archive/reopen; a hardened AI assistant (router +
 orchestrator, three provider kinds, output sanitizer boundary, validated
-charts, clarifying questions); receipt line-item review with reconciliation
-and an opt-in-only cloud fallback; and explicit ML candidate/active model
+charts, clarifying questions); receipt line-item review with reconciliation;
+and explicit ML candidate/active model
 states with audited activation.
 
 Also shipped for v1.0: reversible agent mutations (undo/redo/confirm cards,
@@ -1253,9 +1281,26 @@ trip planner, recurring income templates, the Gemini provider, household
 owner administration with per-area sharing preferences, the user-editable
 effective taxonomy across every surface, and the unified UI kit.
 
+## Documentation map
+
+| Question | Document |
+|---|---|
+| Install, start, use, test | this README |
+| Rules that never change | [AGENTS.md](./AGENTS.md) |
+| Why it is built this way | [DECISIONS.md](./DECISIONS.md) |
+| What works, with evidence, and what is open | [IMPLEMENTATION_STATUS.md](./IMPLEMENTATION_STATUS.md) |
+| Active tasks | the "Expense Tracker" project in Linear (`NJO-` numbers) |
+| Phone app and sync rules | [mobile/README.md](./mobile/README.md), [mobile/sync-transport.md](./mobile/sync-transport.md) |
+| Code guide for AI agents | [agent instructions/README.md](./agent%20instructions/README.md) |
+
+These files are kept as history and are not updated: [STATE.md](./STATE.md)
+(work log to October 2026), [plan.md](./plan.md) (improvement items 12 to 27),
+[research.md](./research.md), [PROMPT.md](./PROMPT.md), `.zcode/plans/`, `qa/`,
+and [reports/](./reports/ocr-model-evaluation.md).
+
 ## Agent Knowledge System
 
-Future AI agents (and subagents) start at [`agent instructions/README.md`](./agent%20instructions/README.md) — the coordinator router for 19 domain docs (8 subsystems + 4 architecture docs) that map the codebase, dependency graph, execution flows, and invariants (G1–G13). See [`agent instructions/`](./agent%20instructions/) for shell/auth, persistence/crypto/caching, currency/taxonomy, ledger/recurring/audit, planning/wealth, ingestion, intelligence, and connectivity surfaces.
+AI agents start at [`agent instructions/README.md`](./agent%20instructions/README.md) — the coordinator router for 19 domain docs (8 subsystems + 4 architecture docs) that map the codebase, dependency graph, execution flows, and invariants (G1–G13, without G11). See [`agent instructions/`](./agent%20instructions/) for shell/auth, persistence/crypto/caching, currency/taxonomy, ledger/recurring/audit, planning/wealth, ingestion, intelligence, and connectivity surfaces.
 
 ## QA Bug Map
 

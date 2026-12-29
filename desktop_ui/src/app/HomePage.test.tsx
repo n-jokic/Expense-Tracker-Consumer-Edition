@@ -1,0 +1,169 @@
+import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { MemoryRouter } from 'react-router-dom';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { ApiClient, HomeOverview, HomePresets } from '../api/client';
+import { HomePage } from './HomePage';
+import { todayIso } from './planActions';
+
+afterEach(cleanup);
+
+const period = { start: '2026-09-01', end_exclusive: '2026-10-01' };
+const overview: HomeOverview = {
+  period, income_eur: 200, previous_income_eur: 100, expenses_eur: 40, previous_expenses_eur: 80,
+  saved_eur: 50, after_funding_eur: 110, savings_rate_pct: 25, fixed_costs_eur: 1200, bill_count: 2,
+  debt_eur: 900, debt_free_date: '2028-03-10', net_worth_eur: -300,
+  upcoming_bills: [{ id: 'b1', due: '2026-09-28', name: 'Rent', amount_eur: 100 }],
+  allocation: { unallocated_eur: 10, received_eur: 100, spent_eur: 60, allocated_eur: 30 },
+  month_plan: { budgets_eur: 80, spent_eur: 40, reserve_eur: 100, unpaid_bills: 1 },
+  fun_money: { spent_eur: 5, allowance_eur: 25, bonus_eur: 5 },
+  panels: [
+    { id: 'c1', title: 'By category', visualization: 'pie', rows: [{ label: 'Food', amount_eur: 40 }] },
+    { id: 'c2', title: 'By month', visualization: 'line', rows: [] },
+  ],
+  panels_revision: 'pr', in_household: true, intelligence: 'Local Gemma ready · forecast ready',
+};
+const presets: HomePresets = {
+  presets: [{ id: 'coffee', label: 'Coffee', amount: 2.5, currency: 'EUR', category: 'Dining Out', subcategory: '', description: 'Coffee' }],
+  revision: 'r1', categories: { 'Dining Out': ['Work Lunch'], Travel: [] }, currencies: ['EUR', 'RSD'],
+};
+const ok = { changed: true, revision: 1, affected_ids: [], undo_token: null, message: 'Done.' };
+
+function setup(overrides: Partial<Record<keyof ApiClient, ReturnType<typeof vi.fn>>> = {}) {
+  const client = {
+    home: vi.fn().mockResolvedValue({
+      period, kpis: [{ key: 'income', value: 200 }, { key: 'expenditure', value: 40 }],
+      attention_items: [], recent_activity: [],
+    }),
+    homeOverview: vi.fn().mockResolvedValue(overview),
+    homeLayout: vi.fn().mockResolvedValue({ folded: [], revision: 'l1' }),
+    homePresets: vi.fn().mockResolvedValue(presets),
+    homeCharts: vi.fn().mockRejectedValue(new Error('no charts in this test')),
+    logPreset: vi.fn().mockResolvedValue({ ...ok, message: 'Coffee logged.' }),
+    savePresets: vi.fn().mockResolvedValue(ok),
+    ...overrides,
+  };
+  render(<MemoryRouter><HomePage client={client as unknown as ApiClient} live csrfToken="csrf" /></MemoryRouter>);
+  return client;
+}
+
+describe('HomePage', () => {
+  it('shows the numbers of the legacy dashboard', async () => {
+    setup();
+    expect(await screen.findByText('+100% vs previous period')).toBeInTheDocument();
+    expect(screen.getByText('-50% vs previous period')).toBeInTheDocument();
+    for (const text of ['25.0% of income', '€1,200.00', 'Debt-free by 2028-03', '-€300.00', 'Rent',
+      'Received €100.00 − spent €60.00 − allocated €30.00 = unallocated €10.00',
+      '€40.00 of €80.00 spent · bills still to pay €100.00 (1)',
+      'Fun money €5.00 of €25.00 · incl. +€5.00 milestone bonus']) {
+      expect(screen.getByText(text)).toBeInTheDocument();
+    }
+    expect(screen.getByRole('link', { name: 'Where does my money go?' }))
+      .toHaveAttribute('href', '/ask?ask=Where%20does%20my%20money%20go%3F');
+  });
+
+  it('loads every number and chart for the chosen period', async () => {
+    const client = setup();
+    await screen.findByText('Upcoming bills');
+    fireEvent.change(screen.getByLabelText('Period type'), { target: { value: 'quarter' } });
+    fireEvent.change(screen.getByLabelText('Year'), { target: { value: '2025' } });
+    fireEvent.change(screen.getByLabelText('Quarter'), { target: { value: '4' } });
+    await waitFor(() => expect(client.homeCharts).toHaveBeenLastCalledWith('2025-Q4'));
+    expect(client.home).toHaveBeenLastCalledWith('2025-Q4');
+    expect(client.homeOverview).toHaveBeenLastCalledWith('2025-Q4');
+    fireEvent.change(screen.getByLabelText('Period type'), { target: { value: 'custom' } });
+    fireEvent.change(screen.getByLabelText('From'), { target: { value: '2020-01-05' } });
+    await waitFor(() => expect(client.home).toHaveBeenLastCalledWith(`2020-01-05..${todayIso()}`));
+    const calls = client.home.mock.calls.length;
+    fireEvent.change(screen.getByLabelText('Through'), { target: { value: '2019-01-01' } });
+    expect(screen.getByRole('alert', { name: '' })).toBeInTheDocument();
+    expect(client.home.mock.calls.length).toBe(calls);
+  });
+
+  it('sends no custom period while a year is typed, or over 50 years', async () => {
+    const client = setup();
+    await screen.findByText('Upcoming bills');
+    fireEvent.change(screen.getByLabelText('Period type'), { target: { value: 'custom' } });
+    const calls = client.home.mock.calls.length;
+    for (const typed of ['0002-01-05', '0020-01-05', '0202-01-05']) {
+      fireEvent.change(screen.getByLabelText('From'), { target: { value: typed } });
+      expect(screen.queryByText(/A period/)).not.toBeInTheDocument();
+    }
+    fireEvent.change(screen.getByLabelText('From'), { target: { value: '1950-01-05' } });
+    expect(screen.getByText('A period can last at most 50 years.')).toBeInTheDocument();
+    expect(client.home.mock.calls.length).toBe(calls);
+    fireEvent.change(screen.getByLabelText('From'), { target: { value: '2025-01-05' } });
+    await waitFor(() => expect(client.home).toHaveBeenLastCalledWith(`2025-01-05..${todayIso()}`));
+  });
+
+  it('folds a part without loading the numbers again', async () => {
+    const homeLayout = vi.fn().mockResolvedValueOnce({ folded: ['custom_c1'], revision: 'l1' })
+      .mockResolvedValue({ folded: ['custom_c1', 'dash_recent'], revision: 'l2' });
+    const foldHomePart = vi.fn().mockResolvedValue(ok);
+    const client = setup({ homeLayout, foldHomePart });
+    expect(await screen.findByText('Local Gemma ready · forecast ready')).toBeInTheDocument();
+    const chart = screen.getByRole('region', { name: 'By category' });
+    expect(within(chart).queryByRole('img')).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Show By category' })).toHaveAttribute('aria-expanded', 'false');
+
+    expect(screen.getByText('No expenses in this period.')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Fold Recent activity' }));
+    await waitFor(() => expect(screen.queryByText('No expenses in this period.')).not.toBeInTheDocument());
+    expect(foldHomePart).toHaveBeenCalledWith('dash_recent', true, 'csrf', 'l1', expect.any(String));
+    expect(client.homeOverview).toHaveBeenCalledTimes(1);
+
+    fireEvent.click(screen.getByRole('button', { name: 'Show Recent activity' }));
+    await waitFor(() => expect(foldHomePart).toHaveBeenLastCalledWith('dash_recent', false, 'csrf', 'l2', expect.any(String)));
+  });
+
+  it('switches to the household and back', async () => {
+    const homeHousehold = vi.fn().mockResolvedValue({
+      period, spending_eur: 75, member_count: 2,
+      category_totals: [{ category: 'Travel', amount_eur: 75 }], top_expenses: [],
+    });
+    setup({ homeHousehold });
+    fireEvent.click(await screen.findByRole('button', { name: 'Household' }));
+    expect(await screen.findByText('Household spending')).toBeInTheDocument();
+    expect(screen.queryByText('Net worth')).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'My data' }));
+    expect(await screen.findByText('Net worth')).toBeInTheDocument();
+  });
+
+  it('logs with one tap, or once with another amount', async () => {
+    const client = setup();
+    fireEvent.click(await screen.findByRole('button', { name: 'Coffee · 2.50 EUR' }));
+    await waitFor(() => expect(client.logPreset).toHaveBeenCalledWith('coffee', undefined, 'csrf', expect.any(String)));
+    expect(await screen.findByText('Coffee logged.')).toBeInTheDocument();
+    await waitFor(() => expect(client.home).toHaveBeenCalledTimes(2));
+    fireEvent.click(screen.getByRole('button', { name: 'Change the amount of Coffee once' }));
+    fireEvent.change(screen.getByLabelText('Coffee (EUR)'), { target: { value: '4.2' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Log it' }));
+    await waitFor(() => expect(client.logPreset).toHaveBeenLastCalledWith('coffee', 4.2, 'csrf', expect.any(String)));
+    expect(client.savePresets).not.toHaveBeenCalled();
+  });
+
+  it('edits the buttons', async () => {
+    const client = setup();
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit buttons' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Add button' }));
+    const added = within(screen.getByRole('group', { name: 'Button 2' }));
+    fireEvent.change(added.getByLabelText('Label'), { target: { value: 'Bus' } });
+    fireEvent.change(added.getByLabelText('Category'), { target: { value: 'Travel' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Remove button 1' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save buttons' }));
+    await waitFor(() => expect(client.savePresets).toHaveBeenCalledWith(
+      [expect.objectContaining({ label: 'Bus', category: 'Travel', description: 'Bus' })], 'csrf', 'r1', expect.any(String)));
+  });
+
+  it('moves and removes saved charts', async () => {
+    const moveHomePanel = vi.fn().mockResolvedValue(ok);
+    const deleteHomePanel = vi.fn().mockResolvedValue(ok);
+    setup({ moveHomePanel, deleteHomePanel });
+    expect(await screen.findByRole('img', { name: 'By category: Food €40.00' })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Move By category up' })).toBeDisabled();
+    fireEvent.click(screen.getByRole('button', { name: 'Move By month up' }));
+    await waitFor(() => expect(moveHomePanel).toHaveBeenCalledWith('c2', 'up', 'csrf', 'pr', expect.any(String)));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Remove By category' })).toBeEnabled());
+    fireEvent.click(screen.getByRole('button', { name: 'Remove By category' }));
+    await waitFor(() => expect(deleteHomePanel).toHaveBeenCalledWith('c1', 'csrf', 'pr', expect.any(String)));
+  });
+});

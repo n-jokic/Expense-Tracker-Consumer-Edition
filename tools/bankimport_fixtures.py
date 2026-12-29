@@ -17,7 +17,8 @@ os.environ.setdefault('EXPENSE_TRACKER_DATA_DIR',
                       str(ROOT / 'data' / '_golden_tmp' / 'bi_probe'))
 (ROOT / 'data' / '_golden_tmp' / 'bi_probe').mkdir(parents=True, exist_ok=True)
 
-from bank_import import categorize_expense, detect_bank_format
+from services.bank_import_commands import (categorize_expense,
+                                           detect_bank_format)
 
 OUT = ROOT / 'protocol' / 'golden' / 'bankimport.json'
 

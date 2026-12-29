@@ -74,15 +74,7 @@ def _principal_left(uid, goal):
 
 
 def _audit_actions(uid, action, table="savings_goal"):
-    import queries as q
-    # Outside a Streamlit runtime, queries.db_version() falls back to a
-    # session-local counter that commands' _bump() never advances, so the
-    # ttl-cached _audit reader can serve stale frames mid-test.
-    try:
-        q._audit.clear()
-    except Exception:
-        pass
-    adf = q.audit(user_id=uid)
+    adf = db.get_audit_log(uid)
     if adf.empty:
         return []
     m = adf[(adf["action"] == action) & (adf["table_name"] == table)]
@@ -162,3 +154,86 @@ def test_manually_deleted_goal_stays_deleted_on_refund(user):
     pc.refund_wishlist_item(uid, item)
     assert not _goal_alive(uid, "Manual fund"), (
         "manually deleted goals must NOT come back on refund")
+
+
+# ── E3: settlement-slot tombstones vs auto-restore ───────────────────────────
+
+def _debits(uid):
+    sdf = db.get_savings(uid, include_deleted=True)
+    return sdf[sdf["deposited_eur"] < 0]
+
+
+def _alive_rows(uid):
+    sdf = db.get_savings(uid, include_deleted=True)
+    return sdf[~sdf["is_deleted"].map(bool)]
+
+
+def test_two_drain_refund_cycles_keep_goal_and_debits_consistent(user):
+    """Two full buy→refund cycles on ONE purchase, each buy draining the goal
+    into AUTO_ARCHIVE. After every refund the goal must come back with the
+    untouched deposit as the only live row, each cycle must leave its own
+    unique tombstone, and no refunded debit may ever be resurrected."""
+    uid = user
+    _income(uid, 1000)
+    _fund_goal(uid, "Cycle fund", 250)
+    ref = _anchor(uid, "Cycle fund")
+    item = _add_linked_item(uid, "Repeater", 250.0, ref)
+
+    for cycle in (1, 2):
+        assert pc.buy_wishlist_item(uid, item).changed
+        assert not _goal_alive(uid, "Cycle fund"), "drain must auto-archive"
+        pc.refund_wishlist_item(uid, item)
+        assert _goal_alive(uid, "Cycle fund"), "refund must restore the goal"
+        assert "Cycle fund" in _audit_actions(uid, "AUTO_RESTORE")
+        assert round(_principal_left(uid, "Cycle fund"), 2) == 250.0, (
+            "restored principal must be the untouched deposit, never net of "
+            "a resurrected debit")
+
+        alive = _alive_rows(uid)
+        live_deposits = alive[alive["deposited_eur"] > 0]
+        live_debits = alive[alive["deposited_eur"] < 0]
+        assert len(live_deposits) == 1, (
+            "exactly the anchor deposit row is alive after the refund")
+        assert live_debits.empty, "no refunded debit may come back alive"
+
+        tomb = _debits(uid)
+        tomb = tomb[tomb["is_deleted"].map(bool)]
+        refs = {str(r) for r in tomb["settlement_ref"]}
+        assert all(":refunded:" in r for r in refs)
+        assert len(refs) == cycle, "one unique tombstone per refund cycle"
+
+
+def test_refund_does_not_resurrect_other_purchases_tombstoned_debit(user):
+    """Security-auditor repro (E3 rework): B buys the goal down to zero
+    (auto-archive), refunds (tombstoning its -250 debit), leaves the goal;
+    then A buys and refunds the SAME goal. A's auto-restore must skip ANY
+    tombstone — resurrecting B's debit would corrupt the canonical principal
+    (250.00 read as 0.00) and block legitimate buys."""
+    uid = user
+    _income(uid, 1000)
+    _fund_goal(uid, "Shared drain fund", 250)
+    ref = _anchor(uid, "Shared drain fund")
+    b = _add_linked_item(uid, "Buy B", 250.0, ref)
+    pc.buy_wishlist_item(uid, b)
+    assert not _goal_alive(uid, "Shared drain fund")
+    pc.refund_wishlist_item(uid, b)
+    assert _goal_alive(uid, "Shared drain fund")
+    assert round(_principal_left(uid, "Shared drain fund"), 2) == 250.0
+
+    # B leaves the goal so it cannot block A's drain-archive.
+    pc.set_purchase_funding(uid, b, source=None)
+    a = _add_linked_item(uid, "Buy A", 250.0, ref)
+    pc.buy_wishlist_item(uid, a)
+    assert not _goal_alive(uid, "Shared drain fund")
+    pc.refund_wishlist_item(uid, a)
+
+    assert _goal_alive(uid, "Shared drain fund"), (
+        "A's refund must restore the auto-archived goal")
+    assert round(_principal_left(uid, "Shared drain fund"), 2) == 250.0, (
+        "B's tombstoned debit must stay deleted — the principal is the "
+        "anchor deposit alone, not anchor minus a resurrected debit")
+    debits = _debits(uid)
+    assert len(debits) == 2 and debits["is_deleted"].map(bool).all(), (
+        "both purchases' debits remain soft-deleted")
+    alive = _alive_rows(uid)
+    assert len(alive) == 1 and float(alive.iloc[0]["deposited_eur"]) == 250.0

@@ -12,6 +12,9 @@ export type Expense = {
   note: string;
   /** ISO timestamp; day-partitioning uses the UTC date part for now. */
   createdAt: string;
+  /** Trip link (sync wire: expenses.trip_id); null = unlinked. Local-only
+   *  storage detail — the push layer sends it only when set (pushmap.ts). */
+  tripId?: string | null;
 };
 
 export type Income = {
@@ -28,6 +31,8 @@ export type SavingsEntry = {
   goalName: string;
   amountEur: number;
   createdAt: string;
+  /** A move between the goal and its term deposit: not a new saving. */
+  termTransfer?: boolean;
 };
 
 export type TermAccount = {

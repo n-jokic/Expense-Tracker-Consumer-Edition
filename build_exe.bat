@@ -1,5 +1,5 @@
 @echo off
-rem ── Build the self-contained Windows x64 installer ──
+rem ── Build the self-contained Windows x64 1.2.1 installer ──
 cd /d "%~dp0"
 setlocal EnableExtensions
 
@@ -45,6 +45,31 @@ if not errorlevel 1 (
     "%PYTHON%" -m pip install -r requirements.txt
     if errorlevel 1 goto :fail
 )
+rem ExpenseTracker.spec bundles desktop_ui\dist, but that output is a
+rem gitignored build artifact. Build the frontend first so a fresh clone
+rem produces it here instead of failing deep inside PyInstaller analysis.
+where npm >nul 2>nul
+if errorlevel 1 goto :frontend_check
+pushd desktop_ui
+if not exist "node_modules" (
+    echo Installing desktop_ui dependencies...
+    call npm install --no-audit --no-fund
+    if errorlevel 1 (
+        popd
+        goto :npm_failed
+    )
+)
+echo Building desktop_ui frontend...
+call npm run build
+if errorlevel 1 (
+    popd
+    goto :npm_failed
+)
+popd
+
+:frontend_check
+if not exist "desktop_ui\dist\index.html" goto :frontend_missing
+
 "%PYTHON%" -m PyInstaller --noconfirm --clean ExpenseTracker.spec
 if errorlevel 1 (
     echo Build failed - see the output above.
@@ -54,6 +79,9 @@ dist\ExpenseTracker\ExpenseTracker.exe --smoke
 if errorlevel 1 goto :fail
 dist\ExpenseTracker\ExpenseTracker.exe --ocr-smoke
 if errorlevel 1 goto :fail
+rem The Inno Setup installer does not add itself to PATH.
+where iscc >nul 2>nul
+if errorlevel 1 set "PATH=%PATH%;%ProgramFiles(x86)%\Inno Setup 6"
 where iscc >nul 2>nul
 if errorlevel 1 goto :inno_missing
 iscc installer.iss
@@ -77,10 +105,22 @@ echo uv is not available and the selected local Python has no pip module.
 echo Install uv or recreate the repo-local environment with pip enabled.
 goto :fail
 
-:inno_missing
-echo Executable build and smoke check passed, but Inno Setup (iscc.exe) is not installed.
-echo Install Inno Setup 6, ensure iscc.exe is on PATH, then rerun build_exe.bat.
+:npm_failed
+echo npm failed while building the desktop_ui frontend. See the output above.
 goto :fail
+
+:frontend_missing
+echo ERROR: frontend build did not produce desktop_ui\dist\index.html.
+echo The PyInstaller spec bundles desktop_ui\dist, which is a gitignored build artifact.
+echo Install Node.js so npm is on PATH, or run "cd desktop_ui && npm install && npm run build", then retry.
+goto :fail
+
+:inno_missing
+echo Inno Setup (iscc.exe) is not installed - skipping the installer stage.
+echo The launcher bundle in dist\ExpenseTracker is complete; install Inno Setup 6
+echo and rerun build_exe.bat to produce dist\installer\ExpenseTracker-Setup.exe.
+if /i not "%CI%"=="1" pause
+exit /b 0
 
 :inno_failed
 echo Inno Setup failed while creating dist\installer\ExpenseTracker-Setup.exe.
@@ -90,3 +130,4 @@ goto :fail
 echo Build failed. See the output above for the failing stage.
 if /i not "%CI%"=="1" pause
 exit /b 1
+

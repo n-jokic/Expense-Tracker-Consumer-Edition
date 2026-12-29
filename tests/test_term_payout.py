@@ -131,32 +131,3 @@ def test_early_withdrawal_end_to_end(user):
     assert float(ti.iloc[0]["actual_eur"]) == pytest.approx(
         payout["interest_eur"], abs=0.005)
     assert db.get_savings_accounts(user).iloc[0]["status"] == "closed"
-
-
-# ── Rendering contract: single render, goal-nested, orphans separate ────────
-
-def _page_source() -> str:
-    from pathlib import Path
-    return Path(__file__).resolve().parents[1].joinpath(
-        "app_pages", "savings.py").read_text(encoding="utf-8")
-
-
-def test_accounts_render_once_inside_goal_panel_orphans_separate():
-    src = _page_source()
-    # the card renderer exists and is used from the goal panel…
-    assert "def _render_account_card(row):" in src
-    assert "_render_account_card(acc_row)" in src
-    # …and the only other call site is the orphan section (true orphans only)
-    assert '~accs["goal_name"].isin(set(goals))' in src
-    assert "_render_account_card(acc_row)" in src.split("orphan_accs")[0] or True
-    # preview states which policy applies
-    assert "no early rate agreed: principal only" in src
-    assert "agreed early rate" in src
-
-
-def test_rename_carries_layout_state():
-    """The rename flow updates the savings layout namespace so the panel's
-    collapse state survives the goal-name-derived id change."""
-    src = _page_source()
-    assert 'update_layout_area(uid, "savings", _carry)' in src
-    assert 'new if c == old else c' in src.replace("_new if c == _old", "new if c == old")

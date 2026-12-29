@@ -1,4 +1,4 @@
-# Sync transport policy (Sync v3)
+# Sync transport policy (Sync v4)
 
 Status: **normative** for the phone client and the desktop API.
 
@@ -6,28 +6,123 @@ Status: **normative** for the phone client and the desktop API.
 
 | Environment | Transport | Notes |
 |---|---|---|
-| Same LAN as the PC | Plain `http://<lan-ip>:8502` | Default. The QR payload advertises exactly this URL. |
-| Off-LAN | **Tailscale** (recommended) or TLS | Tailscale gives an encrypted private IP — keep plain HTTP inside it. |
+| Same LAN as the PC | `https://<lan-ip>:8502`, pinned certificate | Default. The QR payload holds this URL and the certificate fingerprint. |
+| Off-LAN | **Tailscale** | Same URL with the Tailscale address of the PC and the same fingerprint. |
+| `EXPENSE_TRACKER_TLS=0` on the PC | Plain `http://<lan-ip>:8502` | Only for a trusted network. Needed for a phone build without the native module (iPhone). |
 | Public exposure | Not supported | Never port-forward 8502 raw to the internet. |
 
-## TLS / certificate pinning trade-offs
+## TLS / certificate pinning
 
-- The API can serve TLS itself: set `EXPENSE_TRACKER_TLS=1` and drop a
-  self-signed `cert.pem`/`key.pem` into `<data>/certs/`. A self-signed cert
-  is invisible to public CAs, so clients must PIN it (trust-on-first-use or
-  bundled cert). Pinning trades setup friction for zero third-party trust.
+- The PC creates a self-signed `cert.pem`/`key.pem` in `<data>/certs/` once
+  and uses it for every start.
+- The pairing payload is `{"url", "code", "cert"}`. `cert` is the SHA-256 of
+  the certificate (DER) as 64 hex digits. The phone stores it with the
+  address as `https://<host>:8502#<cert>`.
+- The Android module `mobile/modules/pinned-http/` accepts only a server that
+  proves it owns this certificate. It does not check issuer, host name or
+  dates: the fingerprint is stricter than all three, and the PC keeps the
+  certificate when its address changes. React Native's `fetch` cannot do this.
+- A new certificate (new data folder, deleted `certs/`) stops the sync before
+  a token is sent. The user must pair again.
+- A phone that was paired over plain HTTP sent its token in plain text. Over
+  HTTPS the PC refuses that token with 401, and the user must pair again. A
+  phone paired before this rule existed counts as such a phone.
+- The module exists only for Android. Another build refuses HTTPS addresses.
+- `EXPENSE_TRACKER_TLS=0` turns HTTPS off.
 - CA-signed certificates (e.g. via a public hostname) remove pinning work but
   require DNS + renewal discipline on the PC side — deliberately out of scope
   for a consumer product whose sync is LAN-first.
 - The bearer token is SHA-256-hashed at rest server-side and expires after
-  90 days (refreshed by use); all payloads are capped (500 changes / call,
+  90 days (refreshed by use); all payloads are capped (500 changes and 10 MB / call,
   5 000 rows / table). See `tests/test_api.py` for enforced guarantees.
 
 ## Client behavior (normative)
 
 1. The phone stores the paired URL verbatim and never upgrades http→https
    on its own; scheme changes are an explicit user action.
-2. Certificate failures must abort with a clear message — silent fallback
-   to plain HTTP off-LAN is forbidden.
-3. Every request carries `schema_version`; a `426` response means the PC
-   app must be updated (or the phone app, if `required < received`).
+2. HTTPS sync URLs work only with the certificate fingerprint from the QR
+   code. Without it, or with another certificate, the phone sends nothing and
+   shows a clear message. A silent fallback to plain HTTP is forbidden.
+3. The bootstrap `protocol_version` must be exactly `4`; missing or mismatched
+   versions abort pairing with a clear error.
+4. Every request carries `schema_version`; a `426` response means the PC app
+   must be updated (or the phone app, if `required < received`).
+5. The last page of each sync response carries a `cursor`. The phone stores it
+   only after it has stored the snapshot, and sends it as `since` in the next
+   request. After a lost response the phone still sends the older cursor, so
+   the PC sends the same rows again. A phone without a stored cursor (new
+   pairing) sends `1970-01-01T00:00:00` and receives everything.
+   The PC sets the cursor only when no other write is open, so an edit that is
+   being saved during the sync is part of the response. An edit can also wait
+   for the database lock after it got its timestamp, so rows changed up to 10 s
+   before the cursor are sent again. The conflict check in 6 uses the exact
+   cursor.
+6. Each queued edit keeps `base`: the cursor the phone had stored when the
+   user made the edit. The PC records a conflict if the row changed after
+   `base` and the values differ, also when the edit is sent in a later batch
+   (more than 500 queued edits). `since` and `base` are never trusted beyond
+   the cursor the PC issued.
+7. `cursor`, `since` and `base` are additive in protocol 4. An older phone
+   sends no `base` and `since: null`: the PC uses the cursor it issued, as
+   before. An older PC ignores them and returns no `cursor`.
+8. If a response is lost and the user edits the same existing row again before
+   the next sync, the PC records a conflict. It cannot tell the phone's first
+   edit from a PC edit. Both versions are kept for the user to choose.
+9. The category of an expense comes from the PC's list
+   (`bootstrap.taxonomy.categories`). It is free text only before the first pairing.
+10. The category budgets come with every sync in `bootstrap.budgets`, as the
+   PC's full list. The phone only reads them; they change on the PC. An older PC
+   sends no list, and the phone then behaves as if no category budget exists. An
+   older phone ignores the list.
+11. An entry that the PC rejects stays queued. The app shows it with the reason
+   until the user corrects it.
+
+## Unknown fields
+
+The PC database is the hub. An unknown field is one that this PC version has
+no meaning for, for example from a later phone version.
+
+- **Storage:** the PC keeps it in `sync_extra_fields`, beside the record, and
+  returns it unchanged in every snapshot, tombstone and conflict. It never
+  reaches a database column. If a stored name is also a real column, the
+  column wins.
+- **Merge:** a change replaces only the fields it names. A change of only an
+  unknown field also reaches the other devices.
+- **Conflict:** unknown fields are compared like known ones. Both sides are
+  kept, and "keep device" writes them back.
+- **Phone:** the phone does not store fields it does not know. This loses
+  nothing, because an edit sends only the fields that the user changed. The
+  outbox keeps every queued field unchanged until the PC accepts the change.
+- **Rejected, whole change:** protected fields (`id`, `user_id`, `created_at`,
+  `updated_at`, `revision`), every column or synced field name of any synced
+  table, names that are not `[A-Za-z][A-Za-z0-9_]{0,63}`, values that are not
+  valid JSON, more than 8,192 bytes per record, and more than 10 levels.
+  Unknown keys inside `definition_json` and `checklist_json` are rejected too.
+  The response lists the change in `failed` with the reason. The phone keeps it
+  queued and sends it again, so a newer field goes through once the PC app
+  knows it.
+- **Later versions:** a migration that adds a synced column must copy the
+  values stored under that name in `sync_extra_fields`.
+
+## Compatibility matrix
+
+Real requests and responses: `protocol/golden/sync_matrix.json`, recorded from
+the API by `tools/sync_matrix_fixtures.py` and replayed by the phone code in
+`mobile/core/test/sync.matrix.test.ts`. Server tests:
+`tests/test_sync_unknown_fields.py` (U) and `tests/test_sync_cursor.py` (C).
+
+| Case | Result | Evidence |
+|---|---|---|
+| v3 phone, v3 PC | Not supported. No v3 build exists in this repository, so it cannot be tested. | none |
+| v3 phone, v4 PC | `426`, `required 4, received 3`. Nothing is written and the cursor does not move. The queued change goes through after the update. | U, recording |
+| v4 phone, v3 PC | Pairing stops at the bootstrap version. A sync gets `426`, `required 3, received 4`. The queue and the cursor are kept. The v3 PC is simulated by its version number. | U, `sync.matrix.test.ts`, `sync.transport.test.ts` |
+| v4 phone, v4 PC | Unknown fields make the round trip unchanged on all nine tables. | U, recording |
+| Request without a version | Accepted as v4 (older clients). | `tests/test_schema_negotiation.py` |
+| Offline | An offline create and its edits stay in one queued entry and survive a restart. | recording, `edits.test.ts` |
+| Conflict | A stale edit is stored once, with both versions. Either choice reaches both phones. | U, C, recording |
+| Tombstone | The deletion reaches the other phone and keeps the unknown fields. | U, C, recording |
+| Retry | A lost response is sent again. The repeated change is applied once. | C, recording |
+| Duplicate | A repeated create makes no second row; a repeated conflict makes no second conflict. | U, C, recording |
+| Convergence | Both phones hold the same rows, and the next sync is empty, apart from the 10 s overlap in 5. | recording |
+
+Not covered here: a physical phone (NJO-18).

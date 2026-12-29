@@ -18,17 +18,17 @@ import logging
 import requests
 
 from ai.providers.base import (
+    API_DEFAULTS,
+    THINKING_TOKENS,
     AIProvider,
     GenerationRequest,
     GenerationResult,
     ProviderCapabilities,
+    resolve_endpoint,
 )
 from ai.safety import sanitize_outbound_text
 
 log = logging.getLogger("ai.providers.gemini")
-
-_DEFAULT_BASE = "https://generativelanguage.googleapis.com/v1beta"
-_DEFAULT_MODEL = "gemini-2.0-flash"
 
 # Same outage policy as llm._api_chat / anthropic (AI-03).
 _TRANSIENT_STATUS = frozenset({429, 500, 502, 503, 504})
@@ -55,15 +55,16 @@ class GeminiProvider:
             return GenerationResult(
                 None, "No Google AI API key configured — add it in "
                       "Settings → Notifications → AI assistant.")
-        base = str(self.settings.get("ai_api_base") or _DEFAULT_BASE).rstrip("/")
+        base, model_name = resolve_endpoint(
+            "gemini", self.settings.get("ai_api_base"),
+            self.settings.get("ai_api_model"))
         if "generativelanguage" not in base:
-            base = _DEFAULT_BASE          # a foreign base URL is ignored
-        model_name = str(self.settings.get("ai_api_model") or _DEFAULT_MODEL)
+            base = API_DEFAULTS["gemini"][0]   # a foreign base URL is ignored
         # AI-01 boundary: redact before anything is serialized.
         system = sanitize_outbound_text(request.system)
         user = sanitize_outbound_text(request.user)
-        gen_cfg = {"maxOutputTokens": int(request.max_tokens),
-                   "temperature": 0.7}
+        # No temperature: Google asks to leave it out for Gemini 3 models.
+        gen_cfg = {"maxOutputTokens": int(request.max_tokens) + THINKING_TOKENS}
         wants_json = bool(getattr(request, "wants_json", False))
         if wants_json:
             # strict-JSON (planner) turns: ask for a JSON mime response.
@@ -122,8 +123,8 @@ class GeminiProvider:
                 diag = "Gemini could not be reached — check your connection."
                 break
             except Exception as e:
-                log.warning("Gemini request failed (%s): %s",
-                            type(e).__name__, e)
+                # The message can contain the key header, see llm._api_chat.
+                log.warning("Gemini request failed (%s)", type(e).__name__)
                 diag = ("The Gemini request failed — check the API key in "
                         "Settings → Notifications → AI assistant.")
                 break

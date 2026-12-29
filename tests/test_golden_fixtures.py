@@ -86,9 +86,9 @@ def test_golden_money_document_shape() -> None:
 
 
 def test_sync_golden_fixtures_match_current_api() -> None:
-    """Sync v3 (mobile Phase 2): the captured API artifact must match what
-    the CURRENT server produces — a protocol change fails here before the
-    TypeScript sync client can silently diverge."""
+    """Sync v4: the captured API artifact must match what the CURRENT
+    server produces — a protocol change fails here before the TypeScript
+    sync client can silently diverge."""
     res = subprocess.run(
         [sys.executable, str(SYNC_GEN), "--check"],
         capture_output=True,
@@ -100,6 +100,16 @@ def test_sync_golden_fixtures_match_current_api() -> None:
         "sync golden fixtures drifted from api.py/sync_core; "
         f"regenerate with: python tools/sync_fixtures.py\n{res.stdout}{res.stderr}"
     )
+
+
+def test_sync_matrix_fixture_matches_current_api() -> None:
+    """The recorded two-phone conversation that the phone client replays."""
+    res = subprocess.run(
+        [sys.executable, str(ROOT / "tools" / "sync_matrix_fixtures.py"), "--check"],
+        capture_output=True, text=True, cwd=ROOT, timeout=180)
+    assert res.returncode == 0, (
+        "sync matrix drifted from api.py/sync_core; regenerate with: "
+        f"python tools/sync_matrix_fixtures.py\n{res.stdout}{res.stderr}")
 
 
 def test_ask_golden_fixtures_match_current_router() -> None:
@@ -429,9 +439,9 @@ def test_milestones_golden_matches_current_catalog() -> None:
     )
 
 
-def test_sync_golden_document_shape() -> None:
+def test_sync_v4_golden_document_shape() -> None:
     doc = json.loads(SYNC.read_text(encoding="utf-8"))
-    assert doc["sync_applied_count"] == 7
+    assert doc["sync_applied_count"] == 9
     assert doc["sync_failed_count"] == 0
     # r29: create with an id owned by ANOTHER user must apply via remap —
     # the client learns the new id through new_id, never a silent failure.
@@ -441,15 +451,23 @@ def test_sync_golden_document_shape() -> None:
     # values; the stored rows carry the recomputed ones.
     assert doc["loan_row"]["principal_eur"] == 5000.0
     assert abs(doc["holding_row"]["cost_eur"] - 1851.8519) < 1e-6
-    assert len(doc["snapshot_tables"]) == 7
-    # Delta contract: timestamped tables deliver once; stamp-less tables
-    # (loans/holdings/recurring) re-send every sync (id dedup).
+    assert len(doc["snapshot_tables"]) == 9
+    # Second sync (same null `since`): the v2 endpoint uses the server-stored
+    # device cursor — timestamped tables return an empty delta; stamp-less
+    # tables (loans/holdings/recurring) and dashboards (authoritative,
+    # stamp-exempt) re-send and rely on id dedup.
     d = doc["second_sync_delta"]
-    for t in ("expenses", "income", "savings", "savings_accounts"):
+    for t in ("expenses", "income", "savings", "savings_accounts", "trips"):
         assert d[t] == 0, f"{t} should not re-send"
     for t in ("loans", "holdings", "recurring"):
-        assert d[t] >= 1, f"{t} must re-send"
-    # All six captured rows present in the full first snapshot.
+        assert d[t] >= 1, f"{t} must be present"
+    assert d["dashboards"] >= 1, "dashboards are authoritative"
+    assert doc["trip_row"]["id"] == "fx-t1"
+    assert doc["expense_row"]["trip_id"] == "fx-t1"
+    # F1: the fixture-fixed dashboard id survives _scrub verbatim (scrub
+    # keep-list, NOT "<uuid>") — pins the v4 UUID identity law end to end.
+    assert doc["dashboard_row"]["id"] == "dd000000-0000-4000-8000-0000000000d1"
+    # All captured rows present in the full first snapshot.
     for key in ("expense_row", "income_row", "loan_row", "holding_row",
                 "savings_row", "account_row"):
         assert doc[key] is not None, key

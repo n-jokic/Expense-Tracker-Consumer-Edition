@@ -1,28 +1,100 @@
 /**
- * RN-side transport for Sync v3. Thin fetch wrapper over the pure
+ * RN-side transport for Sync v4. Thin fetch wrapper over the pure
  * primitives in core/sync.ts; token persistence is the store's job.
  * Transport policy lives in mobile/sync-transport.md.
  */
-import { parseBootstrap, summarizeSyncResult, type BootstrapJson, type ChangeInput } from "../core/src/sync.ts";
+import { parseBootstrap, summarizeSyncResult, type BootstrapJson, type ChangeInput, type RejectedEntry } from "../core/src/sync.ts";
 
-export const PROTOCOL_VERSION = 3;
+export const PROTOCOL_VERSION = 4;
+/** Sent as `since` until the phone has stored a cursor: send everything. */
+const NOTHING_STORED = "1970-01-01T00:00:00";
 
-function normalizeUrl(url: string): string {
-  return url.trim().replace(/\/+$/, "");
+/** The native HTTPS request that accepts only the certificate with this SHA-256. */
+export type PinnedRequest = (
+  url: string, method: string, headers: Record<string, string>, body: string | null, fingerprint: string,
+) => Promise<{ status: number; body: string }>;
+
+let pinnedRequest: PinnedRequest | null = null;
+
+/** Set once at app start. Without it, HTTPS addresses are refused. */
+export function setPinnedRequest(request: PinnedRequest | null): void {
+  pinnedRequest = request;
+}
+
+function cannotReach(address: string, error: unknown): Error {
+  const detail = error instanceof Error ? error.message : String(error);
+  return new Error(`Cannot reach the PC at ${address}. The phone and the PC must be in the same network: ` +
+    `turn on Wi-Fi, turn off mobile data and any VPN, and check that the PC app is running. (${detail})`);
+}
+
+/**
+ * All requests to the PC. An HTTPS address ends with "#" and the certificate
+ * fingerprint from the pairing QR code; there is no other way to trust the
+ * certificate, and never a fallback to HTTP.
+ */
+async function send(
+  baseUrl: string,
+  path: string,
+  init: { method?: string; headers: Record<string, string>; body?: string },
+): Promise<Response> {
+  const [address = "", fingerprint = ""] = baseUrl.trim().split("#");
+  const url = address.replace(/\/+$/, "") + path;
+  if (new URL(url).protocol !== "https:") {
+    return fetch(url, init).catch((error: unknown) => {
+      // Android blocks plain HTTP in a release build of this app.
+      if (!/cleartext|security policy/i.test(String(error))) throw cannotReach(address, error);
+      throw new Error("The PC still uses plain HTTP, and this app allows only HTTPS. Update and restart the PC app, then scan a new QR code");
+    });
+  }
+  if (!/^[0-9a-f]{64}$/.test(fingerprint)) {
+    throw new Error("This HTTPS address has no certificate. Scan the pairing QR code of the PC");
+  }
+  if (!pinnedRequest) throw new Error("This build of the phone app cannot sync over HTTPS. Install a new Android build");
+  try {
+    const { status, body } = await pinnedRequest(url, init.method ?? "GET", init.headers, init.body ?? null, fingerprint);
+    return new Response(body, { status });
+  } catch (error) {
+    if ((error as { code?: unknown }).code !== "ERR_CERTIFICATE_CHANGED") throw cannotReach(address, error);
+    throw new Error("The PC has another certificate than at pairing, so nothing was sent. If you reinstalled the PC app or moved its data, pair again");
+  }
+}
+
+/**
+ * Parse the project API error envelope the server emits on EVERY failure:
+ *   {"error": {"code": "...", "message": "...", "details": {...}|null}}
+ * (contract: server/desktop/contracts.py ErrorResponse; mirrored by api.py).
+ * Malformed bodies degrade to HTTP_<status> instead of crashing the caller.
+ */
+async function readError(
+  res: Response,
+): Promise<{ code: string; message: string; details: Record<string, unknown> | null }> {
+  let body: unknown = null;
+  try {
+    body = await res.json();
+  } catch {
+    body = null;
+  }
+  type Envelope = { error?: { code?: unknown; message?: unknown; details?: unknown } };
+  const err = (body as Envelope | null)?.error;
+  return {
+    code: typeof err?.code === "string" ? err.code : `HTTP_${res.status}`,
+    message: typeof err?.message === "string" ? err.message : `request failed (${res.status})`,
+    details: (err?.details ?? null) as Record<string, unknown> | null,
+  };
 }
 
 export async function pair(
   baseUrl: string,
   code: string,
 ): Promise<{ token: string; user_id: number }> {
-  const res = await fetch(normalizeUrl(baseUrl) + "/api/pair", {
+  const res = await send(baseUrl, "/api/pair", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ code: code.trim(), device_name: "Phone" }),
   });
   if (!res.ok) {
-    const detail = await res.text();
-    throw new Error(`pairing failed (${res.status}): ${detail.slice(0, 200)}`);
+    const e = await readError(res);
+    throw new Error(`pairing failed (${res.status}) ${e.code}: ${e.message}`);
   }
   return (await res.json()) as { token: string; user_id: number };
 }
@@ -31,10 +103,13 @@ export async function getBootstrap(
   baseUrl: string,
   token: string,
 ): Promise<BootstrapJson> {
-  const res = await fetch(normalizeUrl(baseUrl) + "/api/v2/bootstrap", {
+  const res = await send(baseUrl, "/api/v2/bootstrap", {
     headers: { Authorization: `Bearer ${token}` },
   });
-  if (!res.ok) throw new Error(`bootstrap failed (${res.status})`);
+  if (!res.ok) {
+    const e = await readError(res);
+    throw new Error(`bootstrap failed (${res.status}) ${e.code}: ${e.message}`);
+  }
   return parseBootstrap(await res.json());
 }
 
@@ -51,10 +126,13 @@ export async function listConflicts(
   baseUrl: string,
   token: string,
 ): Promise<ConflictJson[]> {
-  const res = await fetch(normalizeUrl(baseUrl) + "/api/v2/conflicts?resolved=false", {
+  const res = await send(baseUrl, "/api/v2/conflicts?resolved=false", {
     headers: { Authorization: `Bearer ${token}` },
   });
-  if (!res.ok) throw new Error(`conflict list failed (${res.status})`);
+  if (!res.ok) {
+    const e = await readError(res);
+    throw new Error(`conflict list failed (${res.status}) ${e.code}: ${e.message}`);
+  }
   const json = (await res.json()) as { conflicts?: ConflictJson[] };
   return Array.isArray(json.conflicts) ? json.conflicts : [];
 }
@@ -65,15 +143,19 @@ export async function resolveConflict(
   conflictId: number,
   choice: "device" | "server",
 ): Promise<{ resolved: boolean; applied: boolean }> {
-  const res = await fetch(
-    normalizeUrl(baseUrl) + `/api/v2/conflicts/${conflictId}/resolve`,
+  const res = await send(
+    baseUrl,
+    `/api/v2/conflicts/${conflictId}/resolve`,
     {
       method: "POST",
       headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
       body: JSON.stringify({ choice }),
     },
   );
-  if (!res.ok) throw new Error(`resolve failed (${res.status})`);
+  if (!res.ok) {
+    const e = await readError(res);
+    throw new Error(`resolve failed (${res.status}) ${e.code}: ${e.message}`);
+  }
   return (await res.json()) as { resolved: boolean; applied: boolean };
 }
 
@@ -82,11 +164,16 @@ export type PushOutcome = {
   conflicts: number;
   failed: number;
   failedIds: string[];
+  failedEntries: RejectedEntry[];
   /** Raw applied entries for precise outbox acks. */
   appliedEntries: Array<{ table: string; id: string }>;
+  /** Entries the server stored as conflicts; they are acked too. */
+  conflictEntries: Array<{ table: string; id: string }>;
   /** Server-side id remaps (create collided with another user's id). */
   newIdMap: Array<{ table: string; from: string; to: string }>;
   truncated: boolean;
+  /** Set on the last page only. Store it after the snapshot is stored. */
+  cursor: string | null;
   snapshotPage: number;
   snapshot: Record<string, unknown>;
 };
@@ -99,26 +186,40 @@ export async function pushChanges(
   snapshotPage = 0,
 ): Promise<PushOutcome> {
   const body = {
-    since,
+    since: since ?? NOTHING_STORED,
     schema_version: PROTOCOL_VERSION,
-    changes: changes.map((c) => ({ table: c.table, id: c.id, fields: c.fields })),
+    changes: changes.map((c) => ({ table: c.table, id: c.id, fields: c.fields, ...(c.base ? { base: c.base } : {}) })),
     snapshot_page: snapshotPage,
   };
-  const res = await fetch(normalizeUrl(baseUrl) + "/api/v2/sync", {
+  const res = await send(baseUrl, "/api/v2/sync", {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
     body: JSON.stringify(body),
   });
   if (res.status === 426) {
-    throw new Error("schema version mismatch — update the PC app or the phone app");
+    // Schema negotiation failure (sync-transport.md rule 4): the envelope's
+    // details carry required/received/supported_versions so the phone can
+    // say WHICH side must be updated.
+    const e = await readError(res);
+    const d = (e.details ?? {}) as { required?: unknown; received?: unknown };
+    throw new Error(
+      `schema version mismatch — update the PC app or the phone app (${e.code}: required ${String(d.required ?? "?")}, received ${String(d.received ?? "?")})`,
+    );
   }
-  if (!res.ok) throw new Error(`sync failed (${res.status})`);
+  if (!res.ok) {
+    const e = await readError(res);
+    throw new Error(`sync failed (${res.status}) ${e.code}: ${e.message}`);
+  }
   const json = (await res.json()) as Record<string, unknown>;
   const rawApplied = Array.isArray(json.applied) ? json.applied : [];
   const appliedEntries = rawApplied
     .map((a) => a as Record<string, unknown>)
     .filter((a) => typeof a.table === "string" && typeof a.id === "string")
     .map((a) => ({ table: a.table as string, id: a.id as string }));
+  const conflictEntries = (Array.isArray(json.conflicts) ? json.conflicts : [])
+    .map((c) => c as Record<string, unknown>)
+    .filter((c) => typeof c.table === "string" && typeof c.id === "string")
+    .map((c) => ({ table: c.table as string, id: c.id as string }));
   const newIdMap = rawApplied
     .map((a) => a as Record<string, unknown>)
     .filter((a) => typeof a.id === "string" && typeof a.new_id === "string")
@@ -126,8 +227,10 @@ export async function pushChanges(
   return {
     ...summarizeSyncResult(json),
     appliedEntries,
+    conflictEntries,
     newIdMap,
     truncated: json.truncated === true,
+    cursor: typeof json.cursor === "string" ? json.cursor : null,
     snapshotPage: Number(json.snapshot_page ?? snapshotPage),
     snapshot: (json.snapshot ?? {}) as Record<string, unknown>,
   };
@@ -135,6 +238,7 @@ export async function pushChanges(
 
 export type PullPageResult = {
   snapshot: Record<string, unknown>;
+  cursor: string | null;
   pages: number;
   newIdMap: Array<{ table: string; from: string; to: string }>;
 };
@@ -154,7 +258,7 @@ export async function completeSnapshotPages(
       merged[t] = [...((merged[t] as unknown[]) ?? []), ...((rows as unknown[]) ?? [])];
     }
     newIdMap = [...newIdMap, ...r.newIdMap];
-    if (!r.truncated) return { snapshot: merged, pages: page + 1, newIdMap };
+    if (!r.truncated) return { snapshot: merged, cursor: r.cursor, pages: page + 1, newIdMap };
     r = await pushChanges(baseUrl, token, [], null, page + 1);
   }
   throw new Error(`snapshot exceeds ${maxPages} pages; nothing was marked fully synced`);
@@ -163,9 +267,10 @@ export async function completeSnapshotPages(
 export async function pullAll(
   baseUrl: string,
   token: string,
+  since: string | null,
   maxPages = 100,
 ): Promise<PullPageResult> {
-  const first = await pushChanges(baseUrl, token, [], null, 0);
+  const first = await pushChanges(baseUrl, token, [], since, 0);
   return completeSnapshotPages(baseUrl, token, first, maxPages);
 }
 
@@ -177,6 +282,9 @@ export type AskProposalJson = {
   month?: number | null;
   requires_confirmation?: boolean;
   message?: string;
+  /** Budget before the change, and its revision. Absent on older servers. */
+  current_eur?: number | null;
+  revision?: string;
   [key: string]: unknown;
 };
 
@@ -194,12 +302,15 @@ export async function askQuestion(
   token: string,
   question: string,
 ): Promise<AskOutcome> {
-  const res = await fetch(normalizeUrl(baseUrl) + "/api/v2/ask", {
+  const res = await send(baseUrl, "/api/v2/ask", {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
     body: JSON.stringify({ question }),
   });
-  if (!res.ok) throw new Error(`ask failed (${res.status})`);
+  if (!res.ok) {
+    const e = await readError(res);
+    throw new Error(`ask failed (${res.status}) ${e.code}: ${e.message}`);
+  }
   const j = (await res.json()) as Record<string, unknown>;
   return {
     answer: (j.answer as string | null) ?? null,
@@ -219,18 +330,29 @@ export type ApplyOutcome =
   | { kind: "applied"; revision: number | null; affectedIds: string[] }
   | { kind: "needs_confirmation"; thresholdEur: number }
   | { kind: "rejected"; detail: string }
+  | { kind: "conflict"; detail: string }
   | { kind: "rate_limited"; detail: string };
 
-/** Confirm-card apply over /api/v2/ask/apply (threshold/rate-cap aware). */
+/**
+ * Confirm-card apply over /api/v2/ask/apply (threshold/rate-cap aware).
+ * Create one idempotencyKey per confirmed proposal and send the same key on
+ * a retry, so that a lost response cannot apply the change twice.
+ */
 export async function applyProposal(
   baseUrl: string,
   token: string,
   proposal: AskProposalJson,
   confirmed: boolean,
+  idempotencyKey: string,
 ): Promise<ApplyOutcome> {
-  const res = await fetch(normalizeUrl(baseUrl) + "/api/v2/ask/apply", {
+  const res = await send(baseUrl, "/api/v2/ask/apply", {
     method: "POST",
-    headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+    headers: {
+      "Content-Type": "application/json",
+      Authorization: `Bearer ${token}`,
+      "Idempotency-Key": idempotencyKey,
+      ...(proposal.revision ? { "If-Match": proposal.revision } : {}),
+    },
     body: JSON.stringify({
       type: String(proposal.type ?? ""),
       category: proposal.category ?? null,
@@ -241,13 +363,21 @@ export async function applyProposal(
     }),
   });
   if (res.status === 429) {
-    const d = await res.text();
-    return { kind: "rate_limited", detail: d || "rate limited" };
+    const e = await readError(res);
+    return { kind: "rate_limited", detail: `${e.code}: ${e.message}` };
+  }
+  if (res.status === 409) {
+    const e = await readError(res);
+    return { kind: "conflict", detail: `${e.code}: ${e.message}` };
   }
   if (res.status === 400) {
-    return { kind: "rejected", detail: await res.text() };
+    const e = await readError(res);
+    return { kind: "rejected", detail: `${e.code}: ${e.message}` };
   }
-  if (!res.ok) throw new Error(`apply failed (${res.status})`);
+  if (!res.ok) {
+    const e = await readError(res);
+    throw new Error(`apply failed (${res.status}) ${e.code}: ${e.message}`);
+  }
   const j = (await res.json()) as Record<string, unknown>;
   if (j.requires_confirmation === true) {
     return {

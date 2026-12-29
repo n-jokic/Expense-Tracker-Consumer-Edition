@@ -12,19 +12,30 @@ from services.portfolio_import import (
 )
 
 
-@pytest.fixture()
-def user():
-    name = "portfolio_import_user"
+def _make_import_user(name: str, email: str):
     db.init_db()
     if db.username_exists(name):
         db.delete_user_account(db.get_user_by_username(name)["id"])
-    uid = db.create_user(name, "portfolio-import@example.com",
+    uid = db.create_user(name, email,
                          hash_password("test1234"), "Portfolio Import")
     db.add_income(uid, {
         "date": date(2026, 1, 1), "source": "Opening cash",
         "income_type": "Other", "actual": 1000.0, "actual_eur": 1000.0,
         "budgeted": 1000.0, "budgeted_eur": 1000.0, "currency": "EUR",
     })
+    return uid
+
+
+@pytest.fixture()
+def user():
+    uid = _make_import_user("portfolio_import_user", "portfolio-import@example.com")
+    yield uid
+    db.delete_user_account(uid)
+
+
+@pytest.fixture()
+def second_user():
+    uid = _make_import_user("portfolio_import_user_b", "portfolio-import-b@example.com")
     yield uid
     db.delete_user_account(uid)
 
@@ -154,3 +165,39 @@ def test_external_id_case_only_change_dedupes_cash_and_transaction(user):
     assert len(db.get_portfolio_transactions(user)) == 1
     assert db.get_holdings(user).iloc[0]["quantity"] == pytest.approx(1)
     assert unallocated_funds_eur(user) == pytest.approx(990)
+
+
+def _imported_settlement_refs(uid):
+    income = db.get_income(uid)
+    return sorted(str(ref) for ref in income["settlement_ref"].dropna()
+                  if str(ref).startswith("portfolio-import:"))
+
+
+def test_identical_imports_by_two_users_get_independent_user_scoped_settlement_refs(
+        user, second_user):
+    # Same broker rows imported by two different accounts: uq_income_settlement_ref
+    # is a GLOBAL unique index, so the sell marker must carry the user id (E1 class).
+    csv_text = (
+        "trade_date,side,symbol,quantity,price,currency,fees,tax,external_id\n"
+        "2026-01-01,buy,AAA,10,10,EUR,0,0,B1\n"
+        "2026-02-01,sell,AAA,4,12,EUR,0,0,S1\n")
+    preview = preview_portfolio_csv(csv_text)
+
+    first = commit_portfolio_import(user, preview)
+    second = commit_portfolio_import(second_user, preview)
+
+    assert first.changed and second.changed
+    assert len(db.get_portfolio_transactions(user)) == 2
+    assert len(db.get_portfolio_transactions(second_user)) == 2
+
+    refs_a = _imported_settlement_refs(user)
+    refs_b = _imported_settlement_refs(second_user)
+    assert len(refs_a) == 1 and len(refs_b) == 1
+    # Marker format is user-scoped: "portfolio-import:{user_id}:{key}".
+    assert refs_a[0].startswith(f"portfolio-import:{user}:")
+    assert refs_b[0].startswith(f"portfolio-import:{second_user}:")
+    assert refs_a != refs_b
+
+    # Each user's cash reflects only their own rows.
+    assert unallocated_funds_eur(user) == pytest.approx(948)
+    assert unallocated_funds_eur(second_user) == pytest.approx(948)

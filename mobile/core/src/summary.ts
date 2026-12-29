@@ -22,6 +22,7 @@ export type MonthSummary = {
   income_eur: number;
   net_eur: number;
   budget_total_eur: number;
+  budget_spent_eur: number;
   budget_remaining_eur: number;
   top_category: { category: string; amount_eur: number } | null;
   fun_money_eur: number;
@@ -29,11 +30,11 @@ export type MonthSummary = {
 };
 
 /** Mirrors _effective_category_budgets: subs replace the cat-level row. */
-function effectiveBudgetTotal(
+function effectiveCategoryBudgets(
   budgets: SummaryInputs["budgets"],
   year: number,
   month: number,
-): number {
+): Map<string, number> {
   const byCat = new Map<string, { subs: number[]; all: number[] }>();
   for (const b of budgets) {
     if (b.year !== year || b.month !== month) continue;
@@ -42,12 +43,12 @@ function effectiveBudgetTotal(
     if ((b.subcategory || "").trim() !== "") e.subs.push(b.budgeted_eur || 0);
     e.all.push(b.budgeted_eur || 0);
   }
-  let total = 0;
-  for (const e of byCat.values()) {
+  const effective = new Map<string, number>();
+  for (const [category, e] of byCat) {
     const vals = e.subs.length > 0 ? e.subs : e.all;
-    total += vals.reduce((a, v) => a + v, 0);
+    effective.set(category, vals.reduce((a, v) => a + v, 0));
   }
-  return total;
+  return effective;
 }
 
 export function expenseSummary(
@@ -78,7 +79,17 @@ export function expenseSummary(
   }
   if (top !== null) top = { category: top.category, amount_eur: pyRound(top.amount_eur, 2) };
 
-  const budgetTotal = effectiveBudgetTotal(inputs.budgets, start.y, start.m);
+  // Mirrors budget_total_and_spent: an overall budget covers all spending,
+  // category budgets only the spending in those categories.
+  const categoryBudgets = effectiveCategoryBudgets(inputs.budgets, start.y, start.m);
+  const overall = inputs.settings.monthly_budget || 0;
+  let budgetTotal = overall;
+  let budgetSpent = spent;
+  if (!(overall > 0)) {
+    budgetTotal = [...categoryBudgets.values()].reduce((a, v) => a + v, 0);
+    budgetSpent = monthExpenses.filter((e) => categoryBudgets.has(e.category))
+      .reduce((a, e) => a + (e.amount_eur || 0), 0);
+  }
   const pad = (n: number): string => (n < 10 ? "0" + String(n) : String(n));
   return {
     month: pad(start.y) + "-" + pad(start.m),
@@ -88,7 +99,8 @@ export function expenseSummary(
     income_eur: pyRound(earned, 2),
     net_eur: pyRound(earned - spent, 2),
     budget_total_eur: pyRound(budgetTotal, 2),
-    budget_remaining_eur: pyRound(budgetTotal - spent, 2),
+    budget_spent_eur: pyRound(budgetSpent, 2),
+    budget_remaining_eur: pyRound(budgetTotal - budgetSpent, 2),
     top_category: top,
     fun_money_eur: inputs.settings.fun_money || 0,
     monthly_budget_eur: inputs.settings.monthly_budget || 0,

@@ -1,26 +1,29 @@
 import { CameraView, useCameraPermissions } from "expo-camera";
 import { useRef, useState } from "react";
-import { Button, Modal, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
+import { Modal, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useApp } from "../../src/AppProvider";
 import { formatConflictFields } from "../../src/conflictPresentation";
 import { parsePairingPayload } from "../../src/pairing";
 import { useThemeColors } from "../../src/theme";
+import { Button } from "../../src/ui";
 
 export default function SyncSecurityScreen() {
   const colors = useThemeColors();
   const {
-    biometricAvailable, biometricEnabled, bootstrap, conflicts, lastSyncAt, pair, pendingCount,
-    pull, pullInfo, push, resolveConflict, setSyncCode, setSyncUrl, syncCode,
+    biometricAvailable, biometricEnabled, bootstrap, conflicts, expenses, lastSyncAt, pair, pendingCount,
+    pull, pullInfo, push, rejected, resolveConflict, setSyncCode, setSyncUrl, syncCode,
     syncBusy, syncError, syncInfo, syncToken, syncUrl, toggleBiometric,
   } = useApp();
   const [cameraPermission, requestCameraPermission] = useCameraPermissions();
   const [scannerOpen, setScannerOpen] = useState(false);
   const [localMessage, setLocalMessage] = useState<string | null>(null);
+  const [scanned, setScanned] = useState<{ ok: boolean; text: string } | null>(null);
   const scanningRef = useRef(false);
-  const card = [styles.card, { backgroundColor: colors.surface, borderColor: colors.border }];
-  const input = [styles.input, { backgroundColor: colors.background, borderColor: colors.border, color: colors.text }];
+  const cameraRef = useRef<CameraView>(null);
+  const card = [styles.card, { backgroundColor: colors.surface }];
+  const input = [styles.input, { backgroundColor: colors.field, borderColor: colors.border, color: colors.text }];
 
   return (
     <ScrollView contentContainerStyle={[styles.page, { backgroundColor: colors.background }]}>
@@ -52,19 +55,21 @@ export default function SyncSecurityScreen() {
       <View style={card}>
         <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]}>PC sync</Text>
         <Text style={{ color: colors.muted }}>
-          Sync over your private LAN or Tailscale connection. Local logging works without a PC.
+          The phone and the PC must be in the same network: use the same Wi-Fi, not mobile
+          data. Away from home, connect both with Tailscale. Scan the QR code: it also
+          holds the certificate of your PC. Local logging works without a PC.
         </Text>
         <TextInput
           accessibilityLabel="Sync API URL"
           style={input}
-          placeholder="http://192.168.1.10:8502"
+          placeholder="Address (scan the QR code)"
           placeholderTextColor={colors.muted}
           value={syncUrl}
           onChangeText={setSyncUrl}
           autoCapitalize="none"
           autoCorrect={false}
         />
-        <Button title="Scan PC pairing QR" onPress={() => {
+        <Button kind="primary" title="Scan PC pairing QR" onPress={() => {
           setLocalMessage(null);
           const open = (granted: boolean) => {
             if (!granted) {
@@ -72,6 +77,7 @@ export default function SyncSecurityScreen() {
               return;
             }
             scanningRef.current = false;
+            setScanned(null);
             setScannerOpen(true);
           };
           if (cameraPermission?.granted) open(true);
@@ -87,8 +93,8 @@ export default function SyncSecurityScreen() {
           autoCapitalize="characters"
         />
         <Button
-          title={syncToken ? "Pair again" : "Pair"}
-          disabled={!syncUrl.trim() || syncCode.trim().length < 4}
+          title={syncBusy ? "Connecting…" : syncToken ? "Pair again" : "Pair"}
+          disabled={syncBusy || !syncUrl.trim() || syncCode.trim().length < 4}
           onPress={() => { void pair(); }}
         />
         {syncInfo && <Text style={{ color: colors.success }}>{syncInfo}</Text>}
@@ -121,6 +127,25 @@ export default function SyncSecurityScreen() {
           </Text>
         )}
         {syncError && <Text style={{ color: colors.danger }}>{syncError}</Text>}
+
+        {rejected.length > 0 && (
+          <View style={[styles.conflict, { borderColor: colors.danger }]}>
+            <Text style={[styles.subtitle, { color: colors.text }]}>Not accepted by the PC</Text>
+            <Text style={{ color: colors.muted }}>
+              These entries are still only on the phone. Correct them in the Activity tab, then sync again.
+            </Text>
+            {rejected.map((entry) => {
+              const expense = entry.table === "expenses" ? expenses.find((e) => e.id === entry.id) : undefined;
+              return (
+                <Text key={`${entry.table}-${entry.id}`} style={{ color: colors.text }}>
+                  {expense
+                    ? `€${expense.amountEur.toFixed(2)} · ${expense.category || "no category"}${expense.note ? ` · ${expense.note}` : ""}`
+                    : `${entry.table} · ${entry.id}`}: <Text style={{ color: colors.danger }}>{entry.error}</Text>
+                </Text>
+              );
+            })}
+          </View>
+        )}
 
         {conflicts.map((conflict) => {
           const fields = formatConflictFields(conflict.device_value, conflict.server_value);
@@ -164,23 +189,43 @@ export default function SyncSecurityScreen() {
         <SafeAreaView style={[styles.scanner, { backgroundColor: colors.background }]}>
           <Text style={[styles.title, { color: colors.text }]}>Scan the QR code shown on your PC</Text>
           <CameraView
-            style={styles.camera}
+            ref={cameraRef}
+            style={[styles.camera, scanned && {
+              borderWidth: 6, borderColor: scanned.ok ? colors.success : colors.danger,
+            }]}
             facing="back"
             barcodeScannerSettings={{ barcodeTypes: ["qr"] }}
             onBarcodeScanned={({ data }) => {
               if (scanningRef.current) return;
               scanningRef.current = true;
+              // The picture stops and the screen stays open, so the user sees the result.
+              void cameraRef.current?.pausePreview();
               const payload = parsePairingPayload(data);
-              setScannerOpen(false);
               if (!payload) {
-                setLocalMessage("That QR code is not a valid Expense Tracker pairing code.");
+                setScanned({ ok: false, text: "This is not a pairing code of Expense Tracker." });
                 return;
               }
               setSyncUrl(payload.url);
               setSyncCode(payload.code);
-              setLocalMessage("Pairing details scanned. Tap Pair to confirm.");
+              setScanned({ ok: true, text: `QR code read. Your PC: ${payload.url.split("#")[0]}` });
             }}
           />
+          {scanned && (
+            <Text accessibilityLiveRegion="polite"
+                  style={[styles.subtitle, { color: scanned.ok ? colors.success : colors.danger }]}>
+              {scanned.text}
+            </Text>
+          )}
+          {scanned?.ok && (
+            <Button kind="primary" title="Pair with this PC" onPress={() => { setScannerOpen(false); void pair(); }} />
+          )}
+          {scanned && (
+            <Button title="Scan again" onPress={() => {
+              setScanned(null);
+              scanningRef.current = false;
+              void cameraRef.current?.resumePreview();
+            }} />
+          )}
           <Button title="Cancel" onPress={() => setScannerOpen(false)} />
         </SafeAreaView>
       </Modal>
@@ -189,9 +234,9 @@ export default function SyncSecurityScreen() {
 }
 
 const styles = StyleSheet.create({
-  page: { flexGrow: 1, padding: 16, gap: 14 },
-  card: { borderWidth: 1, borderRadius: 16, padding: 16, gap: 12 },
-  title: { fontSize: 20, fontWeight: "700" },
+  page: { flexGrow: 1, padding: 16, gap: 12, paddingTop: 4 },
+  card: { borderRadius: 14, padding: 16, gap: 12 },
+  title: { fontSize: 16, fontWeight: "600" },
   subtitle: { fontSize: 16, fontWeight: "700" },
   input: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10 },
   actions: { flexDirection: "row", flexWrap: "wrap", gap: 10 },

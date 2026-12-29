@@ -75,7 +75,7 @@ def test_map_unknown_fallback_chain(user, monkeypatch):
     cat, _sub = map_unknown_category("lidl weekly shop", cats_dict)
     assert cat == "Groceries"
 
-    import bank_import as bi
+    import services.bank_import_commands as bi
 
     # keyword rules know nothing -> reserved catch-all
     monkeypatch.setattr(bi, "categorize_expense", lambda t: (None, ""))

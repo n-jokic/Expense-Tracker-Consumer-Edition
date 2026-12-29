@@ -139,6 +139,10 @@ def test_apply_unknown_category_400(client, auth_header):
         headers=auth_header,
     )
     assert r.status_code == 400
+    # Project error envelope with a stable code (services.commands message).
+    err = r.json()["error"]
+    assert err["code"] == "PROPOSAL_INVALID"
+    assert "nonexistent cat" in err["message"].lower()
 
 
 def test_apply_unsupported_type_422(client, auth_header):
@@ -148,6 +152,7 @@ def test_apply_unsupported_type_422(client, auth_header):
         headers=auth_header,
     )
     assert r.status_code == 422
+    assert r.json()["error"]["code"] == "UNSUPPORTED_PROPOSAL_TYPE"
 
 
 def test_apply_rate_limited(client, auth_header, test_user):
@@ -163,3 +168,40 @@ def test_apply_rate_limited(client, auth_header, test_user):
         headers=auth_header,
     )
     assert r.status_code == 429
+
+
+def _proposal(client, auth_header):
+    prop = client.post("/api/v2/ask", headers=auth_header, json={
+        "question": "Set my Dining Out budget to 80"}).json()["proposal"]
+    body = {k: prop[k] for k in ("type", "category", "amount_eur", "year", "month")}
+    return prop, {**body, "confirmed": True}
+
+
+def test_apply_retry_with_the_same_key_replays_at_the_limit(
+        client, auth_header, test_user, monkeypatch):
+    from db import get_settings
+    from services import commands
+    monkeypatch.setattr(commands, "MAX_AGENT_MUTATIONS_PER_DAY", 1)
+    prop, body = _proposal(client, auth_header)
+    headers = {**auth_header, "Idempotency-Key": "k1", "If-Match": prop["revision"]}
+    first = client.post("/api/v2/ask/apply", json=body, headers=headers)
+    assert first.status_code == 200 and first.json()["applied"] is True
+    # As after a lost response: same key, same revision, limit used up.
+    retry = client.post("/api/v2/ask/apply", json=body, headers=headers)
+    assert (retry.status_code, retry.json()) == (200, first.json())
+    assert len(get_settings(test_user)["agent_call_counts"]) == 1
+    fresh = client.post("/api/v2/ask/apply", json=body, headers=auth_header)
+    assert fresh.status_code == 429
+
+
+def test_apply_stale_proposal_is_a_conflict(client, auth_header, test_user):
+    prop, body = _proposal(client, auth_header)
+    assert prop["current_eur"] is None
+    # An older phone sends no key and no revision, and still works.
+    assert client.post("/api/v2/ask/apply", json={**body, "amount_eur": 60.0},
+                       headers=auth_header).status_code == 200
+    stale = client.post("/api/v2/ask/apply", json=body,
+                        headers={**auth_header, "If-Match": prop["revision"]})
+    assert stale.status_code == 409
+    assert stale.json()["error"]["code"] == "PROPOSAL_REVISION_CONFLICT"
+    assert list(get_budgets(test_user)["budgeted_eur"]) == [60.0]
