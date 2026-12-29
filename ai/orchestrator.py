@@ -199,7 +199,7 @@ def _deterministic_answer(tool: str, result: dict) -> str:
         prev = result.get("previous_eur")
         if total is not None and prev is not None:
             diff = result.get("difference_eur", 0)
-            pct = result.get("change_pct")
+            pct = result.get("change_pct_display")
             pct_s = f" ({pct:.1f}%)" if pct is not None else ""
             # Name the periods: the question can put the older one first.
             first, second = prov.get("period"), prov.get("previous_period")

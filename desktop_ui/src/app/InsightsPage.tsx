@@ -31,7 +31,7 @@ export function InsightsPage({ client, live, csrfToken }: { client: ApiClient; l
       <div className="kpi-grid">
         <section className="state-card"><p className="muted">This period</p><strong className="kpi-value">{fromEur(insights.trend.current_eur)}</strong></section>
         <section className="state-card"><p className="muted">Previous period</p><strong className="kpi-value">{fromEur(insights.trend.previous_eur)}</strong></section>
-        <section className="state-card"><p className="muted">Change</p><strong className="kpi-value">{insights.trend.change_pct.toFixed(1)}%</strong></section>
+        <section className="state-card"><p className="muted">Change</p><strong className="kpi-value">{insights.trend.previous_eur > 0 ? `${insights.trend.change_pct.toFixed(1)}%` : '—'}</strong></section>
         <section className="state-card"><p className="muted">Next period forecast</p><strong className="kpi-value">{insights.forecast.total_eur === null ? '—' : <>{fromEur(insights.forecast.total_eur)}</>}</strong></section>
       </div>
       <div className="masonry">

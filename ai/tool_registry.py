@@ -198,6 +198,7 @@ def compare_periods(user_id: int, start_a: str, end_a: str, start_b: str, end_b:
     return {
         "total_eur": comp.total_a_eur, "previous_eur": comp.total_b_eur,
         "difference_eur": comp.difference_eur, "change_pct": comp.change_pct,
+        "change_pct_display": comp.change_pct_display,
         "transactions_a": comp.transactions_a, "transactions_b": comp.transactions_b,
         "period_a": f"{comp.period_a.start.isoformat()}..{comp.period_a.end_exclusive.isoformat()} (exclusive)",
         "period_b": f"{comp.period_b.start.isoformat()}..{comp.period_b.end_exclusive.isoformat()} (exclusive)",

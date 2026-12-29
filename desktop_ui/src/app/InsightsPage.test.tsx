@@ -162,9 +162,20 @@ describe('InsightsPage', () => {
     expect(await screen.findByText(/2026-08-04 · high · 3× your normal Clothes transaction • New merchant/)).toBeInTheDocument();
     expect((await screen.findByText('€50.00')).tagName).toBe('STRONG');
     expect(screen.getByRole('img', { name: 'error' })).toBeInTheDocument();
-    expect(screen.getByRole('table', { name: 'Categories by month' })).toHaveTextContent('Clothes€30.00€40.00▼ 25%');
+    expect(screen.getByRole('table', { name: 'Categories by month' })).toHaveTextContent('Clothes€30.00€40.00▼ 25.0%');
     // No provider, so there is no AI summary.
     expect(screen.queryByRole('button', { name: 'Write an AI summary' })).not.toBeInTheDocument();
+  });
+
+  it('shows no percentage when the last month has no spending', async () => {
+    const trend = { current_eur: 25, previous_eur: 0, change_pct: 100, direction: 'up' };
+    const categories = [{ category: 'Clothes', current_eur: 25, previous_eur: 0, change_pct: 100, direction: 'up' as const }];
+    const client = {
+      ...rest, insights: vi.fn().mockResolvedValue({ ...data, trend }), insightsOverview: () => Promise.resolve({ cards: [], categories }),
+    } as unknown as ApiClient;
+    render(<InsightsPage client={client} live csrfToken="csrf" />);
+    expect((await screen.findByText('Change', { selector: 'p' })).parentElement).toHaveTextContent('Change—');
+    expect((await screen.findByRole('table', { name: 'Categories by month' })).querySelector('tbody')).toHaveTextContent(/^Clothes€25.00€0.00▲$/);
   });
 
   it('says what the API provider gets and sends it only on request', async () => {
