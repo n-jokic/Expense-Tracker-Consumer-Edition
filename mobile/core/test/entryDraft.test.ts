@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { clearSaved, EMPTY_DRAFTS, entryDay, readAmount, type EntryMode } from "../../src/entryDraft.ts";
+import { clearSaved, EMPTY_DRAFTS, entryDay, readAmount, readEditedAmount, type EntryMode } from "../../src/entryDraft.ts";
 
 const MODES = Object.keys(EMPTY_DRAFTS) as EntryMode[];
 
@@ -34,6 +34,22 @@ test("only savings accepts a negative amount", () => {
     if (mode === "savings") assert.deepEqual(result, { amount: -12.5 });
     else assert.match(result.error!, /at least 0,01/);
   }
+});
+
+test("an amount that the user did not touch keeps its exact stored value", () => {
+  for (const mode of MODES) {
+    for (const stored of [12.345, 0, 0.001, -5, 2_000_000]) assert.deepEqual(readEditedAmount(String(stored), stored, mode), { amount: stored });
+    assert.deepEqual(readEditedAmount("12,345", 12.345, mode), { amount: 12.345 });
+  }
+});
+
+test("a changed amount in the edit sheet has the rules of the entry form", () => {
+  for (const mode of MODES) {
+    assert.deepEqual(readEditedAmount("12,505", 12.345, mode), { amount: 12.51 });
+    for (const text of ["", " ", "0", "0,001", "abc"]) assert.equal(readEditedAmount(text, 5, mode).error, readAmount(text, mode).error);
+    assert.match(readEditedAmount("", 0, mode).error!, /^Enter an amount/); // a cleared field is not the stored 0
+  }
+  assert.deepEqual(readEditedAmount("-5", 5, "savings"), { amount: -5 });
 });
 
 test("a save clears the saved text and keeps text typed after it started", () => {

@@ -15,7 +15,7 @@ import { CategoryPicker, SubcategoryPicker } from "./src/CategoryPicker";
 import { CurrencyWarning, useDisplayMoney } from "./src/CurrencyWarning";
 import { DatePicker } from "./src/DatePicker";
 import { useEditSheet } from "./src/editSheet";
-import { clearSaved, EMPTY_DRAFTS, entryDay, MAX_TEXT, readAmount, type EntryDraft, type EntryMode } from "./src/entryDraft";
+import { clearSaved, EMPTY_DRAFTS, entryDay, FORMS, MAX_TEXT, readAmount, type EntryDraft, type EntryMode } from "./src/entryDraft";
 import { ExpenseHistoryPanel } from "./src/ExpenseHistoryPanel";
 import { estimateEur } from "./core/src/conversion";
 import { formatAmount } from "./core/src/displayMoney";
@@ -28,15 +28,6 @@ import { expenseSummary } from "./core/src/summary";
 import { SyncMark, SyncStatus } from "./src/SyncStatus";
 import { useThemeColors } from "./src/theme";
 import { Button, Panel, Row } from "./src/ui";
-
-const FORMS: Record<EntryMode, { title: string; amount: string; text: string; submit: string }> = {
-  expense: { title: "Expense", amount: "Amount", text: "Description (optional)", submit: "Log" },
-  income: { title: "Income", amount: "Amount received (EUR)", text: "Income source (optional)", submit: "Log income" },
-  savings: { title: "Savings", amount: "Deposit, or withdrawal with a minus (EUR)", text: "Goal name (optional)", submit: "Move" },
-  account: { title: "Term", amount: "Locked principal (EUR)", text: "Goal or deposit name (optional)", submit: "Open" },
-  loan: { title: "Loan", amount: "Principal (EUR)", text: "Loan name (optional)", submit: "Add loan" },
-  holding: { title: "Asset", amount: "Cost basis (EUR)", text: "Asset symbol (optional)", submit: "Add asset" },
-};
 
 export default function App() {
   const colors = useThemeColors();
