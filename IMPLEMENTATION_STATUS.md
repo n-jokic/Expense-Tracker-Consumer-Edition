@@ -570,6 +570,11 @@ In a window of 992 px or less (the default is 960), the main fields are one row
 above the history, and subcategory, notes and the recurring choice are under
 "More details" (NJO-81, `desktop_ui/e2e/activity-compact.e2e.ts`).
 
+Keyboard focus (NJO-89, `desktop_ui/e2e/activity-focus.e2e.ts`): the "Add
+expense" link of the menu goes to Description; other navigation, Back and a
+refresh do not move the focus. Edit goes to the first field. Save and Cancel go
+back to the row, or to the next row or the history title if the row is gone.
+
 ## Accepted slices (pre-incident; work survives in the restored tree)
 
 Wave 0 audit + ledger (0.3/0.4); S1 golden regen; S2 concurrent-seed race fix

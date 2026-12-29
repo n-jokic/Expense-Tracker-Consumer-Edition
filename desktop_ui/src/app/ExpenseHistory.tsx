@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import type {
   ApiClient, Bootstrap, ExpenseHistory as HistoryPage, ExpensePatchInput, HistoryExpense, MutationResponse,
 } from '../api/client';
@@ -10,6 +10,17 @@ const NO_FILTERS = { search: '', categories: [] as string[], currencies: [] as s
 
 function amountText(item: HistoryExpense): string {
   return fromRecord(item.amount_eur, item.amount, item.currency);
+}
+
+/** A different name for each row, for its buttons. Rows that are equal in all
+ * that is shown get a number. */
+function rowNames(items: HistoryExpense[]): string[] {
+  const names = items.map((item) =>
+    `${item.description || item.category}, ${item.date ?? 'no date'}, ${amountText(item)}`);
+  return names.map((name, index) => {
+    const before = names.slice(0, index).filter((other) => other === name).length;
+    return before ? `${name}, number ${before + 1}` : name;
+  });
 }
 
 function Pager({ label, page, limit, onOffset }: {
@@ -51,6 +62,10 @@ export function ExpenseHistory({ client, csrfToken, bootstrap, version, onChange
   const [form, setForm] = useState({
     date: '', description: '', category: '', subcategory: '', amount: '', currency: '', notes: '',
   });
+  const title = useRef<HTMLHeadingElement>(null);
+  // After an edit: the row and the rows below it, for the keyboard focus. The
+  // list loads again after a save, so the row can go away after it got the focus.
+  const returnTo = useRef<{ ids: string[]; reloading: HistoryPage | null } | null>(null);
   // Each write reports its undo token to the page, which then changes `version`.
   const { busy, error, message, run } = usePlanActions('activity', async () => undefined);
 
@@ -77,8 +92,25 @@ export function ExpenseHistory({ client, csrfToken, bootstrap, version, onChange
     return () => { current = false; };
   }, [client, version, trashOffset]);
 
+  useEffect(() => {
+    if (editing) document.getElementById(`edit-description-${editing.id}`)?.focus();
+  }, [editing]);
+
+  useEffect(() => {
+    if (editing || !returnTo.current) return;
+    const { ids, reloading } = returnTo.current;
+    // Only a lost focus: during a slow save the user can move on.
+    if (document.activeElement === document.body) {
+      const id = ids.find((candidate) => page?.items.some((item) => item.id === candidate));
+      (id ? document.getElementById(`edit-button-${id}`) : title.current)?.focus();
+    }
+    if (page !== reloading) returnTo.current = null;
+  }, [editing, page]);
+
   const categories = bootstrap?.taxonomy.categories ?? [];
   const currencies = Object.keys(bootstrap?.rates ?? {}).sort();
+  const names = rowNames(page?.items ?? []);
+  const trashNames = rowNames(trash?.items ?? []);
   const filtered = Boolean(filters.search || filters.categories.length || filters.currencies.length);
 
   function applyFilters(patch: Partial<typeof NO_FILTERS>) {
@@ -110,8 +142,15 @@ export function ExpenseHistory({ client, csrfToken, bootstrap, version, onChange
     });
   }
 
-  async function saveEdit(event: FormEvent) {
+  /** `reloading` is the list on screen if a save will replace it. */
+  function closeEdit(rows: HistoryExpense[], reloading: HistoryPage | null) {
+    returnTo.current = { ids: rows.slice(rows.findIndex((item) => item.id === editing?.id)).map((item) => item.id), reloading };
+    setEditing(null);
+  }
+
+  async function saveEdit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    const saveButton = event.currentTarget.querySelector<HTMLElement>('[type="submit"]');
     if (!csrfToken || !editing) return;
     // Only changed fields: an unchanged foreign amount keeps its old EUR
     // value, and an unchanged category may no longer be in the list.
@@ -125,13 +164,16 @@ export function ExpenseHistory({ client, csrfToken, bootstrap, version, onChange
     if (Number(form.amount) !== editing.amount) body.amount = Number(form.amount);
     if (form.currency !== editing.currency) body.currency = form.currency;
     if (form.notes !== editing.notes) body.notes = form.notes;
+    const rows = page?.items ?? [];
     if (Object.keys(body).length === 0) {
-      setEditing(null);
+      closeEdit(rows, null);
       return;
     }
     const outcome = await change(`update:${editing.id}`, (key) =>
       client.updateExpense(editing.id, body, csrfToken, editing.revision, key));
-    if (outcome !== 'failed') setEditing(null);
+    if (outcome !== 'failed') closeEdit(rows, page);
+    // The button was disabled during the save, and so it lost the focus.
+    else if (document.activeElement === document.body) saveButton?.focus();
   }
 
   async function downloadAll() {
@@ -152,7 +194,7 @@ export function ExpenseHistory({ client, csrfToken, bootstrap, version, onChange
 
   return (
     <section className="panel" aria-label="Expense history">
-      <h2>Expense history</h2>
+      <h2 ref={title} tabIndex={-1}>Expense history</h2>
       <form className="inline-form" role="search"
             onSubmit={(event) => { event.preventDefault(); applyFilters({ search: searchText.trim() }); }}>
         <input type="search" aria-label="Search descriptions" placeholder="Search descriptions" maxLength={240}
@@ -188,9 +230,9 @@ export function ExpenseHistory({ client, csrfToken, bootstrap, version, onChange
         <>
           <Pager label="History pages" page={page} limit={limit} onOffset={setOffset} />
           <div aria-label="Expense list">
-            {page.items.map((item) => editing?.id === item.id ? (
+            {page.items.map((item, index) => editing?.id === item.id ? (
               <form className="activity-row activity-edit-form income-edit-form" key={item.id} onSubmit={saveEdit}
-                    aria-label={`Edit ${item.description || item.category}`}>
+                    aria-label={`Edit ${names[index]}`}>
                 <label htmlFor={`edit-description-${item.id}`}>Description
                   <input id={`edit-description-${item.id}`} value={form.description} maxLength={240} required
                          onChange={(event) => setForm({ ...form, description: event.target.value })} />
@@ -228,12 +270,14 @@ export function ExpenseHistory({ client, csrfToken, bootstrap, version, onChange
                   <input id={`edit-notes-${item.id}`} value={form.notes} maxLength={1000}
                          onChange={(event) => setForm({ ...form, notes: event.target.value })} />
                 </label>
-                <button type="submit" disabled={!csrfToken || busy}>Save</button>
-                <button type="button" onClick={() => setEditing(null)} disabled={busy}>Cancel</button>
+                <div className="activity-actions">
+                  <button type="submit" disabled={!csrfToken || busy}>Save</button>
+                  <button type="button" onClick={() => closeEdit(page.items, null)} disabled={busy}>Cancel</button>
+                </div>
               </form>
             ) : (
               <article className="activity-row expense-row" key={item.id}>
-                <input type="checkbox" aria-label={`Select ${item.description || item.category}`}
+                <input type="checkbox" aria-label={`Select ${names[index]}`}
                        checked={selected.includes(item.id)}
                        onChange={() => setSelected(toggle(selected, item.id))} />
                 <span className="activity-date muted">{item.date ?? 'no date'}</span>
@@ -244,10 +288,10 @@ export function ExpenseHistory({ client, csrfToken, bootstrap, version, onChange
                 <span className="chip">{item.category}{item.subcategory && ` / ${item.subcategory}`}</span>
                 <strong>{amountText(item)}</strong>
                 <div className="activity-actions">
-                  <button type="button" onClick={() => openEdit(item)} disabled={busy}
-                          aria-label={`Edit ${item.description || item.category}`}>Edit</button>
+                  <button type="button" id={`edit-button-${item.id}`} onClick={() => openEdit(item)} disabled={busy}
+                          aria-label={`Edit ${names[index]}`}>Edit</button>
                   <button type="button" disabled={!csrfToken || busy}
-                          aria-label={`Delete ${item.description || item.category}`}
+                          aria-label={`Delete ${names[index]}`}
                           onClick={() => void change(`delete:${item.id}`, (key) =>
                             client.deleteExpense(item.id, csrfToken as string, item.revision, key))}>Delete</button>
                 </div>
@@ -269,14 +313,14 @@ export function ExpenseHistory({ client, csrfToken, bootstrap, version, onChange
         <details>
           <summary>Recently deleted ({trash.total})</summary>
           <div aria-label="Deleted expenses">
-            {trash.items.map((item) => (
+            {trash.items.map((item, index) => (
               <article className="activity-row" key={item.id}>
                 <span className="activity-text">{item.description || item.category}
                   <small className="muted">{` · ${item.date ?? 'no date'} · ${item.category}`}</small>
                 </span>
                 <strong>{amountText(item)}</strong>
                 <button type="button" disabled={!csrfToken || busy}
-                        aria-label={`Restore ${item.description || item.category}`}
+                        aria-label={`Restore ${trashNames[index]}`}
                         onClick={() => void change(`restore:${item.id}`, (key) =>
                           client.restoreExpense(item.id, csrfToken as string, item.revision, key))}>Restore</button>
               </article>
