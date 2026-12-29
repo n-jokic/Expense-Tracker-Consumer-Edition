@@ -68,6 +68,7 @@ export function ExpenseHistory({ client, csrfToken, bootstrap, version, onChange
   const returnTo = useRef<{ ids: string[]; reloading: HistoryPage | null } | null>(null);
   // Each write reports its undo token to the page, which then changes `version`.
   const { busy, error, message, run } = usePlanActions('activity', async () => undefined);
+  const submitted = useRef<HTMLElement | null>(null);
 
   useEffect(() => {
     let current = true;
@@ -106,6 +107,14 @@ export function ExpenseHistory({ client, csrfToken, bootstrap, version, onChange
     }
     if (page !== reloading) returnTo.current = null;
   }, [editing, page]);
+
+  // A failed save: the button was disabled, and so it lost the focus. It can take
+  // the focus again only after the render that enables it.
+  useEffect(() => {
+    if (busy) return;
+    if (error && document.activeElement === document.body) submitted.current?.focus();
+    submitted.current = null;
+  }, [busy, error]);
 
   const categories = bootstrap?.taxonomy.categories ?? [];
   const currencies = Object.keys(bootstrap?.rates ?? {}).sort();
@@ -150,7 +159,6 @@ export function ExpenseHistory({ client, csrfToken, bootstrap, version, onChange
 
   async function saveEdit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    const saveButton = event.currentTarget.querySelector<HTMLElement>('[type="submit"]');
     if (!csrfToken || !editing) return;
     // Only changed fields: an unchanged foreign amount keeps its old EUR
     // value, and an unchanged category may no longer be in the list.
@@ -169,11 +177,10 @@ export function ExpenseHistory({ client, csrfToken, bootstrap, version, onChange
       closeEdit(rows, null);
       return;
     }
+    submitted.current = event.currentTarget.querySelector('[type="submit"]');
     const outcome = await change(`update:${editing.id}`, (key) =>
       client.updateExpense(editing.id, body, csrfToken, editing.revision, key));
     if (outcome !== 'failed') closeEdit(rows, page);
-    // The button was disabled during the save, and so it lost the focus.
-    else if (document.activeElement === document.body) saveButton?.focus();
   }
 
   async function downloadAll() {
