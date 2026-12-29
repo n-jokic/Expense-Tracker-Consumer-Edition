@@ -65,14 +65,16 @@ export function rowToIncome(row: Record<string, unknown>): IncomeRow {
   };
 }
 
-export type LoanRow = { id: string; name: string; principalEur: number };
+export type LoanRow = { id: string; name: string; principalEur: number; status: string | null };
 export function rowToLoan(row: Record<string, unknown>): LoanRow {
-  return { id: str(row.id), name: str(row.name), principalEur: num(row.principal_eur) };
+  return { id: str(row.id), name: str(row.name), principalEur: num(row.principal_eur),
+    // The PC reads an empty status as active. A missing one is unknown.
+    status: row.status === undefined ? null : str(row.status, "active") };
 }
 
-export type HoldingRow = { id: string; symbol: string; costEur: number };
+export type HoldingRow = { id: string; symbol: string; costEur: number; quantity: number | null };
 export function rowToHolding(row: Record<string, unknown>): HoldingRow {
-  return { id: str(row.id), symbol: str(row.symbol), costEur: num(row.cost_eur) };
+  return { id: str(row.id), symbol: str(row.symbol), costEur: num(row.cost_eur), quantity: nullableNum(row.quantity) };
 }
 
 /** Mirrors finance.without_term_transfers: a move between a goal and its term

@@ -4,7 +4,7 @@ import type { Expense, Holding, Income, Loan, SavingsEntry, TermAccount } from "
 
 /** The most changes that one sync sends. */
 export const MAX_CHANGES = 500;
-const STALE_MS = 24 * 60 * 60 * 1000;
+export const STALE_MS = 24 * 60 * 60 * 1000;
 
 export type SyncFacts = {
   paired: boolean;

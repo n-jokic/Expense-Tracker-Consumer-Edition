@@ -54,7 +54,10 @@ export type TermAccount = {
 export type Loan = {
   id: string;
   name: string;
+  /** What was borrowed (desktop: principal_eur). Payments do not change it. */
   principalEur: number;
+  /** active | paid_off. null or undefined = the phone does not know it yet. */
+  status?: string | null;
 };
 
 export type Holding = {
@@ -62,6 +65,8 @@ export type Holding = {
   symbol: string;
   /** Cost basis in EUR (desktop: cost_eur) — the invariant's cash proxy. */
   costEur: number;
+  /** Units on the PC. null or undefined = the phone does not know them yet. Only for reading. */
+  quantity?: number | null;
 };
 
 export interface LocalStore {
