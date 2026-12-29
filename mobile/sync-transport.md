@@ -105,6 +105,11 @@ Status: **normative** for the phone client and the desktop API.
    belong to the PC. After a choice the phone does a normal sync at once: the queue
    first, because the cursor must not pass a PC change of an entry whose edit still
    waits. A choice that was already made on the PC changes nothing there.
+20. The phone stores the recurring bills of the PC since NJO-105, only for reading: it
+   never sends one. The PC sends all of them in every sync, with a delete marker for a
+   deleted one. The phone also stores `rec_template_id` and `recurring` of an expense, to
+   know which bills are logged, and never sends them. For an expense from before that the
+   link is unknown (`NULL`), and the phone asks for everything once, as in 13.
 
 ## Unknown fields
 

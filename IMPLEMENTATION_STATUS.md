@@ -10,6 +10,30 @@
 
 Legend: `verified` (runtime evidence) · `partial` (gaps listed) · `unverified` · `missing`
 
+## UI redesign verification (2026-12-29, integrated with restore/main at eb8c4c1)
+
+The desktop shell, Home, Activity, Plan, Wealth, Insights and Settings share
+the updated layout. The daily spending chart uses the read-only authenticated
+`GET /api/web/v1/insights/daily` aggregate. Desktop typecheck and build passed,
+with a bundle size warning. Vitest passed 379 tests and Playwright passed
+54 in an isolated run. The populated desktop
+walkthrough also passed. The focused desktop API, Home and Insights suites
+passed 98 tests. Full backend regression remains unverified on this branch.
+
+Mobile typecheck and all 173 tests passed. The installed x86_64 APK matched
+the release build (SHA-256 `d5f62a97daa7232d28ef478ca5bebc0f00a3c6bf9ba721077d7b31f2cf38d648`).
+Checked all six screens on ExpenseTracker_API_36 (Android 16, Pixel 6)
+with a synthetic offline profile. Verified chart inspection by day and month,
+category drilldown into filtered history, entry navigation, edit
+sheet cancellation and dark Home and Insights. Plan showed €925 liquid plus
+€520 in terms. Wealth included €310 of investments for €1,755 in assets.
+Pairing, live sync, biometric authentication and physical devices were
+outside this visual check. No sync or persistence changes.
+
+Desktop and emulator captures are in [docs/ui-redesign](docs/ui-redesign).
+The integration preserves the upstream period labels, Settings focus behavior,
+mobile currency handling and navigation from Insights to Activity.
+
 ## Current state (2026-12-29, commit b31247f)
 
 This section replaces the earlier list of open items. The dated sections below are
@@ -501,6 +525,12 @@ still open (NJO-18, S3), and the loan editor changes the principal. The details 
 the place on the PC instead. The editors in Activity did not change. Checked in
 `mobile/core/test/wealthDetails.test.ts` and in a browser simulation with a real PC
 sync API, not on a phone (NJO-18).
+Since NJO-105 Plan on the phone shows the recurring bills of the current month,
+read-only and offline: overdue, due, logged, or not started yet. The states follow the
+rules of the PC, checked against states recorded from the PC code
+(`protocol/golden/recurring.json`, `mobile/core/test/recurringBills.test.ts`). A bill
+that was removed on the PC is left out. Logging and changing a bill stay on the PC.
+Checked in a browser simulation with a real PC sync API, not on a phone (NJO-18).
 
 ### NJO-14: action coverage of the savings page
 
@@ -648,12 +678,13 @@ Windows window.
 
 ### NJO-98: links to the sections of Plan
 
-Evidence: `PlanPage.test.tsx`, `desktop_ui/e2e/plan-sections.e2e.ts`. Plan has the same
-list of links as Settings (NJO-92), for example `/plan#recurring`. The summary cards
-"Budget remaining", "Debt" and "Recurring / month" open their section, and "Set a
-budget" on Home opens the budget form. Back returns the focus to the link that was
-used. Only links, headings and layout changed, no calculation. Not checked in the
-real Windows window.
+Evidence: `PlanPage.test.tsx`, `desktop_ui/e2e/plan-sections.e2e.ts`. The row "Planning
+tools" uses the same links as Settings (NJO-92), for example `/plan#recurring`. They
+replace the `#plan-...` addresses of the redesign, which stopped too early while the
+page still loaded. "Debt", "Recurring / month" and "Manage savings" open their section,
+and "Set a budget" on Home opens the budget form. Back returns the focus to the link
+that was used. Only links, headings and layout changed, no calculation. Not checked in
+the real Windows window.
 
 ## Accepted slices (pre-incident; work survives in the restored tree)
 

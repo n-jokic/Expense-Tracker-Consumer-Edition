@@ -6,11 +6,11 @@ import { expect, test, type Page } from '@playwright/test';
 const STARTUP_SECRET = 'e2e-secret';
 const USERNAME = 'e2e_activity_user';
 const PASSWORD = 'e2e-password-1234';
-const SECTIONS = ['Add or update budget', 'Overall monthly budget', 'Budgets', 'Savings goals', 'Term deposits',
+const SECTIONS = ['Manage budgets', 'Overall monthly budget', 'Savings goals', 'Term deposits',
   'Savings progress', 'Recurring commitments', 'Loans', 'Planned purchases'];
 
 const section = (page: Page, name: string) => page.getByRole('heading', { name, level: 2, exact: true });
-const index = (page: Page) => page.getByRole('navigation', { name: 'Plan sections' });
+const index = (page: Page) => page.getByRole('navigation', { name: 'Planning tools' });
 
 async function openPlan(page: Page) {
   await page.goto(`/#startup_secret=${STARTUP_SECRET}`);
@@ -48,10 +48,11 @@ for (const [width, height] of [[1280, 800], [960, 640], [480, 320]]) {
       const link = index(page).getByRole('link', { name, exact: true });
       await link.focus();
       await page.keyboard.press('Enter');
-      await expectOpen(page, name);
+      await expectOpen(page, name === 'Manage budgets' ? 'Add or update budget' : name);
       await page.goBack();
       await expect(link).toBeFocused();
-      await expect(link).toBeInViewport({ ratio: 1 });
+      // The browser rounds the scroll position, so a part of a pixel can be cut off.
+      await expect(link).toBeInViewport({ ratio: 0.95 });
     }
     await expect(page.getByLabel('Budget amount')).toHaveValue('123');
     // A link opens no form.
@@ -64,7 +65,7 @@ test('the summary cards open their section, and Back returns to the card', async
   await page.setViewportSize({ width: 960, height: 640 });
   await openPlan(page);
   for (const [label, name] of [
-    ['Budget remaining', 'Budgets'], ['Debt', 'Loans'], ['Recurring / month', 'Recurring commitments'],
+    ['Debt', 'Loans'], ['Recurring / month', 'Recurring commitments'], ['Manage savings', 'Savings goals'],
   ]) {
     const card = page.getByRole('link', { name: label, exact: true });
     await card.click();
@@ -74,7 +75,7 @@ test('the summary cards open their section, and Back returns to the card', async
   }
 });
 
-test('Savings progress stays open while the savings data loads late', async ({ page }) => {
+test('an address opens its section at the top while the savings data loads late', async ({ page }) => {
   await page.setViewportSize({ width: 960, height: 640 });
   await openPlan(page);
   for (const part of ['goals', 'terms']) {
@@ -83,12 +84,14 @@ test('Savings progress stays open while the savings data loads late', async ({ p
       await route.continue();
     });
   }
-  await page.goto('/'); // so that the next address loads the page again
-  await page.goto('/plan#progress');
-  await expect(section(page, 'Savings progress')).toBeFocused();
-  await expect(page.getByText('Saved this year')).toBeVisible();
-  await page.waitForLoadState('networkidle');
-  await expectOpen(page, 'Savings progress');
+  for (const [hash, name] of [['progress', 'Savings progress'], ['loans', 'Loans']]) {
+    await page.goto('/'); // so that the next address loads the page again
+    await page.goto(`/plan#${hash}`);
+    await expect(section(page, name)).toBeFocused();
+    await expect(page.getByText('Saved this year')).toBeAttached();
+    await page.waitForLoadState('networkidle');
+    await expectOpen(page, name);
+  }
 });
 
 test('"Set a budget" on Home opens the budget form', async ({ page }) => {

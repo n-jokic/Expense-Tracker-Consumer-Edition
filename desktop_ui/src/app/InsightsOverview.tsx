@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import type { AiSettingsView, ApiClient, InsightsOverview as Overview } from '../api/client';
-import { fromEur } from './money';
+import { CategoryComparison } from './CategoryComparison';
 
 const ICONS = { success: '✓', info: 'i', warning: '!', error: '✕' };
 // The figures of finance_queries.build_narrative_stats.
@@ -9,7 +9,7 @@ const API_NOTICE =
   'If you press the button, the external provider gets these figures: your spending this month and last month, the change, your top category, up to three unusually large expenses with their descriptions and amounts, and what is left of your budget. Emails, local file paths and anything credential-shaped are redacted first.';
 const LOCAL_NOTICE = 'The local model writes the summary on this PC. Nothing leaves the device.';
 
-/** What stands out this month: cards, an AI summary on request, categories. */
+/** Month-over-month categories, observations, and an AI summary on request. */
 export function InsightsOverview({ client, csrfToken }: { client: ApiClient; csrfToken: string | null }) {
   const [overview, setOverview] = useState<Overview | null>(null);
   const [ai, setAi] = useState<AiSettingsView | null>(null);
@@ -40,6 +40,7 @@ export function InsightsOverview({ client, csrfToken }: { client: ApiClient; csr
 
   return (
     <>
+      <CategoryComparison categories={overview?.categories ?? null} unavailable={Boolean(error)} />
       <section className="panel">
         <h2>What stands out this month</h2>
         {error ? <ErrorState message={error} /> : !overview ? <LoadingState message="Loading observations…" /> : overview.cards.length === 0 ? <EmptyState message="Log some expenses and income to see observations here." /> : (
@@ -60,24 +61,6 @@ export function InsightsOverview({ client, csrfToken }: { client: ApiClient; csr
           <p className="muted">{ai.ai_provider === 'api' ? API_NOTICE : LOCAL_NOTICE}</p>
           <button type="button" onClick={() => void writeSummary()} disabled={!csrfToken || writing}>{writing ? 'Writing…' : 'Write an AI summary'}</button>
           {summary ? <p role="status">{summary}</p> : null}
-        </section>
-      ) : null}
-      {overview && overview.categories.length > 0 ? (
-        <section className="panel">
-          <h2>This month against last month</h2>
-          <div className="table-scroll">
-            <table aria-label="Categories by month">
-              <thead><tr><th>Category</th><th>This month</th><th>Last month</th><th>Change</th></tr></thead>
-              <tbody>
-                {overview.categories.map((item) => (
-                  <tr key={item.category}>
-                    <td>{item.category}</td><td>{fromEur(item.current_eur)}</td><td>{fromEur(item.previous_eur)}</td>
-                    <td>{{ up: '▲', down: '▼', same: '—' }[item.direction]}{item.previous_eur > 0 ? ` ${Math.abs(item.change_pct).toFixed(1)}%` : ''}</td>
-                  </tr>
-                ))}
-              </tbody>
-            </table>
-          </div>
         </section>
       ) : null}
     </>

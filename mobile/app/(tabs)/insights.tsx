@@ -1,15 +1,17 @@
 import { useRouter } from "expo-router";
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { Pressable, ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { useApp } from "../../src/AppProvider";
 import { compareMonths, savingsRate, type SpendingChange } from "../../core/src/insights.ts";
-import { monthBounds, monthLabel, shiftMonth } from "../../core/src/periods.ts";
+import { monthBounds, monthLabel, parseDate, shiftMonth } from "../../core/src/periods.ts";
 import { changeText, expenseCount } from "../../src/comparisonText";
 import { CurrencyWarning, useDisplayMoney } from "../../src/CurrencyWarning";
 import { NO_CATEGORY } from "../../src/expenseHistory";
+import { CashFlow } from "../../src/SpendingCharts";
+import { monthlyCashFlow } from "../../src/spendingAnalysis";
 import { useThemeColors } from "../../src/theme";
-import { Bar, Button, Panel } from "../../src/ui";
+import { Button, Panel } from "../../src/ui";
 
 const SHORT_LIST = 8;
 
@@ -33,9 +35,14 @@ export default function InsightsScreen() {
   const total = changeText(comparison, previousMonth, money);
   const rate = savingsRate(incomes, savings, month);
   const rateBefore = savingsRate(incomes, savings, previousMonth);
-  const largest = Math.max(...categories.flatMap((row) => [row.currentEur, row.previousEur]), 0);
+  const values = categories.flatMap((row) => [row.currentEur, row.previousEur]);
+  const end = month === current ? parseDate("today") : monthBounds(month).end;
+  const through = month === current ? end : `${month}-${new Date(Date.UTC(
+    Number(end.slice(0, 4)), Number(end.slice(5, 7)) - 1, 0,
+  )).getUTCDate()}`;
+  const cashFlow = useMemo(() => monthlyCashFlow(incomes, expenses, through), [incomes, expenses, through]);
 
-  const bars = (row: SpendingChange, scale: number, counts: boolean) => ([
+  const bars = (row: SpendingChange, scale: { floor: number; ceiling: number }, counts: boolean) => ([
     [month, row.currentEur, row.currentCount], [previousMonth, row.previousEur, row.previousCount],
   ] as const).map(([name, eur, count]) => (
     <View key={name} style={styles.bar}>
@@ -43,7 +50,7 @@ export default function InsightsScreen() {
         <Text style={[styles.label, { color: colors.muted }]}>{monthLabel(name)}{counts ? ` · ${expenseCount(count)}` : ""}</Text>
         <Text style={[styles.amount, { color: colors.text }]}>{money(eur)}</Text>
       </View>
-      <Bar part={scale > 0 ? eur / scale : 0} quiet={name === previousMonth} />
+      <SpendingBar eur={eur} {...scale} tint={name === previousMonth ? colors.teal : colors.primary} />
     </View>
   ));
 
@@ -66,13 +73,17 @@ export default function InsightsScreen() {
           <>
             <Text style={[styles.metric, { color: colors.text }]}>{total.main}</Text>
             <Text style={{ color: colors.muted }}>{total.more}</Text>
-            {bars(comparison, Math.max(comparison.currentEur, comparison.previousEur), true)}
+            {bars(comparison, {
+              floor: Math.min(0, comparison.currentEur, comparison.previousEur),
+              ceiling: Math.max(0, comparison.currentEur, comparison.previousEur),
+            }, true)}
             {month === current && (
               <Text style={{ color: colors.muted }}>{monthLabel(month)} is not over, so its total can still change.</Text>
             )}
           </>
         )}
       </Panel>
+      <CashFlow key={month} rows={cashFlow} />
       {categories.length > 0 && (
         <Panel title="Spending by category">
           <Text style={{ color: colors.muted }}>Tap a category to see its expenses in {monthLabel(month)}.</Text>
@@ -87,7 +98,7 @@ export default function InsightsScreen() {
                          onPress={() => router.push({ pathname: "/(tabs)/ledger", params: { category: name, month, at: String(Date.now()) } })}>
                 <Text style={[styles.name, { color: colors.text }]}>{name} ›</Text>
                 <Text style={{ color: colors.text }}>{main}. <Text style={{ color: colors.muted }}>{more}</Text></Text>
-                {bars(row, largest, false)}
+                {bars(row, { floor: Math.min(0, ...values), ceiling: Math.max(0, ...values) }, false)}
               </Pressable>
             );
           })}
@@ -111,11 +122,32 @@ export default function InsightsScreen() {
   );
 }
 
+function SpendingBar({ eur, floor, ceiling, tint }: { eur: number; floor: number; ceiling: number; tint: string }) {
+  const colors = useThemeColors();
+  const span = ceiling - floor || 1;
+  return (
+    <View accessibilityElementsHidden importantForAccessibility="no-hide-descendants"
+          style={[styles.track, { backgroundColor: colors.field }]}>
+      <View style={[styles.segment, {
+        left: `${(Math.min(eur, 0) - floor) / span * 100}%`,
+        width: `${Math.abs(eur) / span * 100}%`,
+        backgroundColor: tint,
+      }]} />
+      {floor < 0 && ceiling > 0 && (
+        <View style={[styles.segment, { left: `${-floor / span * 100}%`, width: 1, backgroundColor: colors.text }]} />
+      )}
+    </View>
+  );
+}
+
 const styles = StyleSheet.create({
-  page: { flexGrow: 1, padding: 16, paddingTop: 4, gap: 12 },
+  page: { flexGrow: 1, padding: 16, paddingTop: 4, paddingBottom: 28, gap: 12 },
+  footnote: { fontSize: 13, lineHeight: 19, paddingHorizontal: 6 },
+  track: { height: 6, borderRadius: 4, overflow: "hidden" },
+  segment: { position: "absolute", top: 0, bottom: 0 },
   months: { flexDirection: "row", alignItems: "center", gap: 4 },
   month: { flex: 1, fontSize: 16, fontWeight: "600", textAlign: "center" },
-  metric: { fontSize: 32, fontWeight: "600" },
+  metric: { fontSize: 32, fontWeight: "700", letterSpacing: -0.8, fontVariant: ["tabular-nums"] },
   category: { gap: 8, paddingTop: 12, borderTopWidth: StyleSheet.hairlineWidth },
   name: { fontSize: 16, fontWeight: "600" },
   bar: { gap: 4 },

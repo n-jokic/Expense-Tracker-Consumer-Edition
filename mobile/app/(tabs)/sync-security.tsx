@@ -16,7 +16,7 @@ import { Button } from "../../src/ui";
 export default function SyncSecurityScreen() {
   const colors = useThemeColors();
   const {
-    biometricAvailable, biometricEnabled, bootstrap, conflicts, pair, pending,
+    account, biometricAvailable, biometricEnabled, bootstrap, conflicts, pair, pending,
     pullInfo, rejected, resolveConflict, setSyncCode, setSyncUrl, sync, syncCode,
     syncBusy, syncError, syncInfo, syncToken, syncUrl, toggleBiometric, ...ledger
   } = useApp();
@@ -25,6 +25,8 @@ export default function SyncSecurityScreen() {
   const shown = useDisplayMoney();
   const { currency, rate, rateDay, warning } = shown;
   const [pairingOpen, setPairingOpen] = useState(false);
+  const [manualOpen, setManualOpen] = useState(false);
+  const [cameraMessage, setCameraMessage] = useState<string | null>(null);
   const waiting = pending.filter((change) => !rejected.some((entry) => entry.table === change.table && entry.id === change.id));
   // The part after "#" is the certificate fingerprint. It is kept, but not shown.
   const [address, ...fingerprint] = syncUrl.split("#");
@@ -34,15 +36,27 @@ export default function SyncSecurityScreen() {
   const [scanned, setScanned] = useState<{ ok: boolean; text: string } | null>(null);
   const scanningRef = useRef(false);
   const cameraRef = useRef<CameraView>(null);
-  const card = [styles.card, { backgroundColor: colors.surface }];
+  const card = [styles.card, { backgroundColor: colors.surface, borderColor: colors.border }];
   const input = [styles.input, { backgroundColor: colors.field, borderColor: colors.border, color: colors.text }];
 
   return (
-    <ScrollView contentContainerStyle={[styles.page, { backgroundColor: colors.background }]}>
+    <ScrollView keyboardShouldPersistTaps="handled" contentContainerStyle={[styles.page, { backgroundColor: colors.background }]}>
       <View style={card}>
+        <View style={[styles.profile, { borderBottomColor: colors.border }]}>
+          <View style={[styles.avatar, { backgroundColor: colors.soft }]} accessible={false} importantForAccessibility="no-hide-descendants">
+            <Text style={[styles.initial, { color: colors.primary }]}>{Array.from(account?.name.trim() ?? "")[0]?.toUpperCase()}</Text>
+          </View>
+          <View style={styles.profileText}>
+            <Text accessibilityRole="header" style={[styles.name, { color: colors.text }]}>{account?.name}</Text>
+            <Text style={[styles.caption, { color: colors.muted }]}>Local profile</Text>
+          </View>
+        </View>
         <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]}>PC sync</Text>
-        <Text style={[styles.subtitle, { color: status.tone === "muted" ? colors.text : colors[status.tone] }]}>{status.title}</Text>
-        {status.detail !== "" && <Text style={{ color: colors.muted }}>{status.detail}</Text>}
+        <View style={styles.state}>
+          <View style={[styles.dot, { backgroundColor: status.tone === "muted" ? colors.teal : colors[status.tone] }]} />
+          <Text style={[styles.subtitle, { flex: 1, color: status.tone === "muted" ? colors.text : colors[status.tone] }]}>{status.title}</Text>
+        </View>
+        {status.detail !== "" && (syncToken || status.tone !== "muted") && <Text style={[styles.detail, { color: colors.muted }]}>{status.detail}</Text>}
         {syncError && <Text style={{ color: colors.danger }}>{syncError}</Text>}
         {syncInfo && <Text style={{ color: colors.success }}>{syncInfo}</Text>}
         {pullInfo && <Text style={{ color: colors.muted }}>{pullInfo}</Text>}
@@ -58,8 +72,8 @@ export default function SyncSecurityScreen() {
           </>
         )}
         {!syncToken && pending.length > 0 && (
-          <Text style={{ color: colors.muted }}>
-            Changes made on this phone: {pending.length}. The first sync after pairing sends them to the PC.
+          <Text style={[styles.detail, { color: colors.muted }]}>
+            {pending.length} local {pending.length === 1 ? "change" : "changes"} will be sent to your PC on the first sync after pairing.
           </Text>
         )}
 
@@ -135,6 +149,31 @@ export default function SyncSecurityScreen() {
       </View>
 
       <View style={card}>
+        <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]}>Device security</Text>
+        <Text style={[styles.detail, { color: colors.muted }]}>
+          {biometricEnabled
+            ? "Biometric lock is on. You’ll need to unlock the app each time you open it."
+            : biometricAvailable
+              ? "Require biometrics or your device passcode whenever the app opens."
+              : "Enroll biometrics in device settings to enable app locking."}
+        </Text>
+        {biometricAvailable && (
+          <Button
+            title={biometricEnabled ? "Turn off biometric lock" : "Turn on biometric lock"}
+            onPress={() => {
+              setLocalMessage(null);
+              void toggleBiometric(!biometricEnabled).then((changed) => {
+                setLocalMessage(changed
+                  ? `Biometric lock turned ${biometricEnabled ? "off" : "on"}.`
+                  : "Security setting was not changed.");
+              });
+            }}
+          />
+        )}
+        {localMessage && <Text style={{ color: colors.muted }}>{localMessage}</Text>}
+      </View>
+
+      <View style={card}>
         <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]}>{syncToken ? "Connection" : "Pair with the PC"}</Text>
         {syncToken && bootstrap && (
           <View style={[styles.context, { borderColor: colors.border }]}>
@@ -158,26 +197,16 @@ export default function SyncSecurityScreen() {
         )}
         {(!syncToken || pairingOpen) && (
           <>
-            <Text style={{ color: colors.muted }}>
-              The phone and the PC must be in the same network: use the same Wi-Fi, not mobile
-              data. Away from home, connect both with Tailscale. Scan the QR code: it also
-              holds the certificate of your PC. Local logging works without a PC.
+            <Text style={[styles.detail, { color: colors.muted }]}>
+              Connect both devices to the same Wi-Fi, not mobile data, or to the same Tailscale network. On your PC, open Settings → Phones and sync → Pair a new phone.
             </Text>
-            <TextInput
-              accessibilityLabel="Sync API URL"
-              style={input}
-              placeholder="Address (scan the QR code)"
-              placeholderTextColor={colors.muted}
-              value={address}
-              onChangeText={(text) => setSyncUrl([text, ...fingerprint].join("#"))}
-              autoCapitalize="none"
-              autoCorrect={false}
-            />
+            <Text style={[styles.detail, { color: colors.muted }]}>Scan the QR code to get the PC address and its certificate. Pairing is optional.</Text>
+            {cameraMessage && <Text accessibilityRole="alert" style={{ color: colors.danger }}>{cameraMessage}</Text>}
             <Button kind="primary" title="Scan PC pairing QR" onPress={() => {
-              setLocalMessage(null);
+              setCameraMessage(null);
               const open = (granted: boolean) => {
                 if (!granted) {
-                  setLocalMessage("Camera permission is required to scan the pairing QR code.");
+                  setCameraMessage("Camera permission is required to scan the pairing QR code.");
                   return;
                 }
                 scanningRef.current = false;
@@ -187,51 +216,41 @@ export default function SyncSecurityScreen() {
               if (cameraPermission?.granted) open(true);
               else void requestCameraPermission().then((permission) => open(permission.granted));
             }} />
-            <TextInput
-              accessibilityLabel="Pairing code"
-              style={input}
-              placeholder="Pairing code"
-              placeholderTextColor={colors.muted}
-              value={syncCode}
-              onChangeText={setSyncCode}
-              autoCapitalize="characters"
-            />
-            <Button
-              title={syncBusy ? "Connecting…" : "Pair"}
-              disabled={syncBusy || !syncUrl.trim() || syncCode.trim().length < 4}
-              onPress={() => { void pair(); }}
-            />
+            <Button title={manualOpen ? "Hide pairing details" : "Enter pairing details"} selected={manualOpen} onPress={() => setManualOpen(!manualOpen)} />
+            {manualOpen && (
+              <View style={styles.manual}>
+                <TextInput
+                  accessibilityLabel="Sync API URL"
+                  style={input}
+                  placeholder="Address (scan the QR code)"
+                  placeholderTextColor={colors.muted}
+                  value={address}
+                  onChangeText={(text) => setSyncUrl([text, ...fingerprint].join("#"))}
+                  autoCapitalize="none"
+                  autoCorrect={false}
+                />
+                <TextInput
+                  accessibilityLabel="Pairing code"
+                  style={input}
+                  placeholder="Pairing code"
+                  placeholderTextColor={colors.muted}
+                  value={syncCode}
+                  onChangeText={setSyncCode}
+                  autoCapitalize="characters"
+                />
+                <Button
+                  title={syncBusy ? "Connecting…" : "Pair"}
+                  disabled={syncBusy || !syncUrl.trim() || syncCode.trim().length < 4}
+                  onPress={() => { void pair(); }}
+                />
+              </View>
+            )}
           </>
         )}
       </View>
 
-      <View style={card}>
-        <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]}>Device security</Text>
-        <Text style={{ color: colors.muted }}>
-          {biometricEnabled
-            ? "Biometric lock is on. The database key remains separate so enrollment changes cannot strand your data."
-            : biometricAvailable
-              ? "Require biometrics or your device passcode whenever the app opens."
-              : "Enroll biometrics in device settings to enable app locking."}
-        </Text>
-        {biometricAvailable && (
-          <Button
-            title={biometricEnabled ? "Turn off biometric lock" : "Turn on biometric lock"}
-            onPress={() => {
-              setLocalMessage(null);
-              void toggleBiometric(!biometricEnabled).then((changed) => {
-                setLocalMessage(changed
-                  ? `Biometric lock turned ${biometricEnabled ? "off" : "on"}.`
-                  : "Security setting was not changed.");
-              });
-            }}
-          />
-        )}
-        {localMessage && <Text style={{ color: colors.muted }}>{localMessage}</Text>}
-      </View>
-
       {editSheet}
-      <Modal visible={scannerOpen} animationType="slide">
+      <Modal visible={scannerOpen} animationType="slide" onRequestClose={() => setScannerOpen(false)}>
         <SafeAreaView style={[styles.scanner, { backgroundColor: colors.background }]}>
           <Text style={[styles.title, { color: colors.text }]}>Scan the QR code shown on your PC</Text>
           <CameraView
@@ -280,11 +299,21 @@ export default function SyncSecurityScreen() {
 }
 
 const styles = StyleSheet.create({
-  page: { flexGrow: 1, padding: 16, gap: 12, paddingTop: 4 },
-  card: { borderRadius: 14, padding: 16, gap: 12 },
-  title: { fontSize: 16, fontWeight: "600" },
-  subtitle: { fontSize: 16, fontWeight: "700" },
-  input: { borderWidth: 1, borderRadius: 10, paddingHorizontal: 12, paddingVertical: 10 },
+  page: { flexGrow: 1, padding: 16, gap: 14, paddingTop: 4, paddingBottom: 24 },
+  card: { borderRadius: 18, borderWidth: StyleSheet.hairlineWidth, padding: 17, gap: 11 },
+  profile: { flexDirection: "row", alignItems: "center", gap: 13, paddingBottom: 16, borderBottomWidth: StyleSheet.hairlineWidth, marginBottom: 3 },
+  profileText: { flex: 1, gap: 2 },
+  avatar: { width: 48, height: 48, borderRadius: 24, justifyContent: "center", alignItems: "center" },
+  initial: { fontSize: 21, fontWeight: "700" },
+  name: { fontSize: 21, letterSpacing: -0.55, fontWeight: "700" },
+  caption: { fontSize: 13 },
+  state: { flexDirection: "row", alignItems: "center", gap: 9 },
+  dot: { width: 9, height: 9, borderRadius: 5 },
+  detail: { fontSize: 14, lineHeight: 20 },
+  manual: { gap: 10 },
+  title: { fontSize: 18, letterSpacing: -0.35, fontWeight: "700" },
+  subtitle: { fontSize: 15, fontWeight: "600" },
+  input: { minHeight: 48, fontSize: 16, borderWidth: 1, borderRadius: 12, paddingHorizontal: 12, paddingVertical: 10 },
   actions: { flexDirection: "row", flexWrap: "wrap", gap: 10 },
   conflict: { borderWidth: 1, borderRadius: 10, padding: 12, gap: 8 },
   conflictField: { borderWidth: 1, borderRadius: 8, padding: 8, gap: 3 },

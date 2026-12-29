@@ -4,6 +4,8 @@ import { CalendarDays, ChartNoAxesCombined, Home, Plus, Settings, Sparkles, Wall
 import { EmptyState } from '../components/States';
 import { LoadingState, ErrorState } from '../components/States';
 import { createApiClient, type ActivityExpenses, type AskMessage, type Dashboard, type DashboardDataResponse, type DashboardDraftResponse, type DashboardPanel, type Session } from '../api/client';
+import '../styles.css';
+import './overview.css';
 import { TravelPage } from './TravelPage';
 import { LiveActivityPage } from './LiveActivityPage';
 import { ImportPage } from './ImportPage';
@@ -19,9 +21,20 @@ import { AuditLogPage } from './AuditLogPage';
 import { RewardsPage } from './RewardsPage';
 import { CreateAccountPage } from './CreateAccountPage';
 import { SetupPage } from './SetupPage';
-import '../styles.css';
 import { fromEur, setDisplayCurrency, useDisplayCurrency } from './money';
 import { coveredDates } from './period';
+
+function Brand() {
+  return (
+    <div className="brand">
+      <svg aria-hidden="true" width="30" height="30" viewBox="0 0 32 32">
+        <rect width="32" height="32" rx="9" fill="var(--brand)" />
+        <path d="M8 22v-5m8 5V12m8 10V7" stroke="#27170d" strokeWidth="3.5" strokeLinecap="round" />
+      </svg>
+      Expense Tracker
+    </div>
+  );
+}
 
 // The menu: a section with several pages shows them in a second row. The last
 // one, Settings, is at the right.
@@ -51,7 +64,7 @@ function Navigation({ children }: { children: ReactNode }) {
   return (
     <nav className="navigation" aria-label="Primary navigation">
       <div className="topbar">
-        <div className="brand">Expense Tracker</div>
+        <Brand />
         {sections.slice(0, -1).map(menuLink)}
         <div className="nav-end">
           {pathname !== '/activity' && <Link className="nav-add" to="/activity" state={{ addExpense: true }}><Plus size={17} aria-hidden="true" />Add expense</Link>}
@@ -127,9 +140,10 @@ function LoginPage({ onLogin, onCreateAccount }: { onLogin: (username: string, p
   }
 
   return (
-    <main className="page" id="main-content">
+    <main className="page sign-in" id="main-content">
+      <Brand />
       <h1>Sign in</h1>
-      <p className="muted">Your local desktop session protects the financial workspace.</p>
+      <p className="muted">Use your local profile on this computer.</p>
       <form className="state-card login-form" onSubmit={submit}>
         <label>Username<input value={username} onChange={(event) => setUsername(event.target.value)} autoComplete="username" /></label>
         <label>Password<input type="password" value={password} onChange={(event) => setPassword(event.target.value)} autoComplete="current-password" /></label>

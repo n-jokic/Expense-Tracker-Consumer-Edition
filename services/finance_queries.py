@@ -252,6 +252,28 @@ def _in_month(df: pd.DataFrame, start: date, end: date) -> pd.DataFrame:
 
 # ── Re-homed pure analysis (from insights.py) ───────────────────────────────
 
+def daily_spending(user_id: int, through: date) -> dict:
+    """Calendar-day totals for the previous month and this month to date.
+
+    Use the full expense ledger, including refunds, independent of the activity
+    page limit. Only return aggregates. Missing days inside the window are zero.
+    """
+    start = through.replace(day=1)
+    previous = (start - timedelta(days=1)).replace(day=1)
+    frame = db.get_expenses(user_id)
+    days = pd.date_range(previous, through, freq="D")
+    totals = pd.Series(0.0, index=days)
+    if not frame.empty:
+        dates = frame["date"].dt.normalize()
+        window = dates.between(days[0], days[-1])
+        totals = (frame.loc[window, "amount_eur"].groupby(dates[window])
+                  .sum().reindex(days, fill_value=0.0))
+    split = (start - previous).days
+    values = totals.round(2).tolist()
+    return {"through": through, "previous_start": previous,
+            "previous_eur": values[:split], "current_eur": values[split:]}
+
+
 def display_change_pct(current: float, previous: float) -> float:
     """The percentage change that Insights and Ask show, for a ``previous``
     that is not zero. Pass unrounded totals: this is the only rounding. An

@@ -70,6 +70,27 @@ export function unloggedRecurringTemplates(
   return out;
 }
 
+export type BillState = "overdue" | "due" | "logged" | "upcoming";
+export type Bill<T> = T & { state: BillState; /** YYYY-MM-DD, null without a due day. */ dueDate: string | null };
+
+/** The bills of the month of `todayISO`, the most urgent first. The states are those of the PC
+ *  (services/recurring_commands.list_recurring); a removed bill is left out. */
+export function recurringBills<T extends RecurringTemplate>(templates: T[], expenses: ExpenseRowRec[], todayISO: string): Bill<T>[] {
+  const month = todayISO.slice(0, 7);
+  const [year, monthNo] = month.split("-").map(Number);
+  const unlogged = new Set(unloggedRecurringTemplates(templates, expenses, year, monthNo));
+  const order: BillState[] = ["overdue", "due", "logged", "upcoming"];
+  return templates.filter((t) => t.active === true).map((t) => {
+    const dueDate = t.due_day ? `${month}-${String(dueDateFor(t.due_day, year, monthNo).getDate()).padStart(2, "0")}` : null;
+    const state: BillState = String(t.start_month ?? "").trim() > month ? "upcoming"
+      : !unlogged.has(String(t.id)) ? "logged"
+        : dueDate !== null && dueDate < todayISO ? "overdue" : "due";
+    return { ...t, state, dueDate };
+  }).sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state)
+    || (a.dueDate ?? "9999").localeCompare(b.dueDate ?? "9999")
+    || a.description.localeCompare(b.description));
+}
+
 /** Clamp a due day into the month (31 -> Feb 28/29 etc.). */
 export function dueDateFor(dueDay: number, year: number, month: number): Date {
   const last = new Date(year, month, 0).getDate();

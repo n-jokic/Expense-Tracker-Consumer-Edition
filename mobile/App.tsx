@@ -5,8 +5,8 @@
  */
 import React, { useEffect, useRef, useState } from "react";
 import {
-  AccessibilityInfo, AppState, Keyboard, KeyboardAvoidingView, Platform, ScrollView,
-  StyleSheet, Text, TextInput, View,
+  AccessibilityInfo, AppState, Image, Keyboard, KeyboardAvoidingView, Platform, ScrollView,
+  StyleSheet, Text, TextInput, useWindowDimensions, View,
 } from "react-native";
 import { useLocalSearchParams } from "expo-router";
 import { StatusBar } from "expo-status-bar";
@@ -35,6 +35,8 @@ let usedLink: string | undefined;
 
 export default function App() {
   const colors = useThemeColors();
+  const { width, fontScale } = useWindowDimensions();
+  const compactFields = width >= 390 && fontScale <= 1.25;
   const { store, account, error, expenses, incomes, savings, accounts, loans, holdings, refreshLedger, saveNew, loadDraft, keepDraft, bootstrap } = useApp();
   // The PC's list. Before the first pairing it is unknown, so the category is free text.
   const categories = bootstrap?.taxonomy.categories ?? [];
@@ -242,7 +244,7 @@ export default function App() {
     }
     if (!expenseDay) return;
     const expense = { id: String(Date.now()), amount, amountEur: eur, currency, category,
-      subcategory: draft.subcategory ?? "", description: text, notes: (draft.notes ?? "").trim(), createdAt: expenseDay };
+      subcategory: draft.subcategory ?? "", description: text, notes: (draft.notes ?? "").trim(), createdAt: expenseDay, recTemplateId: "" };
     add("expenses", expense.id, expenseToFields(expense), (s) => s.addExpense(expense));
   };
 
@@ -256,37 +258,56 @@ export default function App() {
         <SyncStatus onlyIfNeeded />
         <CurrencyWarning />
 
-        <View style={st.monthNav}>
-          <Button title="‹" accessibilityLabel="Previous month" onPress={() => setMonthCursor(shiftMonth(shownMonth, -1))} />
-          <Text style={[st.month, { color: colors.text }]}>{monthLabel(shownMonth)}</Text>
-          <Button title="›" accessibilityLabel="Next month" onPress={() => setMonthCursor(shiftMonth(shownMonth, 1))} />
-        </View>
         <Panel>
-          <View style={st.monthNumbers}>
-            <Text style={[st.summaryLine, { color: colors.text }]}>Spent {money(summary.spent_eur)}</Text>
-            <Text style={[st.summaryLine, { color: summary.net_eur >= 0 ? colors.success : colors.danger }]}>
-              Net {summary.net_eur >= 0 ? "+" : ""}{money(summary.net_eur)}
-            </Text>
+          <View style={st.monthNav}>
+            <Button title="‹" accessibilityLabel="Previous month" onPress={() => setMonthCursor(shiftMonth(shownMonth, -1))} />
+            <Text accessibilityRole="header" style={[st.month, { color: colors.text }]}>{monthLabel(shownMonth)}</Text>
+            <Button title="›" accessibilityLabel="Next month" onPress={() => setMonthCursor(shiftMonth(shownMonth, 1))} />
           </View>
-          <Text style={{ color: colors.muted }}>Unallocated {money(unallocated.unallocated_eur)}</Text>
-          {(monthCursor !== null) && (
-            <Text accessibilityRole="button" accessibilityLabel="Back to current month" style={{ color: colors.primary }} onPress={() => setMonthCursor(null)}>Back to current month</Text>
-          )}
-          <Button title="Find an expense" onPress={() => { showHistory(); searchRef.current?.focus(); }} />
+          <View style={st.monthNumbers}>
+            <View style={st.metric}>
+              <Text style={[st.metricLabel, { color: colors.muted }]}>Spent</Text>
+              <Text style={[st.metricValue, { color: colors.primary }]}>{money(summary.spent_eur)}</Text>
+            </View>
+            <View style={st.metric}>
+              <Text style={[st.metricLabel, { color: colors.muted }]}>Net</Text>
+              <Text style={[st.metricValue, { color: summary.net_eur >= 0 ? colors.success : colors.danger }]}>
+                {summary.net_eur >= 0 ? "+" : ""}{money(summary.net_eur)}
+              </Text>
+            </View>
+            <View style={st.metric}>
+              <Text style={[st.metricLabel, { color: colors.muted }]}>Unallocated · all time</Text>
+              <Text style={[st.metricValue, { color: colors.text }]}>{money(unallocated.unallocated_eur)}</Text>
+            </View>
+          </View>
+          <View style={st.shortcuts}>
+            <Button title="Find an expense" onPress={() => { showHistory(); searchRef.current?.focus(); }} />
+            {monthCursor !== null && <Button title="Back to current month" onPress={() => setMonthCursor(null)} />}
+          </View>
         </Panel>
 
-        <Panel title="Add an entry">
+        <Panel>
+          <View style={st.entryTitle}>
+            <View style={[st.entryIcon, { backgroundColor: colors.soft }]} importantForAccessibility="no-hide-descendants">
+              <Image source={require("./assets/icons/plus.png")} style={st.plus} tintColor={colors.primary} />
+            </View>
+            <Text accessibilityRole="header" style={[st.sectionTitle, { color: colors.text }]}>Add an entry</Text>
+          </View>
           <View style={st.modeRow}>
             {(Object.keys(FORMS) as EntryMode[]).map((value) => (
-              <Button key={value} title={FORMS[value].title} selected={mode === value} onPress={() => setMode(value)} />
+              <View key={value} style={st.modeChoice}>
+                <Button title={FORMS[value].title} selected={mode === value} onPress={() => setMode(value)} />
+              </View>
             ))}
           </View>
           <View style={st.field}>
-            <Text style={{ color: colors.text }}>{amountLabel}</Text>
+            <Text style={[st.fieldLabel, { color: colors.text }]}>{amountLabel}</Text>
             <TextInput
               accessibilityLabel={amountLabel}
               accessibilityHint={draft.amountError}
-              style={[st.input, { borderColor: draft.amountError ? colors.danger : colors.border, color: colors.text, backgroundColor: colors.field }]}
+              style={[st.input, st.amountInput, { borderColor: draft.amountError ? colors.danger : colors.border, color: colors.text, backgroundColor: colors.field }]}
+              placeholder="0.00"
+              placeholderTextColor={colors.muted}
               // On Android only "numeric" offers the minus key.
               keyboardType={mode === "savings" ? "numeric" : "decimal-pad"}
               value={draft.amount}
@@ -295,7 +316,7 @@ export default function App() {
           </View>
           {mode === "expense" && (
             <View style={st.field}>
-              <Text style={{ color: colors.text }}>Currency</Text>
+              <Text style={[st.fieldLabel, { color: colors.text }]}>Currency</Text>
               <CategoryPicker label="Currency" title="Choose a currency" value={currency} categories={Object.keys(SUPPORTED_CURRENCIES)}
                               onChange={(currency) => editDraft({ currency, saveError: undefined })} />
               {conversion.text && (conversion.eur === null || typed !== undefined) && (
@@ -304,27 +325,29 @@ export default function App() {
             </View>
           )}
           {mode === "expense" && (
-            <View style={st.field}>
-              <Text style={{ color: colors.text }}>Date</Text>
-              <DatePicker label="Date" value={expenseDay} month={shownMonth} today={today} invalid={dateError !== undefined}
-                          onChange={(date) => editDraft({ date, dateError: undefined })} />
-            </View>
-          )}
-          {mode === "expense" && (
-            <View style={st.field}>
-              <Text style={{ color: colors.text }}>Expense category</Text>
-              {categories.length > 0 ? (
-                <CategoryPicker label="Expense category" value={draft.category} categories={categories}
-                                onChange={(category) => editDraft({ category, subcategory: category === draft.category ? draft.subcategory : undefined })} />
-              ) : (
-                <TextInput
-                  accessibilityLabel="Expense category"
-                  style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.field }]}
-                  value={draft.category}
-                  onChangeText={(category) => editDraft({ category })}
-                  autoCapitalize="words"
-                />
-              )}
+            <View style={compactFields ? st.fieldRow : st.fieldStack}>
+              <View style={[st.field, compactFields && st.fieldHalf]}>
+                <Text style={[st.fieldLabel, { color: colors.text }]}>Date</Text>
+                <DatePicker label="Date" value={expenseDay} month={shownMonth} today={today} invalid={dateError !== undefined}
+                            onChange={(date) => editDraft({ date, dateError: undefined })} />
+              </View>
+              <View style={[st.field, compactFields && st.fieldHalf]}>
+                <Text style={[st.fieldLabel, { color: colors.text }]}>Expense category</Text>
+                {categories.length > 0 ? (
+                  <CategoryPicker label="Expense category" value={draft.category} categories={categories}
+                                  onChange={(category) => editDraft({ category, subcategory: category === draft.category ? draft.subcategory : undefined })} />
+                ) : (
+                  <TextInput
+                    accessibilityLabel="Expense category"
+                    placeholder="Category"
+                    placeholderTextColor={colors.muted}
+                    style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.field }]}
+                    value={draft.category}
+                    onChangeText={(category) => editDraft({ category })}
+                    autoCapitalize="words"
+                  />
+                )}
+              </View>
             </View>
           )}
           {mode === "expense" && (
@@ -332,7 +355,7 @@ export default function App() {
                                onChange={(subcategory) => editDraft({ subcategory })} />
           )}
           <View style={st.field}>
-            <Text style={{ color: colors.text }}>{form.text}</Text>
+            <Text style={[st.fieldLabel, { color: colors.text }]}>{form.text}</Text>
             <TextInput
               accessibilityLabel={form.text}
               style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.field }]}
@@ -343,7 +366,7 @@ export default function App() {
           </View>
           {mode === "expense" && (
             <View style={st.field}>
-              <Text style={{ color: colors.text }}>Notes (optional)</Text>
+              <Text style={[st.fieldLabel, { color: colors.text }]}>Notes (optional)</Text>
               <TextInput
                 accessibilityLabel="Notes (optional)"
                 style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.field }]}
@@ -355,13 +378,21 @@ export default function App() {
             </View>
           )}
           {/* Next to the button, because an open keyboard can hide the amount field. */}
-          {draft.amountError && <Text style={{ color: colors.danger }}>{draft.amountError}</Text>}
-          {mode === "expense" && dateError && <Text style={{ color: colors.danger }}>{dateError}</Text>}
-          {draft.saveError && <Text style={{ color: colors.danger }}>{draft.saveError}</Text>}
-          <Button kind="primary" title={form.submit} onPress={submitLedger} />
-          {mode === "expense" && saved && <Text style={{ color: colors.success }}>{saved.text}</Text>}
-          {mode === "expense" && saved && saved.from !== shownMonth && (
-            <Button title={`Back to ${monthLabel(saved.from)}`} onPress={() => showMonth(saved.from)} />
+          {(draft.amountError || (mode === "expense" && dateError) || draft.saveError) && (
+            <View style={[st.feedback, { borderLeftColor: colors.danger, backgroundColor: colors.field }]}>
+              {draft.amountError && <Text style={{ color: colors.danger }}>{draft.amountError}</Text>}
+              {mode === "expense" && dateError && <Text style={{ color: colors.danger }}>{dateError}</Text>}
+              {draft.saveError && <Text style={{ color: colors.danger }}>{draft.saveError}</Text>}
+            </View>
+          )}
+          <Button kind="primary" title={mode === "expense" ? "Log expense" : form.submit} onPress={submitLedger} />
+          {mode === "expense" && saved && (
+            <View style={[st.feedback, { borderLeftColor: colors.success, backgroundColor: colors.field }]}>
+              <Text style={{ color: colors.success }}>{saved.text}</Text>
+              {saved.from !== shownMonth && (
+                <Button title={`Back to ${monthLabel(saved.from)}`} onPress={() => showMonth(saved.from)} />
+              )}
+            </View>
           )}
         </Panel>
         <View onLayout={(event) => {
@@ -431,15 +462,29 @@ export default function App() {
 }
 
 const st = StyleSheet.create({
-  wrap: { flexGrow: 1, padding: 16, paddingTop: 4, gap: 12 },
+  wrap: { flexGrow: 1, padding: 14, paddingTop: 4, paddingBottom: 20, gap: 12 },
   input: {
     width: "100%", minHeight: 44, borderWidth: 1, borderRadius: 8,
     paddingHorizontal: 12, paddingVertical: 8,
   },
+  amountInput: { fontSize: 20, fontWeight: "600", fontVariant: ["tabular-nums"] },
   field: { gap: 4 },
-  monthNav: { flexDirection: "row", alignItems: "center", gap: 12 },
-  month: { fontSize: 17, fontWeight: "600", flexGrow: 1, textAlign: "center" },
-  monthNumbers: { flexDirection: "row", justifyContent: "space-between" },
-  summaryLine: { fontSize: 18, fontWeight: "600" },
-  modeRow: { flexDirection: "row", flexWrap: "wrap", gap: 8 },
+  fieldLabel: { fontSize: 13, fontWeight: "600" },
+  fieldRow: { flexDirection: "row", alignItems: "flex-start", gap: 8 },
+  fieldStack: { gap: 10 },
+  fieldHalf: { flex: 1 },
+  monthNav: { flexDirection: "row", alignItems: "center", gap: 8 },
+  month: { flex: 1, fontSize: 18, fontWeight: "700", textAlign: "center" },
+  monthNumbers: { flexDirection: "row", flexWrap: "wrap", gap: 8, paddingVertical: 2 },
+  metric: { flexGrow: 1, flexBasis: 94, justifyContent: "space-between", gap: 3 },
+  metricLabel: { fontSize: 12, fontWeight: "600" },
+  metricValue: { fontSize: 17, fontWeight: "700", fontVariant: ["tabular-nums"] },
+  shortcuts: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  entryTitle: { flexDirection: "row", alignItems: "center", gap: 8 },
+  entryIcon: { width: 28, height: 28, borderRadius: 8, alignItems: "center", justifyContent: "center" },
+  plus: { width: 17, height: 17 },
+  sectionTitle: { fontSize: 17, fontWeight: "700", flexShrink: 1 },
+  modeRow: { flexDirection: "row", flexWrap: "wrap", gap: 6 },
+  modeChoice: { flexBasis: "30%", flexGrow: 1 },
+  feedback: { gap: 6, borderLeftWidth: 3, borderRadius: 8, paddingHorizontal: 10, paddingVertical: 8 },
 });

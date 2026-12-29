@@ -1,4 +1,4 @@
-import type { Account, Expense, Holding, Income, LocalStore, Loan, SavingsEntry, TermAccount } from "./store";
+import type { Account, Expense, Holding, Income, LocalStore, Loan, RecurringBill, SavingsEntry, TermAccount } from "./store";
 import type { KV } from "./persist";
 
 type Value = string | number | null;
@@ -47,19 +47,20 @@ const TABLES = ["expenses", "income", "savings", "savings_accounts", "loans", "h
 type Table = typeof TABLES[number];
 /** Bump additively only: fresh installs create this shape directly; existing
  *  stores replay each step from their user_version (see initializeEncryptedDatabase). */
-const SCHEMA_VERSION = 6;
+const SCHEMA_VERSION = 7;
 // expenses.note holds the description. Its name is from before the notes existed.
 const schema = `
 CREATE TABLE IF NOT EXISTS account (singleton INTEGER PRIMARY KEY CHECK(singleton = 1), id TEXT NOT NULL, name TEXT NOT NULL);
-CREATE TABLE IF NOT EXISTS expenses (id TEXT PRIMARY KEY, amount_eur REAL NOT NULL, currency TEXT NOT NULL, category TEXT NOT NULL, note TEXT NOT NULL, created_at TEXT NOT NULL, trip_id TEXT, subcategory TEXT, notes TEXT, amount REAL);
+CREATE TABLE IF NOT EXISTS expenses (id TEXT PRIMARY KEY, amount_eur REAL NOT NULL, currency TEXT NOT NULL, category TEXT NOT NULL, note TEXT NOT NULL, created_at TEXT NOT NULL, trip_id TEXT, subcategory TEXT, notes TEXT, amount REAL, rec_template_id TEXT, recurring INTEGER);
 CREATE TABLE IF NOT EXISTS income (id TEXT PRIMARY KEY, source TEXT NOT NULL, amount_eur REAL NOT NULL, created_at TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS savings (id TEXT PRIMARY KEY, goal_name TEXT NOT NULL, amount_eur REAL NOT NULL, created_at TEXT NOT NULL, term_transfer INTEGER);
 CREATE TABLE IF NOT EXISTS savings_accounts (id TEXT PRIMARY KEY, goal_name TEXT NOT NULL, amount_eur REAL NOT NULL, status TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS loans (id TEXT PRIMARY KEY, name TEXT NOT NULL, principal_eur REAL NOT NULL, status TEXT);
 CREATE TABLE IF NOT EXISTS holdings (id TEXT PRIMARY KEY, symbol TEXT NOT NULL, cost_eur REAL NOT NULL, quantity REAL);
+CREATE TABLE IF NOT EXISTS recurring (id TEXT PRIMARY KEY, description TEXT NOT NULL, category TEXT NOT NULL, amount REAL, currency TEXT NOT NULL, amount_eur REAL NOT NULL, due_day INTEGER, start_month TEXT, active INTEGER NOT NULL);
 CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);`;
 
-const SETTLE_DETAILS = "UPDATE expenses SET subcategory = COALESCE(subcategory, ''), notes = COALESCE(notes, '')";
+const SETTLE_DETAILS = "UPDATE expenses SET subcategory = COALESCE(subcategory, ''), notes = COALESCE(notes, ''), rec_template_id = COALESCE(rec_template_id, '')";
 
 export async function initializeEncryptedDatabase(db: SQLiteDatabase, keyHex: string): Promise<void> {
   if (!/^[0-9a-f]{64}$/.test(keyHex)) throw new Error("SQLCipher key must be exactly 64 lowercase hex characters");
@@ -71,7 +72,8 @@ export async function initializeEncryptedDatabase(db: SQLiteDatabase, keyHex: st
   // v1 stores already have every table; migration v2 adds the trip link,
   // v3 the mark of a move between a goal and its term deposit, v4 the
   // subcategory and the notes of an expense, v5 its original amount, v6 the
-  // status of a loan and the units of a holding.
+  // status of a loan and the units of a holding, v7 the recurring bills (a new
+  // table) and the link of an expense to its bill.
   // Column-migrate BEFORE stamping so an interrupted run replays safely.
   if (from >= 1 && from < SCHEMA_VERSION) {
     const cols = await db.getAllAsync<{ name: string }>("PRAGMA table_info(expenses);");
@@ -86,6 +88,9 @@ export async function initializeEncryptedDatabase(db: SQLiteDatabase, keyHex: st
       if (!cols.some((c) => c.name === name)) await db.execAsync(`ALTER TABLE expenses ADD COLUMN ${name} TEXT;`);
     }
     if (!cols.some((c) => c.name === "amount")) await db.execAsync("ALTER TABLE expenses ADD COLUMN amount REAL;");
+    for (const [name, type] of [["rec_template_id", "TEXT"], ["recurring", "INTEGER"]] as const) {
+      if (!cols.some((c) => c.name === name)) await db.execAsync(`ALTER TABLE expenses ADD COLUMN ${name} ${type};`);
+    }
     // Every sync sends all loans and holdings, so the next one fills these two.
     for (const [table, name, type] of [["loans", "status", "TEXT"], ["holdings", "quantity", "REAL"]] as const) {
       const present = await db.getAllAsync<{ name: string }>(`PRAGMA table_info(${table});`);
@@ -101,12 +106,13 @@ export async function initializeEncryptedDatabase(db: SQLiteDatabase, keyHex: st
 
 type Row = Record<string, unknown>;
 const map = <T>(table: string, r: Row): T => {
-  if (table === "expenses") return { id: r.id, amount: r.amount ?? (r.currency === "EUR" ? r.amount_eur : null), amountEur: r.amount_eur, currency: r.currency, category: r.category, subcategory: r.subcategory ?? null, description: r.note, notes: r.notes ?? null, createdAt: r.created_at, tripId: r.trip_id ?? null } as T;
+  if (table === "expenses") return { id: r.id, amount: r.amount ?? (r.currency === "EUR" ? r.amount_eur : null), amountEur: r.amount_eur, currency: r.currency, category: r.category, subcategory: r.subcategory ?? null, description: r.note, notes: r.notes ?? null, createdAt: r.created_at, tripId: r.trip_id ?? null, recTemplateId: r.rec_template_id ?? null, recurring: r.recurring === 1 } as T;
   if (table === "income") return { id: r.id, source: r.source, amountEur: r.amount_eur, createdAt: r.created_at } as T;
   if (table === "savings") return { id: r.id, goalName: r.goal_name, amountEur: r.amount_eur, createdAt: r.created_at, termTransfer: r.term_transfer === 1 } as T;
   if (table === "savings_accounts") return { id: r.id, goalName: r.goal_name, amountEur: r.amount_eur, status: r.status } as T;
   if (table === "loans") return { id: r.id, name: r.name, principalEur: r.principal_eur, status: r.status ?? null } as T;
   if (table === "holdings") return { id: r.id, symbol: r.symbol, costEur: r.cost_eur, quantity: r.quantity ?? null } as T;
+  if (table === "recurring") return { id: r.id, description: r.description, category: r.category, amount: r.amount, currency: r.currency, amount_eur: r.amount_eur, due_day: r.due_day, start_month: r.start_month, active: r.active === 1 } as T;
   return r as T;
 };
 
@@ -125,7 +131,7 @@ export class SQLiteStore implements LocalStore {
   private async remove(table: string, id: string) { await this.db.runAsync(`DELETE FROM ${table} WHERE id=?`, id); }
 
   listExpenses() { return this.list<Expense>("expenses"); }
-  addExpense(e: Expense) { return this.put("expenses", ["id", "amount_eur", "currency", "category", "note", "created_at", "trip_id", "subcategory", "notes", "amount"], [e.id, e.amountEur, e.currency, e.category, e.description, e.createdAt, e.tripId ?? null, e.subcategory ?? null, e.notes ?? null, e.amount ?? null]); }
+  addExpense(e: Expense) { return this.put("expenses", ["id", "amount_eur", "currency", "category", "note", "created_at", "trip_id", "subcategory", "notes", "amount", "rec_template_id", "recurring"], [e.id, e.amountEur, e.currency, e.category, e.description, e.createdAt, e.tripId ?? null, e.subcategory ?? null, e.notes ?? null, e.amount ?? null, e.recTemplateId ?? null, e.recurring ? 1 : 0]); }
   updateExpense(e: Expense) { return this.addExpense(e); }
   async settleExpenseDetails() { await this.db.runAsync(SETTLE_DETAILS); }
   deleteExpense(id: string) { return this.remove("expenses", id); }
@@ -149,14 +155,18 @@ export class SQLiteStore implements LocalStore {
   addHolding(h: Holding) { return this.put("holdings", ["id", "symbol", "cost_eur", "quantity"], [h.id, h.symbol, h.costEur, h.quantity ?? null]); }
   updateHolding(h: Holding) { return this.addHolding(h); }
   deleteHolding(id: string) { return this.remove("holdings", id); }
+  listRecurring() { return this.list<RecurringBill>("recurring"); }
+  deleteRecurring(id: string) { return this.remove("recurring", id); }
 
-  async upsertSynced(rows: { expenses?: Expense[]; incomes?: Income[]; savingsEntries?: SavingsEntry[]; accounts?: TermAccount[]; loans?: Loan[]; holdings?: Holding[] }) {
+  async upsertSynced(rows: { expenses?: Expense[]; incomes?: Income[]; savingsEntries?: SavingsEntry[]; accounts?: TermAccount[]; loans?: Loan[]; holdings?: Holding[]; recurring?: RecurringBill[] }) {
     for (const e of rows.expenses ?? []) await this.addExpense(e);
     for (const i of rows.incomes ?? []) await this.addIncome(i);
     for (const s of rows.savingsEntries ?? []) await this.addSavings(s);
     for (const a of rows.accounts ?? []) await this.addAccount(a);
     for (const l of rows.loans ?? []) await this.addLoan(l);
     for (const h of rows.holdings ?? []) await this.addHolding(h);
+    // After the expenses, so that a stored bill always has its links.
+    for (const b of rows.recurring ?? []) await this.put("recurring", ["id", "description", "category", "amount", "currency", "amount_eur", "due_day", "start_month", "active"], [b.id, b.description, b.category, b.amount, b.currency, b.amount_eur, b.due_day ?? null, b.start_month ?? null, b.active ? 1 : 0]);
   }
   async remapSyncedId(table: Table, fromId: string, toId: string) {
     if (!(TABLES as readonly string[]).includes(table)) throw new Error("invalid sync table");

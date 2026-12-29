@@ -28,7 +28,7 @@ function openFile(file: DatabaseSync) {
   return { db, store: new SQLiteStore(db), start: () => initializeEncryptedDatabase(db, "a".repeat(64)) };
 }
 const usd = { id: "e1", amount: 100, amountEur: 80, currency: "USD", category: "Food", subcategory: "", description: "Dinner",
-              notes: "", createdAt: TODAY, tripId: null };
+              notes: "", createdAt: TODAY, tripId: null, recTemplateId: "", recurring: false };
 
 test("the estimate uses the rate of the last sync and names it", () => {
   assert.deepEqual(estimateEur(null, 12.5, "EUR", TODAY), { eur: 12.5, text: null });
@@ -83,7 +83,7 @@ test("100 USD offline, a restart, a label edit and the value of the PC", async (
 
   // The PC has a newer rate. A second sync of the same row changes nothing more.
   const snapshot = { expenses: [{ id: "e1", amount: 100, currency: "USD", amount_eur: 90.9091, category: "Food", subcategory: "",
-                                  description: "Pizza", notes: "", date: TODAY, trip_id: null, x_later: 1 }] };
+                                  description: "Pizza", notes: "", date: TODAY, trip_id: null, rec_template_id: null, x_later: 1 }] };
   for (let sync = 0; sync < 2; sync++) {
     await applySnapshotRows(store, snapshot);
     assert.deepEqual(await store.listExpenses(), [{ ...usd, description: "Pizza", amountEur: 90.9091 }]);
