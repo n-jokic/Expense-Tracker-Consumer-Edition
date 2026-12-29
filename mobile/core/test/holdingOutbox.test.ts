@@ -10,7 +10,7 @@ import { holdingDeletionFields, loanDeletionFields, newHoldingFields } from "../
 const here = dirname(fileURLToPath(import.meta.url));
 const app = readFileSync(join(here, "..", "..", "App.tsx"), "utf8");
 test("holding mutations enqueue the matching holdings record", () => {
-  assert.match(app, /queue\("holdings", holdingId, \{ \.\.\.newHoldingFields\(holding\), quantity: 1 \}\)/);
+  assert.match(app, /add\("holdings", holdingId, \{ \.\.\.newHoldingFields\(holding\), quantity: 1 \},/);
   assert.match(app, /queue\("holdings", h\.id, \{ symbol: updated\.symbol \}\)/);
   assert.match(app, /queue\("holdings", h\.id, holdingDeletionFields\(h\.symbol, new Date\(\)\.toISOString\(\)\)\)/);
   assert.match(app, /symbol: editLabel\.trim\(\)\.toUpperCase\(\) \|\| "ASSET"/);

@@ -76,6 +76,9 @@ Status: **normative** for the phone client and the desktop API.
    older phone ignores the list.
 11. An entry that the PC rejects stays queued. The app shows it with the reason
    until the user corrects it.
+12. A new entry and its queued change are stored in one database transaction, and
+   a sync can send the change only after the commit. If the save fails, the PC gets
+   nothing, so a second try cannot create a second entry.
 
 ## Unknown fields
 
