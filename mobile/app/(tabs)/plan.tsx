@@ -1,41 +1,90 @@
+import { useState } from "react";
 import { ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { useApp } from "../../src/AppProvider";
-import { budgetBoardRows } from "../../core/src/budgets.ts";
+import { budgetMonth, budgetSource } from "../../core/src/budgets.ts";
 import { pyRound } from "../../core/src/money.ts";
-import { monthBounds } from "../../core/src/periods.ts";
+import { monthBounds, monthLabel, shiftMonth } from "../../core/src/periods.ts";
 import { CurrencyWarning, useDisplayMoney } from "../../src/CurrencyWarning";
+import { budgetsRefreshed } from "../../src/syncText";
 import { useThemeColors } from "../../src/theme";
-import { Bar, Panel, Row } from "../../src/ui";
+import { Bar, Button, Panel, Row } from "../../src/ui";
+
+const NO_BUDGETS = {
+  unpaired: "Budgets are set on the PC, and this phone is not paired with one. Pair it in Settings to see them here.",
+  not_loaded: "This phone has not received the budgets yet. Sync in Settings to get them.",
+  old_pc: "The PC app is an older version that does not send category budgets. Update it, then sync.",
+};
 
 export default function PlanScreen() {
   const colors = useThemeColors();
-  const { bootstrap, expenses, savings } = useApp();
+  const { bootstrap, expenses, lastSyncAt, savings, syncToken } = useApp();
   const { money } = useDisplayMoney();
   const goals = new Map<string, number>();
   for (const row of savings) goals.set(row.goalName, (goals.get(row.goalName) ?? 0) + row.amountEur);
   const travelBudget = Number(bootstrap?.settings.travel_budget ?? 0);
-  const [year = 0, month = 0] = monthBounds("current").start.split("-").map(Number);
-  const budgets = budgetBoardRows(
-    expenses.map((row) => ({ date: row.createdAt.slice(0, 10), category: row.category, amount_eur: row.amountEur })),
-    (bootstrap?.budgets ?? []).filter((row) => row.year === year && row.month === month), year, month);
+  const current = monthBounds("current").start.slice(0, 7);
+  // null = the current month, also after midnight on its last day.
+  const [chosen, setChosen] = useState<string | null>(null);
+  const source = budgetSource(syncToken !== null, bootstrap);
+  const month = (source === "known" && chosen) || current;
+  const show = (next: string) => setChosen(next === current ? null : next);
+  const { first, last, total, rows } = budgetMonth(bootstrap, expenses.map((row) => ({
+    date: row.createdAt.slice(0, 10), category: row.category, subcategory: row.subcategory, amount_eur: row.amountEur,
+  })), month, current);
+  const refreshed = bootstrap && budgetsRefreshed(bootstrap.server_time, Date.now());
+  const leftText = (left: number) => left < 0 ? `${money(-left)} over` : `${money(left)} left`;
 
   return (
     <ScrollView contentContainerStyle={[styles.page, { backgroundColor: colors.background }]}>
       <CurrencyWarning />
-      <Panel title="Budgets this month">
-        {budgets.length === 0 && <Text style={{ color: colors.muted }}>No category budgets for this month. Set them on the PC and sync.</Text>}
-        {budgets.map((row) => {
+      <Panel title="Budgets">
+        {source === "known" && (
+          <>
+            <View style={styles.months}>
+              <Button title="‹" accessibilityLabel="Previous month" disabled={month <= first} onPress={() => show(shiftMonth(month, -1))} />
+              <Text accessibilityLiveRegion="polite" style={[styles.month, { color: colors.text }]}>{monthLabel(month)}</Text>
+              <Button title="›" accessibilityLabel="Next month" disabled={month >= last} onPress={() => show(shiftMonth(month, 1))} />
+            </View>
+            {month !== current && <Button title="Go to current month" onPress={() => setChosen(null)} />}
+          </>
+        )}
+        {total && (
+          <View style={{ gap: 8 }}>
+            <Row name={total.kind === "overall" ? "Overall budget" : "Category total"} tone={total.leftEur < 0 ? "danger" : undefined}
+                 note={`${money(total.spentEur)} of ${money(total.budgetEur)} spent${total.kind === "overall" ? ", in all categories" : ""}`}
+                 value={leftText(total.leftEur)} />
+            <Bar part={total.budgetEur > 0 ? total.spentEur / total.budgetEur : 0} over={total.leftEur < 0} />
+          </View>
+        )}
+        {source !== "known" && <Text style={{ color: colors.muted }}>{NO_BUDGETS[source]}</Text>}
+        {source === "known" && rows.length === 0 && (
+          <Text style={{ color: colors.muted }}>The PC had no category budgets for {monthLabel(month)} at the last refresh.</Text>
+        )}
+        {rows.map((row) => {
           const left = pyRound(row.budgetEur - row.spentEur, 2);
           return (
             <View key={row.category} style={{ gap: 8 }}>
               <Row name={row.category} tone={left < 0 ? "danger" : undefined}
                    note={`${money(row.spentEur)} of ${money(row.budgetEur)} spent`}
-                   value={left < 0 ? `${money(-left)} over` : `${money(left)} left`} />
+                   value={leftText(left)} />
               <Bar part={row.pct} over={left < 0} />
+              {row.parts.map((part) => (
+                <Text key={part.subcategory} style={{ color: colors.muted }}>
+                  {part.subcategory}: {part.spentEur === null ? `budget ${money(part.budgetEur)}` : `${money(part.spentEur)} of ${money(part.budgetEur)} spent${part.spentEur > part.budgetEur ? `, ${money(part.spentEur - part.budgetEur)} over` : ""}`}
+                </Text>
+              ))}
+              {row.unusedEur !== null && (
+                <Text style={{ color: colors.muted }}>The subcategory budgets replace the budget of {money(row.unusedEur)} for the whole category.</Text>
+              )}
             </View>
           );
         })}
+        {month !== current && Number(bootstrap?.settings.monthly_budget) > 0 && (
+          <Text style={{ color: colors.muted }}>The PC keeps no history of the overall budget, so it is shown only for the current month.</Text>
+        )}
+        {source !== "unpaired" && !lastSyncAt && <Text style={{ color: colors.warning }}>No sync yet. The spending has only the entries of this phone.</Text>}
+        {refreshed && <Text style={{ color: refreshed.old ? colors.warning : colors.muted }}>{refreshed.text}</Text>}
       </Panel>
       <Panel title="Savings goals">
         {goals.size === 0 && <Text style={{ color: colors.muted }}>No savings moves yet. Add one in Activity.</Text>}
@@ -44,7 +93,7 @@ export default function PlanScreen() {
       {Number.isFinite(travelBudget) && travelBudget > 0 && (
         <Panel title="Travel">
           <Row name="Annual envelope" value={money(travelBudget)} />
-          <Text style={{ color: colors.muted }}>Trip editing and weather remain on the PC until trip rows join Sync v3.</Text>
+          <Text style={{ color: colors.muted }}>Trips, their spending and the weather are only on the PC, under Plan, Travel.</Text>
         </Panel>
       )}
     </ScrollView>
@@ -53,4 +102,6 @@ export default function PlanScreen() {
 
 const styles = StyleSheet.create({
   page: { flexGrow: 1, padding: 16, paddingTop: 4, gap: 12 },
+  months: { flexDirection: "row", alignItems: "center", gap: 12 },
+  month: { flex: 1, fontSize: 16, fontWeight: "600", textAlign: "center" },
 });

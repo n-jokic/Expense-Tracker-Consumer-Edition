@@ -73,7 +73,7 @@ export function Bar({ part, over = false }: { part: number; over?: boolean }) {
 }
 
 const st = StyleSheet.create({
-  button: { minHeight: 44, borderRadius: 8, paddingHorizontal: 16, justifyContent: "center", alignItems: "center" },
+  button: { minHeight: 44, minWidth: 44, borderRadius: 8, paddingHorizontal: 16, justifyContent: "center", alignItems: "center" },
   buttonText: { fontSize: 15, fontWeight: "600" },
   panel: { borderRadius: 14, padding: 16, gap: 10 },
   title: { fontSize: 16, fontWeight: "600" },
