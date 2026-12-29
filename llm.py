@@ -370,13 +370,14 @@ _NARRATIVE_SYSTEM = (
 def generate_narrative(stats: dict, settings: dict) -> str | None:
     """A plain-text narrative for the Insights page.
 
-    stats keys: spent_eur, prev_spent_eur, change_pct, top_category,
+    stats keys: spent_eur, prev_spent_eur, change_pct (optional), top_category,
     unusual (list of descriptions), budget_remaining (optional)."""
     if resolve_provider(settings) == "none":
         return None
     lines = [f"Spent this month: {_sanitize_stat(stats.get('spent_eur', 0))} EUR",
-             f"Previous month: {_sanitize_stat(stats.get('prev_spent_eur', 0))} EUR",
-             f"Month-over-month change: {_sanitize_stat(stats.get('change_pct', 0))} percent"]
+             f"Previous month: {_sanitize_stat(stats.get('prev_spent_eur', 0))} EUR"]
+    if stats.get("change_pct") is not None:
+        lines.append(f"Month-over-month change: {_sanitize_stat(stats['change_pct'])} percent")
     if stats.get("top_category"):
         lines.append(f"Top category: {_sanitize_stat(stats['top_category'])}")
     unusual = stats.get("unusual") or []
