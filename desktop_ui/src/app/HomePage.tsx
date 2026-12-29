@@ -299,7 +299,7 @@ export function HomePage({ client, live, csrfToken }: { client: ApiClient; live:
                   <p>{overview.intelligence}</p>
                   <div className="link-list">
                     <Link to="/insights">Forecast and insights</Link>
-                    <Link to="/settings">AI and model settings</Link>
+                    <Link to="/settings#ai">AI and model settings</Link>
                   </div>
                 </section>
               </div>

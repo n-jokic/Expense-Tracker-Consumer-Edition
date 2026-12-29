@@ -636,6 +636,16 @@ expense once and does not follow the period. Without a trip, the page says so an
 offers "Create a trip". Without a budget, it shows "Not set" and no balance. Only
 labels and layout changed, no calculation. Not checked in the real Windows window.
 
+### NJO-92: links to the sections of Settings
+
+Evidence: `SettingsPage.test.tsx`, `desktop_ui/e2e/settings-sections.e2e.ts`. Settings
+has a list of links to its sections, and each section has its own address, for
+example `/settings#ai`. The link "AI and model settings" on Home uses it. A link, a
+refresh, Back or Forward to such an address shows the section and moves the focus to
+its heading. The section stays in view while other sections load, until the user does
+something. A link opens no form and starts no pairing. Not checked in the real
+Windows window.
+
 ## Accepted slices (pre-incident; work survives in the restored tree)
 
 Wave 0 audit + ledger (0.3/0.4); S1 golden regen; S2 concurrent-seed race fix
