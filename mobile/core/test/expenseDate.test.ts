@@ -1,10 +1,10 @@
-/** The day of a new expense is the local day, and the same on the phone and in the queue. */
+/** The day of a new expense, income or savings move is the local day, and the same on the phone and in the queue. */
 import test from "node:test";
 import assert from "node:assert/strict";
 
-import { rowToExpense } from "../src/merge.ts";
+import { rowToExpense, rowToIncome, rowToSavingsEntry } from "../src/merge.ts";
 import { dayLabel, monthBounds, monthDays, monthLabel, parseDate, shiftMonth } from "../src/periods.ts";
-import { changedFields, expenseToFields } from "../src/pushmap.ts";
+import { changedFields, expenseToFields, incomeToFields, savingsEntryToFields } from "../src/pushmap.ts";
 
 const zone = process.env.TZ;
 test.afterEach(() => { if (zone === undefined) delete process.env.TZ; else process.env.TZ = zone; });
@@ -38,6 +38,8 @@ test("a saved day does not change in the queue, on the PC or in a label edit, in
       const back = rowToExpense({ id: "e1", ...fields, description: "a" });
       assert.equal(back.createdAt, createdAt);
       assert.deepEqual(changedFields("expenses", expenseToFields(back), expenseToFields({ ...back, description: "b" })), { description: "b" });
+      assert.equal(rowToIncome({ id: "i1", ...incomeToFields({ source: "Work", amountEur: 5, createdAt }) }).createdAt, createdAt);
+      assert.equal(rowToSavingsEntry({ id: "s1", ...savingsEntryToFields({ goalName: "Trip", amountEur: -5, createdAt }) }).createdAt, createdAt);
     }
   }
 });
