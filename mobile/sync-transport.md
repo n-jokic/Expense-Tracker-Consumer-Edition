@@ -72,8 +72,9 @@ Status: **normative** for the phone client and the desktop API.
    (`bootstrap.taxonomy.categories`). It is free text only before the first pairing.
 10. The category budgets come with every sync in `bootstrap.budgets`, as the
    PC's full list. The phone only reads them; they change on the PC. An older PC
-   sends no list, and the phone then behaves as if no category budget exists. An
-   older phone ignores the list.
+   sends no list. The phone then counts no category budget, and Plan says that the
+   PC app is too old, which is not the same as an empty list. An older phone ignores
+   the list.
 11. An entry that the PC rejects stays queued. The app shows it with the reason
    until the user corrects it.
 12. A new entry and its queued change are stored in one database transaction, and

@@ -48,6 +48,15 @@ export function syncStatus(facts: SyncFacts, now: number): { title: string; deta
   };
 }
 
+/** When the phone got the budgets. `serverTime` is the UTC time of the PC in the last bootstrap. */
+export function budgetsRefreshed(serverTime: string, now: number): { text: string; old: boolean } {
+  // Python sends microseconds, which not every JavaScript engine can read.
+  const at = Date.parse(`${serverTime.slice(0, 19)}Z`);
+  if (Number.isNaN(at)) return { text: "The time of the last refresh from the PC is unknown.", old: true };
+  const old = now - at > STALE_MS;
+  return { text: `Last refresh from the PC: ${new Date(at).toLocaleString()}.${old ? " The budgets can have changed since. Sync to refresh them." : ""}`, old };
+}
+
 /** What a tap on "Sync now" does. */
 export function syncAction(pending: number): string {
   if (pending === 0) return "Gets the changes of the PC. This phone has nothing to send.";

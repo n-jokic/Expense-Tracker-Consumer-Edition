@@ -51,7 +51,7 @@ model, the Android version and the file hashes were not recorded.
 | Pair with the QR code and sync over HTTPS, release build with [PR 60](https://github.com/n-jokic/Expense-Tracker-Consumer-Edition/pull/60) | the owner reported that it works (also in [PR 62](https://github.com/n-jokic/Expense-Tracker-Consumer-Edition/pull/62)) |
 | Install and use the redesigned app of [PR 69](https://github.com/n-jokic/Expense-Tracker-Consumer-Edition/pull/69) | the owner reported that it works. No single steps were recorded |
 | The new pairing that [PR 64](https://github.com/n-jokic/Expense-Tracker-Consumer-Edition/pull/64) asks for (NJO-76), and a sync after it | **no recorded result** |
-| Phone changes after PR 69: category budgets (NJO-77), and NJO-83, 85, 86, 93, 96, 97, 102 and 111 | **not checked** on a phone |
+| Phone changes after PR 69: category budgets (NJO-77), and NJO-83, 85, 86, 93, 94, 96, 97, 102 and 111 | **not checked** on a phone |
 | Encrypted storage and lock after a restart, offline edits, lost connection, conflicts, deletions, equal data on both devices | **not checked** on a phone (NJO-18) |
 
 ## Evidence baseline (2026-12-28, commit 2e49be3)
@@ -477,6 +477,14 @@ Since NJO-110 the edit sheet on the phone has the visible labels and the amount
 rules of the entry form. A wrong amount is not saved, and the sheet stays open and
 says why. An amount that the user did not change keeps its exact stored value.
 Checked in a browser simulation with a real PC sync API, not on a phone (NJO-18).
+Since NJO-94 Plan on the phone shows the category budgets of every month that has
+one, read-only and offline, with the budgets of subcategories. It has different
+texts for no pairing, no data yet, a PC app that sends no budgets and an empty
+month, and shows the time of the last refresh. The PC keeps no history of the
+overall budget, so the phone shows it only for the current month. The spending of a
+subcategory is shown only if the phone knows the subcategory of every expense in that
+category and month. Checked in a browser simulation with a real PC sync API, not on a
+phone (NJO-18).
 
 ### NJO-14: action coverage of the savings page
 
