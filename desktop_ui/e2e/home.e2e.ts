@@ -169,3 +169,37 @@ test('home names the dates and the budget behind its numbers', async ({ page }) 
   // The budget part always describes this month.
   await expect(budget).toContainText('€280.00 spent this month');
 });
+
+// NJO-125: `.panel + .panel` added a second margin inside grids that have a gap.
+test('home panels in a grid start at the same height and have equal spaces', async ({ page }) => {
+  await page.route('**/home/overview*', async (route) => {
+    const response = await route.fetch();
+    const overview = await response.json();
+    overview.panels = ['A', 'B', 'C'].map((id) => ({
+      id, title: `Chart ${id}`, visualization: 'bar', rows: [{ label: 'Food', amount_eur: 10 }, { label: 'Transport', amount_eur: 6 }],
+    }));
+    await route.fulfill({ response, json: overview });
+  });
+  await page.goto(`/#startup_secret=${STARTUP_SECRET}`);
+  await page.locator('input[autocomplete="username"]').fill(USERNAME);
+  await page.locator('input[type="password"]').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page.getByRole('region', { name: 'Chart C', exact: true })).toBeVisible();
+  // One reading for all panels, because charts that load later move the page.
+  const measure = () => page.evaluate(() => {
+    const box = (name: string) => document.querySelector(`section[aria-label="${name}"]`)!.getBoundingClientRect();
+    const space = (above: string, below: string) => Math.round(box(below).top - box(above).bottom);
+    return {
+      step: Math.round(box('Chart B').top - box('Chart A').top),
+      charts: space('Chart A', 'Chart C'),
+      stack: space('Recent activity', 'One-tap logging'),
+      column: space('Chart A', 'Chart B'),
+    };
+  });
+
+  await page.setViewportSize({ width: 1280, height: 800 });
+  expect(await measure()).toMatchObject({ step: 0, charts: 16, stack: 16 });
+  // One column: the same space between all panels.
+  await page.setViewportSize({ width: 960, height: 800 });
+  expect(await measure()).toMatchObject({ column: 16, stack: 16 });
+});
