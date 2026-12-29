@@ -9,6 +9,40 @@ export type SQLiteDatabase = {
   getAllAsync<T>(sql: string, ...params: Value[]): Promise<T[]>;
 };
 
+export type TransactionalDatabase = SQLiteDatabase & {
+  /** `committed` runs before the next database call starts. */
+  transaction(work: (tx: SQLiteDatabase) => Promise<void>, committed?: () => void): Promise<void>;
+};
+
+/** Runs one database call at a time. The app has one connection, so without this
+ *  a sync write could land in an open transaction and be rolled back with it. */
+export function serializeDatabase(db: SQLiteDatabase): TransactionalDatabase {
+  let last: Promise<unknown> = Promise.resolve();
+  const run = <T>(task: () => Promise<T>): Promise<T> => {
+    const result = last.then(task);
+    last = result.catch(() => undefined);
+    return result;
+  };
+  return {
+    execAsync: (sql) => run(() => db.execAsync(sql)),
+    runAsync: (sql, ...params) => run(() => db.runAsync(sql, ...params)),
+    getFirstAsync: <T>(sql: string, ...params: Value[]) => run(() => db.getFirstAsync<T>(sql, ...params)),
+    getAllAsync: <T>(sql: string, ...params: Value[]) => run(() => db.getAllAsync<T>(sql, ...params)),
+    transaction: (work, committed) => run(async () => {
+      await db.execAsync("BEGIN");
+      try {
+        await work(db);
+        await db.execAsync("COMMIT");
+      } catch (error) {
+        // SQLite may have rolled back already, for example on a full disk.
+        await db.execAsync("ROLLBACK").catch(() => undefined);
+        throw error;
+      }
+      committed?.();
+    }),
+  };
+}
+
 const TABLES = ["expenses", "income", "savings", "savings_accounts", "loans", "holdings"] as const;
 type Table = typeof TABLES[number];
 /** Bump additively only: fresh installs create this shape directly; existing

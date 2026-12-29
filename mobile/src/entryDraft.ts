@@ -1,7 +1,7 @@
 import { pyRound } from "../core/src/money.ts";
 
 export type EntryMode = "expense" | "income" | "savings" | "account" | "loan" | "holding";
-export type EntryDraft = { amount: string; note: string; category: string; amountError?: string };
+export type EntryDraft = { amount: string; note: string; category: string; amountError?: string; saveError?: string };
 
 const EMPTY: EntryDraft = { amount: "", note: "", category: "" };
 /** What the user typed for each entry type. It lives only in memory. */

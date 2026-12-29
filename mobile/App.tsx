@@ -3,7 +3,7 @@
  * (parity math from mobile/core) + offline expense logging + filtered list.
  * Fully autonomous (no network or PC required) with encrypted local storage.
  */
-import React, { useState } from "react";
+import React, { useRef, useState } from "react";
 import {
   AccessibilityInfo, Alert, KeyboardAvoidingView, Modal, Platform, ScrollView,
   StyleSheet, Text, TextInput, View,
@@ -45,7 +45,7 @@ function shiftMonth(iso: string, delta: number): string {
 
 export default function App() {
   const colors = useThemeColors();
-  const { store, account, error, expenses, incomes, savings, accounts, loans, holdings, refreshLedger, queue, bootstrap, rejected } = useApp();
+  const { store, account, error, expenses, incomes, savings, accounts, loans, holdings, refreshLedger, queue, saveNew, bootstrap, rejected } = useApp();
   // The PC's list. Before the first pairing it is unknown, so the category is free text.
   const categories = bootstrap?.taxonomy.categories ?? [];
   const [mode, setMode] = useState<EntryMode>("expense");
@@ -54,6 +54,7 @@ export default function App() {
   const form = FORMS[mode];
   const editDraft = (change: Partial<EntryDraft>) =>
     setDrafts((all) => ({ ...all, [mode]: { ...all[mode], ...change } }));
+  const savingRef = useRef(false);
   const [monthCursor, setMonthCursor] = useState<string | null>(null); // null = current
   const [editing, setEditing] = useState<
     { kind: "expense" | "income" | "savings" | "account" | "loan" | "holding"; id: string } | null
@@ -244,9 +245,10 @@ export default function App() {
     " " + bounds.start.slice(0, 4);
 
   const submitLedger = () => {
+    if (savingRef.current) return; // a double tap must not save the entry twice
     const { eur, error: amountError } = readAmount(draft.amount, mode);
     if (eur === undefined) {
-      editDraft({ amountError });
+      editDraft({ amountError, saveError: undefined });
       AccessibilityInfo.announceForAccessibility(amountError);
       return;
     }
@@ -257,17 +259,23 @@ export default function App() {
       setDrafts((all) => ({ ...all, [mode]: clearSaved(all[mode], draft) }));
       refreshLedger();
     };
+    const add = (...entry: Parameters<typeof saveNew>) => {
+      savingRef.current = true;
+      saveNew(...entry).then(saved, (e: unknown) => {
+        const saveError = `Not saved, and not sent to the PC. Your text is still here, so you can try again. (${e instanceof Error ? e.message : String(e)})`;
+        editDraft({ saveError });
+        AccessibilityInfo.announceForAccessibility(saveError);
+      }).finally(() => { savingRef.current = false; });
+    };
     if (mode === "loan") {
       const loanId = String(Date.now());
-      queue("loans", loanId,
-        loanToFields({ name: note || "Loan", principalEur: eur }));
-      store
-        .addLoan({
+      add("loans", loanId,
+        loanToFields({ name: note || "Loan", principalEur: eur }),
+        (s) => s.addLoan({
           id: loanId,
           name: note || "Loan",
           principalEur: eur,
-        })
-        .then(saved);
+        }));
       return;
     }
     if (mode === "holding") {
@@ -277,66 +285,57 @@ export default function App() {
         symbol: note.toUpperCase() || "ASSET",
         costEur: eur,
       };
-      queue("holdings", holdingId, { ...newHoldingFields(holding), quantity: 1 });
-      store.addHolding(holding)
-        .then(saved);
+      add("holdings", holdingId, { ...newHoldingFields(holding), quantity: 1 },
+        (s) => s.addHolding(holding));
       return;
     }
     if (mode === "account") {
       const acctId = String(Date.now());
-      queue("savings_accounts", acctId,
-        termAccountToFields({ goalName: note || "Deposit", amountEur: eur, status: "active" }));
-      store
-        .addAccount({
+      add("savings_accounts", acctId,
+        termAccountToFields({ goalName: note || "Deposit", amountEur: eur, status: "active" }),
+        (s) => s.addAccount({
           id: acctId,
           goalName: note || "Deposit",
           amountEur: eur,
           status: "active",
-        })
-        .then(saved);
+        }));
       return;
     }
     if (mode === "savings") {
       const savId = String(Date.now());
-      queue("savings", savId,
-        savingsEntryToFields({ goalName: note || "Goal", amountEur: eur, createdAt: new Date().toISOString().slice(0, 10) }));
-      store
-        .addSavings({
+      add("savings", savId,
+        savingsEntryToFields({ goalName: note || "Goal", amountEur: eur, createdAt: new Date().toISOString().slice(0, 10) }),
+        (s) => s.addSavings({
           id: savId,
           goalName: note || "Goal",
           amountEur: eur,
           createdAt: new Date().toISOString(),
-        })
-        .then(saved);
+        }));
       return;
     }
     if (mode === "income") {
       const incId = String(Date.now());
-      queue("income", incId,
-        incomeToFields({ source: note || "Income", amountEur: eur, createdAt: new Date().toISOString().slice(0, 10) }));
-      store
-        .addIncome({
+      add("income", incId,
+        incomeToFields({ source: note || "Income", amountEur: eur, createdAt: new Date().toISOString().slice(0, 10) }),
+        (s) => s.addIncome({
           id: incId,
           source: note || "Income",
           amountEur: eur,
           createdAt: new Date().toISOString(),
-        })
-        .then(saved);
+        }));
       return;
     }
     const expId = String(Date.now());
-    queue("expenses", expId,
-      expenseToFields({ amountEur: eur, category, note, createdAt: new Date().toISOString().slice(0, 10) }));
-    store
-      .addExpense({
+    add("expenses", expId,
+      expenseToFields({ amountEur: eur, category, note, createdAt: new Date().toISOString().slice(0, 10) }),
+      (s) => s.addExpense({
         id: expId,
         amountEur: eur,
         currency: "EUR",
         category,
         note,
         createdAt: new Date().toISOString(),
-      })
-      .then(saved);
+      }));
   };
 
   return (
@@ -410,6 +409,7 @@ export default function App() {
           </View>
           {/* Next to the button, because an open keyboard can hide the amount field. */}
           {draft.amountError && <Text style={{ color: colors.danger }}>{draft.amountError}</Text>}
+          {draft.saveError && <Text style={{ color: colors.danger }}>{draft.saveError}</Text>}
           <Button kind="primary" title={form.submit} onPress={submitLedger} />
         </Panel>
         <Panel title="Expenses">
