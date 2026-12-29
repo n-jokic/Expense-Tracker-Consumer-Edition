@@ -110,6 +110,13 @@ Status: **normative** for the phone client and the desktop API.
    deleted one. The phone also stores `rec_template_id` and `recurring` of an expense, to
    know which bills are logged, and never sends them. For an expense from before that the
    link is unknown (`NULL`), and the phone asks for everything once, as in 13.
+21. The phone stores the trips of the PC since NJO-108, only for reading: it never sends
+   one, so all fields of a trip stay as they are on the PC. A trip has only `deleted_at`.
+   When it arrives, the phone removes the trip and clears `trip_id` of its expenses, as the
+   PC does; a link to a trip that the phone does not have counts as no link. The PC sends a
+   trip again only when it changes. So the app update sets `sync.v3.complete`, and the next
+   sync asks for everything once. The stored cursor stays, because it is the `base` of
+   edits that are queued before that sync.
 
 ## Unknown fields
 

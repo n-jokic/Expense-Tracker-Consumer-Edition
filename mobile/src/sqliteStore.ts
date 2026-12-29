@@ -1,5 +1,6 @@
 import type { Account, Expense, Holding, Income, LocalStore, Loan, RecurringBill, SavingsEntry, TermAccount } from "./store";
-import type { KV } from "./persist";
+import { COMPLETE_SYNC_KEY, type KV } from "./persist.ts";
+import type { Trip } from "../core/src/merge.ts";
 
 type Value = string | number | null;
 export type SQLiteDatabase = {
@@ -47,8 +48,9 @@ const TABLES = ["expenses", "income", "savings", "savings_accounts", "loans", "h
 type Table = typeof TABLES[number];
 /** Bump additively only: fresh installs create this shape directly; existing
  *  stores replay each step from their user_version (see initializeEncryptedDatabase). */
-const SCHEMA_VERSION = 7;
+const SCHEMA_VERSION = 8;
 // expenses.note holds the description. Its name is from before the notes existed.
+// trips.data is the whole trip as JSON: the phone only reads trips, and always all of them.
 const schema = `
 CREATE TABLE IF NOT EXISTS account (singleton INTEGER PRIMARY KEY CHECK(singleton = 1), id TEXT NOT NULL, name TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS expenses (id TEXT PRIMARY KEY, amount_eur REAL NOT NULL, currency TEXT NOT NULL, category TEXT NOT NULL, note TEXT NOT NULL, created_at TEXT NOT NULL, trip_id TEXT, subcategory TEXT, notes TEXT, amount REAL, rec_template_id TEXT, recurring INTEGER);
@@ -58,6 +60,7 @@ CREATE TABLE IF NOT EXISTS savings_accounts (id TEXT PRIMARY KEY, goal_name TEXT
 CREATE TABLE IF NOT EXISTS loans (id TEXT PRIMARY KEY, name TEXT NOT NULL, principal_eur REAL NOT NULL, status TEXT);
 CREATE TABLE IF NOT EXISTS holdings (id TEXT PRIMARY KEY, symbol TEXT NOT NULL, cost_eur REAL NOT NULL, quantity REAL);
 CREATE TABLE IF NOT EXISTS recurring (id TEXT PRIMARY KEY, description TEXT NOT NULL, category TEXT NOT NULL, amount REAL, currency TEXT NOT NULL, amount_eur REAL NOT NULL, due_day INTEGER, start_month TEXT, active INTEGER NOT NULL);
+CREATE TABLE IF NOT EXISTS trips (id TEXT PRIMARY KEY, data TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);`;
 
 const SETTLE_DETAILS = "UPDATE expenses SET subcategory = COALESCE(subcategory, ''), notes = COALESCE(notes, ''), rec_template_id = COALESCE(rec_template_id, '')";
@@ -73,7 +76,7 @@ export async function initializeEncryptedDatabase(db: SQLiteDatabase, keyHex: st
   // v3 the mark of a move between a goal and its term deposit, v4 the
   // subcategory and the notes of an expense, v5 its original amount, v6 the
   // status of a loan and the units of a holding, v7 the recurring bills (a new
-  // table) and the link of an expense to its bill.
+  // table) and the link of an expense to its bill, v8 the trips (a new table).
   // Column-migrate BEFORE stamping so an interrupted run replays safely.
   if (from >= 1 && from < SCHEMA_VERSION) {
     const cols = await db.getAllAsync<{ name: string }>("PRAGMA table_info(expenses);");
@@ -100,6 +103,9 @@ export async function initializeEncryptedDatabase(db: SQLiteDatabase, keyHex: st
     // the next sync. A phone that was never paired has only its own rows.
     const paired = await db.getFirstAsync("SELECT 1 FROM kv WHERE key = 'sync.v3.url' AND value <> ''");
     if (!paired) await db.execAsync(`${SETTLE_DETAILS};`);
+    // The PC sent its trips before this phone could store them, and sends a row again only when
+    // it changes. So the next sync asks for everything, once (persist.ts).
+    else await db.runAsync("INSERT INTO kv(key,value) VALUES(?,?) ON CONFLICT(key) DO UPDATE SET value=excluded.value", COMPLETE_SYNC_KEY, "1");
   }
   if (from < SCHEMA_VERSION) await db.execAsync(`PRAGMA user_version = ${SCHEMA_VERSION};`);
 }
@@ -113,6 +119,7 @@ const map = <T>(table: string, r: Row): T => {
   if (table === "loans") return { id: r.id, name: r.name, principalEur: r.principal_eur, status: r.status ?? null } as T;
   if (table === "holdings") return { id: r.id, symbol: r.symbol, costEur: r.cost_eur, quantity: r.quantity ?? null } as T;
   if (table === "recurring") return { id: r.id, description: r.description, category: r.category, amount: r.amount, currency: r.currency, amount_eur: r.amount_eur, due_day: r.due_day, start_month: r.start_month, active: r.active === 1 } as T;
+  if (table === "trips") return JSON.parse(r.data as string) as T;
   return r as T;
 };
 
@@ -157,8 +164,13 @@ export class SQLiteStore implements LocalStore {
   deleteHolding(id: string) { return this.remove("holdings", id); }
   listRecurring() { return this.list<RecurringBill>("recurring"); }
   deleteRecurring(id: string) { return this.remove("recurring", id); }
+  listTrips() { return this.list<Trip>("trips"); }
+  async deleteTrip(id: string) {
+    await this.db.runAsync("UPDATE expenses SET trip_id=NULL WHERE trip_id=?", id);
+    await this.remove("trips", id);
+  }
 
-  async upsertSynced(rows: { expenses?: Expense[]; incomes?: Income[]; savingsEntries?: SavingsEntry[]; accounts?: TermAccount[]; loans?: Loan[]; holdings?: Holding[]; recurring?: RecurringBill[] }) {
+  async upsertSynced(rows: { expenses?: Expense[]; incomes?: Income[]; savingsEntries?: SavingsEntry[]; accounts?: TermAccount[]; loans?: Loan[]; holdings?: Holding[]; recurring?: RecurringBill[]; trips?: Trip[] }) {
     for (const e of rows.expenses ?? []) await this.addExpense(e);
     for (const i of rows.incomes ?? []) await this.addIncome(i);
     for (const s of rows.savingsEntries ?? []) await this.addSavings(s);
@@ -167,6 +179,7 @@ export class SQLiteStore implements LocalStore {
     for (const h of rows.holdings ?? []) await this.addHolding(h);
     // After the expenses, so that a stored bill always has its links.
     for (const b of rows.recurring ?? []) await this.put("recurring", ["id", "description", "category", "amount", "currency", "amount_eur", "due_day", "start_month", "active"], [b.id, b.description, b.category, b.amount, b.currency, b.amount_eur, b.due_day ?? null, b.start_month ?? null, b.active ? 1 : 0]);
+    for (const t of rows.trips ?? []) await this.put("trips", ["id", "data"], [t.id, JSON.stringify(t)]);
   }
   async remapSyncedId(table: Table, fromId: string, toId: string) {
     if (!(TABLES as readonly string[]).includes(table)) throw new Error("invalid sync table");

@@ -10,7 +10,7 @@ import type { EntryDraft } from "./entryDraft";
 import { makeBootstrapStore, makeDraftStore, makeSyncStateStore, type KV } from "./persist";
 import { Outbox } from "../core/src/outbox";
 import { type BootstrapJson, type ChangeInput, type RejectedEntry, type SyncSnapshot } from "../core/src/sync";
-import { applySnapshotRows } from "../core/src/merge";
+import { applySnapshotRows, type Trip } from "../core/src/merge";
 import { correctedEstimates } from "../core/src/conversion";
 import { completeSnapshotPages, getBootstrap, listConflicts, pair, pullAll, pushChanges, resolveConflict, setPinnedRequest, type ConflictJson } from "./syncClient";
 import { pinnedRequest } from "./pinnedHttp";
@@ -37,6 +37,7 @@ export type AppProviderValue = {
   loans: Loan[];
   holdings: Holding[];
   recurring: RecurringBill[];
+  trips: Trip[];
   loading: boolean;
   startupError: string | null;
   error: string | null;
@@ -101,6 +102,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [loans, setLoans] = useState<Loan[]>([]);
   const [holdings, setHoldings] = useState<Holding[]>([]);
   const [recurring, setRecurring] = useState<RecurringBill[]>([]);
+  const [trips, setTrips] = useState<Trip[]>([]);
   const [loading, setLoading] = useState(true);
   const [startupError, setStartupError] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -124,19 +126,19 @@ export function AppProvider({ children }: { children: ReactNode }) {
 
   const clearSensitiveState = useCallback(() => {
     setAccount(null); setExpenses([]); setIncomes([]); setSavings([]);
-    setAccounts([]); setLoans([]); setHoldings([]); setRecurring([]); setBootstrap(null);
+    setAccounts([]); setLoans([]); setHoldings([]); setRecurring([]); setTrips([]); setBootstrap(null);
     setConflicts([]); setRejected([]); setSyncInfo(null); setPullInfo(null);
   }, []);
 
   const refreshLedger = useCallback(async () => {
     if (!store || unlockStateRef.current !== "unlocked") return;
     try {
-      const [e, i, s, a, l, h, r] = await Promise.all([
+      const [e, i, s, a, l, h, r, t] = await Promise.all([
         store.listExpenses(), store.listIncomes(), store.listSavings(),
-        store.listAccounts(), store.listLoans(), store.listHoldings(), store.listRecurring(),
+        store.listAccounts(), store.listLoans(), store.listHoldings(), store.listRecurring(), store.listTrips(),
       ]);
       if (unlockStateRef.current !== "unlocked") return;
-      setExpenses(e); setIncomes(i); setSavings(s); setAccounts(a); setLoans(l); setHoldings(h); setRecurring(r);
+      setExpenses(e); setIncomes(i); setSavings(s); setAccounts(a); setLoans(l); setHoldings(h); setRecurring(r); setTrips(t);
       setError(null);
     } catch (e) { setError(message(e)); }
   }, [store]);
@@ -268,9 +270,10 @@ export function AppProvider({ children }: { children: ReactNode }) {
   }, [refreshLedger, store]);
 
   /** The cursor to sync from. null asks for everything: at the first sync, and
-   *  once after an app update that added fields the stored expenses do not have. The
+   *  once after an app update that added a table, or fields the stored expenses do not have. The
    *  original amount is unknown only for an expense that is not in EUR. */
   const syncFrom = useCallback(async () => {
+    if (await syncStoreRef.current?.needsCompleteSync()) return null;
     const rows = await store?.listExpenses() ?? [];
     return rows.some((row) => row.notes == null || row.amount == null || row.recTemplateId == null) ? null : cursorRef.current;
   }, [store]);
@@ -348,7 +351,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
       store: exposed ? store : null, account: exposed ? account : null,
       expenses: exposed ? expenses : [], incomes: exposed ? incomes : [], savings: exposed ? savings : [],
       accounts: exposed ? accounts : [], loans: exposed ? loans : [], holdings: exposed ? holdings : [],
-      recurring: exposed ? recurring : [],
+      recurring: exposed ? recurring : [], trips: exposed ? trips : [],
       loading, startupError, error, locked: unlockState === "locked", unlockState, biometricAvailable, biometricEnabled,
       syncUrl, syncCode, setSyncUrl, setSyncCode, syncToken: exposed ? syncToken : null,
       bootstrap: exposed ? bootstrap : null, syncBusy, lastSyncAt,
@@ -356,6 +359,6 @@ export function AppProvider({ children }: { children: ReactNode }) {
       pullInfo: exposed ? pullInfo : null, refreshLedger, retryUnlock, toggleBiometric, createAccount, queue, saveNew, loadDraft, keepDraft,
       pair: pairAction, sync: pull, resolveConflict: resolve,
     };
-  }, [account, accounts, biometricAvailable, biometricEnabled, bootstrap, conflicts, createAccount, error, expenses, holdings, incomes, keepDraft, lastSyncAt, loadDraft, loading, loans, pairAction, pending, pull, pullInfo, queue, recurring, refreshLedger, rejected, resolve, retryUnlock, saveNew, savings, startupError, store, syncBusy, syncCode, syncError, syncInfo, syncToken, syncUrl, toggleBiometric, unlockState]);
+  }, [account, accounts, biometricAvailable, biometricEnabled, bootstrap, conflicts, createAccount, error, expenses, holdings, incomes, keepDraft, lastSyncAt, loadDraft, loading, loans, pairAction, pending, pull, pullInfo, queue, recurring, refreshLedger, rejected, resolve, retryUnlock, saveNew, savings, startupError, store, syncBusy, syncCode, syncError, syncInfo, syncToken, syncUrl, toggleBiometric, trips, unlockState]);
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 }

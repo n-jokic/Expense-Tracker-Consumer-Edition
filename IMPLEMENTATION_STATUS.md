@@ -532,6 +532,14 @@ rules of the PC, checked against states recorded from the PC code
 (`protocol/golden/recurring.json`, `mobile/core/test/recurringBills.test.ts`). A bill
 that was removed on the PC is left out. Logging and changing a bill stay on the PC.
 Checked in a browser simulation with a real PC sync API, not on a phone (NJO-18).
+Since NJO-108 Plan on the phone shows the trips of the PC, read-only and offline: the
+envelope, what is spent and left, the dates and the pace, with the participants and the
+packing checklist in the details. All travel spending of the year is a separate panel.
+Which expenses belong to a trip follows the PC, checked against answers recorded from the
+Travel page (`protocol/golden/travel.json`, `mobile/core/test/trips.test.ts`). A trip that
+was deleted on the PC leaves the phone, and its expenses stay without the link. Planning a
+trip, the weather and the savings gap stay on the PC. Checked in a browser simulation with
+a real PC sync API, not on a phone (NJO-18).
 
 ### NJO-14: action coverage of the savings page
 

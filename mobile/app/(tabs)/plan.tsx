@@ -6,10 +6,13 @@ import { budgetMonth, budgetSource } from "../../core/src/budgets.ts";
 import { pyRound } from "../../core/src/money.ts";
 import { dayLabel, monthBounds, monthLabel, parseDate, shiftMonth } from "../../core/src/periods.ts";
 import { recurringBills } from "../../core/src/recurring.ts";
+import { travelPairs, travelSpentInRange, tripBoard } from "../../core/src/travel.ts";
 import { CurrencyWarning, useDisplayMoney } from "../../src/CurrencyWarning";
 import { summarizeSavings, type SavingsGoalBalance } from "../../src/planWealth";
 import { budgetsRefreshed } from "../../src/syncText";
 import { useThemeColors } from "../../src/theme";
+import { tripState, tripValue } from "../../src/tripDetails";
+import { TripSheet } from "../../src/TripSheet";
 import { Bar, Button, Panel, Row } from "../../src/ui";
 import { wealthSource } from "../../src/wealthDetails";
 
@@ -21,7 +24,7 @@ const NO_BUDGETS = {
 
 export default function PlanScreen() {
   const colors = useThemeColors();
-  const { accounts, bootstrap, expenses, lastSyncAt, recurring, savings, syncToken } = useApp();
+  const { accounts, bootstrap, expenses, lastSyncAt, recurring, savings, syncToken, trips } = useApp();
   const { expenseMoney, money } = useDisplayMoney();
   const savingsSummary = summarizeSavings(savings, accounts);
   const travelBudget = Number(bootstrap?.settings.travel_budget ?? 0);
@@ -47,6 +50,16 @@ export default function PlanScreen() {
         : dueDate === null ? "Due this month, without a due day"
           : dueDate === today ? "Due today"
             : `${state === "overdue" ? "Overdue since" : "Due"} ${dayLabel(dueDate)}`;
+
+  const travelRows = expenses.map((row) => ({
+    date: row.createdAt.slice(0, 10), category: row.category, subcategory: row.subcategory, amount_eur: row.amountEur, trip_id: row.tripId ?? null,
+  }));
+  const pairs = travelPairs(bootstrap?.settings);
+  const board = tripBoard(trips, travelRows, pairs, today);
+  const [openTrip, setOpenTrip] = useState<string | null>(null);
+  const year = today.slice(0, 4);
+  const travelSpent = pyRound(travelSpentInRange(travelRows, pairs, `${year}-01-01`, `${year}-12-31`), 2);
+  const hasTravelBudget = Number.isFinite(travelBudget) && travelBudget > 0;
 
   const savingsPanel = <SavingsAllocation summary={savingsSummary} />;
   const savingsFirst = total === null && rows.length === 0;
@@ -126,12 +139,33 @@ export default function PlanScreen() {
         {refreshed && <Text style={{ color: refreshed.old ? colors.warning : colors.muted }}>{refreshed.text}</Text>}
       </Panel>
       {!savingsFirst && savingsPanel}
-      {Number.isFinite(travelBudget) && travelBudget > 0 && (
-        <Panel title="Travel">
-          <Row name="Annual envelope" value={money(travelBudget)} />
-          <Text style={{ color: colors.muted }}>Trips, their spending and the weather are only on the PC, under Plan, Travel.</Text>
+      <Panel title="Trips">
+        {board.trips.length > 1 && (
+          <Text style={{ color: colors.text }}>All trips: {money(board.spentEur)} spent of {money(board.envelopeEur)} in envelopes.</Text>
+        )}
+        {board.countedTwice && <Text style={{ color: colors.muted }}>An expense inside two trips counts in both trips, but once in this total.</Text>}
+        {board.trips.map((summary) => (
+          <Row key={summary.trip.id} name={summary.trip.name || "Trip"} value={tripValue(summary, { money })} onPress={() => setOpenTrip(summary.trip.id)}
+               note={`${tripState(summary)}${summary.trip.envelopeEur > 0 ? ` · ${money(summary.spentEur)} of ${money(summary.trip.envelopeEur)} spent` : ""}`}
+               tone={summary.trip.envelopeEur <= 0 || summary.state === "past" && summary.leftEur >= 0 ? "muted" : summary.leftEur < 0 ? "danger" : undefined} />
+        ))}
+        <Text style={{ color: colors.muted }}>
+          {board.trips.length > 0 ? "Tap a trip for its details. Trips are planned on the PC, under Plan, then Travel."
+            : syncToken === null ? "Trips are planned on the PC, and this phone is not paired with one. Pair it in Settings to see them here."
+              : "This phone has no trips. They are planned on the PC, under Plan, then Travel, and come with the next sync."}
+        </Text>
+        {board.trips.length > 0 && <Text style={{ color: colors.muted }}>Source: {wealthSource(syncToken !== null, false, lastSyncAt, Date.now())}</Text>}
+      </Panel>
+      {(hasTravelBudget || travelSpent !== 0) && (
+        <Panel title={`All travel in ${year}`}>
+          <Row name={hasTravelBudget ? "Annual envelope" : "Spent"} tone={hasTravelBudget && travelSpent > travelBudget ? "danger" : undefined}
+               note={hasTravelBudget ? `${money(travelSpent)} of ${money(travelBudget)} spent` : "No annual envelope is set on the PC"}
+               value={hasTravelBudget ? leftText(pyRound(travelBudget - travelSpent, 2)) : money(travelSpent)} />
+          {hasTravelBudget && <Bar part={travelSpent / travelBudget} over={travelSpent > travelBudget} />}
+          <Text style={{ color: colors.muted }}>Counts every expense of the year in a travel category, with or without a trip. An expense in another category that is linked to a trip counts only for the trip.</Text>
         </Panel>
       )}
+      {openTrip !== null && <TripSheet summary={board.trips.find(({ trip }) => trip.id === openTrip)} onClose={() => setOpenTrip(null)} />}
     </ScrollView>
   );
 }
