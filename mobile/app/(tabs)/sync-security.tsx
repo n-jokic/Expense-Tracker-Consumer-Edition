@@ -53,8 +53,8 @@ export default function SyncSecurityScreen() {
         </View>
         <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]}>PC sync</Text>
         <View style={styles.state}>
-          <View style={[styles.dot, { backgroundColor: status.tone === "muted" ? colors.teal : colors[status.tone] }]} />
-          <Text style={[styles.subtitle, { flex: 1, color: status.tone === "muted" ? colors.text : colors[status.tone] }]}>{status.title}</Text>
+          <View style={[styles.dot, { backgroundColor: status.dotColor }]} />
+          <Text style={[styles.subtitle, { flex: 1, color: status.titleColor }]}>{status.title}</Text>
         </View>
         {status.detail !== "" && (syncToken || status.tone !== "muted") && <Text style={[styles.detail, { color: colors.muted }]}>{status.detail}</Text>}
         {syncError && <Text style={{ color: colors.danger }}>{syncError}</Text>}
