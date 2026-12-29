@@ -1,5 +1,7 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render as renderBare, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { ReactElement } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { PlanPage } from './PlanPage';
 import type {
   ApiClient, Bootstrap, PlanBudgetsResponse, PlanResponse,
@@ -7,6 +9,8 @@ import type {
 } from '../api/client';
 
 afterEach(cleanup);
+
+const render = (page: ReactElement) => renderBare(page, { wrapper: MemoryRouter });
 
 const data: PlanResponse = {
   period: { start: '2026-08-01', end_exclusive: '2026-09-01' },
@@ -107,6 +111,19 @@ describe('PlanPage', () => {
     expect(screen.getByRole('status', { name: 'Plan is ready for the next feature slice.' })).toBeInTheDocument();
   });
 
+  it('links to every section, and the savings one also while the savings data cannot load', async () => {
+    const client = baseClient({ savingsGoals: vi.fn().mockRejectedValue(new Error('Savings are offline')) });
+    renderBare(<MemoryRouter initialEntries={['/plan#progress']}><PlanPage client={client} live csrfToken="csrf-token" /></MemoryRouter>);
+    const tools = await screen.findByRole('navigation', { name: 'Planning tools' });
+    for (const link of within(tools).getAllByRole('link')) {
+      const name = link.textContent === 'Manage budgets' ? 'Add or update budget' : link.textContent!;
+      const heading = screen.getByRole('heading', { name, level: 2 });
+      expect(link).toHaveAttribute('href', `/plan#${heading.id.replace('-heading', '')}`);
+    }
+    expect(screen.getByRole('heading', { name: 'Savings progress' })).toHaveFocus();
+    expect(await screen.findByText('Not available, because the savings data could not load.')).toBeInTheDocument();
+  });
+
   it('renders service-backed budgets, goals, and commitments', async () => {
     const client = baseClient({
       recurring: vi.fn().mockResolvedValue({ items: [recurringTemplate], order_revision: 'o1', collapsed_groups: [], layout_revision: 'layout-1' }),
@@ -177,15 +194,12 @@ describe('PlanPage', () => {
 
     const chart = within(screen.getByRole('region', { name: 'Budgets' }));
     expect(chart.getByRole('status', { name: 'No budgets for this period.' })).toBeInTheDocument();
-    expect(chart.getByRole('link', { name: 'Set a category budget' })).toHaveAttribute('href', '#plan-budget-tools');
+    expect(chart.getByRole('link', { name: 'Set a category budget' })).toHaveAttribute('href', '/#add-budget');
     expect(screen.getByText('No budget for this month')).toBeInTheDocument();
     const allocation = within(screen.getByRole('region', { name: 'Savings allocation' }));
     expect(await allocation.findByText('€902.50')).toBeInTheDocument();
     expect(allocation.getByText('Recorded spending and allocations exceed available funds by €75.00.')).toBeInTheDocument();
-    expect(allocation.getByRole('link', { name: 'Manage savings' })).toHaveAttribute('href', '#plan-savings');
-    const shortcuts = within(screen.getByRole('navigation', { name: 'Planning tools' }));
-    expect(shortcuts.getByRole('link', { name: 'Recurring commitments' })).toHaveAttribute('href', '#plan-recurring');
-    expect(screen.getByRole('heading', { name: 'Recurring commitments' }).closest('#plan-recurring')).toBeInTheDocument();
+    expect(allocation.getByRole('link', { name: 'Manage savings' })).toHaveAttribute('href', '/#savings');
   });
 
   it('lists every budget row with the whole-category marker', async () => {

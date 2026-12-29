@@ -70,7 +70,7 @@ function LeftToSpend({ plan, budgets }: { plan: HomeOverview['month_plan']; budg
             <strong className="hero-value">{fromEur(Math.abs(left))}</strong>
             <p className="muted">{left > 0 ? `${fromEur(left / (lastDay - day + 1))} a day until day ${lastDay}` : 'Nothing is left of the budget'}</p>
           </>
-        ) : <p className="muted">No budget for this month. <Link to="/plan">Set a budget</Link> to see this number.</p>}
+        ) : <p className="muted">No budget for this month. <Link to="/plan#add-budget">Set a budget</Link> to see this number.</p>}
         <p className="muted">{spent && `${spent} · `}{`bills still to pay ${fromEur(plan.reserve_eur)} (${plan.unpaid_bills})`}</p>
       </div>
       {plan.budgets_eur > 0 && (

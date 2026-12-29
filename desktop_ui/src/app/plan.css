@@ -22,28 +22,6 @@
 
 .plan-period svg { color: var(--muted); }
 
-.plan-shortcuts {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.2rem 1.15rem;
-  padding: 0.2rem 0 0.55rem;
-  border-bottom: 1px solid var(--border);
-}
-
-.plan-shortcuts a {
-  padding: 0.32rem 0;
-  color: var(--muted);
-  text-decoration: none;
-  font-size: 0.85rem;
-  font-weight: 550;
-}
-
-.plan-shortcuts a:hover {
-  color: var(--accent);
-  text-decoration: underline;
-}
-
 .plan-page .metric-strip > :nth-child(3) { --metric: var(--chart-2); }
 .plan-page .metric-strip > :nth-child(4) { --metric: var(--chart-1); }
 
@@ -219,8 +197,6 @@
 }
 .plan-action:hover { text-decoration: underline; }
 
-.plan-page [id^='plan-'] { scroll-margin-top: 1rem; }
-.plan-tool-target { margin-top: 1rem; }
 
 .plan-edit-grid { align-items: start; }
 
@@ -257,6 +233,5 @@
 
 @media (max-width: 36rem) {
   .plan-page .page-head { gap: 0.6rem; }
-  .plan-shortcuts { gap: 0.1rem 0.85rem; }
   .plan-page .metric-label svg { width: 14px; height: 14px; padding: 0.23rem; }
 }

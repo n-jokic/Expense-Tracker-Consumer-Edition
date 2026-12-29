@@ -14,6 +14,7 @@ import {
   type SavingsTermOpenInput, type SavingsTermRow,
 } from '../api/client';
 import { fromEur } from './money';
+import { useSectionLinks } from './sectionLinks';
 import './plan.css';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June',
@@ -199,13 +200,7 @@ export function PlanPage({ client, live, csrfToken }: {
     return () => { active = false; };
   }, [client, live]);
 
-  const planReady = live && plan !== null;
-  useEffect(() => {
-    const fragment = window.location.hash;
-    if (planReady && fragment.startsWith('#plan-')) {
-      document.getElementById(fragment.slice(1))?.scrollIntoView?.();
-    }
-  }, [planReady]);
+  useSectionLinks(live && plan !== null);
 
   if (!live) return <main className="page" id="main-content"><h1>Plan</h1><EmptyState message="Plan is ready for the next feature slice." /></main>;
   if (error && !plan) return <main className="page" id="main-content"><ErrorState message={error} /></main>;
@@ -562,10 +557,10 @@ export function PlanPage({ client, live, csrfToken }: {
       <PlanOverview plan={plan} budgetScope={!budgets ? 'This month' : overallBudget > 0 ? 'This month, overall budget' : 'This month, budgeted categories'} savings={savings} terms={terms} allocationUnavailable={Boolean(savingsError || termsError)} />
       {formError && <ErrorState message={formError} />}
       {savedMessage && <p className="state-card" role="status">{savedMessage}</p>}
-      <div className="plan-edit-grid" id="plan-budget-tools" tabIndex={-1}>
+      <div className="plan-edit-grid">
         <form className="panel activity-form plan-editor" aria-label="Add or update budget" onSubmit={saveBudget}>
           <div className="plan-editor-head">
-            <h2>Add or update budget</h2>
+            <h2 id="add-budget-heading">Add or update budget</h2>
             <button type="button" onClick={() => void suggestBudgets()}>Suggest from my history</button>
           </div>
           {suggestions?.length === 0 && (
@@ -633,7 +628,7 @@ export function PlanPage({ client, live, csrfToken }: {
           </button>
         </form>
         <form className="panel activity-form plan-editor" aria-label="Overall monthly budget" onSubmit={saveOverallBudget}>
-          <h2>Overall monthly budget</h2>
+          <h2 id="overall-budget-heading">Overall monthly budget</h2>
           {budgets && (overallBudget > 0 ? (
             <p>{fromEur(monthSpent)} of {fromEur(overallBudget)} spent ({Math.round((monthSpent / overallBudget) * 100)}%). {monthSpent > overallBudget
               ? `${fromEur(monthSpent - overallBudget)} over this month.`
@@ -660,7 +655,7 @@ export function PlanPage({ client, live, csrfToken }: {
           </button>
         </form>
       </div>
-      <section className="panel" id="plan-budget-rows" tabIndex={-1}>
+      <section className="panel">
         <h2>All budget rows</h2>
         {budgetsError && <ErrorState message={budgetsError} />}
         {budgetRows.length === 0 && !budgetsError ? <EmptyState message="No budget rows yet." /> : (
@@ -712,8 +707,8 @@ export function PlanPage({ client, live, csrfToken }: {
           </div>
         )}
       </section>
-      <section className="panel" id="plan-savings" tabIndex={-1}>
-        <h2>Savings goals</h2>
+      <section className="panel">
+        <h2 id="savings-heading">Savings goals</h2>
         {savings && (
           <div className="kpi-grid">
             <section className="state-card"><p className="muted">Total saved</p><strong className="kpi-value">{fromEur(savings.total_balance_eur)}</strong></section>
@@ -877,8 +872,8 @@ export function PlanPage({ client, live, csrfToken }: {
           </form>
         </details>
       </section>
-      <section className="panel" id="plan-terms" tabIndex={-1} aria-labelledby="plan-terms-heading">
-        <h2 id="plan-terms-heading">Term deposits</h2>
+      <section className="panel" aria-labelledby="terms-heading">
+        <h2 id="terms-heading">Term deposits</h2>
         {terms && (
           <div className="kpi-grid">
             <section className="state-card"><p className="muted">Locked (term)</p><strong className="kpi-value">{fromEur(terms.locked_eur)}</strong></section>
@@ -1009,22 +1004,19 @@ export function PlanPage({ client, live, csrfToken }: {
           </form>
         </details>
       </section>
-      {savings && terms && (
-        <SavingsRecordsSection client={client} csrfToken={csrfToken} bootstrap={bootstrap}
-                               goals={savings.goals} terms={terms.terms} onChanged={refreshSavings} />
-      )}
-      <div className="plan-tool-target" id="plan-recurring" tabIndex={-1}>
-        <RecurringSection client={client} csrfToken={csrfToken} bootstrap={bootstrap}
-                          onChanged={refreshPlanSummary} />
-      </div>
-      <div className="plan-tool-target" id="plan-loans" tabIndex={-1}>
-        <LoansSection client={client} csrfToken={csrfToken} bootstrap={bootstrap}
-                      debt={plan.debt} onChanged={refreshPlanSummary} />
-      </div>
-      <div className="plan-tool-target" id="plan-purchases" tabIndex={-1}>
-        <PurchasesSection client={client} csrfToken={csrfToken} bootstrap={bootstrap}
-                          onChanged={refreshPlanSummary} />
-      </div>
+      <section className="panel">
+        <h2 id="progress-heading">Savings progress</h2>
+        {savings && terms ? (
+          <SavingsRecordsSection client={client} csrfToken={csrfToken} bootstrap={bootstrap}
+                                 goals={savings.goals} terms={terms.terms} onChanged={refreshSavings} />
+        ) : <p className="muted">{savingsError || termsError ? 'Not available, because the savings data could not load.' : 'Loading…'}</p>}
+      </section>
+      <RecurringSection client={client} csrfToken={csrfToken} bootstrap={bootstrap}
+                        onChanged={refreshPlanSummary} />
+      <LoansSection client={client} csrfToken={csrfToken} bootstrap={bootstrap}
+                    debt={plan.debt} onChanged={refreshPlanSummary} />
+      <PurchasesSection client={client} csrfToken={csrfToken} bootstrap={bootstrap}
+                        onChanged={refreshPlanSummary} />
     </main>
   );
 }

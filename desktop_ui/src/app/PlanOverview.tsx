@@ -1,4 +1,5 @@
 import { ArrowRight, CalendarDays, ChartNoAxesColumnIncreasing, Landmark, Repeat2, Wallet } from 'lucide-react';
+import { Link } from 'react-router-dom';
 import { EmptyState } from '../components/States';
 import type { PlanResponse, PlanSavingsGoalsResponse, PlanSavingsTermsResponse } from '../api/client';
 import { Metric } from './Metric';
@@ -7,6 +8,12 @@ import { fromEur } from './money';
 import { coveredDates } from './period';
 const percentFormat = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 1 });
 const visibleBudgetCount = 4;
+// "/plan#recurring" opens the section with the heading id "recurring-heading".
+const SECTIONS = [
+  ['add-budget', 'Manage budgets'], ['overall-budget', 'Overall monthly budget'], ['savings', 'Savings goals'],
+  ['terms', 'Term deposits'], ['progress', 'Savings progress'], ['recurring', 'Recurring commitments'],
+  ['loans', 'Loans'], ['purchases', 'Planned purchases'],
+];
 
 type CategoryBudget = PlanResponse['budgets'][number];
 
@@ -66,7 +73,7 @@ function BudgetChart({ budgets }: { budgets: CategoryBudget[] }) {
       {ranked.length === 0 ? (
         <>
           <EmptyState message="No budgets for this period." />
-          <a className="plan-action" href="#plan-budget-tools">Set a category budget <ArrowRight size={15} aria-hidden="true" /></a>
+          <Link className="plan-action" to="#add-budget">Set a category budget <ArrowRight size={15} aria-hidden="true" /></Link>
         </>
       ) : (
         <>
@@ -135,7 +142,7 @@ function SavingsAllocation({ savings, terms, unallocated, unavailable }: {
       ) : (
         <p className="plan-panel-note muted">{unavailable ? 'Savings allocation is unavailable.' : 'Loading savings allocation…'}</p>
       )}
-      <a className="plan-action" href="#plan-savings">Manage savings <ArrowRight size={15} aria-hidden="true" /></a>
+      <Link className="plan-action" to="#savings">Manage savings <ArrowRight size={15} aria-hidden="true" /></Link>
     </section>
   );
 }
@@ -156,21 +163,16 @@ export function PlanOverview({ plan, savings, terms, allocationUnavailable, budg
         <h1>Plan</h1>
         <p className="plan-period"><CalendarDays size={16} aria-hidden="true" />{coveredDates(plan.period)} · planned money and commitments</p>
       </header>
-      <nav className="plan-shortcuts" aria-label="Planning tools">
-        <a href="#plan-budget-tools">Manage budgets</a>
-        <a href="#plan-savings">Savings goals</a>
-        <a href="#plan-terms">Term deposits</a>
-        <a href="#plan-recurring">Recurring commitments</a>
-        <a href="#plan-loans">Loans</a>
-        <a href="#plan-purchases">Planned purchases</a>
+      <nav className="section-links" aria-label="Planning tools">
+        {SECTIONS.map(([name, label]) => <Link to={`#${name}`} key={name}>{label}</Link>)}
       </nav>
       <div className="kpi-grid metric-strip">
         <Metric icon={Wallet} label="Unallocated" value={fromEur(plan.unallocated_eur)} note="All time · after allocations" />
         <Metric icon={ChartNoAxesColumnIncreasing} label="Budget remaining" value={hasBudget ? fromEur(plan.budget_remaining_eur) : '—'}
           note={hasBudget ? budgetScope : 'No budget for this month'} />
-        <Metric icon={Landmark} label="Debt" value={fromEur(plan.debt.total_debt_eur)}
+        <Metric icon={Landmark} label="Debt" to="#loans" value={fromEur(plan.debt.total_debt_eur)}
           note={`Today · ${activeLoans} active ${activeLoans === 1 ? 'loan' : 'loans'}`} />
-        <Metric icon={Repeat2} label="Recurring / month" value={fromEur(plan.recurring_monthly_total_eur)} note="From active commitments" />
+        <Metric icon={Repeat2} label="Recurring / month" to="#recurring" value={fromEur(plan.recurring_monthly_total_eur)} note="From active commitments" />
       </div>
       <div className="plan-overview-grid">
         <BudgetChart budgets={plan.budgets} />

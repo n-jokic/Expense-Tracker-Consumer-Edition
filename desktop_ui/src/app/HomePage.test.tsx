@@ -73,7 +73,7 @@ describe('HomePage', () => {
   it('without a budget, shows the setup link, the real spending and the bills', async () => {
     setup({ homeOverview: vi.fn().mockResolvedValue({ ...overview, month_plan: { budgets_eur: 0, spent_eur: 0, reserve_eur: 100, unpaid_bills: 1 } }) });
     expect(await screen.findByText('€280.00 spent this month · bills still to pay €100.00 (1)')).toBeInTheDocument();
-    expect(screen.getByRole('link', { name: 'Set a budget' })).toHaveAttribute('href', '/plan');
+    expect(screen.getByRole('link', { name: 'Set a budget' })).toHaveAttribute('href', '/plan#add-budget');
     expect(screen.queryByText(/€0.00 of €0.00/)).not.toBeInTheDocument();
   });
 

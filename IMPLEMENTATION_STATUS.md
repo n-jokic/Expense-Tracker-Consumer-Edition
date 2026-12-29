@@ -676,6 +676,16 @@ its heading. The section stays in view while other sections load, until the user
 something. A link opens no form and starts no pairing. Not checked in the real
 Windows window.
 
+### NJO-98: links to the sections of Plan
+
+Evidence: `PlanPage.test.tsx`, `desktop_ui/e2e/plan-sections.e2e.ts`. The row "Planning
+tools" uses the same links as Settings (NJO-92), for example `/plan#recurring`. They
+replace the `#plan-...` addresses of the redesign, which stopped too early while the
+page still loaded. "Debt", "Recurring / month" and "Manage savings" open their section,
+and "Set a budget" on Home opens the budget form. Back returns the focus to the link
+that was used. Only links, headings and layout changed, no calculation. Not checked in
+the real Windows window.
+
 ## Accepted slices (pre-incident; work survives in the restored tree)
 
 Wave 0 audit + ledger (0.3/0.4); S1 golden regen; S2 concurrent-seed race fix
