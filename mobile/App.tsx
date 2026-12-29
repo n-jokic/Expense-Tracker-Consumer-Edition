@@ -30,6 +30,9 @@ import { SyncMark, SyncStatus } from "./src/SyncStatus";
 import { useThemeColors } from "./src/theme";
 import { Button, Panel, Row } from "./src/ui";
 
+/** The last link from Insights that was opened. The lock screen removes this page, and the link must not open again after it. */
+let usedLink: string | undefined;
+
 export default function App() {
   const colors = useThemeColors();
   const { store, account, error, expenses, incomes, savings, accounts, loans, holdings, refreshLedger, saveNew, loadDraft, keepDraft, bootstrap } = useApp();
@@ -80,15 +83,19 @@ export default function App() {
     const subscription = Keyboard.addListener("keyboardDidShow", () => { if (searchRef.current?.isFocused()) showHistory(); });
     return () => subscription.remove();
   }, []);
-  // Insights opens one category of one month. `at` is new for each tap. The page follows
-  // the list while the page is drawn again, until the first touch.
+  // Insights opens one category of one month. `at` is new for each tap. For a moment, the page
+  // follows the list while the page is drawn again.
   const link = useLocalSearchParams<{ category?: string; month?: string; at?: string }>();
-  const linkRef = useRef(false);
+  const [opened, setOpened] = useState<{ at: string; category?: string } | null>(null);
+  const followRef = useRef(false);
   useEffect(() => {
-    if (!link.at || !/^\d{4}-(0[1-9]|1[0-2])$/.test(link.month ?? "")) return;
+    if (!link.at || link.at === usedLink || !/^\d{4}-(0[1-9]|1[0-2])$/.test(link.month ?? "")) return;
+    usedLink = link.at;
+    setOpened({ at: link.at, category: link.category });
     showMonth(link.month!);
-    linkRef.current = true;
+    followRef.current = true;
     showHistory();
+    setTimeout(() => { followRef.current = false; }, 1000);
   }, [link.at]);
   if (!store || !account) return null;
 
@@ -243,7 +250,7 @@ export default function App() {
       style={{ flex: 1 }}
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
-      <ScrollView ref={pageRef} onTouchStart={() => { linkRef.current = false; }} keyboardShouldPersistTaps="handled" style={{ backgroundColor: colors.background }} contentContainerStyle={st.wrap}>
+      <ScrollView ref={pageRef} onTouchStart={() => { followRef.current = false; }} keyboardShouldPersistTaps="handled" style={{ backgroundColor: colors.background }} contentContainerStyle={st.wrap}>
         {error && <Text style={{ color: colors.danger }}>{error}</Text>}
         <SyncStatus onlyIfNeeded />
         <CurrencyWarning />
@@ -358,9 +365,9 @@ export default function App() {
         </Panel>
         <View onLayout={(event) => {
           historyTop.current = event.nativeEvent.layout.y;
-          if (linkRef.current) showHistory();
+          if (followRef.current) showHistory();
         }}>
-          <ExpenseHistoryPanel key={link.at} firstCategory={link.category} expenses={expenses} month={shownMonth} searchRef={searchRef}
+          <ExpenseHistoryPanel key={opened?.at} firstCategory={opened?.category} expenses={expenses} month={shownMonth} searchRef={searchRef}
                                onOpen={(id) => openEditor("expense", id)} onCurrentMonth={() => setMonthCursor(null)} />
         </View>
         {inMonthIncomes.length > 0 && (
