@@ -72,7 +72,7 @@ export function InsightsOverview({ client, csrfToken }: { client: ApiClient; csr
                 {overview.categories.map((item) => (
                   <tr key={item.category}>
                     <td>{item.category}</td><td>{fromEur(item.current_eur)}</td><td>{fromEur(item.previous_eur)}</td>
-                    <td>{{ up: '▲', down: '▼', same: '—' }[item.direction]} {Math.abs(item.change_pct).toFixed(0)}%</td>
+                    <td>{{ up: '▲', down: '▼', same: '—' }[item.direction]}{item.previous_eur > 0 ? ` ${Math.abs(item.change_pct).toFixed(1)}%` : ''}</td>
                   </tr>
                 ))}
               </tbody>

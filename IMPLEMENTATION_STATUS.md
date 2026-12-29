@@ -269,7 +269,7 @@ provider, not with a real key.
 | AI summary of the month | yes, after a click on a button, with a notice of what the provider gets (legacy: sent each time the page opens) |
 | Anomaly scan with severity and reasons | yes. The multiple of the category median is part of the reasons |
 | Subscription watch, add one to the recurring bills | yes |
-| Month-over-month by category | yes |
+| Month-over-month by category | yes. Insights and Ask show one percentage, rounded once to one decimal, and none when the earlier total is not above zero (NJO-84, `tests/test_ask_without_ai.py`) |
 
 ### NJO-47: action coverage of the forecast page
 

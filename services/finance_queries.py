@@ -211,6 +211,7 @@ class SpendingComparison:
     total_b_eur: float
     difference_eur: float
     change_pct: float | None
+    change_pct_display: float | None
     transactions_a: int
     transactions_b: int
 
@@ -225,6 +226,13 @@ def _in_month(df: pd.DataFrame, start: date, end: date) -> pd.DataFrame:
 
 # ── Re-homed pure analysis (from insights.py) ───────────────────────────────
 
+def display_change_pct(current: float, previous: float) -> float:
+    """The percentage change that Insights and Ask show, for a ``previous``
+    that is not zero. Pass unrounded totals: this is the only rounding. An
+    exact half goes to the even digit, as on the phone; + 0.0 removes "-0.0"."""
+    return round((current - previous) / previous * 100, 1) + 0.0
+
+
 def month_over_month(df: pd.DataFrame, col: str, current_year: int, current_month: int) -> dict:
     """Compare current month total vs previous month for the given column."""
     if df.empty or col not in df.columns:
@@ -238,9 +246,9 @@ def month_over_month(df: pd.DataFrame, col: str, current_year: int, current_mont
         change_pct = 100.0 if cur > 0 else 0.0
         trend = "up" if cur > 0 else "same"
     else:
-        change_pct = ((cur - prev) / prev) * 100
+        change_pct = display_change_pct(cur, prev)
         trend = "up" if cur > prev else ("down" if cur < prev else "same")
-    return {"current": cur, "previous": prev, "change_pct": round(change_pct, 1), "trend": trend}
+    return {"current": cur, "previous": prev, "change_pct": change_pct, "trend": trend}
 
 
 def top_category_this_month(expenses_df: pd.DataFrame, year: int, month: int):
@@ -936,13 +944,15 @@ def compare_spending_periods(
     diff = total_a - total_b
     if total_b > 0:
         pct = (diff / total_b) * 100
+        shown_pct = display_change_pct(total_a, total_b)
     else:
-        pct = None
+        pct = shown_pct = None
     return SpendingComparison(period_a=period_a, period_b=period_b,
                               total_a_eur=round(total_a, 2),
                               total_b_eur=round(total_b, 2),
                               difference_eur=round(diff, 2),
                               change_pct=round(pct, 2) if pct is not None else None,
+                              change_pct_display=shown_pct,
                               transactions_a=n_a, transactions_b=n_b)
 
 
