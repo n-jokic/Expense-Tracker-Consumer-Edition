@@ -445,11 +445,15 @@ export function LiveActivityPage({ client, live, csrfToken, focusEntry = false }
       }} />
       </div>
       <div className="split-main">
-      {feedbackPlace === 'list' && error && <ErrorState message={error} />}
-      {feedbackPlace === 'list' && undoToken && (
-        <div className="undo-bar">
-          <span><Check size={16} aria-hidden="true" />Action saved.</span>
-          <button type="button" onClick={() => void undoLast()} disabled={busy}>Undo</button>
+      {feedbackPlace === 'list' && (error || undoToken) && (
+        <div className="list-feedback">
+          {error && <ErrorState message={error} />}
+          {undoToken && (
+            <div className="undo-bar">
+              <span><Check size={16} aria-hidden="true" />Action saved.</span>
+              <button type="button" onClick={() => void undoLast()} disabled={busy}>Undo</button>
+            </div>
+          )}
         </div>
       )}
       <ExpenseHistory
