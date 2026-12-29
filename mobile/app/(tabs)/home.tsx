@@ -4,6 +4,8 @@ import { Image, Pressable, ScrollView, StyleSheet, Text, View } from "react-nati
 import { useApp } from "../../src/AppProvider";
 import { unallocatedBreakdown } from "../../core/src/invariant.ts";
 import { expenseSummary } from "../../core/src/summary.ts";
+import { useEditSheet } from "../../src/editSheet";
+import { newestFirst } from "../../src/expenseHistory";
 import { useThemeColors } from "../../src/theme";
 import { Bar, Panel, Row } from "../../src/ui";
 
@@ -13,6 +15,7 @@ export default function HomeScreen() {
   const colors = useThemeColors();
   const router = useRouter();
   const { accounts, bootstrap, expenses, holdings, incomes, loans, savings } = useApp();
+  const { openEditor, editSheet } = useEditSheet();
   const settings = bootstrap?.settings ?? {};
   const summary = expenseSummary({
     expenses: expenses.map((row) => ({ date: row.createdAt.slice(0, 10), amount_eur: row.amountEur, category: row.category })),
@@ -40,7 +43,7 @@ export default function HomeScreen() {
     ["Net cash flow", summary.net_eur], ["Unallocated", cash.unallocated_eur],
   ];
   // An entry has only a day. Within one day the last added comes first.
-  const recent = [...expenses].reverse().sort((a, b) => b.createdAt.slice(0, 10).localeCompare(a.createdAt.slice(0, 10))).slice(0, 5);
+  const recent = newestFirst(expenses).slice(0, 5);
 
   return (
     <View style={{ flex: 1, backgroundColor: colors.background }}>
@@ -76,7 +79,8 @@ export default function HomeScreen() {
           {recent.length === 0 && <Text style={{ color: colors.muted }}>No expenses logged yet.</Text>}
           {recent.map((row) => (
             <Row key={row.id} name={row.note || row.category || "Expense"} value={`€${row.amountEur.toFixed(2)}`}
-                 note={`${row.createdAt.slice(0, 10)}${row.note && row.category ? ` · ${row.category}` : ""}`} />
+                 note={`${row.createdAt.slice(0, 10)}${row.note && row.category ? ` · ${row.category}` : ""}`}
+                 onPress={() => openEditor("expense", row.id)} />
           ))}
         </Panel>
         {!bootstrap && (
@@ -85,6 +89,7 @@ export default function HomeScreen() {
           </Panel>
         )}
       </ScrollView>
+      {editSheet}
       <Pressable accessibilityRole="button" accessibilityLabel="Add an entry"
                  style={[styles.add, { backgroundColor: colors.primary }]} onPress={() => router.push("/(tabs)/ledger")}>
         <Image source={require("../../assets/icons/plus.png")} style={{ width: 24, height: 24 }} tintColor={colors.onPrimary} />
