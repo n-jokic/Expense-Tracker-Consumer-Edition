@@ -29,6 +29,10 @@ unresolved returns the same conflict, also after the device cursor advanced.
 
 Loans and holdings: deletion wins. An edit of a deleted row is a conflict,
 and deleting a deleted row succeeds without changing it.
+
+Savings and income entries that another money flow wrote (for example interest
+or a term deposit): a change that the PC pages refuse is always a conflict, and
+only the version of the PC can be kept (check_managed_entry).
 """
 
 import json
@@ -985,6 +989,38 @@ def _dashboard_owned_by_other_user(user_id, record_id):
                 and int(dashboard.household_id) == int(household_id))
 
 
+class ManagedEntryError(ValueError):
+    """A change of an entry that another money flow on the PC owns."""
+
+
+def check_managed_entry(session, table: str, obj, clean: dict) -> None:
+    """Keep the rules of the desktop pages: the money, the day and the deletion
+    of a savings entry, and everything of an income entry, belong to the flow
+    that wrote it. Raise for such a change. Equal values are removed from
+    ``clean``, so that a new exchange rate does not change the EUR value."""
+    if table == "savings":
+        from services.commands import _system_leg_owner
+        owner = _system_leg_owner(session, obj.user_id, obj)
+        owned = {"date", "deposited", "deposited_eur", "currency", "interest_rate"}
+        if owner == "term deposit":
+            owned.add("notes")  # it identifies the term deposit
+    elif table == "income":
+        from services.income_commands import _owned_by_other_flow
+        owner = "interest or investment" if _owned_by_other_flow(obj) else None
+        owned = set(FIELD_SCHEMAS["income"]) - {"is_deleted", "deleted_at"}
+    else:
+        return
+    if owner is None:
+        return
+    deleted = not obj.is_deleted and (clean.get("is_deleted") or clean.get("deleted_at"))
+    sent = {k: clean.pop(k) for k in owned & clean.keys()}
+    if deleted or fields_differ(_serialize(obj), {
+            k: v for k, v in sent.items() if not k.endswith("_eur")}):
+        raise ManagedEntryError(
+            f"This entry belongs to the {owner} flow of the PC app, so it "
+            "cannot be changed or deleted here. Keep the version of the PC.")
+
+
 def _apply_update(user_id, table, record_id, clean, since, extra=None):
     """Read-compare-write in ONE session/transaction (atomic). Returns
     None when the record does not exist for this user, {"updated": True}
@@ -1060,6 +1096,13 @@ def _apply_update(user_id, table, record_id, clean, since, extra=None):
                 and clean.get("deleted_at") is None
                 and "deleted_at" in clean):
             return conflict()
+        refused = conflict()  # before the check removes fields from clean
+        try:
+            check_managed_entry(s, table, obj, clean)
+        except ManagedEntryError:
+            # The device already shows its own version: send the row again.
+            obj.updated_at = _utcnow()
+            return refused
         if table == "dashboards":
             try:
                 _normalize_dashboard_fields(s, user_id, clean, existing=obj)

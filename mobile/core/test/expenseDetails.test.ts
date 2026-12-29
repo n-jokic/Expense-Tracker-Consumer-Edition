@@ -44,7 +44,7 @@ for (const paired of [true, false]) {
     assert.equal(cursor, paired ? "T1" : null);
     await open(); // the next start changes nothing
     assert.deepEqual(await store.listExpenses(), [{ ...migrated, ...details }]);
-    assert.equal(file.prepare("PRAGMA user_version").get()!.user_version, 8);
+    assert.equal(file.prepare("PRAGMA user_version").get()!.user_version, 9);
   });
 }
 

@@ -468,6 +468,12 @@ move between a goal and its term deposit is fixed, as on the PC. A new month of 
 expense that pays a recurring bill also moves the payment of that bill, as on the PC,
 and the sheet says so. The income and savings lists in Activity are sorted by day.
 Checked in a browser simulation with a real PC sync API, not on a phone (NJO-18).
+Since NJO-130 the phone knows which savings and income entries the PC app wrote itself
+(interest, term deposits, planned purchases, investment sales). Their day and amount are
+read-only on the phone, and they cannot be deleted there; such an income entry is
+completely read-only, as on the PC. The sync API refuses these changes too: it records a
+conflict in which only the version of the PC can be kept. Checked in a browser
+simulation with a real PC sync API, not on a phone (NJO-18).
 Since NJO-86 the phone finds expenses in its own ledger, offline: a search in the
 note and category, a category filter, and one month or all months. A tap on an
 expense on Home or Activity opens the edit sheet over that screen. There is no
