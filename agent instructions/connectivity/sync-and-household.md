@@ -1,17 +1,16 @@
 # Sync & Household — Connectivity Reference
 
-> **Note (2026-12-28):** the Streamlit app was removed (NJO-19, ADR-035). Passages below about `app.py`, `app_pages/`, `queries.py`,
-> `insights.py`, `st.*` or a rerun are history. `bank_import.py` is now `services/bank_import_commands.py`. The calculations, the rules and the "Desktop app" notes are current.
+> **History:** the Streamlit app and its hosting files were removed on 2026-12-28 (NJO-19). The reasons are in ADR-035 in `DECISIONS.md`. This file describes only the current app.
 
-> **Scope:** Device sync protocol (`api.py` + `sync_core.py`), persistence (`Device`, `SyncConflict`, `Household`), household UI (`app_pages/household.py`, `desktop_ui/src/app/HouseholdPage.tsx`), Settings → Sync. Covers pairing, push/pull, conflict lifecycle, and shared-household caching.
+> **Scope:** Device sync protocol (`api.py` + `sync_core.py`), persistence (`Device`, `SyncConflict`, `Household`), household UI (`desktop_ui/src/app/HouseholdPage.tsx`), Settings → Sync. Covers pairing, push/pull, conflict lifecycle, and shared-household caching.
 
-> **Checked 2026-12-28** against `restore/main` at 617f525. The rules for the cursor, unknown fields and conflicts are in `mobile/sync-transport.md`, which wins where this file differs.
+> **Checked 2026-12-28** against `restore/main` at 617f525. The start, pairing, conflict, household and health parts were checked again on 2026-12-29 at d010db3. The rules for the cursor, unknown fields and conflicts are in `mobile/sync-transport.md`, which wins where this file differs.
 
 ---
 
 ## 1. Purpose & Scope
 
-Device sync lets an offline phone app record expenses/income without the web app and later reconcile. Households let 2+ users share a combined budget view (not shared ownership — each row stays owned by one `user_id`). This doc is the contract for:
+Device sync lets an offline phone app record expenses/income without the PC and later reconcile. Households let 2+ users share a combined budget view (not shared ownership — each row stays owned by one `user_id`). This doc is the contract for:
 
 - Pairing a phone to a user (one-time code → bearer token).
 - Pushing client changes and pulling server snapshots (server-issued cursor).
@@ -27,11 +26,9 @@ Out of scope: receipt OCR, LLM, payment processing. Sync is labelled **EXPERIMEN
 | Sync API | `api.py` | 518 | FastAPI app, `/health`, `/api/pair`, `/api/v2/sync`, `/api/v2/bootstrap`, `/api/v2/ask`, `/api/v2/ask/apply`, `/api/v2/conflicts`, `/api/v2/conflicts/{id}/resolve`, body limit, snapshot paging, rate limit, `_auth`, `_bump_after_sync` |
 | Sync core | `sync_core.py` | 1230 | Validation, coercion, conflict check, atomic apply, snapshot |
 | DB models & helpers | `db.py` | 5166 | `Device`, `SyncConflict`, `Household`, `User`, `UserMilestone`, `create_pairing_device`, `complete_pairing`, `device_by_token`, `touch_device_sync`, `get_devices`, `revoke_device`, `add_sync_conflict`, `get_sync_conflicts`, `resolve_sync_conflict`, `apply_record_fields`, `atomic_update_setting_json`, `bump_data_revision`, household CRUD, audit |
-| Household UI | `app_pages/household.py` | 227 | Create/join/leave, invite code display + regenerate, members list with removal by the owner, sharing settings, combined donut + per-member table |
-| Desktop household | `server/desktop/household.py`, `services/household_commands.py`, `HouseholdPage.tsx` | — | The same actions as audited commands under `/api/web/v1/household` |
-| Desktop sync settings | `server/desktop/sync_admin.py`, `services/sync_admin_commands.py`, `SyncSection.tsx` | — | Devices, pairing codes and conflicts under `/api/web/v1/sync` |
-| Settings Sync tab | `app_pages/settings.py` | 755 (tab_sync excerpt) | Pair-code and QR generation, device list + revoke dialog, conflict resolution (keep device / keep server), `q.bump_db_version` on every mutation |
-| Data helpers | `queries.py` / `utils.py` | — | `q.household_members`, `q.household_expenses`, `q.bump_db_version`, `remap_category_subcategory`, `CATEGORIES`/`ALL_SUBCATS` |
+| Desktop household | `server/desktop/household.py`, `services/household_commands.py`, `HouseholdPage.tsx` | — | Create/join/leave, invite code and new code, members list with removal by the owner, sharing settings, combined spending by category and by member. Audited commands under `/api/web/v1/household` |
+| Desktop sync settings | `server/desktop/sync_admin.py`, `services/sync_admin_commands.py`, `SyncSection.tsx` | — | Pairing code and QR code, paired phones and revoke, conflicts (keep the phone or the PC version). Routes under `/api/web/v1/sync` |
+| Data helpers | `db.py`, `domain/taxonomy.py` | — | `get_household_members`, `get_household_expenses`, `bump_data_revision`, `known_taxonomy`; `remap_category_subcategory` |
 
 ## 3. Data Model & State
 
@@ -85,19 +82,22 @@ class UserMilestone — not sync-scoped, but household gamification reads it via
 ### 4.1 Pairing
 
 ```
-Web app (Settings → Sync)                    Phone app                    API (/api/pair)
-  | create_pairing_device(user_id) → (dev_id, code)                         |
-  | st.session_state.pair_code = code  "valid for 10 minutes"               |
-  | code and QR {url, code} displayed       user scans or types the code     |
+Desktop app (Settings → Sync)                Phone app                    API (/api/pair)
+  | POST /api/web/v1/sync/pairing-codes                                     |
+  | create_pairing_device(user_id) → (dev_id, code), valid for 10 minutes   |
+  | QR code of pairing_payload(code):                                       |
+  | {url, code, cert}                       user scans the QR code          |
   |                                            POST /api/pair {code, device_name}
   |                                                        ──────────────────>|
   |                                           _pair_rate_limited(ip)? 429    |
-  |                                           complete_pairing(code, name)   |
+  |                                           complete_pairing(code, name, over_https)
   |                                           → token (random), token_hash stored, pairing_code cleared, token_expires_at set
   |                                           device_by_token(token) → {user_id, id}
-  |<──────────────────────────────────────── token + user_id                 |
-  | Phone stores the bearer token                                             |
+  |                                         <── token + user_id              |
+  |                                         phone stores the bearer token    |
 ```
+
+`url` is the LAN address of the PC with the sync port. `cert` is the fingerprint of the PC certificate, and is absent with `EXPENSE_TRACKER_TLS=0`. Over HTTPS the phone needs `cert`, so the user must scan the QR code: a typed address and code are not enough.
 
 Single-use code; second use of same code → 400. Code expiry enforced by comparing naive vs aware datetimes regression-tested in `tests/test_sync.py::test_pairing_flow_roundtrip`.
 
@@ -134,22 +134,23 @@ Phone                          API /api/v2/sync (Bearer token)              sync
 ### 4.4 Conflict resolution (Settings → Sync)
 
 1. `get_sync_conflicts(user_id, resolved=False)` lists unresolved rows.
-2. UI shows two JSON panes: **Device value** vs **Server value**.
-3. *Keep device*: `apply_record_fields(user_id, table, record_id, device_value)` then `resolve_sync_conflict(user_id, id)` + `q.bump_db_version()`.
-4. *Keep server*: `resolve_sync_conflict(user_id, id)` + bump.
+2. Settings → Sync shows, for each field that differs, the phone value and the current PC value.
+3. *Keep the phone version* writes `device_value` to the record. *Keep the PC version* leaves the record as it is.
+4. The desktop route is `POST /api/web/v1/sync/conflicts/{id}/resolve`. It needs the `revision` of the conflict as `If-Match`, because the record can change after the list was read.
 5. The phone (`POST /api/v2/conflicts/{id}/resolve`) and the desktop app resolve a conflict with `resolve_sync_conflict_atomic`, which writes the value and the resolved mark in one transaction.
 6. Exports include `sync_conflicts` sheet (filtered to unresolved).
 
 ### 4.5 Household lifecycle
 
 ```
-Create: household.py form → create_household(user_id, name) → (hh_id, invite_code); session household_id set; q.bump_db_version() (include_household=True so other members invalidate caches)
-Join:   join_household(user_id, code) → lookup households.invite_code; sets user.household_id; bump.
-Leave:  _confirm_leave_household dialog → q.bump_db_version() BEFORE leave_household (other members only reachable while still member) → household_id = None.
+All writes go through services/household_commands.py; the functions below are in db.py.
+Create: create_household(user_id, name) → (hh_id, invite_code); sets user.household_id.
+Join:   join_household(user_id, code) → lookup households.invite_code; sets user.household_id; bumps every member in the same transaction.
+Leave:  leave_household(user_id) → household_id = None; bumps the leaver and the remaining members in the same transaction. If the owner leaves, the member with the lowest id becomes the owner. An empty household is deleted.
 Remove: kick_household_member(actor, member) — owner only; revision of every member and of the removed person is bumped.
 Share:  save_share_prefs(hh_id, actor, prefs) — owner only; expenses always stay shared.
-Regenerate code: regenerate_invite_code(user_id) → new unique code, old invalidated; bump.
-Reads:  household_members(hh_id), household_expenses(hh_id) — combined donut + per-member table; caption clarifies "CURRENT members only — expenses logged while member stay on that account".
+Regenerate code: regenerate_invite_code(user_id) → new unique code, old invalidated.
+Reads:  household_view(user_id) → members, spending by category and by member. Built from get_household_members and get_household_expenses, so only the CURRENT members count.
 ```
 
 ## 5. API / Interface Contract
@@ -203,16 +204,16 @@ Errors use the shared shape `{"error": {"code", "message", "details"}}` (`domain
 | Sync changes → DB rows | Arbitrary JSON fields | Mass assignment, column injection, cross-account read/update | Whitelist (`FIELD_SCHEMAS`) + `RESERVED_FIELDS` reject; unknown fields are stored apart from the columns, with size and depth caps; record lookup scoped to `(id, user_id)`; missing foreign row → `create_record` with id-remap (see below). |
 | Cross-account id probing | Attacker guesses another user's uuid | Existence oracle via error vs remap | `create_record` checks `existing = query(id==rid).first()`; if exists AND `user_id != caller` → fresh uuid, returns `new_id` to caller, never reveals existence nor crashes. Update path scopes to `user_id` — B cannot edit A's row (`tests/test_sync.py::test_cross_user_ids_*`). |
 | String bombs / NaN | Huge strings, `NaN/Inf` floats | DB bloat, JSON breakage | `STR_MAX 500`, `math.isfinite` reject. |
-| Snapshot exfiltration | Authenticated user pulls all data | Bounded but sensitive | `SNAPSHOT_LIMIT 5000` + auth scoping per user_id; loopback-only deployment via Caddy (see §11). |
+| Snapshot exfiltration | Authenticated user pulls all data | Bounded but sensitive | `SNAPSHOT_LIMIT 5000` + auth scoping per user_id; port 8502 is for the local network or Tailscale, never open to the internet; the desktop API listens only on `127.0.0.1` (see §11). |
 | Household invite codes | Anyone with code can join | Code leak → unwanted join | Codes unique (DB index), regeneratable; joining does not expose household expenses beyond combined view. Exports strip `invite_code`. |
 
 ## 8. Authentication, Authorization & Secrets
 
 - **Pairing secret:** random code, stored plaintext in `devices.pairing_code` until consumed (cleared on success). Not hashed — short-lived (10 min). Rotation via regeneration is for household codes, not pairing codes (pairing code is one-time).
 - **Device token:** random bearer, SHA-256 hashed in `token_hash`; raw token only in API response and on phone. `device_by_token` hashes the input and looks the hash up in the database; also checks `token_expires_at`.
-- **Device revocation:** `revoke_device(user_id, device_id)` deletes row — immediate 401 on next call; UI via `revoke_device_dialog` (confirm dialog).
+- **Device revocation:** `revoke_device(user_id, device_id)` deletes row — immediate 401 on next call; in the desktop app under Settings → Sync, with a confirm step.
 - **Authorization scope:** every DB helper takes `user_id` first; queries always include `user_id` filter. The household creator is the owner: only the owner removes members and changes the sharing settings. Any member can view combined expenses.
-- **No credential export:** `app_pages/settings.py` Data tab strips `invite_code`, device tokens never appear in exports.
+- **No credential export:** `export_tables` in `services/data_commands.py` strips `invite_code`; device tokens never appear in exports.
 
 ## 9. Concurrency, Atomicity & Ordering
 
@@ -221,7 +222,7 @@ Errors use the shared shape `{"error": {"code", "message", "details"}}` (`domain
 - **Idempotency:** sending the same change again updates the existing row with equal values, so there is no duplicate. A rejected create is reported in `failed`.
 - **Ordering:** `snapshot_page` orders the rows by id and continues after the last one (keyset paging); server clock is authoritative.
 - **Conflict recording:** `add_sync_conflict` called inside failed-update branch; `device_value` and `server_value` are `json_safe`-converted (dates → ISO strings) — regression-tested for date fields (`tests/test_sync.py::test_conflict_with_date_field_is_json_safe`).
-- **Cache invalidation:** `_bump_after_sync` → `bump_data_revision(user_id, include_household=True)` increments `users.data_revision` for user + all household members (if household_id set). Web app pollers compare revision to cached values — no polling misses. Household create and join bump after the change, leave bumps before it (see §4.5).
+- **Cache invalidation:** `_bump_after_sync` → `bump_data_revision(user_id, include_household=True)` increments `users.data_revision` for user + all household members (if household_id set). Household join and leave bump the members in the same transaction as the change (see §4.5).
 
 ## 10. Error Handling, Observability & Audit
 
@@ -240,11 +241,22 @@ Audit log (`audit_log` table) records every sync CREATE/UPDATE with `via:sync` f
 
 ## 11. Configuration & Deployment Surfaces
 
-- **Run modes:** Web app `streamlit run app.py --server.address 0.0.0.0` (via Dockerfile); Sync API `python api.py` on `0.0.0.0:8502` (separate process; `launcher.py` starts it too, HTTPS with `<data>/certs/cert.pem + key.pem` unless `EXPENSE_TRACKER_TLS=0`; the pairing QR code carries the certificate fingerprint, see `mobile/sync-transport.md`).
-- **Docker:** `compose.yaml` exposes Streamlit only on `127.0.0.1:8501`; `api.py` not in compose — run manually or extend compose with port mapping. Caddy (`Caddyfile`) reverse-proxies `expenses.example.com → app:8501` with auto-TLS; 8502 must be separately reverse-proxied if exposed (not in default Caddyfile — keep internal or add route).
+- **Start:** `run_server.bat` or `run_server.ps1` from source (they build the pages when needed), or the installed app. Both run `launcher.py`, which starts the two servers below and opens the window. There is no server deployment and no container (ADR-035).
+
+| Server | Address | Started by |
+|---|---|---|
+| Desktop API and pages (`server/desktop/app.py`) | `http://127.0.0.1:<random port>`, only this PC | a thread of `launcher.py` |
+| Phone sync API (`api.py`) | `https://0.0.0.0:8502`, reachable on the local network | a child process, `launcher.py --api` |
+
+- **Sync port:** `EXPENSE_TRACKER_API_PORT` (older name: `EXPENSE_TRACKER_SYNC_PORT`), default 8502. The app does not start if the port is in use, so stop a separate `python api.py` first.
+- **TLS:** HTTPS is the default, with `<data>/certs/cert.pem` and `key.pem` that `make_cert.py` creates once. `EXPENSE_TRACKER_TLS=0` serves plain HTTP. The rules are in `mobile/sync-transport.md`.
+- **Only the sync API:** `python api.py` uses the same port, TLS and data folder settings. It has no pages, so a new pairing code needs the desktop app.
+- **Data folder:** `EXPENSE_TRACKER_DATA_DIR`, or `data` in the checkout, or `%LOCALAPPDATA%\ExpenseTracker` for the installed app (`app_paths.state_dir`).
 - **DB path:** `DB_PATH = env(DB_PATH) or state_dir()/expense_tracker.db`; tests override before import. `DATABASE_URL` → Postgres via SQLAlchemy (SQLCipher off). SQLite WAL + FK + busy_timeout + encryption key pragma on every connection (`_keyed_pragmas`).
-- **EXPERIMENTAL flag:** documented in `api.py` header and Settings Sync caption — "under active development — see README for caveats." Treat sync envelope as unstable; version via `/api/v2/sync` path.
-- **Health:** `GET /health` for probes; Dockerfile HEALTHCHECK hits `/_stcore/health` not sync API.
+- **EXPERIMENTAL flag:** documented in `api.py` header and the caption of Settings → Sync. Treat sync envelope as unstable; version via `/api/v2/sync` path.
+- **Health:** both servers answer `GET /health` without sign-in. The launcher waits for both before it opens the window.
+  - Sync API: `curl -k https://127.0.0.1:8502/health` returns `{"status":"ok","protocol_version":4}`. `-k` is needed because the certificate is self-signed; use `http://` with `EXPENSE_TRACKER_TLS=0`.
+  - Desktop API: `curl http://127.0.0.1:<port>/health` returns `{"status":"ok"}`. The port is `ports.desktop` in `<data>/launcher-instance.json` while the app runs.
 
 ## 12. Tests & Verification
 
@@ -253,8 +265,9 @@ Audit log (`audit_log` table) records every sync CREATE/UPDATE with `via:sync` f
 | `tests/test_sync.py` | `pytest tests/test_sync.py -v` | `parse_since`, `coerce_fields`, `fields_differ`, create/update/conflict/failed paths, legacy remap, cross-account isolation, conflict JSON safety, pairing roundtrip, validation rejects, id remap, snapshot truncation |
 | `tests/test_sync_v3.py`, `test_sync_v4.py`, `test_sync_cursor.py`, `test_sync_unknown_fields.py`, `test_sync_loans_holdings.py`, `test_sync_resurrection.py`, `test_schema_negotiation.py`, `test_conflicts_api.py` | `pytest tests/test_sync_cursor.py -v` etc. | further tables, version check, cursor and lost responses, unknown fields, deleted rows, conflicts on the phone |
 | `tests/test_api.py` | `pytest tests/test_api.py -v` | health, pair success/single-use/junk, rate limit 429, 401 on missing/bogus/expired token, create+snapshot, cursor handling, payload cap 422, protected field names rejected |
+| Desktop sync settings | `pytest tests/test_desktop_sync_admin.py tests/test_pair_payload.py -v` | pairing code, QR payload, revoke, conflicts on the PC |
 | Household | `pytest tests/test_household_admin.py tests/test_desktop_household.py -v` | household create/join/leave/regenerate, owner actions, desktop routes |
-| Manual | `python api.py & curl -H "Authorization: Bearer …" POST /api/v2/sync` | Live token + snapshot truncated flag |
+| Manual (Bash) | `python api.py`, then in a second terminal `curl -k -X POST https://127.0.0.1:8502/api/v2/sync -H "Authorization: Bearer <token>" -H "Content-Type: application/json" -d '{"schema_version": 4, "changes": []}'` | Live token + snapshot truncated flag; without a valid token 401 |
 
 Run full gate: `pytest tests/test_sync.py tests/test_api.py -q --tb=short`.
 
@@ -265,7 +278,7 @@ Run full gate: `pytest tests/test_sync.py tests/test_api.py -q --tb=short`.
 - Validate every new syncable column by adding it to `FIELD_SCHEMAS` with correct type + STR_MAX + enum checks — otherwise the value never reaches the column. A column that exists on the model but not in the schema is rejected; a name that the server does not know is only stored in `sync_extra_fields` and forwarded.
 - Remap legacy category names in `validate_fields` before enum check, and extend `TAXONOMY_MIGRATION` + `_migrate_taxonomy` together.
 - Scope every sync query to `user_id`; use `create_record` remap pattern for id collisions.
-- Call `bump_data_revision(include_household=True)` after any mutation that household reads depend on; include `q.bump_db_version()` in UI after household changes.
+- Call `bump_data_revision(include_household=True)` after any mutation that household reads depend on.
 - Use `json_safe` on any JSON field going into `SyncConflict` — dates crash JSON without ISO conversion.
 
 **Don't:**
@@ -273,7 +286,7 @@ Run full gate: `pytest tests/test_sync.py tests/test_api.py -q --tb=short`.
 - Don't trust `req.since` beyond the cursor that the server issued (`dev.last_sync_at`).
 - Don't drop unknown fields, and never write them to a column — `split_unknown_fields` separates them before validation.
 - Don't store raw bearer tokens in exports, logs, or session state.
-- Don't bump revision AFTER leaving household — other members become unreachable once `household_id` cleared.
+- Don't call `bump_data_revision(include_household=True)` for a member who already left — it no longer reaches the other members. `leave_household` bumps them itself.
 - Don't assume pairing codes are hashed — they are transient plaintext but short-lived.
 - Don't increase `MAX_CHANGES`/`SNAPSHOT_LIMIT` without measuring SQLite WAL contention on low-RAM hosts.
 
