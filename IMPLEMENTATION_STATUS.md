@@ -10,6 +10,50 @@
 
 Legend: `verified` (runtime evidence) · `partial` (gaps listed) · `unverified` · `missing`
 
+## Current state (2026-12-29, commit b31247f)
+
+This section replaces the earlier list of open items. The dated sections below are
+records: their results belong to the commit they name.
+
+- **Default app:** the React desktop app (ADR-034). The Streamlit app is removed on
+  purpose and has no fallback (ADR-035).
+- **`main`:** the owner approved the merge of `restore/main` into `main` on
+  2026-12-28. On 2026-12-29, c5f4143 was merged as faaf4c2 ([PR 74](https://github.com/n-jokic/Expense-Tracker-Consumer-Edition/pull/74)).
+  There is no GitHub release, no new tag and no published installer. A later merge into `main` needs a new approval.
+- **After that merge:** PRs 76 to 83 are only in `restore/main`.
+- **CI for c5f4143:** passed, [Python and desktop](https://github.com/n-jokic/Expense-Tracker-Consumer-Edition/actions/runs/52419227049) and
+  [mobile](https://github.com/n-jokic/Expense-Tracker-Consumer-Edition/actions/runs/52419227023).
+
+These points are open for the release. All other active tasks are in Linear.
+
+| Item | Ticket |
+|---|---|
+| Final release check: build the installer from the version in `main`, then check start, one phone sync and the totals on Windows | NJO-19 |
+| Backup, restore and upgrade in the installed Windows app | NJO-78 |
+| Full test on a physical phone and between two devices | NJO-18 |
+
+### Windows package: what was checked
+
+| Check | Result |
+|---|---|
+| `build_exe.bat` on a Windows PC with Inno Setup 6.7.3 | passed with both smoke checks, and made the installer ([PR 71](https://github.com/n-jokic/Expense-Tracker-Consumer-Edition/pull/71)) |
+| Install and start | the owner reported on 2026-12-28 that both work. The commit and the file hash were not recorded |
+| Backup, restore and upgrade in the installed app | **not checked** (NJO-78). NJO-17 is Done, but it has no result for them |
+| Complete database file after a normal close (NJO-79, [PR 73](https://github.com/n-jokic/Expense-Tracker-Consumer-Edition/pull/73)) | passed on Linux, with a script in place of the window. **Not checked** on Windows. A crash can still leave a `-wal` file |
+
+### Android phone: what was checked
+
+The owner reported two checks on a physical phone, both on 2026-12-28. The phone
+model, the Android version and the file hashes were not recorded.
+
+| Check | Result |
+|---|---|
+| Pair with the QR code and sync over HTTPS, release build with [PR 60](https://github.com/n-jokic/Expense-Tracker-Consumer-Edition/pull/60) | the owner reported that it works (also in [PR 62](https://github.com/n-jokic/Expense-Tracker-Consumer-Edition/pull/62)) |
+| Install and use the redesigned app of [PR 69](https://github.com/n-jokic/Expense-Tracker-Consumer-Edition/pull/69) | the owner reported that it works. No single steps were recorded |
+| The new pairing that [PR 64](https://github.com/n-jokic/Expense-Tracker-Consumer-Edition/pull/64) asks for (NJO-76), and a sync after it | **no recorded result** |
+| Phone changes after PR 69: category budgets (NJO-77), and NJO-83, 85, 86 and 111 | **not checked** on a phone |
+| Encrypted storage and lock after a restart, offline edits, lost connection, conflicts, deletions, equal data on both devices | **not checked** on a phone (NJO-18) |
+
 ## Evidence baseline (2026-12-28, commit 2e49be3)
 
 Run in a new clone on Linux with Python 3.12.3 and Node 26.7.0, with the steps
@@ -31,7 +75,8 @@ CI runs the same suites on Windows for each pull request.
 
 **Not proven here:** `run_server.bat`/`.ps1`, `build_exe.bat`, the installer and
 the desktop window (NJO-17), the Docker setup, a physical phone (NJO-18), and
-real AI, mail, GitHub backup and price services.
+real AI, mail, GitHub backup and price services. Later checks of the Windows app and
+the phone are in "Current state".
 
 ## NJO-15: security and regression check (2026-12-28, commit d0cfeed)
 
@@ -66,23 +111,11 @@ Security checks, with two users and invented data:
 | Phone sync over HTTPS | TLS 1.2 and 1.3 only, no answer over HTTP, the pairing code carries the fingerprint of the served certificate |
 
 Fixed during this check: PRs 41, 42, 43, 47, 50 and 59. No Critical or Required
-finding is open. NJO-76 (Optional) is open.
+finding is open. NJO-76 (Optional) is open. (Later: fixed by [PR 64](https://github.com/n-jokic/Expense-Tracker-Consumer-Edition/pull/64).)
 
 Not checked: a physical phone (NJO-18), the Windows package (NJO-17), and real
-AI, mail, GitHub backup and price services.
-
-## Open items
-
-The Streamlit app is removed (ADR-035, section "Removal of the Streamlit app"). These points are open:
-
-| Item | Ticket |
-|---|---|
-| Token of a phone that was paired before HTTPS sync | NJO-76 |
-| HTTPS phone sync: test on a physical phone (new build, new pairing) | NJO-18 |
-| Agent instruction files describe the app of August 2026 | NJO-63 |
-| Windows package, upgrade and recovery | NJO-17 |
-| Physical phone | NJO-18 |
-| The release decision | NJO-19 |
+AI, mail, GitHub backup and price services. Later checks of the Windows app and the
+phone are in "Current state".
 
 ## Earlier baseline (2026-09-08, post-restoration)
 
@@ -123,7 +156,7 @@ was then opened with `launcher.py`: all rows and settings are equal, the key and
 certificate are the same files, and the folded parts of Home, the category order of the
 bills, the one-tap buttons and the allocation rules still apply. Its phone must pair
 once more (NJO-76). The desktop window on Windows, `run_server.bat` and the package are
-not proven (NJO-17).
+not proven (NJO-17). For later checks on Windows, see "Current state".
 
 ## Parity ledger (legacy Streamlit → new frontend)
 
