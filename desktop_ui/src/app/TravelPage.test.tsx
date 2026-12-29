@@ -211,6 +211,68 @@ describe('TravelPage', () => {
     await waitFor(() => expect(client.travelOverview).toHaveBeenLastCalledWith('2025-02-01', '2025-02-28'));
   });
 
+  it('separates all travel spending from trips when there is no trip and no budget', async () => {
+    // Eight travel rows of 80 EUR, one per month from January to August.
+    const travelOverview = vi.fn(async (start: string, through: string) => {
+      const months = [1, 2, 3, 4, 5, 6, 7, 8].map((month) => `2026-0${month}`)
+        .filter((month) => month >= start.slice(0, 7) && month <= through.slice(0, 7))
+        .map((month) => ({ month, spent_eur: 80 }));
+      return { start, through, years: [2026], months, spent_eur: 80 * months.length,
+        budget_eur: 0, vacation_saved_eur: null };
+    });
+    const client = {
+      ...onLoad(), travelOverview,
+      travel: vi.fn().mockResolvedValue({ ...data, trips: [], total_envelope_eur: 0, total_spent_eur: 0 }),
+    } as unknown as ApiClient;
+    render(<TravelPage client={client} live csrfToken="csrf" />);
+    expect(await screen.findByText('No trips yet, so no spending belongs to a trip.')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Travel period'), { target: { value: 'Custom' } });
+    fireEvent.change(screen.getByLabelText('From'), { target: { value: '2026-01-01' } });
+    fireEvent.change(screen.getByLabelText('Through'), { target: { value: '2026-12-31' } });
+    const spent = await screen.findByText('All travel spent · 2026-01-01 – 2026-12-31');
+    expect(spent.parentElement).toHaveTextContent('€640.00');
+    expect(screen.getByText(/^Travel budget · /).parentElement).toHaveTextContent('Not set');
+    expect(screen.getByText('Balance vs budget').parentElement).toHaveTextContent('—');
+    expect(screen.queryByText(/€0.00/)).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole('button', { name: 'Create a trip' }));
+    expect(screen.getByLabelText('Trip name')).toHaveFocus();
+  });
+
+  it('keeps the trip total and its label when the period changes', async () => {
+    // One expense of 50 EUR is inside both trips. 30 EUR belongs to no trip.
+    const trips = [{ ...data.trips[0], spent_eur: 50 },
+      { ...data.trips[0], id: 'trip-2', name: 'Porto', spent_eur: 50 }];
+    let answer: (value: unknown) => void = () => undefined;
+    const year = { start: '', through: '', years: [2026], spent_eur: 80, budget_eur: 1200,
+      months: [{ month: '2026-03', spent_eur: 80 }], vacation_saved_eur: null };
+    const travelOverview = vi.fn()
+      .mockImplementationOnce(async (start, through) => ({ ...year, start, through }))
+      .mockImplementation((start, through) => new Promise((resolve) => {
+        answer = () => resolve({ ...year, start, through, spent_eur: 30 });
+      }));
+    const client = {
+      ...onLoad(), travelOverview,
+      travel: vi.fn().mockResolvedValue({ ...data, trips, total_envelope_eur: 1600, total_spent_eur: 50 }),
+    } as unknown as ApiClient;
+    render(<TravelPage client={client} live csrfToken="csrf" />);
+    const total = 'All trips: €50.00 spent of €1,600.00 in envelopes';
+    expect(await screen.findByText(total)).toBeInTheDocument();
+    expect(screen.getByText(/An expense inside two trips counts once here\./)).toBeInTheDocument();
+    const thisYear = new Date().getFullYear();
+    expect((await screen.findByText(`All travel spent · ${thisYear}`)).parentElement).toHaveTextContent('€80.00');
+    expect(screen.queryByRole('button', { name: 'Create a trip' })).not.toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Travel period'), { target: { value: 'Quarter' } });
+    fireEvent.change(screen.getByLabelText('Quarter'), { target: { value: '1' } });
+    // Until the answer comes, the old number keeps its own dates.
+    expect(screen.getByText(`All travel spent · ${thisYear}-01-01 – ${thisYear}-12-31`).parentElement)
+      .toHaveTextContent('€80.00');
+    answer(undefined);
+    expect((await screen.findByText(`All travel spent · Q1 ${thisYear}`)).parentElement).toHaveTextContent('€30.00');
+    expect(screen.getByText(total)).toBeInTheDocument();
+  });
+
   it('saves the travel budget with its revision and loads the new numbers', async () => {
     const client = {
       ...onLoad(), travel: vi.fn().mockResolvedValue(data),

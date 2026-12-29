@@ -19,6 +19,14 @@ test('travel: set the budget, plan a trip, see pacing, savings gap and weather',
   await page.getByRole('link', { name: 'Travel', exact: true }).click();
   await expect(page.getByText('Set a yearly travel budget')).toBeVisible();
 
+  // 300 EUR of travel, but no trip and no budget yet.
+  const allSpent = page.getByText(/^All travel spent · /).locator('..');
+  await expect(allSpent).toContainText('€300.00');
+  await expect(page.getByText(/^Travel budget · /).locator('..')).toContainText('Not set');
+  await expect(page.getByText('No trips yet, so no spending belongs to a trip.')).toBeVisible();
+  await page.getByRole('button', { name: 'Create a trip' }).click();
+  await expect(page.getByLabel('Trip name')).toBeFocused();
+
   await page.getByText('Travel budget settings').click();
   await page.getByLabel('Yearly travel budget (EUR)').fill('1000');
   await page.getByRole('button', { name: 'Save travel budget' }).click();
@@ -26,7 +34,7 @@ test('travel: set the budget, plan a trip, see pacing, savings gap and weather',
   await expect(page.getByText('30% used. €700.00 remains for this period.')).toBeVisible();
 
   const trips = page.getByRole('table', { name: 'Travel trips' });
-  for (const [name, start, end] of [['Now', day(-1), day(2)], ['Later', day(60), day(66)]]) {
+  for (const [name, start, end] of [['Now', day(-1), day(2)], ['Overlap', day(0), day(1)], ['Later', day(60), day(66)]]) {
     await page.getByLabel('Trip name').fill(name);
     await page.getByLabel('Start date').fill(start);
     await page.getByLabel('End date').fill(end);
@@ -37,6 +45,16 @@ test('travel: set the budget, plan a trip, see pacing, savings gap and weather',
   }
   // The seeded 300 EUR hotel is from today: 200 EUR was planned for two days.
   await expect(trips.getByRole('row').filter({ hasText: 'Now' })).toContainText('Faster than plan · Day 2/4');
+  // The hotel is inside two trips, and the total counts it once.
+  await expect(trips.getByRole('row').filter({ hasText: 'Overlap' })).toContainText('€300.00');
+  await expect(page.getByText('All trips: €300.00 spent of €1,200.00 in envelopes')).toBeVisible();
+  await expect(page.getByText(/An expense inside two trips counts once here/)).toBeVisible();
+  // Another period changes only the total of all travel.
+  await page.getByLabel('Travel period').selectOption('Custom');
+  await page.getByLabel('Through').fill(day(-1));
+  await page.getByLabel('From').fill(day(-1));
+  await expect(allSpent).toContainText('€0.00');
+  await expect(page.getByText('All trips: €300.00 spent of €1,200.00 in envelopes')).toBeVisible();
   await page.getByRole('button', { name: 'Details for Now' }).click();
   await expect(page.getByRole('img', { name: /€300.00 spent, €200.00 planned/ })).toBeVisible();
 

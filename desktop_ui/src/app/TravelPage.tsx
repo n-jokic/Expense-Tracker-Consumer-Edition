@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState, type FormEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import {
   createOperationKeys, withOperationKey,
@@ -44,6 +44,7 @@ export function TravelPage({ client, live, csrfToken }: {
   const [currencies, setCurrencies] = useState(['EUR']);
   const [openDetailsId, setOpenDetailsId] = useState<string | null>(null);
   const [checklistItem, setChecklistItem] = useState('');
+  const nameInput = useRef<HTMLInputElement>(null);
   const operationKeys = useMemo(() => createOperationKeys('travel'), []);
 
   function operationKey(scope: string) {
@@ -159,10 +160,20 @@ export function TravelPage({ client, live, csrfToken }: {
   if (error) return <main className="page" id="main-content"><ErrorState message={error} /></main>;
   if (!travel) return <main className="page" id="main-content"><LoadingState message="Loading travel envelopes…" /></main>;
 
+  const countedTwice = travel.trips.reduce((sum, trip) => sum + trip.spent_eur, 0)
+    - travel.total_spent_eur > 0.005;
+
   return (
     <main className="page" id="main-content">
-      <h1>Travel</h1>
-      <p className="muted">{travel.as_of} · {fromEur(travel.total_envelope_eur)} envelope · {fromEur(travel.total_spent_eur)} spent</p>
+      <div className="page-head">
+        <h1>Travel</h1>
+        {travel.trips.length === 0 && (
+          <>
+            <p className="muted">No trips yet, so no spending belongs to a trip.</p>
+            <button type="button" onClick={() => nameInput.current?.focus()}>Create a trip</button>
+          </>
+        )}
+      </div>
       {formError && <p role="alert" aria-label={formError}>{formError}</p>}
       {savedMessage && <p role="status" aria-label={savedMessage}>{savedMessage}</p>}
       <TravelOverview client={client} csrfToken={csrfToken} onSaved={refresh} />
@@ -172,7 +183,7 @@ export function TravelPage({ client, live, csrfToken }: {
         <h2 id="new-trip-heading">Plan a trip</h2>
         <form className="activity-form" onSubmit={submitCreate}>
           <label htmlFor="travel-name">Trip name</label>
-          <input id="travel-name" value={name} placeholder="e.g. Lisbon week"
+          <input id="travel-name" ref={nameInput} value={name} placeholder="e.g. Lisbon week"
                  onChange={(event) => setName(event.target.value)} />
           <label htmlFor="travel-destination">Destination (optional)</label>
           <input id="travel-destination" value={destination}
@@ -204,6 +215,13 @@ export function TravelPage({ client, live, csrfToken }: {
       <section className="panel">
         <h2>Trips</h2>
         {travel.trips.length === 0 ? <EmptyState message="No trips yet." /> : (
+          <>
+          <p><strong>All trips: {fromEur(travel.total_spent_eur)} spent of {fromEur(travel.total_envelope_eur)} in envelopes</strong></p>
+          <p className="muted">
+            Counts expenses linked to a trip, and travel expenses inside its dates up to {travel.as_of}.
+            The travel period above does not change this total.
+            {countedTwice && ' An expense inside two trips counts once here.'}
+          </p>
           <div className="table-scroll">
             <table aria-label="Travel trips" className="import-table">
               <thead>
@@ -241,6 +259,7 @@ export function TravelPage({ client, live, csrfToken }: {
               </tbody>
             </table>
           </div>
+          </>
         )}
       </section>
       </div>
