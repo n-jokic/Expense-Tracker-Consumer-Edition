@@ -80,7 +80,7 @@ test('home charts render for the seeded user with per-dataset states', async ({ 
     charts.savings_balance.length > 0,
   );
   await expectChartOrEmpty(
-    chartsSection, /Where it is allocated/, 'No allocation data for this period.',
+    chartsSection, /Where it is allocated/, 'No allocation data yet.',
     charts.allocation.length > 0,
   );
 
@@ -104,4 +104,35 @@ test('home charts render for the seeded user with per-dataset states', async ({ 
   await page.getByLabel('Period type').selectOption('year');
   await page.getByLabel('Year').fill('2001');
   await expect(chartsSection.getByText('No expenses for this period.')).toBeVisible();
+});
+
+// NJO-90: this user has spent EUR 280 this month and has no budget.
+test('home names the dates and the budget behind its numbers', async ({ page }) => {
+  await page.goto(`/#startup_secret=${STARTUP_SECRET}`);
+  await page.locator('input[autocomplete="username"]').fill('e2e_compare_user');
+  await page.locator('input[type="password"]').fill('e2e-compare-password-1234');
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  const budget = page.getByRole('region', { name: 'Left to spend this month' });
+  await expect(budget).toContainText('€280.00 spent this month · bills still to pay €0.00 (0)');
+  await expect(budget.getByRole('link', { name: 'Set a budget' })).toBeVisible();
+
+  const dates = page.locator('.period-dates');
+  await page.getByLabel('Period type').selectOption('year');
+  await page.getByLabel('Year').fill('2024');
+  await expect(dates).toHaveText('1 Jan 2024 – 31 Dec 2024');
+  await expect(page.getByText('Budgets and charts for 1 Jan 2024 – 31 Dec 2024')).toBeVisible();
+  await page.getByLabel('Period type').selectOption('month');
+  await page.getByLabel('Month', { exact: true }).fill('2024-02');
+  await expect(dates).toHaveText('1 Feb 2024 – 29 Feb 2024');
+
+  // A period that is still loading does not get the numbers of the old one.
+  let answer = () => {};
+  const held = new Promise<void>((resolve) => { answer = resolve; });
+  await page.route('**/home/overview?period=2024-12', async (route) => { await held; await route.continue(); });
+  await page.getByLabel('Month', { exact: true }).fill('2024-12');
+  await expect(dates).toHaveText('1 Feb 2024 – 29 Feb 2024 · Loading the chosen period…');
+  answer();
+  await expect(dates).toHaveText('1 Dec 2024 – 31 Dec 2024');
+  // The budget part always describes this month.
+  await expect(budget).toContainText('€280.00 spent this month');
 });

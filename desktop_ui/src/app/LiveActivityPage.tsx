@@ -9,6 +9,7 @@ import {
   type ReceiptAnalyzeResponse, type ReceiptField,
 } from '../api/client';
 import { fromEur } from './money';
+import { coveredDates } from './period';
 
 type ReceiptRowState = { description: string; amount: string; keep: boolean };
 
@@ -269,7 +270,7 @@ export function LiveActivityPage({ client, live, csrfToken, focusEntry = false }
     <main className="page" id="main-content">
       <header className="page-head">
         <h1>Activity</h1>
-        <p className="muted">{activity.period.start} – {activity.period.end_exclusive} · {fromEur(activity.total_eur)} spent</p>
+        <p className="muted">{coveredDates(activity.period)} · {fromEur(activity.total_eur)} spent</p>
       </header>
       <div className="split activity-split">
       <div className="split-side">

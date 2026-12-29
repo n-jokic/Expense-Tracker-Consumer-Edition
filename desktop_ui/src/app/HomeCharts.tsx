@@ -6,6 +6,7 @@ import {
 } from '../components/charts';
 import type { ApiClient, HomeChartsResponse } from '../api/client';
 import { displayCurrency, fromEur } from './money';
+import { coveredDates } from './period';
 
 const INCOME_COLOR = CHART_TONE_COLORS.positive;
 const EXPENSES_COLOR = CHART_TONE_COLORS.negative;
@@ -57,6 +58,7 @@ export function HomeCharts({ client, period = 'current' }: { client: ApiClient; 
 
   return (
     <section aria-label="Home charts">
+      <p className="muted">Budgets and charts for {coveredDates(charts.period)}</p>
       <div className="panel-grid">
         <section className="panel">
           <h2>Budgets</h2>
@@ -89,11 +91,11 @@ export function HomeCharts({ client, period = 'current' }: { client: ApiClient; 
       {hasSparklines ? (
         <div className="kpi-grid charts-sparklines">
           <section className="state-card">
-            <p className="muted">Income · daily</p>
+            <p className="muted">Income · daily, at most the last 7 days</p>
             <Sparkline points={charts.sparklines.income} color={INCOME_COLOR} ariaLabel={sparklineLabel('Income', charts.sparklines.income)} />
           </section>
           <section className="state-card">
-            <p className="muted">Expenses · daily</p>
+            <p className="muted">Expenses · daily, at most the last 7 days</p>
             <Sparkline points={charts.sparklines.expenses} color={EXPENSES_COLOR} ariaLabel={sparklineLabel('Expenses', charts.sparklines.expenses)} />
           </section>
         </div>
@@ -148,7 +150,8 @@ export function HomeCharts({ client, period = 'current' }: { client: ApiClient; 
         </section>
         <section>
           <h2>Where it is allocated</h2>
-          {charts.allocation.length === 0 ? <EmptyState message="No allocation data for this period." /> : (
+          <p className="muted">All time</p>
+          {charts.allocation.length === 0 ? <EmptyState message="No allocation data yet." /> : (
             <DonutChart
               ariaLabel={`Where it is allocated: ${charts.allocation.map((row) => `${row.label} ${fromEur(row.amount_eur)}`).join('; ')}`}
               slices={charts.allocation.map((row) => ({ label: row.label, value: row.amount_eur }))}

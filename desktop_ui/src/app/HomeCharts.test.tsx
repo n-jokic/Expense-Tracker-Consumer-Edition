@@ -57,6 +57,7 @@ describe('HomeCharts', () => {
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Spending by category' })).toBeInTheDocument());
     expect(mock).toHaveBeenCalledWith('current');
 
+    expect(screen.getByText('Budgets and charts for 1 Sep 2026 – 30 Sep 2026')).toBeInTheDocument();
     // Sparkline KPI cards (income green, expenses red).
     expect(screen.getByRole('img', { name: 'Income daily trend: 3 points between €80.00 and €120.00' })).toBeInTheDocument();
     expect(screen.getByRole('img', { name: 'Expenses daily trend: 3 points between €20.00 and €60.00' })).toBeInTheDocument();
@@ -113,7 +114,7 @@ describe('HomeCharts', () => {
     expect(screen.getByRole('status', { name: 'No budgets for this period.' })).toBeInTheDocument();
     expect(screen.getByRole('status', { name: 'No trend data for this period.' })).toBeInTheDocument();
     expect(screen.getByRole('status', { name: 'No savings goals yet.' })).toBeInTheDocument();
-    expect(screen.getByRole('status', { name: 'No allocation data for this period.' })).toBeInTheDocument();
+    expect(screen.getByRole('status', { name: 'No allocation data yet.' })).toBeInTheDocument();
     expect(screen.getByRole('status', { name: 'No large expenses in this period.' })).toBeInTheDocument();
     expect(container.querySelectorAll('[role="img"]')).toHaveLength(0);
   });

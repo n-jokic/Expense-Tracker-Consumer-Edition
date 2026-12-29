@@ -13,6 +13,7 @@ import {
   type SavingsTermOpenInput, type SavingsTermRow,
 } from '../api/client';
 import { fromEur } from './money';
+import { coveredDates } from './period';
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December'] as const;
@@ -550,11 +551,11 @@ export function PlanPage({ client, live, csrfToken }: {
   return (
     <main className="page" id="main-content">
       <h1>Plan</h1>
-      <p className="muted">{plan.period.start} – {plan.period.end_exclusive} · planned money and commitments</p>
+      <p className="muted">{coveredDates(plan.period)} · planned money and commitments</p>
       <div className="kpi-grid">
-        <section className="state-card"><p className="muted">Unallocated</p><strong className="kpi-value">{fromEur(plan.unallocated_eur)}</strong></section>
-        <section className="state-card"><p className="muted">Budget remaining</p><strong className="kpi-value">{fromEur(plan.budget_remaining_eur)}</strong></section>
-        <section className="state-card"><p className="muted">Debt</p><strong className="kpi-value">{fromEur(plan.debt.total_debt_eur)}</strong></section>
+        <section className="state-card"><p className="muted">Unallocated</p><strong className="kpi-value">{fromEur(plan.unallocated_eur)}</strong><small className="muted">All time</small></section>
+        <section className="state-card"><p className="muted">Budget remaining</p><strong className="kpi-value">{fromEur(plan.budget_remaining_eur)}</strong><small className="muted">{plan.budget_total_eur <= 0 ? 'No budget for this month' : !budgets ? 'This month' : overallBudget > 0 ? 'This month, overall budget' : 'This month, budgeted categories'}</small></section>
+        <section className="state-card"><p className="muted">Debt</p><strong className="kpi-value">{fromEur(plan.debt.total_debt_eur)}</strong><small className="muted">Today</small></section>
         <section className="state-card"><p className="muted">Recurring / month</p><strong className="kpi-value">{fromEur(plan.recurring_monthly_total_eur)}</strong></section>
       </div>
       {formError && <ErrorState message={formError} />}

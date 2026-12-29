@@ -5,6 +5,7 @@ import { InsightsForecast } from './InsightsForecast';
 import { InsightsOverview } from './InsightsOverview';
 import { usePlanActions } from './planActions';
 import { fromEur } from './money';
+import { coveredDates } from './period';
 
 export function InsightsPage({ client, live, csrfToken }: { client: ApiClient; live: boolean; csrfToken: string | null }) {
   const [insights, setInsights] = useState<InsightsResponse | null>(null);
@@ -27,12 +28,12 @@ export function InsightsPage({ client, live, csrfToken }: { client: ApiClient; l
   return (
     <main className="page" id="main-content">
       <h1>Insights</h1>
-      <p className="muted">{insights.period.start} – {insights.period.end_exclusive} · {insights.trend.direction} versus the previous period</p>
+      <p className="muted">{coveredDates(insights.period)} · {insights.trend.direction} versus last month</p>
       <div className="kpi-grid">
-        <section className="state-card"><p className="muted">This period</p><strong className="kpi-value">{fromEur(insights.trend.current_eur)}</strong></section>
-        <section className="state-card"><p className="muted">Previous period</p><strong className="kpi-value">{fromEur(insights.trend.previous_eur)}</strong></section>
+        <section className="state-card"><p className="muted">This month</p><strong className="kpi-value">{fromEur(insights.trend.current_eur)}</strong></section>
+        <section className="state-card"><p className="muted">Last month</p><strong className="kpi-value">{fromEur(insights.trend.previous_eur)}</strong></section>
         <section className="state-card"><p className="muted">Change</p><strong className="kpi-value">{insights.trend.previous_eur > 0 ? `${insights.trend.change_pct.toFixed(1)}%` : '—'}</strong></section>
-        <section className="state-card"><p className="muted">Next period forecast</p><strong className="kpi-value">{insights.forecast.total_eur === null ? '—' : <>{fromEur(insights.forecast.total_eur)}</>}</strong></section>
+        <section className="state-card"><p className="muted">Next month forecast</p><strong className="kpi-value">{insights.forecast.total_eur === null ? '—' : <>{fromEur(insights.forecast.total_eur)}</>}</strong></section>
       </div>
       <div className="masonry">
         <InsightsOverview client={client} csrfToken={csrfToken} />
