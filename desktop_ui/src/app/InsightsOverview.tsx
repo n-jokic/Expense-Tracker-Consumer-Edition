@@ -42,7 +42,7 @@ export function InsightsOverview({ client, csrfToken }: { client: ApiClient; csr
     <>
       <CategoryComparison categories={overview?.categories ?? null} unavailable={Boolean(error)} />
       <section className="panel">
-        <h2>What stands out this month</h2>
+        <h2 id="highlights-heading">What stands out this month</h2>
         {error ? <ErrorState message={error} /> : !overview ? <LoadingState message="Loading observations…" /> : overview.cards.length === 0 ? <EmptyState message="Log some expenses and income to see observations here." /> : (
           <ul className="insight-cards">
             {overview.cards.map((card, index) => (

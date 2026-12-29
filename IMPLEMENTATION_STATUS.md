@@ -676,7 +676,7 @@ its heading. The section stays in view while other sections load, until the user
 something. A link opens no form and starts no pairing. Not checked in the real
 Windows window.
 
-### NJO-98: links to the sections of Plan and Income
+### NJO-98: links to the sections of Plan, Income and Insights
 
 Evidence: `PlanPage.test.tsx`, `desktop_ui/e2e/plan-sections.e2e.ts`. The row "Planning
 tools" uses the same links as Settings (NJO-92), for example `/plan#recurring`. They
@@ -690,6 +690,12 @@ Income (`IncomePage.test.tsx`, `desktop_ui/e2e/income-sections.e2e.ts`) has the 
 list, for example `/income#history`. "Income in this month" and "Fixed salary" open
 their section. "Raises" has no link, because it is directly under the fixed salary.
 Not checked in the real Windows window.
+
+Insights (`InsightsPage.test.tsx`, `desktop_ui/e2e/insights-sections.e2e.ts`) has the
+same list, for example `/insights#forecast`. "Next month forecast" opens the prediction
+by category. The savings scenario is always on the page and says if the forecast is
+missing. "Spending pace" has no link, because it is always first, and "In short" has
+none, because it is not always on the page. Not checked in the real Windows window.
 
 ## Accepted slices (pre-incident; work survives in the restored tree)
 
