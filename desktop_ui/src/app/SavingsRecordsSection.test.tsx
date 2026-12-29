@@ -45,7 +45,7 @@ async function open(overrides: Partial<SavingsRecords> = {}) {
   const onChanged = vi.fn().mockResolvedValue(undefined);
   render(<SavingsRecordsSection client={client as unknown as ApiClient} csrfToken="csrf" bootstrap={bootstrap}
                                 goals={[goal]} terms={[term]} onChanged={onChanged} />);
-  await screen.findByRole('heading', { name: 'Savings progress' });
+  await screen.findByText('Saved this year');
   return { client, onChanged };
 }
 

@@ -1,5 +1,7 @@
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { cleanup, fireEvent, render as renderBare, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { ReactElement } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { PlanPage } from './PlanPage';
 import type {
   ApiClient, Bootstrap, PlanBudgetsResponse, PlanResponse,
@@ -7,6 +9,8 @@ import type {
 } from '../api/client';
 
 afterEach(cleanup);
+
+const render = (page: ReactElement) => renderBare(page, { wrapper: MemoryRouter });
 
 const data: PlanResponse = {
   period: { start: '2026-08-01', end_exclusive: '2026-09-01' },
@@ -105,6 +109,18 @@ describe('PlanPage', () => {
     render(<PlanPage client={client} live={false} csrfToken={null} />);
     expect(screen.getByRole('heading', { name: 'Plan' })).toBeInTheDocument();
     expect(screen.getByRole('status', { name: 'Plan is ready for the next feature slice.' })).toBeInTheDocument();
+  });
+
+  it('links to every section, and the savings one also while the savings data cannot load', async () => {
+    const client = baseClient({ savingsGoals: vi.fn().mockRejectedValue(new Error('Savings are offline')) });
+    renderBare(<MemoryRouter initialEntries={['/plan#progress']}><PlanPage client={client} live csrfToken="csrf-token" /></MemoryRouter>);
+    const index = await screen.findByRole('navigation', { name: 'Plan sections' });
+    for (const link of within(index).getAllByRole('link')) {
+      const heading = screen.getByRole('heading', { name: link.textContent!, level: 2 });
+      expect(link).toHaveAttribute('href', `/plan#${heading.id.replace('-heading', '')}`);
+    }
+    expect(screen.getByRole('heading', { name: 'Savings progress' })).toHaveFocus();
+    expect(await screen.findByText('Not available, because the savings data could not load.')).toBeInTheDocument();
   });
 
   it('renders service-backed budgets, goals, and commitments', async () => {

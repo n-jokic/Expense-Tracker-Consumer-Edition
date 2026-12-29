@@ -185,7 +185,7 @@ export function LoansSection({ client, csrfToken, bootstrap, debt, onChanged }: 
 
   return (
     <section className="panel">
-      <h2>Loans</h2>
+      <h2 id="loans-heading">Loans</h2>
       {debt.active_loan_count > 0 && (
         <p className="muted">
           Total debt {fromEur(debt.total_debt_eur)} · {fromEur(debt.monthly_payments_eur)} per month

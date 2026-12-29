@@ -108,9 +108,9 @@ progress, input[type="checkbox"], input[type="range"] { accent-color: var(--acce
 .masonry > .panel { break-inside: avoid; margin: 0 0 var(--space-4); }
 .section-links { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); }
 /* The section that a link has opened. */
-.section-links ~ * .panel > h2[tabindex="-1"] { scroll-margin-top: calc(1.25rem + var(--space-2)); }
-.section-links ~ * .panel > h2[tabindex="-1"]:focus { outline: none; }
-.section-links ~ * .panel:has(> h2[tabindex="-1"]:focus) { outline: 2px solid var(--accent); }
+.section-links ~ * h2[tabindex="-1"] { scroll-margin-top: calc(1.25rem + var(--space-2)); }
+.section-links ~ * h2[tabindex="-1"]:focus { outline: none; }
+.page:has(> .section-links) :is(.panel, .state-card):has(> h2[tabindex="-1"]:focus) { outline: 2px solid var(--accent); }
 fieldset { margin: var(--space-3) 0; padding: var(--space-2) var(--space-4); border: 1px solid var(--border); border-radius: 0.5rem; }
 summary { cursor: pointer; }
 td button { min-height: 2rem; padding: var(--space-1) var(--space-2); font-size: 0.85rem; }

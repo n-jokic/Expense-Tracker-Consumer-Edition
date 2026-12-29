@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useMemo, useState, type FormEvent } from 'react';
+import { Link } from 'react-router-dom';
 import { EmptyState, ErrorState, LoadingState } from '../components/States';
 import { LoansSection } from './LoansSection';
 import { PurchasesSection } from './PurchasesSection';
@@ -14,6 +15,14 @@ import {
 } from '../api/client';
 import { fromEur } from './money';
 import { coveredDates } from './period';
+import { useSectionLinks } from './sectionLinks';
+
+// "/plan#recurring" opens the section with the heading id "recurring-heading".
+const SECTIONS = [
+  ['add-budget', 'Add or update budget'], ['overall-budget', 'Overall monthly budget'], ['budgets', 'Budgets'],
+  ['savings', 'Savings goals'], ['terms', 'Term deposits'], ['progress', 'Savings progress'],
+  ['recurring', 'Recurring commitments'], ['loans', 'Loans'], ['purchases', 'Planned purchases'],
+];
 
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June',
   'July', 'August', 'September', 'October', 'November', 'December'] as const;
@@ -124,6 +133,8 @@ export function PlanPage({ client, live, csrfToken }: {
   const [termNotes, setTermNotes] = useState('');
   const [editingTerm, setEditingTerm] = useState<string | null>(null);
   const operationKeys = useMemo(() => createOperationKeys('plan'), []);
+
+  useSectionLinks(plan !== null);
 
   function operationKey(scope: string) {
     return operationKeys.key(scope);
@@ -552,18 +563,21 @@ export function PlanPage({ client, live, csrfToken }: {
     <main className="page" id="main-content">
       <h1>Plan</h1>
       <p className="muted">{coveredDates(plan.period)} · planned money and commitments</p>
+      <nav className="section-links" aria-label="Plan sections">
+        {SECTIONS.map(([name, label]) => <Link to={`#${name}`} key={name}>{label}</Link>)}
+      </nav>
       <div className="kpi-grid">
         <section className="state-card"><p className="muted">Unallocated</p><strong className="kpi-value">{fromEur(plan.unallocated_eur)}</strong><small className="muted">All time</small></section>
-        <section className="state-card"><p className="muted">Budget remaining</p><strong className="kpi-value">{fromEur(plan.budget_remaining_eur)}</strong><small className="muted">{plan.budget_total_eur <= 0 ? 'No budget for this month' : !budgets ? 'This month' : overallBudget > 0 ? 'This month, overall budget' : 'This month, budgeted categories'}</small></section>
-        <section className="state-card"><p className="muted">Debt</p><strong className="kpi-value">{fromEur(plan.debt.total_debt_eur)}</strong><small className="muted">Today</small></section>
-        <section className="state-card"><p className="muted">Recurring / month</p><strong className="kpi-value">{fromEur(plan.recurring_monthly_total_eur)}</strong></section>
+        <section className="state-card"><p className="muted"><Link to="#budgets">Budget remaining</Link></p><strong className="kpi-value">{fromEur(plan.budget_remaining_eur)}</strong><small className="muted">{plan.budget_total_eur <= 0 ? 'No budget for this month' : !budgets ? 'This month' : overallBudget > 0 ? 'This month, overall budget' : 'This month, budgeted categories'}</small></section>
+        <section className="state-card"><p className="muted"><Link to="#loans">Debt</Link></p><strong className="kpi-value">{fromEur(plan.debt.total_debt_eur)}</strong><small className="muted">Today</small></section>
+        <section className="state-card"><p className="muted"><Link to="#recurring">Recurring / month</Link></p><strong className="kpi-value">{fromEur(plan.recurring_monthly_total_eur)}</strong></section>
       </div>
       {formError && <ErrorState message={formError} />}
       {savedMessage && <p className="state-card" role="status">{savedMessage}</p>}
       <div className="split">
         <div className="split-side">
           <form className="state-card activity-form" aria-label="Add or update budget" onSubmit={saveBudget}>
-            <h2>Add or update budget</h2>
+            <h2 id="add-budget-heading">Add or update budget</h2>
             <button type="button" onClick={() => void suggestBudgets()}>Suggest from my history</button>
             {suggestions?.length === 0 && (
               <p role="status">Not enough history yet. Suggestions need 3 months with expenses.</p>
@@ -618,7 +632,7 @@ export function PlanPage({ client, live, csrfToken }: {
             </button>
           </form>
           <form className="state-card activity-form" aria-label="Overall monthly budget" onSubmit={saveOverallBudget}>
-            <h2>Overall monthly budget</h2>
+            <h2 id="overall-budget-heading">Overall monthly budget</h2>
             {budgets && (overallBudget > 0 ? (
               <p>{fromEur(monthSpent)} of {fromEur(overallBudget)} spent ({Math.round((monthSpent / overallBudget) * 100)}%). {monthSpent > overallBudget
                 ? `${fromEur(monthSpent - overallBudget)} over this month.`
@@ -641,7 +655,7 @@ export function PlanPage({ client, live, csrfToken }: {
         </div>
         <div className="split-main">
           <section className="panel">
-            <h2>Budgets</h2>
+            <h2 id="budgets-heading">Budgets</h2>
             {plan.budgets.length === 0 ? <EmptyState message="No budgets for this period." /> : plan.budgets.map((item) => (
               <article className="activity-row" key={item.category}>
                 <span>{item.category}<small className="muted">{' · '}{Math.round(item.utilization * 100)}% used</small></span>
@@ -704,7 +718,7 @@ export function PlanPage({ client, live, csrfToken }: {
         </div>
       </div>
       <section className="panel">
-        <h2>Savings goals</h2>
+        <h2 id="savings-heading">Savings goals</h2>
         {savings && (
           <div className="kpi-grid">
             <section className="state-card"><p className="muted">Total saved</p><strong className="kpi-value">{fromEur(savings.total_balance_eur)}</strong></section>
@@ -869,7 +883,7 @@ export function PlanPage({ client, live, csrfToken }: {
         </details>
       </section>
       <section className="panel">
-        <h2>Term deposits</h2>
+        <h2 id="terms-heading">Term deposits</h2>
         {terms && (
           <div className="kpi-grid">
             <section className="state-card"><p className="muted">Locked (term)</p><strong className="kpi-value">{fromEur(terms.locked_eur)}</strong></section>
@@ -1000,10 +1014,13 @@ export function PlanPage({ client, live, csrfToken }: {
           </form>
         </details>
       </section>
-      {savings && terms && (
-        <SavingsRecordsSection client={client} csrfToken={csrfToken} bootstrap={bootstrap}
-                               goals={savings.goals} terms={terms.terms} onChanged={refreshSavings} />
-      )}
+      <section className="panel">
+        <h2 id="progress-heading">Savings progress</h2>
+        {savings && terms ? (
+          <SavingsRecordsSection client={client} csrfToken={csrfToken} bootstrap={bootstrap}
+                                 goals={savings.goals} terms={terms.terms} onChanged={refreshSavings} />
+        ) : <p className="muted">{savingsError || termsError ? 'Not available, because the savings data could not load.' : 'Loading…'}</p>}
+      </section>
       <RecurringSection client={client} csrfToken={csrfToken} bootstrap={bootstrap}
                         onChanged={refreshPlanSummary} />
       <LoansSection client={client} csrfToken={csrfToken} bootstrap={bootstrap}

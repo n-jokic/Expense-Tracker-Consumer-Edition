@@ -11,6 +11,7 @@ export function useSectionLinks(ready: boolean) {
   const name = hash.slice(1);
   const focusAtStart = useRef<Element | null>(null);
   const lastName = useRef('');
+  const openedBy = useRef<Element | null>(null);
 
   useEffect(() => { focusAtStart.current = document.activeElement; }, [key]);
 
@@ -22,7 +23,8 @@ export function useSectionLinks(ready: boolean) {
     if (!name) {
       // Back from a section to the page itself: the focus returns to the link.
       if (cameFrom && focused?.id === `${cameFrom}-heading`) {
-        document.querySelector<HTMLElement>(`main a[href$="#${cameFrom}"]`)?.focus();
+        const links = [...document.querySelectorAll<HTMLElement>(`main a[href$="#${cameFrom}"]`)];
+        (links.find((link) => link === openedBy.current) ?? links[0])?.focus();
       }
       return undefined;
     }
@@ -30,6 +32,7 @@ export function useSectionLinks(ready: boolean) {
     // The user went somewhere else, for example to the menu, during the load.
     const moved = focused !== focusAtStart.current && focused !== document.body;
     if (!heading || moved) return undefined;
+    openedBy.current = focusAtStart.current;
     const show = () => heading.scrollIntoView({ block: 'start' });
     heading.tabIndex = -1;
     heading.focus({ preventScroll: true });

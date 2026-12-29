@@ -164,8 +164,7 @@ export function SavingsRecordsSection({ client, csrfToken, bootstrap, goals, ter
   const trashCount = records.trash.length + records.term_trash.length;
 
   return (
-    <section className="panel">
-      <h2>Savings progress</h2>
+    <>
       {question && <ConfirmState question={question} />}
       {(error || message) && (error ? <ErrorState message={error} /> : <p className="state-card" role="status">{message}</p>)}
       <div className="kpi-grid">
@@ -333,6 +332,6 @@ export function SavingsRecordsSection({ client, csrfToken, bootstrap, goals, ter
           ))}
         </details>
       )}
-    </section>
+    </>
   );
 }

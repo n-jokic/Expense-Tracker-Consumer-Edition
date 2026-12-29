@@ -123,7 +123,7 @@ export function RecurringSection({ client, csrfToken, bootstrap, onChanged }: {
 
   return (
     <section className="panel">
-      <h2>Recurring commitments</h2>
+      <h2 id="recurring-heading">Recurring commitments</h2>
       {formOpen ? (
         <form className="state-card activity-form" onSubmit={save}
               aria-label={editing ? 'Edit recurring template' : 'New recurring template'}>

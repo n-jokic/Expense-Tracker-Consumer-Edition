@@ -173,7 +173,7 @@ export function PurchasesSection({ client, csrfToken, bootstrap, onChanged }: {
 
   return (
     <section className="panel">
-      <h2>Planned purchases</h2>
+      <h2 id="purchases-heading">Planned purchases</h2>
       {data && (
         <p className="muted">
           {data.hourly_rate_source === 'none'
