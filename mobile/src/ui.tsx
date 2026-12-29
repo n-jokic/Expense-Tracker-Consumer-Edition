@@ -61,12 +61,12 @@ export function Row({ name, note, value, tone, onPress, children }: {
 }
 
 /** `part` is from 0 to 1. The text next to a bar says the same, so it is hidden from screen readers. */
-export function Bar({ part, over = false }: { part: number; over?: boolean }) {
+export function Bar({ part, over = false, quiet = false }: { part: number; over?: boolean; quiet?: boolean }) {
   const colors = useThemeColors();
   return (
     <View accessibilityElementsHidden importantForAccessibility="no" style={[st.bar, { backgroundColor: colors.border }]}>
       <View style={[st.bar, {
-        width: `${Math.max(0, Math.min(1, part)) * 100}%`, backgroundColor: over ? colors.danger : colors.primary,
+        width: `${Math.max(0, Math.min(1, part)) * 100}%`, backgroundColor: over ? colors.danger : quiet ? colors.muted : colors.primary,
       }]} />
     </View>
   );

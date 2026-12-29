@@ -8,6 +8,7 @@ import {
   AccessibilityInfo, AppState, Keyboard, KeyboardAvoidingView, Platform, ScrollView,
   StyleSheet, Text, TextInput, View,
 } from "react-native";
+import { useLocalSearchParams } from "expo-router";
 import { StatusBar } from "expo-status-bar";
 
 import { useApp } from "./src/AppProvider";
@@ -71,12 +72,24 @@ export default function App() {
   useEffect(() => {
     if (waitingRef.current) void keepDraft({ ...drafts.expense, amountError: undefined, dateError: undefined, saveError: undefined });
   }, [drafts.expense, keepDraft]);
+  // Reads the clock again, because midnight can pass between the last draw and a tap.
+  const showMonth = (month: string) => setMonthCursor(parseDate("today").startsWith(month) ? null : month);
   const showHistory = () => pageRef.current?.scrollTo({ y: historyTop.current, animated: false });
   // The open keyboard takes the lower half of the screen, where the results are.
   useEffect(() => {
     const subscription = Keyboard.addListener("keyboardDidShow", () => { if (searchRef.current?.isFocused()) showHistory(); });
     return () => subscription.remove();
   }, []);
+  // Insights opens one category of one month. `at` is new for each tap. The page follows
+  // the list while the page is drawn again, until the first touch.
+  const link = useLocalSearchParams<{ category?: string; month?: string; at?: string }>();
+  const linkRef = useRef(false);
+  useEffect(() => {
+    if (!link.at || !/^\d{4}-(0[1-9]|1[0-2])$/.test(link.month ?? "")) return;
+    showMonth(link.month!);
+    linkRef.current = true;
+    showHistory();
+  }, [link.at]);
   if (!store || !account) return null;
 
   const bounds = monthBounds(monthCursor ?? "current");
@@ -86,8 +99,6 @@ export default function App() {
   const dateError = expenseDay ? undefined : drafts.expense.dateError;
   const typed = readAmount(draft.amount, mode).amount;
   const conversion = estimateEur(bootstrap, typed ?? 0, currency, today);
-  // Reads the clock again: `today` is from the last draw, and midnight can pass before a tap.
-  const showMonth = (month: string) => setMonthCursor(parseDate("today").startsWith(month) ? null : month);
   const summary = expenseSummary(
     {
       expenses: expenses.map((e) => ({
@@ -232,7 +243,7 @@ export default function App() {
       style={{ flex: 1 }}
       behavior={Platform.OS === "ios" ? "padding" : undefined}
     >
-      <ScrollView ref={pageRef} keyboardShouldPersistTaps="handled" style={{ backgroundColor: colors.background }} contentContainerStyle={st.wrap}>
+      <ScrollView ref={pageRef} onTouchStart={() => { linkRef.current = false; }} keyboardShouldPersistTaps="handled" style={{ backgroundColor: colors.background }} contentContainerStyle={st.wrap}>
         {error && <Text style={{ color: colors.danger }}>{error}</Text>}
         <SyncStatus onlyIfNeeded />
         <CurrencyWarning />
@@ -345,8 +356,11 @@ export default function App() {
             <Button title={`Back to ${monthLabel(saved.from)}`} onPress={() => showMonth(saved.from)} />
           )}
         </Panel>
-        <View onLayout={(event) => { historyTop.current = event.nativeEvent.layout.y; }}>
-          <ExpenseHistoryPanel expenses={expenses} month={shownMonth} searchRef={searchRef}
+        <View onLayout={(event) => {
+          historyTop.current = event.nativeEvent.layout.y;
+          if (linkRef.current) showHistory();
+        }}>
+          <ExpenseHistoryPanel key={link.at} firstCategory={link.category} expenses={expenses} month={shownMonth} searchRef={searchRef}
                                onOpen={(id) => openEditor("expense", id)} onCurrentMonth={() => setMonthCursor(null)} />
         </View>
         {inMonthIncomes.length > 0 && (

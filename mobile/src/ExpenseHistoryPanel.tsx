@@ -13,10 +13,12 @@ import { Button, Panel, Row } from "./ui";
 const PAGE = 50;
 
 /** The stored expenses of the shown month or of all months, with a search that needs no network. */
-export function ExpenseHistoryPanel({ expenses, month, searchRef, onOpen, onCurrentMonth }: {
+export function ExpenseHistoryPanel({ expenses, month, firstCategory = ALL_CATEGORIES, searchRef, onOpen, onCurrentMonth }: {
   expenses: Expense[];
   /** YYYY-MM */
   month: string;
+  /** The category filter at the start. */
+  firstCategory?: string;
   searchRef: Ref<TextInput>;
   onOpen: (id: string) => void;
   onCurrentMonth: () => void;
@@ -24,7 +26,7 @@ export function ExpenseHistoryPanel({ expenses, month, searchRef, onOpen, onCurr
   const colors = useThemeColors();
   const { currency, expenseMoney } = useDisplayMoney();
   const [text, setText] = useState("");
-  const [category, setCategory] = useState(ALL_CATEGORIES);
+  const [category, setCategory] = useState(firstCategory);
   const [allMonths, setAllMonths] = useState(false);
   const [limit, setLimit] = useState(PAGE);
 
