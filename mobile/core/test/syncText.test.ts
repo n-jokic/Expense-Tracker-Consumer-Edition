@@ -69,7 +69,7 @@ test("a queued change is described from the record on the phone, and after a res
   outbox.push("expenses", "gone", deletionFields("2026-12-29T10:00:00Z"));
   outbox.push("loans", "l1", loanDeletionFields("Car", "2026-12-29T10:00:00Z"));
   const restored = Outbox.fromJSON(JSON.parse(JSON.stringify(outbox.toJSON())));
-  assert.deepEqual(restored.toJSON().map((change) => describeChange(change, ledger, displayMoney(null, "2026-12-29").money)), [
+  assert.deepEqual(restored.toJSON().map((change) => describeChange(change, ledger, displayMoney(null, "2026-12-29"))), [
     { text: "Expense €12.50 · Food · Lunch · 2026-12-29", kind: "expense" },
     { text: "Savings move −€20.00 · Trip · 2026-12-28", kind: "savings" },
     { text: "Expense deleted", kind: null },

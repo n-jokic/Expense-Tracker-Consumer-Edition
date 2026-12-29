@@ -1,3 +1,4 @@
+import { originalAmount } from "../core/src/conversion.ts";
 import type { Expense } from "./store";
 
 export const ALL_CATEGORIES = "All categories";
@@ -23,6 +24,12 @@ export function findExpenses(expenses: Expense[], text: string, category: string
   return newestFirst(expenses.filter((row) =>
     (category === ALL_CATEGORIES || (row.category || NO_CATEGORY) === category)
     && [row.description, row.notes, row.category, row.subcategory].some((value) => (value ?? "").toLowerCase().includes(wanted))));
+}
+
+/** The small text below an expense: the day, the category, and the typed amount if the row shows another currency. */
+export function expenseNote(row: Expense, shownCurrency: string): string {
+  const original = row.amount != null && row.currency !== shownCurrency ? originalAmount(row.amount, row.currency) : "";
+  return [day(row), row.description && row.category, original].filter(Boolean).join(" · ");
 }
 
 export const inMonth = (expenses: Expense[], month: string) => expenses.filter((row) => row.createdAt.startsWith(month));

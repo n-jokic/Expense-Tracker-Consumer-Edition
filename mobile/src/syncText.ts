@@ -1,3 +1,4 @@
+import type { DisplayMoney } from "../core/src/displayMoney.ts";
 import type { ChangeInput } from "../core/src/sync.ts";
 import type { Expense, Holding, Income, Loan, SavingsEntry, TermAccount } from "./store.ts";
 
@@ -75,12 +76,12 @@ const NAMES: Record<string, string> = {
 export const tableName = (table: string) => NAMES[table] ?? table;
 
 /** A queued change in words. `kind` is the form that can correct it; a deleted record has none. */
-export function describeChange({ table, id, fields }: ChangeInput, ledger: Ledger, money: (eur: number) => string): { text: string; kind: RecordKind | null } {
-  const line = (kind: RecordKind, eur: number, ...parts: string[]) =>
-    ({ text: [`${tableName(table)} ${money(eur)}`, ...parts.filter(Boolean)].join(" · "), kind });
+export function describeChange({ table, id, fields }: ChangeInput, ledger: Ledger, { money, expenseMoney }: Pick<DisplayMoney, "money" | "expenseMoney">): { text: string; kind: RecordKind | null } {
+  const line = (kind: RecordKind, value: number | string, ...parts: string[]) =>
+    ({ text: [`${tableName(table)} ${typeof value === "string" ? value : money(value)}`, ...parts.filter(Boolean)].join(" · "), kind });
   if (table === "expenses") {
     const row = ledger.expenses.find((x) => x.id === id);
-    if (row) return line("expense", row.amountEur, row.category, row.description, row.createdAt.slice(0, 10));
+    if (row) return line("expense", expenseMoney(row), row.category, row.description, row.createdAt.slice(0, 10));
   } else if (table === "income") {
     const row = ledger.incomes.find((x) => x.id === id);
     if (row) return line("income", row.amountEur, row.source, row.createdAt.slice(0, 10));

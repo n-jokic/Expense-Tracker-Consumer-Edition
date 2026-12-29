@@ -1,11 +1,11 @@
-import { pyRound } from "../core/src/money.ts";
+import { MAX_AMOUNT, pyRound } from "../core/src/money.ts";
 
 export type EntryMode = "expense" | "income" | "savings" | "account" | "loan" | "holding";
 export type EntryDraft = { amount: string; text: string; category: string; amountError?: string; saveError?: string;
   /** The day the user chose (YYYY-MM-DD). Only expenses have it. */
   date?: string; dateError?: string;
   /** Only expenses have these too. Their `text` is the description. */
-  subcategory?: string; notes?: string };
+  subcategory?: string; notes?: string; currency?: string };
 
 const EMPTY: EntryDraft = { amount: "", text: "", category: "" };
 /** The PC refuses a longer description or notes. */
@@ -15,18 +15,19 @@ export const EMPTY_DRAFTS: Record<EntryMode, EntryDraft> = {
   expense: EMPTY, income: EMPTY, savings: EMPTY, account: EMPTY, loan: EMPTY, holding: EMPTY,
 };
 
-/** The amount in euros, rounded to cents, or what the user must change. */
-export function readAmount(text: string, mode: EntryMode): { eur: number; error?: undefined } | { eur?: undefined; error: string } {
+/** The amount in the currency of the form, rounded to cents, or what the user must change. */
+export function readAmount(text: string, mode: EntryMode): { amount: number; error?: undefined } | { amount?: undefined; error: string } {
   if (!text.trim()) return { error: "Enter an amount, for example 12,50." };
   const value = Number(text.replace(",", "."));
   if (!Number.isFinite(value)) {
     return { error: "This is not a valid amount. Use only digits and one comma or point, for example 1234,50." };
   }
-  const eur = pyRound(value, 2);
+  const amount = pyRound(value, 2);
   if (mode === "savings") {
-    return eur === 0 ? { error: "The amount cannot be 0. Enter 12,50 to deposit or -12,50 to withdraw." } : { eur };
+    return amount === 0 ? { error: "The amount cannot be 0. Enter 12,50 to deposit or -12,50 to withdraw." } : { amount };
   }
-  return eur <= 0 ? { error: "Enter an amount of at least 0,01." } : { eur };
+  if (mode === "expense" && amount > MAX_AMOUNT) return { error: `Enter an amount of at most ${MAX_AMOUNT}. The PC does not accept more.` };
+  return amount <= 0 ? { error: "Enter an amount of at least 0,01." } : { amount };
 }
 
 /** The day a new expense gets. In the month of today it is today, unless the user
@@ -46,5 +47,7 @@ export function clearSaved(current: EntryDraft, saved: EntryDraft): EntryDraft {
     notes: current.notes === saved.notes ? undefined : current.notes,
     amountError: current.amountError,
     date: current.date === saved.date ? undefined : current.date,
+    // The next expense is often in the same currency. The form shows it.
+    currency: current.currency,
   };
 }
