@@ -60,3 +60,8 @@ mobile/android/
 mobile/ios/
 # ── ephemeral test tmp leftovers ──────────────────────────────────────────────
 .tmp/
+# ── Local test, build and Python environment folders (repository root only) ───
+/.pytest_cache/
+/.pytest_cache_local/
+/.uv-cache-build/
+/.venv-managed/
