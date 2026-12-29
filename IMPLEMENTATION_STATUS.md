@@ -485,6 +485,13 @@ overall budget, so the phone shows it only for the current month. The spending o
 subcategory is shown only if the phone knows the subcategory of every expense in that
 category and month. Checked in a browser simulation with a real PC sync API, not on a
 phone (NJO-18).
+Since NJO-95 Insights on the phone compares the spending of a chosen month with the
+month before, in total and for each category, offline and without a model. The
+percentage follows the rule of the PC (NJO-84): rounded once, and none when the
+earlier total is not above zero. Without expenses in the month before it says so. A
+tap on a category opens its expenses of that month in Activity. Checked in
+`mobile/core/test/monthComparison.test.ts` and in a browser simulation with a real PC
+sync API, not on a phone (NJO-18).
 
 ### NJO-14: action coverage of the savings page
 
