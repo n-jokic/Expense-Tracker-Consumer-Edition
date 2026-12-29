@@ -188,6 +188,18 @@ button:disabled { opacity: 0.55; cursor: not-allowed; }
 .activity-form .inline-form { align-items: end; }
 .activity-form .inline-form > div { flex: 1; min-width: 0; }
 .activity-form .inline-form input, .activity-form .inline-form select { width: 100%; }
+/* Expense entry: two columns beside the history. From 62rem down, the main
+   fields are one row above the history and the rest is under "More details". */
+.entry-form { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.entry-fields, .entry-extras { display: contents; }
+.entry-form > *, .entry-fields > *, .entry-extras > * { grid-column: 1 / -1; min-width: 0; }
+.entry-form .entry-half { grid-column: auto; }
+.entry-form div > label { display: block; margin-bottom: var(--space-1); }
+.entry-form div > label ~ input, .entry-form div > label ~ select { width: 100%; }
+.entry-form .state-card { margin: 0; padding: var(--space-3); background: var(--field); }
+.entry-form .entry-more { display: none; margin: 0; color: var(--muted); background: transparent; }
+.entry-result { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-3); }
+.entry-result:not(:has(button)):has(p:empty) { position: absolute; }
 .kpi-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(11rem, 1fr)); gap: var(--space-4); margin-top: var(--space-4); }
 .kpi-grid .state-card { margin-top: 0; padding: var(--space-4); }
 .kpi-grid p, .activity-row { margin: 0; }
@@ -239,6 +251,25 @@ th { color: var(--muted); font-weight: 700; }
 .drop-above > td { box-shadow: inset 0 2px 0 var(--accent); }
 .drop-below > td, .drop-below > th { box-shadow: inset 0 -2px 0 var(--accent); }
 @media (max-width: 62rem) { .masonry { columns: 1; } .panel-grid, .split { grid-template-columns: minmax(0, 1fr); } .split-side, .split-main { grid-column: 1; grid-row: auto; } }
+@media (max-width: 62rem) {
+  .activity-split > .split-side { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-3); align-items: start; }
+  .activity-split > .split-side > * { min-width: 0; margin: 0; padding: var(--space-3) var(--space-4); }
+  .activity-split > .split-side > .entry-form, .activity-split > .split-side > [open] { grid-column: 1 / -1; }
+  .entry-form { display: flex; flex-wrap: wrap; align-items: center; max-width: none; }
+  .entry-form > * { flex: 0 0 100%; }
+  .entry-form > h2 { margin: 0; }
+  .entry-fields, .entry-extras { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-2); }
+  .entry-description { flex: 3 1 9rem; }
+  .entry-amount { flex: 0 0 7rem; }
+  .entry-currency { flex: 0 0 5.5rem; }
+  .entry-category { flex: 1 1 8.5rem; }
+  .entry-date { flex: 0 0 9.25rem; }
+  .entry-extras > * { flex: 1 1 12rem; }
+  .entry-form .entry-extras-closed { display: none; }
+  .entry-form > .entry-more { display: block; }
+  .entry-form > .entry-more, .entry-form > .inline-form { flex: none; }
+  .entry-form > .entry-result { flex: 1 0 auto; max-width: 100%; }
+}
 @media (max-width: 40rem) { .travel-grid { grid-template-columns: 1fr; } .activity-row, .activity-edit-form { grid-template-columns: 1fr; flex-wrap: wrap; } .activity-actions { width: 100%; margin-left: 0; } }
 /* Wave 5A-3: import review + receipt scan */
 select { min-height: 2.5rem; padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: 0.5rem; background: var(--field); color: inherit; font: inherit; }

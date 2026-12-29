@@ -148,6 +148,41 @@ describe('LiveActivityPage', () => {
   });
 });
 
+describe('LiveActivityPage feedback', () => {
+  it('keeps Save, its error and Undo in the form, and the Undo of a list change at the list', async () => {
+    const client = pageClient({
+      createExpense: vi.fn()
+        .mockResolvedValueOnce({ ...saved, undo_token: 'undo-2', message: 'Expense added.' })
+        .mockRejectedValueOnce(new Error('network')),
+      undoExpense: vi.fn().mockResolvedValue({ ...saved, message: 'Undone.' }),
+      deleteExpense: vi.fn().mockResolvedValue({ ...saved, undo_token: 'undo-3' }),
+    });
+    const { container } = render(<LiveActivityPage client={client} live csrfToken="csrf-token" />);
+    const element = await screen.findByRole('form', { name: 'Add expense' });
+    const form = within(element);
+    const add = () => {
+      fireEvent.change(form.getByLabelText('Description'), { target: { value: 'Lunch' } });
+      fireEvent.change(form.getByLabelText('Amount (EUR)'), { target: { value: '4.25' } });
+      fireEvent.submit(element);
+    };
+    add();
+    await waitFor(() => expect(form.getByRole('button', { name: 'Undo' })).toBeEnabled());
+    expect(form.getByLabelText('Save result')).toHaveTextContent('Expense added.');
+
+    // After a failure, Undo must not look like the Undo of the failed entry.
+    add();
+    expect(await form.findByText('network')).toBeInTheDocument();
+    expect(form.getByLabelText('Save result')).toBeEmptyDOMElement();
+    fireEvent.click(form.getByRole('button', { name: 'Undo previous change' }));
+    await waitFor(() => expect(form.getByLabelText('Save result')).toHaveTextContent('Undone.'));
+    expect(form.getByLabelText('Description')).toHaveValue('Lunch');
+
+    fireEvent.click(await screen.findByRole('button', { name: 'Delete Coffee' }));
+    await waitFor(() => expect(container.querySelector('.split-main .undo-bar')).not.toBeNull());
+    expect(form.queryByRole('button', { name: /^Undo/ })).toBeNull();
+  });
+});
+
 describe('LiveActivityPage full log form and history', () => {
   async function open(client: ApiClient) {
     render(<LiveActivityPage client={client} live csrfToken="csrf-token" />);

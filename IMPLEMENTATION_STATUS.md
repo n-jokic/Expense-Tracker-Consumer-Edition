@@ -497,6 +497,10 @@ If-Match (428 without it, 409 when stale).
 | Paste an order email and book or discard each item | yes, with a currency per item; legacy books every amount as EUR |
 | Fetch unseen emails from the inbox | yes. An email is marked as read only after each of its items is booked or discarded, or if it has none; legacy marks it at once and can lose it |
 
+In a window of 992 px or less (the default is 960), the main fields are one row
+above the history, and subcategory, notes and the recurring choice are under
+"More details" (NJO-81, `desktop_ui/e2e/activity-compact.e2e.ts`).
+
 ## Accepted slices (pre-incident; work survives in the restored tree)
 
 Wave 0 audit + ledger (0.3/0.4); S1 golden regen; S2 concurrent-seed race fix
