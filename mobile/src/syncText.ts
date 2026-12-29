@@ -75,9 +75,9 @@ const NAMES: Record<string, string> = {
 export const tableName = (table: string) => NAMES[table] ?? table;
 
 /** A queued change in words. `kind` is the form that can correct it; a deleted record has none. */
-export function describeChange({ table, id, fields }: ChangeInput, ledger: Ledger): { text: string; kind: RecordKind | null } {
+export function describeChange({ table, id, fields }: ChangeInput, ledger: Ledger, money: (eur: number) => string): { text: string; kind: RecordKind | null } {
   const line = (kind: RecordKind, eur: number, ...parts: string[]) =>
-    ({ text: [`${tableName(table)} ${eur < 0 ? "−" : ""}€${Math.abs(eur).toFixed(2)}`, ...parts.filter(Boolean)].join(" · "), kind });
+    ({ text: [`${tableName(table)} ${money(eur)}`, ...parts.filter(Boolean)].join(" · "), kind });
   if (table === "expenses") {
     const row = ledger.expenses.find((x) => x.id === id);
     if (row) return line("expense", row.amountEur, row.category, row.description, row.createdAt.slice(0, 10));

@@ -2,12 +2,14 @@ import { ScrollView, StyleSheet, Text, View } from "react-native";
 
 import { useApp } from "../../src/AppProvider";
 import { monthBounds } from "../../core/src/periods.ts";
+import { CurrencyWarning, useDisplayMoney } from "../../src/CurrencyWarning";
 import { useThemeColors } from "../../src/theme";
 import { Bar, Panel } from "../../src/ui";
 
 export default function InsightsScreen() {
   const colors = useThemeColors();
   const { expenses, incomes, savings } = useApp();
+  const { money } = useDisplayMoney();
   const period = monthBounds("current");
   const inPeriod = (value: string) => value.slice(0, 10) >= period.start && value.slice(0, 10) < period.end;
   const categoryTotals = new Map<string, number>();
@@ -21,11 +23,12 @@ export default function InsightsScreen() {
 
   return (
     <ScrollView contentContainerStyle={[styles.page, { backgroundColor: colors.background }]}>
+      <CurrencyWarning />
       <Panel title="Savings rate">
         <Text style={[styles.metric, { color: savingsRate !== null && savingsRate >= 20 ? colors.success : colors.text }]}>
           {savingsRate === null ? "—" : `${savingsRate.toFixed(1)}%`}
         </Text>
-        <Text style={{ color: colors.muted }}>€{saved.toFixed(2)} moved to savings from €{income.toFixed(2)} income.</Text>
+        <Text style={{ color: colors.muted }}>{money(saved)} moved to savings from {money(income)} income.</Text>
       </Panel>
       <Panel title="Spending by category">
         {ranked.length === 0 && <Text style={{ color: colors.muted }}>Log expenses in Activity to see category signals.</Text>}
@@ -33,7 +36,7 @@ export default function InsightsScreen() {
           <View key={category} style={styles.category}>
             <View style={styles.line}>
               <Text style={{ color: colors.text }}>{category}</Text>
-              <Text style={{ color: colors.muted }}>€{amount.toFixed(2)}</Text>
+              <Text style={{ color: colors.muted }}>{money(amount)}</Text>
             </View>
             <Bar part={ranked[0][1] > 0 ? amount / ranked[0][1] : 0} />
           </View>
