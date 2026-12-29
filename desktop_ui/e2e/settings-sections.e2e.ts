@@ -57,6 +57,7 @@ for (const [width, height] of [[1280, 800], [960, 640], [768, 512]]) {
     await page.keyboard.press('Enter');
     await expectOpen(page, 'AI assistant');
     // The keyboard continues inside the section.
+    await expect(page.getByLabel('AI provider')).toBeVisible();
     await page.keyboard.press('Tab');
     await expect(page.getByLabel('AI provider')).toBeFocused();
 
