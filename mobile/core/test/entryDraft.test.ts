@@ -1,0 +1,38 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import { clearSaved, EMPTY_DRAFTS, readAmount, type EntryMode } from "../../src/entryDraft.ts";
+
+const MODES = Object.keys(EMPTY_DRAFTS) as EntryMode[];
+
+test("a blank, zero or invalid amount explains what to change in all six modes", () => {
+  assert.equal(MODES.length, 6);
+  for (const mode of MODES) {
+    assert.match(readAmount("  ", mode).error!, /^Enter an amount/);
+    assert.match(readAmount("0,00", mode).error!, mode === "savings" ? /cannot be 0/ : /at least 0,01/);
+    for (const text of ["abc", "-", "1.234,50", "1,2,3"]) assert.match(readAmount(text, mode).error!, /not a valid amount/);
+    // It would be stored as 0.
+    assert.ok(readAmount("0,001", mode).error);
+  }
+});
+
+test("comma and point decimals are accepted and rounded to cents", () => {
+  for (const mode of MODES) {
+    assert.deepEqual(readAmount("12,50", mode), { eur: 12.5 });
+    assert.deepEqual(readAmount(" 12.505 ", mode), { eur: 12.51 });
+  }
+});
+
+test("only savings accepts a negative amount", () => {
+  for (const mode of MODES) {
+    const result = readAmount("-12,50", mode);
+    if (mode === "savings") assert.deepEqual(result, { eur: -12.5 });
+    else assert.match(result.error!, /at least 0,01/);
+  }
+});
+
+test("a save clears the saved text and keeps text typed after it started", () => {
+  const saved = { amount: "12", note: "Lunch", category: "Food" };
+  assert.deepEqual(clearSaved(saved, saved), { ...EMPTY_DRAFTS.expense, amountError: undefined });
+  assert.deepEqual(clearSaved({ ...saved, note: "Taxi" }, saved), { amount: "", note: "Taxi", category: "", amountError: undefined });
+});
