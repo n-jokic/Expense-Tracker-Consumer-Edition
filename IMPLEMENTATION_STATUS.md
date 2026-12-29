@@ -405,6 +405,10 @@ Since NJO-85 the expense form on the phone shows the day it will save: the local
 day in the current month, and a day that the user must choose in another month.
 Income and savings moves still get the UTC day. Checked in a browser simulation
 with a real PC sync API, not on a phone (NJO-18).
+Since NJO-86 the phone finds expenses in its own ledger, offline: a search in the
+note and category, a category filter, and one month or all months. A tap on an
+expense on Home or Activity opens the edit sheet over that screen. There is no
+currency filter yet. Checked in a browser simulation, not on a phone (NJO-18).
 
 ### NJO-14: action coverage of the savings page
 
