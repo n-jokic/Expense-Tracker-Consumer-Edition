@@ -551,6 +551,12 @@ def _run_desktop(*, supervise: bool = True) -> None:
             listener.close()
         if sync_child is not None:
             _cleanup_children([sync_child])
+        if server is not None:
+            # The last connection to close moves the -wal file into the
+            # database file, so that a copy of the folder is complete.
+            import db
+            if db._engine is not None:
+                db._engine.dispose()
         if previous_cert_dir is None:
             os.environ.pop("EXPENSE_TRACKER_CERT_DIR", None)
         else:
