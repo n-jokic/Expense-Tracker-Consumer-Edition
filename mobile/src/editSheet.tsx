@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { AccessibilityInfo, Alert, KeyboardAvoidingView, Modal, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -20,7 +20,7 @@ import { Button } from "./ui";
  *  screen, so that screen keeps its position and its filters. */
 export function useEditSheet() {
   const colors = useThemeColors();
-  const { store, expenses, incomes, savings, accounts, loans, holdings, refreshLedger, queue, bootstrap, pending } = useApp();
+  const { store, expenses, incomes, savings, accounts, loans, holdings, refreshLedger, saveChange, bootstrap, pending } = useApp();
   const categories = bootstrap?.taxonomy.categories ?? [];
   const [editing, setEditing] = useState<
     { kind: "expense" | "income" | "savings" | "account" | "loan" | "holding"; id: string } | null
@@ -29,6 +29,8 @@ export function useEditSheet() {
   /** The amount as it was when the sheet opened. */
   const [openedAmount, setOpenedAmount] = useState(0);
   const [amountError, setAmountError] = useState<string>();
+  const [saveError, setSaveError] = useState<string>();
+  const savingRef = useRef(false);
   const [editCurrency, setEditCurrency] = useState("EUR");
   const [editLabel, setEditLabel] = useState(""); // category / source / goal
   /** The expense as it was when the sheet opened. A sync can change the stored one. */
@@ -45,6 +47,7 @@ export function useEditSheet() {
       setEditAmount(String(amount));
       setOpenedAmount(amount);
       setAmountError(undefined);
+      setSaveError(undefined);
     };
     if (kind === "expense") {
       const e = expenses.find((x) => x.id === id);
@@ -93,8 +96,23 @@ export function useEditSheet() {
   const newMoney = opened?.amount != null && (newCurrency || typed.amount !== opened.amount);
   const conversion = estimateEur(bootstrap, typed.amount ?? 0, editCurrency, parseDate("today"));
 
+  /** The sheet stays open until the end, so that a failed save cannot look like a good one. */
+  const close = () => { if (!savingRef.current) setEditing(null); };
+  const change = (failed: string, ...entry: Parameters<typeof saveChange>) => {
+    savingRef.current = true;
+    saveChange(...entry).then(() => {
+      setEditing(null);
+      void refreshLedger();
+    }, (e: unknown) => {
+      const text = `${failed} (${e instanceof Error ? e.message : String(e)})`;
+      setSaveError(text);
+      AccessibilityInfo.announceForAccessibility(text);
+    }).finally(() => { savingRef.current = false; });
+  };
+
   const saveEdit = () => {
-    if (!editing || !store) return;
+    if (!editing || !store || savingRef.current) return;
+    setSaveError(undefined);
     const { amount, error } = typed;
     if (amount === undefined) { // the sheet stays open and shows why
       setAmountError(error);
@@ -104,9 +122,12 @@ export function useEditSheet() {
     // An input the user did not touch must keep its exact stored value.
     const amountOr = (old: number) => amount === openedAmount ? old : amount;
     const labelOr = (old: string, fallback: string) => editLabel === old ? old : editLabel.trim() || fallback;
-    const queueEdit = (table: string, id: string, before: Record<string, unknown>, after: Record<string, unknown>) => {
+    const failed = "Not saved, and not sent to the PC. Your change is still here, so you can try again.";
+    const saveFields = (table: string, id: string, before: Record<string, unknown>, after: Record<string, unknown>,
+                        write: Parameters<typeof saveChange>[3]) => {
       const fields = changedFields(table, before, after);
-      if (Object.keys(fields).length) queue(table, id, fields);
+      if (Object.keys(fields).length) change(failed, table, id, fields, write);
+      else setEditing(null);
     };
     if (editing.kind === "expense") {
       const e = expenses.find((x) => x.id === editing.id);
@@ -123,32 +144,27 @@ export function useEditSheet() {
         description: editDescription === opened.description ? e.description : editDescription.trim(),
         notes: editNotes === (opened.notes ?? "") ? e.notes : editNotes.trim(),
       };
-      queueEdit("expenses", e.id, expenseToFields(e), expenseToFields(ue));
-      void store.updateExpense(ue).then(refreshLedger);
+      saveFields("expenses", e.id, expenseToFields(e), expenseToFields(ue), (s) => s.updateExpense(ue));
     } else if (editing.kind === "income") {
       const i = incomes.find((x) => x.id === editing.id);
       if (!i) return;
       const ui = { ...i, amountEur: amountOr(i.amountEur), source: labelOr(i.source, "Income") };
-      queueEdit("income", i.id, incomeToFields(i), incomeToFields(ui));
-      void store.updateIncome(ui).then(refreshLedger);
+      saveFields("income", i.id, incomeToFields(i), incomeToFields(ui), (s) => s.updateIncome(ui));
     } else if (editing.kind === "savings") {
       const s = savings.find((x) => x.id === editing.id);
       if (!s) return;
       const us = { ...s, amountEur: amountOr(s.amountEur), goalName: labelOr(s.goalName, "Goal") };
-      queueEdit("savings", s.id, savingsEntryToFields(s), savingsEntryToFields(us));
-      void store.updateSavings(us).then(refreshLedger);
+      saveFields("savings", s.id, savingsEntryToFields(s), savingsEntryToFields(us), (s) => s.updateSavings(us));
     } else if (editing.kind === "account") {
       const a = accounts.find((x) => x.id === editing.id);
       if (!a) return;
       const ua = { ...a, amountEur: amountOr(a.amountEur), goalName: labelOr(a.goalName, "Deposit") };
-      queueEdit("savings_accounts", a.id, termAccountToFields(a), termAccountToFields(ua));
-      void store.updateAccount(ua).then(refreshLedger);
+      saveFields("savings_accounts", a.id, termAccountToFields(a), termAccountToFields(ua), (s) => s.updateAccount(ua));
     } else if (editing.kind === "loan") {
       const l = loans.find((x) => x.id === editing.id);
       if (!l) return;
       const ul = { ...l, principalEur: amountOr(l.principalEur), name: labelOr(l.name, "Loan") };
-      queueEdit("loans", l.id, loanToFields(l), loanToFields(ul));
-      void store.updateLoan(ul).then(refreshLedger);
+      saveFields("loans", l.id, loanToFields(l), loanToFields(ul), (s) => s.updateLoan(ul));
     } else if (editing.kind === "holding") {
       const h = holdings.find((x) => x.id === editing.id);
       if (!h) return;
@@ -156,37 +172,27 @@ export function useEditSheet() {
         ...h,
         symbol: editLabel.trim().toUpperCase() || "ASSET",
       };
-      queue("holdings", h.id, { symbol: updated.symbol });
-      void store.updateHolding(updated).then(refreshLedger);
+      change(failed, "holdings", h.id, { symbol: updated.symbol }, (s) => s.updateHolding(updated));
     }
-    setEditing(null);
   };
 
   const deleteRow = () => {
-    if (!editing || !store) return;
-    // Every deletion is queued for the PC before the local row is removed.
-    if (editing.kind === "expense" || editing.kind === "income" ||
-        editing.kind === "savings" || editing.kind === "account") {
-      const table = editing.kind === "expense" ? "expenses"
-        : editing.kind === "income" ? "income"
-        : editing.kind === "savings" ? "savings" : "savings_accounts";
-      queue(table, editing.id, deletionFields(new Date().toISOString()));
-    }
-    if (editing.kind === "expense") void store.deleteExpense(editing.id).then(refreshLedger);
-    else if (editing.kind === "income") void store.deleteIncome(editing.id).then(refreshLedger);
-    else if (editing.kind === "savings") void store.deleteSavings(editing.id).then(refreshLedger);
+    if (!editing || !store || savingRef.current) return;
+    setSaveError(undefined);
+    const failed = "Not deleted, and not sent to the PC. You can try again.";
+    const { id } = editing;
+    const now = new Date().toISOString();
+    if (editing.kind === "expense") change(failed, "expenses", id, deletionFields(now), (s) => s.deleteExpense(id));
+    else if (editing.kind === "income") change(failed, "income", id, deletionFields(now), (s) => s.deleteIncome(id));
+    else if (editing.kind === "savings") change(failed, "savings", id, deletionFields(now), (s) => s.deleteSavings(id));
+    else if (editing.kind === "account") change(failed, "savings_accounts", id, deletionFields(now), (s) => s.deleteAccount(id));
     else if (editing.kind === "loan") {
-      const l = loans.find((x) => x.id === editing.id);
-      if (l) queue("loans", l.id, loanDeletionFields(l.name, new Date().toISOString()));
-      void store.deleteLoan(editing.id).then(refreshLedger);
+      const l = loans.find((x) => x.id === id);
+      if (l) change(failed, "loans", id, loanDeletionFields(l.name, now), (s) => s.deleteLoan(id));
+    } else {
+      const h = holdings.find((x) => x.id === id);
+      if (h) change(failed, "holdings", id, holdingDeletionFields(h.symbol, now), (s) => s.deleteHolding(id));
     }
-    else if (editing.kind === "holding") {
-      const h = holdings.find((x) => x.id === editing.id);
-      if (h) queue("holdings", h.id, holdingDeletionFields(h.symbol, new Date().toISOString()));
-      void store.deleteHolding(editing.id).then(refreshLedger);
-    }
-    else void store.deleteAccount(editing.id).then(refreshLedger);
-    setEditing(null);
   };
   const confirmDelete = () => {
     if (!editing) return;
@@ -222,7 +228,7 @@ export function useEditSheet() {
   const labelName = kind === "expense" ? "Expense category" : FORMS[kind].text;
   const editTitle = kind === "savings" ? "savings move" : kind === "account" ? "term account" : kind;
   const editSheet = (
-    <Modal visible={editing !== null} transparent animationType="slide" onRequestClose={() => setEditing(null)}>
+    <Modal visible={editing !== null} transparent animationType="slide" onRequestClose={close}>
       <KeyboardAvoidingView behavior="padding" style={st.sheetWrap}>
         <SafeAreaView edges={["bottom", "left", "right"]} accessibilityViewIsModal style={[st.sheet, { backgroundColor: colors.surface }]}>
           {/* The buttons stay visible when the fields need more space than the screen has. */}
@@ -305,10 +311,11 @@ export function useEditSheet() {
           </ScrollView>
           <View style={[st.footer, { borderTopColor: colors.border }]}>
             {amountError && <Text style={{ color: colors.danger }}>{amountError}</Text>}
+            {saveError && <Text style={{ color: colors.danger }}>{saveError}</Text>}
             <View style={st.actions}>
               <Button title="Delete" kind="danger" onPress={confirmDelete} />
               <View style={st.mainActions}>
-                <Button title="Cancel" onPress={() => setEditing(null)} />
+                <Button title="Cancel" onPress={close} />
                 <Button kind="primary" title="Save" onPress={saveEdit} />
               </View>
             </View>

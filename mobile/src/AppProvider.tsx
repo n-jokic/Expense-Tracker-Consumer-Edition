@@ -4,7 +4,7 @@ import { AppState } from "react-native";
 
 import type { Account, Expense, Holding, Income, LocalStore, Loan, RecurringBill, SavingsEntry, TermAccount } from "./store";
 import { openDevicePersistence } from "./devicePersistence";
-import { saveNewEntry, saveOutbox } from "./entrySave";
+import { saveChange, saveNewEntry, saveOutbox } from "./entrySave";
 import type { TransactionalDatabase } from "./sqliteStore";
 import type { EntryDraft } from "./entryDraft";
 import { makeBootstrapStore, makeDraftStore, makeSyncStateStore, type KV } from "./persist";
@@ -65,9 +65,10 @@ export type AppProviderValue = {
   retryUnlock: () => Promise<boolean>;
   toggleBiometric: (enabled?: boolean) => Promise<boolean>;
   createAccount: (name: string) => Promise<Account | null>;
-  queue: (table: string, id: string, fields: Record<string, unknown>) => Promise<void>;
   /** Stores a new entry and queues it for the PC. Rejects if nothing was saved. */
   saveNew: (table: string, id: string, fields: Record<string, unknown>, write: (store: LocalStore) => Promise<void>) => Promise<void>;
+  /** The same for an edit or a deletion of a stored entry. */
+  saveChange: AppProviderValue["saveNew"];
   /** The expense draft that waits for an exchange rate. It survives a restart. */
   loadDraft: () => Promise<EntryDraft | null>;
   keepDraft: (draft: EntryDraft | null) => Promise<void>;
@@ -205,17 +206,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
     catch (e) { setError(message(e)); return null; }
   }, [store]);
 
-  const queue = useCallback(async (table: string, id: string, fields: Record<string, unknown>) => {
-    if (unlockStateRef.current !== "unlocked") return;
-    setRejected((current) => current.filter((entry) => entry.table !== table || entry.id !== id));
-    try { outboxRef.current.push(table, id, fields, cursorRef.current); setPending(outboxRef.current.toJSON()); if (dbRef.current) await saveOutbox(dbRef.current, outboxRef.current); }
-    catch (e) { setSyncError(message(e)); }
-  }, []);
-
   const saveNew = useCallback<AppProviderValue["saveNew"]>(async (table, id, fields, write) => {
     if (!dbRef.current || unlockStateRef.current !== "unlocked") throw new Error("The app is locked");
     await saveNewEntry(dbRef.current, outboxRef.current, cursorRef.current, table, id, fields, write);
     setPending(outboxRef.current.toJSON());
+  }, []);
+
+  const saveStored = useCallback<AppProviderValue["saveChange"]>(async (table, id, fields, write) => {
+    if (!dbRef.current || unlockStateRef.current !== "unlocked") throw new Error("The app is locked");
+    await saveChange(dbRef.current, outboxRef.current, cursorRef.current, table, id, fields, write);
+    setPending(outboxRef.current.toJSON());
+    setRejected((current) => current.filter((entry) => entry.table !== table || entry.id !== id));
   }, []);
 
   const loadDraft = useCallback(async () => deviceKV ? makeDraftStore(deviceKV).load() : null, [deviceKV]);
@@ -356,9 +357,9 @@ export function AppProvider({ children }: { children: ReactNode }) {
       syncUrl, syncCode, setSyncUrl, setSyncCode, syncToken: exposed ? syncToken : null,
       bootstrap: exposed ? bootstrap : null, syncBusy, lastSyncAt,
       pending: exposed ? pending : [], conflicts: exposed ? conflicts : [], rejected: exposed ? rejected : [], syncError, syncInfo: exposed ? syncInfo : null,
-      pullInfo: exposed ? pullInfo : null, refreshLedger, retryUnlock, toggleBiometric, createAccount, queue, saveNew, loadDraft, keepDraft,
+      pullInfo: exposed ? pullInfo : null, refreshLedger, retryUnlock, toggleBiometric, createAccount, saveNew, saveChange: saveStored, loadDraft, keepDraft,
       pair: pairAction, sync: pull, resolveConflict: resolve,
     };
-  }, [account, accounts, biometricAvailable, biometricEnabled, bootstrap, conflicts, createAccount, error, expenses, holdings, incomes, keepDraft, lastSyncAt, loadDraft, loading, loans, pairAction, pending, pull, pullInfo, queue, recurring, refreshLedger, rejected, resolve, retryUnlock, saveNew, savings, startupError, store, syncBusy, syncCode, syncError, syncInfo, syncToken, syncUrl, toggleBiometric, trips, unlockState]);
+  }, [account, accounts, biometricAvailable, biometricEnabled, bootstrap, conflicts, createAccount, error, expenses, holdings, incomes, keepDraft, lastSyncAt, loadDraft, loading, loans, pairAction, pending, pull, pullInfo, recurring, refreshLedger, rejected, resolve, retryUnlock, saveNew, saveStored, savings, startupError, store, syncBusy, syncCode, syncError, syncInfo, syncToken, syncUrl, toggleBiometric, trips, unlockState]);
   return <AppContext.Provider value={value}>{children}</AppContext.Provider>;
 }
