@@ -481,8 +481,9 @@ require confirmation dialogs. Every change is written to the **audit log**.
   amounts get an "inverted sign convention" checkbox.
 - The **generic** CSV format detects the amount column by common names
   (`Amount`, `Value`, `Debit/Credit`, `Sum/Total`, plus localized ones like
-  `Betrag`, `Iznos`, `Bedrag`), falling back to the last column only for
-  truly unknown schemas.
+  `Betrag`, `Iznos`, `Bedrag`), and combines separate debit and
+  credit columns. It never uses a balance column, and it rejects a file in
+  which it finds no amount column.
 - **Auto-categorisation**: your learned classifier first (see ML section),
   then a keyword map as fallback.
 - A review editor lets you correct categories and untick rows before import;
