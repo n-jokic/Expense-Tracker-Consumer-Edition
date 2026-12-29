@@ -52,7 +52,7 @@ export default function SyncSecurityScreen() {
             <Text style={{ color: colors.muted }}>
               {syncAction(pending.length)}{" "}
               {biometricEnabled
-                ? "With the biometric lock on, the app syncs only when you tap this button."
+                ? "With the biometric lock on, the app syncs only when you tap this button or choose a version."
                 : "The app also does this by itself when you come back to it."}
             </Text>
           </>
@@ -109,11 +109,13 @@ export default function SyncSecurityScreen() {
               <Button
                 title="Keep mine"
                 accessibilityLabel="Keep mine (Device value)"
+                disabled={syncBusy}
                 onPress={() => { void resolveConflict(conflict.id, "device"); }}
               />
               <Button
                 title="Keep PC"
                 accessibilityLabel="Keep PC value"
+                disabled={syncBusy}
                 onPress={() => { void resolveConflict(conflict.id, "server"); }}
               />
             </View>
