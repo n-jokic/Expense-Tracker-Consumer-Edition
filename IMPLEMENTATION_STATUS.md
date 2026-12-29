@@ -502,6 +502,9 @@ Since NJO-110 the edit sheet on the phone has the visible labels and the amount
 rules of the entry form. A wrong amount is not saved, and the sheet stays open and
 says why. An amount that the user did not change keeps its exact stored value.
 Checked in a browser simulation with a real PC sync API, not on a phone (NJO-18).
+Since NJO-112 an edit or a deletion on the phone and its queued change for the PC are
+stored together or not at all. If the save fails, the sheet stays open and says why.
+Checked in a browser simulation with a real PC sync API, not on a phone (NJO-18).
 Since NJO-94 Plan on the phone shows the category budgets of every month that has
 one, read-only and offline, with the budgets of subcategories. It has different
 texts for no pairing, no data yet, a PC app that sends no budgets and an empty
