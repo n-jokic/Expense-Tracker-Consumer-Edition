@@ -68,6 +68,8 @@ class ImportCounts(BaseModel):
     unreadable: int
     # Incoming payments. They are not in `rows` and are not imported.
     incoming: int
+    # PDF rows whose original amount exceeds the per-expense limit.
+    above_amount_limit: int = 0
 
 
 class ImportIncomingTotal(BaseModel):

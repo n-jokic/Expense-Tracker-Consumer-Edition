@@ -740,7 +740,10 @@ export type ImportPreviewRow = {
   /** No exchange rate for the day of the row: amount_eur uses the latest one. */
   latest_rate: boolean;
 };
-export type ImportCounts = { total: number; importable: number; duplicate: number; invalid: number; unreadable: number; incoming: number };
+export type ImportCounts = {
+  total: number; importable: number; duplicate: number; invalid: number; unreadable: number; incoming: number;
+  above_amount_limit?: number;
+};
 export type ImportParseResponse = {
   format: string; statement_currency: string; invert_sign: boolean;
   unknown_currencies: string[]; rows: ImportPreviewRow[]; counts: ImportCounts;

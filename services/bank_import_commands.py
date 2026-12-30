@@ -877,7 +877,10 @@ def _read_csv_dataframe(content: bytes):
 def _parse_statement(user_id: int, filename: str, content: bytes,
                      statement_currency, invert_sign: bool) -> dict:
     """Parse an uploaded statement into the review pipeline. Pure: no writes."""
+    from domain.money import MAX_AMOUNT, SUPPORTED_CURRENCIES
+
     name = str(filename or "").lower()
+    above_amount_limit = 0
     if len(content or b"") > MAX_UPLOAD_BYTES:
         raise ImportTooLarge({
             "code": "IMPORT_TOO_LARGE",
@@ -894,6 +897,9 @@ def _parse_statement(user_id: int, filename: str, content: bytes,
                 "message": "Couldn't find transactions in this PDF. Check the "
                            "statement layout or export a CSV instead.",
                 "details": None})
+        # Sync and expense entry cap the original amount as well as its EUR
+        # value. The EUR limit is checked independently during row preparation.
+        above_amount_limit = int(normalised["amount"].abs().gt(MAX_AMOUNT).sum())
     elif name.endswith((".csv", ".txt")):
         raw = _read_csv_dataframe(content or b"")
         bank_fmt = detect_bank_format(raw)
@@ -920,7 +926,11 @@ def _parse_statement(user_id: int, filename: str, content: bytes,
         expenses_only, incoming = incoming, expenses_only
     expenses_only = expenses_only.assign(amount=expenses_only["amount"].abs())
     incoming = incoming.assign(amount=incoming["amount"].abs())
-    if expenses_only.empty and incoming.empty:
+    if above_amount_limit:
+        # Large debits help identify incoming rows before they are omitted.
+        expenses_only = expenses_only.loc[expenses_only["amount"] <= MAX_AMOUNT]
+        incoming = incoming.loc[incoming["amount"] <= MAX_AMOUNT]
+    if expenses_only.empty and incoming.empty and not above_amount_limit:
         raise ImportFileInvalid({
             "code": "IMPORT_FILE_INVALID",
             "message": "No importable rows found.", "details": None})
@@ -928,7 +938,6 @@ def _parse_statement(user_id: int, filename: str, content: bytes,
     # Statement currency: explicit value wins, else the legacy inference;
     # blanks are filled with it.
     import db as db_module
-    from domain.money import SUPPORTED_CURRENCIES
     settings = db_module.get_settings(int(user_id)) or {}
     default_cur = settings.get("default_currency", "EUR")
     if default_cur not in SUPPORTED_CURRENCIES:
@@ -955,6 +964,7 @@ def _parse_statement(user_id: int, filename: str, content: bytes,
     return {"format": bank_fmt, "frame": expenses_only, "incoming": incoming,
             "statement_currency": stmt_cur, "invert_sign": bool(invert_sign),
             "unreadable": normalised.attrs.get("unreadable", 0),
+            "above_amount_limit": above_amount_limit,
             "settings": settings}
 
 
@@ -1037,7 +1047,8 @@ def preview_bank_import(user_id: int, filename: str, content_bytes: bytes,
             for currency, amount in incoming.groupby("currency")["amount"].sum().items()],
         "counts": {"total": total, "importable": total - invalid - duplicate_count,
                    "duplicate": duplicate_count, "invalid": invalid,
-                   "unreadable": parsed["unreadable"], "incoming": len(incoming)},
+                   "unreadable": parsed["unreadable"], "incoming": len(incoming),
+                   "above_amount_limit": parsed["above_amount_limit"]},
     }
 
 

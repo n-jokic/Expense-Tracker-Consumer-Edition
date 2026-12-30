@@ -10,6 +10,7 @@ app, not in these bare apps).
 from datetime import date
 
 import pandas as pd
+import pymupdf
 import pytest
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient
@@ -362,7 +363,8 @@ def test_parse_counts_the_rows_that_could_not_be_read(keyword_only):
         body = response.json()
         assert [row["amount"] for row in body["rows"]] == [1234.56, 2.0]
         assert body["counts"] == {"total": 2, "importable": 2, "duplicate": 0,
-                                  "invalid": 0, "unreadable": 1, "incoming": 0}
+                                  "invalid": 0, "unreadable": 1, "incoming": 0,
+                                  "above_amount_limit": 0}
     finally:
         db.delete_user_account(user_id)
 
@@ -844,5 +846,116 @@ def test_suggest_endpoint_whitespace_description_gets_service_400():
                 params={"description": "   "})
         assert response.status_code == 400
         assert response.json()["detail"]["code"] == "SUGGEST_DESCRIPTION_REQUIRED"
+    finally:
+        db.delete_user_account(user_id)
+
+
+@pytest.mark.parametrize("at_limit", [False, True])
+def test_parse_pdf_reports_rows_above_native_amount_limit(keyword_only, at_limit):
+    user_id = _user("pdf_amount_limit")
+    try:
+        with pymupdf.open() as document:
+            page = document.new_page()
+            page.insert_text((36, 50), "01.12.2026 FLAT -1.234.567,89")
+            if at_limit:
+                page.insert_text((36, 70), "02.12.2026 REPAIR -1.000.000,00")
+            content = document.tobytes()
+
+        with _client(user_id) as client:
+            response = client.post(
+                "/api/web/v1/activity/import/parse",
+                data={"statement_currency": "RSD"},
+                files={"file": ("statement.pdf", content, "application/pdf")},
+            )
+
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["statement_currency"] == "RSD"
+        assert body["counts"] == {
+            "total": int(at_limit), "importable": int(at_limit), "duplicate": 0,
+            "invalid": 0, "unreadable": 0, "incoming": 0, "above_amount_limit": 1,
+        }
+        assert [row["amount"] for row in body["rows"]] == ([1_000_000] if at_limit else [])
+    finally:
+        db.delete_user_account(user_id)
+
+
+@pytest.mark.parametrize(("merchants", "memo"), [
+    (["FLAT"], False),
+    (["- FLAT"], False),
+    (["FLAT"], True),
+    (["FLAT", "FLAT"], False),
+])
+def test_oversized_only_table_does_not_hide_expenses_in_pdf_text(
+        keyword_only, merchants, memo):
+    user_id = _user("pdf_oversized_table")
+    try:
+        with pymupdf.open() as document:
+            page = document.new_page()
+            bottom = 64 + 24 * len(merchants)
+            for x in (40, 145, 255, 365):
+                page.draw_line((x, 40), (x, bottom))
+            for y in range(40, bottom + 1, 24):
+                page.draw_line((40, y), (365, y))
+            for x, header in zip((45, 150, 260), ("Date", "Description", "Amount")):
+                page.insert_text((x, 55), header)
+            for index, merchant in enumerate(merchants):
+                for x, value in zip((45, 150, 260), ("01.12.2026", merchant, "-1.234.567,89")):
+                    page.insert_text((x, 79 + 24 * index), value)
+            if memo:
+                page.insert_text((40, bottom + 16), "Memo line")
+            page.insert_text((40, bottom + 32), "02.12.2026 SHOP -20,00")
+            page.insert_text((40, bottom + 59), "03.12.2026 MARKET -30,00")
+            content = document.tobytes()
+
+        with _client(user_id) as client:
+            response = client.post(
+                "/api/web/v1/activity/import/parse",
+                files={"file": ("statement.pdf", content, "application/pdf")},
+            )
+
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert [(row["description"], row["amount"]) for row in body["rows"]] == [
+            ("SHOP", 20.0), ("MARKET", 30.0),
+        ]
+        assert body["counts"]["above_amount_limit"] == len(merchants)
+    finally:
+        db.delete_user_account(user_id)
+
+
+@pytest.mark.parametrize("debit_header", [False, True])
+def test_oversized_pdf_debit_still_distinguishes_an_incoming_payment(keyword_only, debit_header):
+    user_id = _user("pdf_oversized_debit")
+    try:
+        with pymupdf.open() as document:
+            page = document.new_page()
+            if debit_header:
+                for x in (40, 145, 255, 365):
+                    page.draw_line((x, 40), (x, 88))
+                for y in (40, 64, 88):
+                    page.draw_line((40, y), (365, y))
+                for x, header, value in zip(
+                        (45, 150, 260), ("Date", "Description", "Debit"),
+                        ("01.12.2026", "FLAT", "1.234.567,89")):
+                    page.insert_text((x, 55), header)
+                    page.insert_text((x, 79), value)
+            else:
+                page.insert_text((36, 50), "01.12.2026 FLAT -1.234.567,89")
+            page.insert_text((40, 120), "02.12.2026 SALARY +30,00")
+            content = document.tobytes()
+
+        with _client(user_id) as client:
+            response = client.post(
+                "/api/web/v1/activity/import/parse",
+                files={"file": ("statement.pdf", content, "application/pdf")},
+            )
+
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["rows"] == []
+        assert body["counts"]["above_amount_limit"] == 1
+        assert body["counts"]["incoming"] == 1
+        assert body["incoming_totals"] == [{"currency": "EUR", "amount": 30.0}]
     finally:
         db.delete_user_account(user_id)

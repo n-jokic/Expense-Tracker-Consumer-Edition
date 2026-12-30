@@ -107,6 +107,44 @@ describe('ImportPage', () => {
     else expect(screen.queryByText(/incoming payment/)).not.toBeInTheDocument();
   });
 
+  it.each([
+    [1, '1 row was left out because the amount limit is 1,000,000 in the statement currency.'],
+    [2, '2 rows were left out because the amount limit is 1,000,000 in the statement currency.'],
+  ])('reports %i PDF rows over the native limit even if no rows remain', async (count, message) => {
+    renderImportPage({
+      bootstrap: vi.fn().mockResolvedValue(bootstrap),
+      parseImport: vi.fn().mockResolvedValue({
+        ...preview, format: 'pdf', statement_currency: 'RSD', rows: [],
+        unknown_currencies: [],
+        counts: { ...preview.counts, total: 0, importable: 0, above_amount_limit: count },
+      }),
+    } as unknown as ApiClient);
+    const file = new File(['%PDF-1.4'], 'statement.pdf', { type: 'application/pdf' });
+    fireEvent.change(await screen.findByLabelText(/Statement file/), { target: { files: [file] } });
+    fireEvent.click(screen.getByRole('button', { name: 'Parse file' }));
+    expect(await screen.findByRole('alert', { name: message })).toBeInTheDocument();
+    expect(screen.getByText('This file has no expenses to import.')).toBeInTheDocument();
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    expect(screen.queryByText(/change Invert amounts/)).not.toBeInTheDocument();
+  });
+
+  it('blocks edits above the original amount limit when reviewing a PDF', async () => {
+    await parsePreview({
+      bootstrap: vi.fn().mockResolvedValue(bootstrap),
+      parseImport: vi.fn().mockResolvedValue({ ...preview, format: 'pdf' }),
+    } as unknown as ApiClient);
+
+    const amount = screen.getByLabelText('Amount for row 1');
+    const button = screen.getByRole('button', { name: 'Import 1 selected row' });
+    fireEvent.change(amount, { target: { value: '1000000.01' } });
+    expect(button).toBeDisabled();
+    expect(screen.getByText('Amount exceeds the 1,000,000 limit.')).toBeInTheDocument();
+
+    fireEvent.change(amount, { target: { value: '1000000' } });
+    expect(button).toBeEnabled();
+    expect(screen.queryByText('Amount exceeds the 1,000,000 limit.')).not.toBeInTheDocument();
+  });
+
   it('shows no table and no import button for a file with only incoming payments', async () => {
     renderImportPage({
       bootstrap: vi.fn().mockResolvedValue(bootstrap),
