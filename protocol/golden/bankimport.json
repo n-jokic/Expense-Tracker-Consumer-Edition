@@ -21,9 +21,9 @@
       "subcategory": "Fuel"
     },
     {
-      "category": "Other",
+      "category": "Transport",
       "description": "bp",
-      "subcategory": "Miscellaneous"
+      "subcategory": "Fuel"
     },
     {
       "category": "Other",
@@ -59,6 +59,156 @@
       "category": "Health",
       "description": "world class fitness",
       "subcategory": "Gym & Fitness"
+    },
+    {
+      "category": "Other",
+      "description": "TAXI BEOGRAD",
+      "subcategory": "Miscellaneous"
+    },
+    {
+      "category": "Other",
+      "description": "CURRENT ACCOUNT FEE",
+      "subcategory": "Miscellaneous"
+    },
+    {
+      "category": "Other",
+      "description": "DIGITAL OCEAN",
+      "subcategory": "Miscellaneous"
+    },
+    {
+      "category": "Other",
+      "description": "LAS VEGAS HOTEL",
+      "subcategory": "Miscellaneous"
+    },
+    {
+      "category": "Other",
+      "description": "WATERSTONES BOOKS",
+      "subcategory": "Miscellaneous"
+    },
+    {
+      "category": "Other",
+      "description": "STEAMBOAT TOUR",
+      "subcategory": "Miscellaneous"
+    },
+    {
+      "category": "Housing & Utilities",
+      "description": "DIGITAL OCEAN DIGI MOBIL",
+      "subcategory": "Internet & Phone"
+    },
+    {
+      "category": "Loans & Debt",
+      "description": "Credit card payment",
+      "subcategory": "Credit Card"
+    },
+    {
+      "category": "Shopping",
+      "description": "H&M 0123",
+      "subcategory": "Clothing & Accessories"
+    },
+    {
+      "category": "Transport",
+      "description": "NIS PETROL 123",
+      "subcategory": "Fuel"
+    },
+    {
+      "category": "Entertainment",
+      "description": "NETFLIX.COM",
+      "subcategory": "Streaming Services"
+    },
+    {
+      "category": "Transport",
+      "description": "UBER*TRIP",
+      "subcategory": "Taxi / Uber"
+    },
+    {
+      "category": "Subscriptions & Software",
+      "description": "GOOGLE_ADS",
+      "subcategory": "Subscriptions & Software"
+    },
+    {
+      "category": "Groceries",
+      "description": "LIDL0183",
+      "subcategory": "Groceries"
+    },
+    {
+      "category": "Transport",
+      "description": "BP#123",
+      "subcategory": "Fuel"
+    },
+    {
+      "category": "Dining Out",
+      "description": "McDonald's",
+      "subcategory": "Restaurants & Takeaway"
+    },
+    {
+      "category": "Dining Out",
+      "description": "MCDONALDS 45",
+      "subcategory": "Restaurants & Takeaway"
+    },
+    {
+      "category": "Dining Out",
+      "description": "GLOVOAPP",
+      "subcategory": "Food Delivery"
+    },
+    {
+      "category": "Entertainment",
+      "description": "STEAMGAMES.COM",
+      "subcategory": "Hobbies"
+    },
+    {
+      "category": "Loans & Debt",
+      "description": "Otplata kredita",
+      "subcategory": "Loan Repayment"
+    },
+    {
+      "category": "Housing & Utilities",
+      "description": "SRBIJAGAS NOVI SAD",
+      "subcategory": "Gas & Heating"
+    },
+    {
+      "category": "Fees & Taxes",
+      "description": "Taxes",
+      "subcategory": "Taxes & Fees"
+    },
+    {
+      "category": "Other",
+      "description": "GAŠA PEKARA",
+      "subcategory": "Miscellaneous"
+    },
+    {
+      "category": "Other",
+      "description": "ČGAS",
+      "subcategory": "Miscellaneous"
+    },
+    {
+      "category": "Other",
+      "description": "GASŽ",
+      "subcategory": "Miscellaneous"
+    },
+    {
+      "category": "Transport",
+      "description": "PETROL ŠABAC",
+      "subcategory": "Fuel"
+    },
+    {
+      "category": "Other",
+      "description": "GAŠ",
+      "subcategory": "Miscellaneous"
+    },
+    {
+      "category": "Housing & Utilities",
+      "description": "ГАС GAS",
+      "subcategory": "Gas & Heating"
+    },
+    {
+      "category": "Other",
+      "description": "ЖGAS",
+      "subcategory": "Miscellaneous"
+    },
+    {
+      "category": "Housing & Utilities",
+      "description": "GAS²",
+      "subcategory": "Gas & Heating"
     }
   ],
   "formats": [
