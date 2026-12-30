@@ -223,3 +223,51 @@ def test_nothing_is_stored_when_the_training_stops_or_the_account_goes(desktop, 
 
     forecasting.train_candidate(desktop.user_id)         # an account without expenses
     assert versions(desktop.user_id) == []
+
+
+def test_a_discarded_version_comes_back_only_after_the_expenses_change(desktop, trained):
+    def status():
+        return desktop.get("/ml/models")["status_line"]
+
+    user_id = desktop.user_id
+    add_expenses(user_id)
+    forecasting.train_candidate(user_id)
+    db.activate_ml_model(user_id, NAME, 1)
+    add_expenses(user_id, 1)
+    forecasting.train_candidate(user_id)
+    active, _ = db.list_ml_models(user_id, NAME)
+    assert db.discard_ml_model_version(user_id, NAME, 2)
+    forecasting.clear_categorizers()                     # the app was started again
+    trained.clear()
+    forecasting.train_candidate(user_id)
+    assert versions(user_id) == [1]
+    assert trained == [12]                               # only the active version is made ready
+    now = db.get_active_ml_model(user_id, NAME)
+    assert (now.version, now.trained_at, now.metrics) == (1, active.trained_at, active.metrics)
+    assert preview_sources(user_id) == ["classifier", "classifier"]
+
+    add_expenses(user_id, 2)
+    forecasting.train_candidate(user_id)
+    assert versions(user_id) == [1, 2]
+    assert db.list_ml_models(user_id, NAME)[1].trained_rows == 18
+    assert db.get_active_ml_model(user_id, NAME).version == 1
+
+    db.deactivate_ml_model(user_id, NAME)                # also without any version left
+    for version in (1, 2):
+        db.discard_ml_model_version(user_id, NAME, version)
+    forecasting.train_candidate(user_id)
+    assert versions(user_id) == []
+    assert "you discarded the model for your current expenses" in status()
+    add_expenses(user_id, 1)
+    assert "no model yet" in status()
+
+
+def test_a_discard_counts_only_for_its_own_user(desktop):
+    with signed_in("desktop_ml_other") as other:
+        for user_id in (desktop.user_id, other.user_id):
+            add_expenses(user_id)
+        forecasting.train_candidate(desktop.user_id)
+        db.discard_ml_model_version(desktop.user_id, NAME, 1)
+        for user_id in (desktop.user_id, other.user_id):
+            forecasting.train_candidate(user_id)
+        assert versions(desktop.user_id) == [] and versions(other.user_id) == [1]

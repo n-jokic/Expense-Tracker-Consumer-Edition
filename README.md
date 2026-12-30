@@ -1085,7 +1085,8 @@ ML tab shows exactly one of these states:
   automatic training run registers a **new candidate**. Until you activate it,
   the active version keeps giving suggestions. **Deactivate** turns suggestions off
   without deleting anything; **Discard** removes one non-active candidate
-  only. Every activate/deactivate/discard is audited.
+  only, and it does not come back until your expenses change. Every
+  activate/deactivate/discard is audited.
 
 ### 4. Monthly spending-pattern clustering (KMeans)
 

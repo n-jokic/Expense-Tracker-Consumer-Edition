@@ -413,7 +413,8 @@ def ml_view(user_id: int) -> dict:
     for item in items:
         by_name.setdefault(item["name"], []).append(item)
 
-    from forecasting import categorizer_doubt, ml_status_line
+    from forecasting import (CATEGORIZER_NAME, _dataset_fingerprint,
+                             categorizer_doubt, ml_status_line)
     groups: list[dict] = []
     active_model_id: int | None = None
     categorizer_active_version: int | None = None
@@ -451,8 +452,11 @@ def ml_view(user_id: int) -> dict:
             "versions": versions,
         })
 
-    status_line = ml_status_line(categorizer_active_version, labelled,
-                                 doubt=categorizer_doubt_text,
-                                 has_candidate="expense_categorizer" in by_name)
+    has_candidate = CATEGORIZER_NAME in by_name
+    status_line = ml_status_line(
+        categorizer_active_version, labelled, doubt=categorizer_doubt_text,
+        has_candidate=has_candidate,
+        discarded=not has_candidate and db_module.is_ml_dataset_discarded(
+            int(user_id), CATEGORIZER_NAME, _dataset_fingerprint(expenses_df)))
     return {"models": groups, "active_model_id": active_model_id,
             "status_line": status_line, "labelled_count": labelled}
