@@ -604,7 +604,7 @@ the Home page: the overall budget, or the category budgets with only their own s
 Since NJO-128 a price change of a regular payment is found from the first payment with the
 new price, in Ask and in the subscription list on Insights, with its date and in the
 currency of the payments. A bill that varies counts only when it changes by more than
-5 times its usual step (`forecasting._last_price_change`, `tests/test_forecasting.py`).
+5 times its usual step (`forecasting._price_changes`, `tests/test_forecasting.py`).
 
 ### NJO-14: action coverage of the savings page
 

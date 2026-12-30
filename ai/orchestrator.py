@@ -274,7 +274,7 @@ def _deterministic_answer(tool: str, result: dict) -> str:
                 old, new = (f"€{row[key]:.2f}" if row["price_currency"] == "EUR"
                             else f"{row[key]:.2f} {row['price_currency']}"
                             for key in ("old_median", "new_median"))
-                changed.append(f"{row['description']} from {old} to {new} since {row['price_changed_on'][:10]}")
+                changed.append(f"{row['description']} from {old} to {new} on {row['price_changed_on'][:10]}")
         varies = "A bill that varies is named only when it changes much more than usual."
         if not changed:
             return (f"No clear price change in {len(rows)} regular payment{'' if len(rows) == 1 else 's'}, "

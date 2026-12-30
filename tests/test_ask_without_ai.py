@@ -284,8 +284,8 @@ def test_price_changes_are_named_and_a_stable_price_is_not_one(user):
     assert "No clear price change in 1 regular payment," in _answer(user, "Subscription price increases")
     _regular(user, "Netflix", [10.0, 10.0, 10.0, 13.0, 13.0, 13.0])
     answer = _answer(user, "Subscription price increases")
-    since = date.today() - timedelta(days=60)
-    assert f"Netflix from €10.00 to €13.00 since {since}" in answer and "Gym" not in answer
+    changed = date.today() - timedelta(days=60)
+    assert f"Netflix from €10.00 to €13.00 on {changed}" in answer and "Gym" not in answer
 
 
 def test_a_price_change_in_the_last_payment_is_named_but_not_a_bill_that_varies(user):
@@ -296,9 +296,11 @@ def test_a_price_change_in_the_last_payment_is_named_but_not_a_bill_that_varies(
         db.add_expense(user, {"date": date.today() - timedelta(days=30 * index), "description": "Github",
                               "amount": amount, "currency": "USD",
                               "amount_eur": amount * (0.8 + index / 20), "category": "Entertainment"})
-    answer = _answer(user, "Subscription price increases")
-    assert f"Netflix from €10.00 to €13.00 since {date.today()}" in answer
-    assert f"Github from 10.00 USD to 12.00 USD since {date.today()}" in answer
+    result = try_deterministic(user, "Subscription price increases")
+    answer = result["answer"]
+    assert result["tool_calls"][0]["result"]["_provenance"]["currency_basis"] == "EUR and USD"
+    assert f"Netflix from €10.00 to €13.00 on {date.today()}" in answer
+    assert f"Github from 10.00 USD to 12.00 USD on {date.today()}" in answer
     assert "Power" not in answer and "last 12 payments" in answer
 
 
