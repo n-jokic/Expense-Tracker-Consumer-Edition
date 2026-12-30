@@ -740,3 +740,16 @@ def test_reference_header_with_the_word_debit_is_not_a_debit_column(header):
             ["01.12.2026", "20981", "LIDL", "-20,00"], ["02.12.2026", "20982", "IDEA", "-35,00"]]
     assert [(r["amount"], r["description"]) for r in parse_table_rows(rows)] == [
         (-20.0, "20981 LIDL"), (-35.0, "20982 IDEA")]
+
+
+@pytest.mark.parametrize("description_header, amount_header", [
+    ("Opis", "Iznos uplate / isplate"),
+    ("Opis uplate", "Iznos"),
+])
+def test_payment_words_inside_generic_headers_preserve_column_roles(
+        description_header, amount_header):
+    rows = [["Datum", description_header, amount_header],
+            ["01.03.2026", "Lidl 1234", "-2.350,00"],
+            ["02.03.2026", "Plata", "90.000,00"]]
+    assert [(r["description"], r["amount"]) for r in parse_table_rows(rows)] == [
+        ("Lidl 1234", -2350.0), ("Plata", 90000.0)]

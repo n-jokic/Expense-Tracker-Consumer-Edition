@@ -10,6 +10,7 @@ app, not in these bare apps).
 from datetime import date
 
 import pandas as pd
+import pymupdf
 import pytest
 from fastapi import FastAPI, HTTPException, Request
 from fastapi.testclient import TestClient
@@ -289,6 +290,75 @@ def test_parse_pdf_via_monkeypatched_extractor(keyword_only, monkeypatch):
         assert empty.json()["detail"]["code"] == "IMPORT_FILE_INVALID"
     finally:
         db.delete_user_account(user_id2)
+
+
+
+@pytest.mark.parametrize("tables, signed_amounts, expenses, incoming", [
+    pytest.param(
+        [[["Datum", "Opis", "Isplata", "Uplata"],
+          ["01.03.2026", "Lidl", "2.350,00", ""],
+          ["02.03.2026", "Plata", "", "90.000,00"]]],
+        [-2350.0, 90000.0], [("Lidl", 2350.0)], 1, id="serbian-debit-and-credit",
+    ),
+    pytest.param(
+        [[["Date", "Description", "Debit", "Credit"],
+          ["02.03.2026", "Salary", "", "90000.00"]]],
+        [90000.0], [], 1, id="incoming-only",
+    ),
+    pytest.param(
+        [[["Datum", "Opis", "Iznos"],
+          ["01.03.2026", "Lidl", "2.350,00"],
+          ["02.03.2026", "Maxi", "1.500,00"]]],
+        [2350.0, 1500.0], [("Lidl", 2350.0), ("Maxi", 1500.0)], 0,
+        id="unsigned-expenses",
+    ),
+    pytest.param(
+        [[["Datum", "Opis", "Iznos"],
+          ["01.03.2026", "Lidl", "2.350,00"]],
+         [["Date", "Description", "Debit", "Credit"],
+          ["02.03.2026", "Salary", "", "90000.00"]]],
+        [2350.0, 90000.0], [("Lidl", 2350.0)], 1, id="mixed-page-directions",
+    ),
+])
+def test_pdf_import_preview_respects_table_direction(
+        tables, signed_amounts, expenses, incoming):
+    from pdf_import import parse_table_rows
+
+    assert [row["amount"] for table in tables
+            for row in parse_table_rows(table)] == signed_amounts
+    with pymupdf.open() as pdf:
+        for table in tables:
+            page = pdf.new_page()
+            right = 40 + 110 * len(table[0])
+            bottom = 40 + 24 * len(table)
+            for x in range(40, right + 1, 110):
+                page.draw_line((x, 40), (x, bottom))
+            for y in range(40, bottom + 1, 24):
+                page.draw_line((40, y), (right, y))
+            for row_index, row in enumerate(table):
+                for column_index, cell in enumerate(row):
+                    page.insert_text((45 + 110 * column_index, 55 + 24 * row_index), cell)
+        pdf_bytes = pdf.tobytes()
+
+    db.init_db()
+    user_id = _user("pdf_direction")
+    try:
+        with _client(user_id) as client:
+            response = client.post(
+                "/api/web/v1/activity/import/parse",
+                files={"file": ("statement.pdf", pdf_bytes, "application/pdf")},
+                data={"statement_currency": "RSD"},
+            )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["format"] == "pdf"
+        assert [(r["description"], r["amount"]) for r in body["rows"]] == expenses
+        assert body["counts"]["total"] == len(expenses)
+        assert body["counts"]["incoming"] == incoming
+        assert body["incoming_totals"] == (
+            [{"currency": "RSD", "amount": 90000.0}] if incoming else [])
+    finally:
+        db.delete_user_account(user_id)
 
 
 def test_parse_rejects_unsupported_type_and_unparseable_file(keyword_only):

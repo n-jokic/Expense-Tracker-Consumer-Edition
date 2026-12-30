@@ -916,8 +916,10 @@ def _parse_statement(user_id: int, filename: str, content: bytes,
     positive = normalised[normalised["amount"] > 0]
     expenses_only, incoming = (positive, negative) if invert_sign else (negative, positive)
     if expenses_only.empty and not sign_known:
-        # A list of expenses without a minus.
-        expenses_only, incoming = incoming, expenses_only
+        # Unsigned expenses can appear alongside explicit PDF credit rows.
+        is_credit = incoming.index.isin(normalised.attrs.get("credit_rows", ()))
+        expenses_only = incoming[~is_credit]
+        incoming = incoming[is_credit]
     expenses_only = expenses_only.assign(amount=expenses_only["amount"].abs())
     incoming = incoming.assign(amount=incoming["amount"].abs())
     if expenses_only.empty and incoming.empty:

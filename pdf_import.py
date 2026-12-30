@@ -376,7 +376,7 @@ def _classify_columns(rows) -> dict:
         header_rows.append(r)
     roles = {}
     for col in range(n_cols):
-        texts = [str(r[col]).strip() for r in header_rows if col < len(r)]
+        texts = [str(r[col] or "").strip() for r in header_rows if col < len(r)]
         joined = " ".join(texts)
         if not joined.strip():
             continue
@@ -384,9 +384,9 @@ def _classify_columns(rows) -> dict:
         money = " ".join(t for t in texts if not _REFERENCE_WORDS.search(t))
         if _BALANCE_WORDS.search(j):
             roles[col] = "balance"
-        elif _DEBIT_WORDS.search(money):
+        elif _DEBIT_WORDS.search(money) or j.strip() in ("isplata", "isplate"):
             roles[col] = "debit"
-        elif _CREDIT_WORDS.search(money):
+        elif _CREDIT_WORDS.search(money) or j.strip() in ("uplata", "uplate"):
             roles[col] = "credit"
         elif _DATE_WORDS.search(j):
             roles[col] = "date"
@@ -616,6 +616,11 @@ def parse_text_lines(text: str, join_spaces: bool = True) -> list[dict]:
 
 def parse_table_rows(rows) -> list[dict]:
     """Extract transactions from raw table rows (lists of cell strings)."""
+    return [row for row, _ in _parse_table_rows(rows)]
+
+
+def _parse_table_rows(rows) -> list[tuple[dict, bool]]:
+    """Return parsed transactions paired with their explicit credit status."""
     out = []
     if not rows:
         return out
@@ -676,11 +681,13 @@ def parse_table_rows(rows) -> list[dict]:
             continue
         # The balance column (if any) is already excluded, so the first remaining
         # amount is the transaction amount — avoids "last amount wins".
-        amount = next(amounts[col] for col in amount_cols if col in amounts)
+        amount_col = next(col for col in amount_cols if col in amounts)
+        amount = amounts[amount_col]
         if amount == 0 or abs(amount) > 1_000_000:
             continue
         desc = " ".join(desc_parts).strip() or "Bank transaction"
-        out.append({"date": d, "description": desc, "amount": amount, "currency": "EUR"})
+        transaction = {"date": d, "description": desc, "amount": amount, "currency": "EUR"}
+        out.append((transaction, roles.get(amount_col) == "credit"))
     return out
 
 
@@ -698,6 +705,8 @@ def extract_transactions_from_pdf(pdf_bytes: bytes) -> pd.DataFrame:
     """Open a PDF with pdfplumber and pull transactions from tables or text.
 
     Returns the normalized DataFrame (date, description, amount, currency).
+    Its credit_rows attribute contains the indices of transactions read from
+    an explicit credit column.
     """
     pages = []  # for each page its table rows, or its text when it has none
     try:
@@ -714,8 +723,8 @@ def extract_transactions_from_pdf(pdf_bytes: bytes) -> pd.DataFrame:
                     tables = _extract_tables(page, settings)
                 except Exception:
                     tables = []
-                for t in tables or []:
-                    rows.extend(parse_table_rows(t))
+                for table in tables or []:
+                    rows.extend(_parse_table_rows(table))
                 if rows:
                     break
             if rows:
@@ -728,9 +737,16 @@ def extract_transactions_from_pdf(pdf_bytes: bytes) -> pd.DataFrame:
                 pages.append(text)
     texts = iter(_join_space_thousands([p for p in pages if isinstance(p, str)]))
     all_rows = []
+    credit_rows = []
     for page in pages:
         if isinstance(page, str):
-            page = parse_text_lines(next(texts), join_spaces=False)
-        all_rows.extend(page)
+            all_rows.extend(parse_text_lines(next(texts), join_spaces=False))
+            continue
+        for transaction, is_credit in page:
+            if is_credit:
+                credit_rows.append(len(all_rows))
+            all_rows.append(transaction)
     df = pd.DataFrame(all_rows, columns=["date", "description", "amount", "currency"])
-    return df.dropna(subset=["date", "amount"])
+    clean = df.dropna(subset=["date", "amount"])
+    clean.attrs["credit_rows"] = tuple(credit_rows)
+    return clean
