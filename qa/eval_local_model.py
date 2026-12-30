@@ -29,6 +29,8 @@ def main() -> None:
     parser.add_argument("model", help="path of the GGUF file")
     parser.add_argument("--context", type=int, default=None, help="context size in tokens")
     parser.add_argument("--gpu-layers", type=int, default=-1)
+    parser.add_argument("--free", action="store_true",
+                        help="free text at temperature 0.7, as before NJO-144 (use --context 2048)")
     parser.add_argument("--answers", type=Path, help="save every answer to this JSON file")
     options = parser.parse_args()
 
@@ -43,7 +45,8 @@ def main() -> None:
     started = perf_counter()
     for case in cases:
         result = provider.generate(GenerationRequest(
-            system=system, max_tokens=256, wants_json=True,
+            system=system, max_tokens=256, wants_json=not options.free,
+            json_grammar=prompts.planner_grammar(offer_changes=True),
             user=prompts.planner_user_prompt(case["question"], date.today(), offer_changes=True)))
         text = result.text or ""
         call = parse_local_tool_json(text)
