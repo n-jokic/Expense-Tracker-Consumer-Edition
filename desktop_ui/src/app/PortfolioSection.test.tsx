@@ -51,13 +51,26 @@ describe('PortfolioSection', () => {
     expect(screen.getByText('Market value').parentElement).toHaveTextContent('€1,660.00');
     expect(screen.getByRole('img', { name: 'Allocation: VWCE 78.3%, AAPL 21.7%' })).toBeInTheDocument();
     expect(screen.getByRole('img', { name: 'Value over time: Portfolio €1,660.00 on 2026-09-04' })).toBeInTheDocument();
-    expect(screen.getByText('Some days are estimated from the quantity of today.')).toBeInTheDocument();
+    expect(screen.getByText('Some days are estimated with the exchange rate of today.')).toBeInTheDocument();
   });
 
   it('shows a zero gain without a sign', async () => {
     await open({ holdings: [holding({ cost_eur: 1300 })] });
     const row = within(screen.getByRole('table', { name: 'Portfolio holdings' })).getByRole('row', { name: /VWCE/ });
     expect(within(row).getByText('€0.00')).toBeInTheDocument();
+  });
+
+  it('says which price is missing and shows that holding at its cost', async () => {
+    await open({ holdings: [holding(), { ...apple, last_price: 0, value_eur: 400 }] });
+    const row = within(screen.getByRole('table', { name: 'Portfolio holdings' })).getByRole('row', { name: /AAPL/ });
+    expect(row).toHaveTextContent('No price€400.00€400.00 at cost€0.00');
+    expect(screen.getByText('Market value').parentElement).toHaveTextContent('€1,700.00');
+    expect(screen.getByText(/^No price yet: AAPL\. The totals use the cost\./)).toBeInTheDocument();
+  });
+
+  it('keeps the value history after all holdings are sold', async () => {
+    await open({ holdings: [], value_history: [{ date: '2026-09-04', value_eur: 1660 }, { date: '2026-09-05', value_eur: 0 }] });
+    expect(screen.getByRole('img', { name: /^Value over time: / })).toBeInTheDocument();
   });
 
   it('records a buy and clears the form', async () => {

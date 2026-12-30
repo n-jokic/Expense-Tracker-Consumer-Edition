@@ -634,7 +634,7 @@ If-Match.
 | Import a generic or IBKR file: preview, template, all or nothing | yes. The template download in the packaged app is not checked yet |
 | Refresh prices | yes, on request and once a day at sign-in. A refresh on request saves the quotes together and names the symbols without a quote. Tests use fake quotes; the live price services were not reached |
 | Totals, gain in EUR and %, open lots, trade list | yes |
-| Charts: allocation, value over time | yes. A symbol that is removed and bought again starts a new history |
+| Charts: allocation, value over time | yes. A symbol that is removed and bought again starts a new history. A day without a price uses the last known price and the quantity of that day. A sold holding stays in the history until its sale day, a removed one does not. A holding without any price counts at its cost in the totals, and the page names it (NJO-134) |
 | Values in the display currency | yes, see "NJO-59: display currency" |
 
 ### NJO-59: display currency

@@ -75,8 +75,10 @@ def _holding_value_eur(row: Any, rates: dict[str, float]) -> float:
     """quantity * last_price-in-EUR — the legacy portfolio Value column."""
     currency = str(row.get("currency") or "EUR")
     price = _number(row.get("last_price"))
+    if price <= 0:  # no price yet: the cost, as in finance.portfolio_metrics
+        return _number(row.get("cost_eur"))
     price_eur = price
-    if currency != "EUR" and price > 0:
+    if currency != "EUR":
         rate = rates.get(currency, 1.0) or 1.0
         price_eur = price / rate
     return _number(row.get("quantity")) * price_eur

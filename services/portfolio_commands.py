@@ -15,8 +15,8 @@ Locked financial-model decisions implemented here:
   basis - which makes the canonical invariant move unallocated by EXACTLY
   proceeds - tax (Accept criterion), positive on gains, negative on losses.
 * Tax = max(0, realized gain) * rate: losses clamp the tax to zero.
-* Residual quantity below 1e-6 after a sell deletes the holding (and its
-  price history and lots); snapshots stay in audit history.
+* Residual quantity below 1e-6 after a sell deletes the holding and its
+  lots; its price snapshots stay for the value history.
 * Unrealized accrual booking is opt-in and deduped per (user, symbol, year)
   via the income settlement_ref.
 """
@@ -257,8 +257,8 @@ def sell_holding_units(user_id: int, holding_id: str, qty: float,
     itself passes a unique ``reference``.
     """
     import db as _db
-    from db import (Holding, HoldingLot, HoldingPrice, Income,
-                    PortfolioTransaction, log_audit)
+    from db import (Holding, HoldingLot, Income, PortfolioTransaction,
+                    log_audit)
 
     qty = round(_finite_amount(qty, "Quantity"), 8)
     price = _finite_amount(price_per_unit, "Price")
@@ -370,8 +370,6 @@ def sell_holding_units(user_id: int, holding_id: str, qty: float,
 
         new_qty = round(held - qty, 8)
         if new_qty <= LOT_EPS:
-            s.query(HoldingPrice).filter(
-                HoldingPrice.holding_id == str(holding_id)).delete()
             s.query(HoldingLot).filter(
                 HoldingLot.holding_id == str(holding_id)).delete()
             log_audit(s, user_id, "DELETE", "holdings", str(holding_id),

@@ -105,6 +105,18 @@ export function PortfolioSection({ client, csrfToken, onChanged }: {
   const priced = holdings.filter((holding) => holding.value_eur > 0)
     .map((holding) => ({ label: holding.symbol, value: holding.value_eur }));
   const currencies = withCurrent(Object.keys(bootstrap?.rates ?? {}).sort(), buy.currency);
+  const unpriced = holdings.filter((holding) => holding.last_price <= 0).map((holding) => holding.symbol);
+  const history = (
+    <section>
+      <h3>Value over time</h3>
+      {portfolio.value_history.length === 0 ? <EmptyState message="Each price refresh adds one point per day." />
+        : <DateLineChart ariaLabel="Value over time" series={[{
+          label: 'Portfolio',
+          points: portfolio.value_history.map((point) => ({ date: point.date, value: point.value_eur })),
+        }]} />}
+      {portfolio.history_estimated && <p className="muted">Some days are estimated with the exchange rate of today.</p>}
+    </section>
+  );
   // A new file, format or account makes the preview out of date.
   const importInput = (change: () => void) => { change(); setPreview(null); setPreviewError(null); };
 
@@ -113,7 +125,12 @@ export function PortfolioSection({ client, csrfToken, onChanged }: {
       <h2>Portfolio</h2>
       {question && <ConfirmState question={question} />}
       {(error || message) && (error ? <ErrorState message={error} /> : <p className="state-card" role="status">{message}</p>)}
-      {holdings.length === 0 ? <EmptyState message="No portfolio holdings yet." /> : (
+      {holdings.length === 0 ? (
+        <>
+          <EmptyState message={trades.length > 0 ? 'No open holdings.' : 'No portfolio holdings yet.'} />
+          {portfolio.value_history.length > 0 && history}
+        </>
+      ) : (
         <>
           <div className="kpi-grid">
             <section className="state-card"><p className="muted">Market value</p><strong className="kpi-value">{fromEur(value)}</strong></section>
@@ -125,21 +142,18 @@ export function PortfolioSection({ client, csrfToken, onChanged }: {
                     onClick={() => csrfToken && void run('refresh', (key) => client.refreshPrices(csrfToken, key))}>Refresh prices</button>
             <span className="muted">{` Last price: ${priceDates.join(', ') || 'never'}`}</span>
           </p>
+          {unpriced.length > 0 && (
+            <p className="muted">
+              {`No price yet: ${unpriced.join(', ')}. The totals use the cost. The value over time starts with the first price.`}
+            </p>
+          )}
           <div className="charts-grid">
             <section>
               <h3>Allocation</h3>
               {priced.length === 0 ? <EmptyState message="No prices yet. Refresh the prices." />
                 : <DonutChart slices={priced} ariaLabel={`Allocation: ${priced.map((slice) => `${slice.label} ${((slice.value / value) * 100).toFixed(1)}%`).join(', ')}`} />}
             </section>
-            <section>
-              <h3>Value over time</h3>
-              {portfolio.value_history.length === 0 ? <EmptyState message="Each price refresh adds one point per day." />
-                : <DateLineChart ariaLabel="Value over time" series={[{
-                  label: 'Portfolio',
-                  points: portfolio.value_history.map((point) => ({ date: point.date, value: point.value_eur })),
-                }]} />}
-              {portfolio.history_estimated && <p className="muted">Some days are estimated from the quantity of today.</p>}
-            </section>
+            {history}
           </div>
           <div className="table-scroll">
             <table aria-label="Portfolio holdings" className="import-table">
@@ -160,9 +174,9 @@ export function PortfolioSection({ client, csrfToken, onChanged }: {
                         <td>{holding.symbol}</td>
                         <td>{holding.name}</td>
                         <td>{holding.quantity}</td>
-                        <td>{holding.last_price} {holding.currency}{holding.last_price_date && <small className="muted">{` · ${holding.last_price_date}`}</small>}</td>
+                        <td>{holding.last_price > 0 ? `${holding.last_price} ${holding.currency}` : 'No price'}{holding.last_price_date && <small className="muted">{` · ${holding.last_price_date}`}</small>}</td>
                         <td>{fromEur(holding.cost_eur)}</td>
-                        <td>{fromEur(holding.value_eur)}</td>
+                        <td>{fromEur(holding.value_eur)}{holding.last_price <= 0 && <small className="muted"> at cost</small>}</td>
                         <td><span>{signed(gain)}</span>{holding.cost_eur > 0 && <small className="muted">{` ${((gain / holding.cost_eur) * 100).toFixed(1)}%`}</small>}</td>
                         <td>
                           <button type="button" disabled={busy} aria-label={`Sell ${holding.symbol}`} onClick={() => {
