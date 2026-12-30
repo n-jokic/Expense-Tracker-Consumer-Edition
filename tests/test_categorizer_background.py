@@ -226,9 +226,6 @@ def test_nothing_is_stored_when_the_training_stops_or_the_account_goes(desktop, 
 
 
 def test_a_discarded_version_comes_back_only_after_the_expenses_change(desktop, trained):
-    def status():
-        return desktop.get("/ml/models")["status_line"]
-
     user_id = desktop.user_id
     add_expenses(user_id)
     forecasting.train_candidate(user_id)
@@ -236,11 +233,18 @@ def test_a_discarded_version_comes_back_only_after_the_expenses_change(desktop, 
     add_expenses(user_id, 1)
     forecasting.train_candidate(user_id)
     active, _ = db.list_ml_models(user_id, NAME)
-    assert db.discard_ml_model_version(user_id, NAME, 2)
+    group, = desktop.get("/ml/models")["models"]
+    candidate = group["candidate"]
+    assert group["active_stale"] and candidate["version"] == 2
+    response = desktop.post(f"/ml/models/{candidate['id']}/discard", {},
+                            rev=str(candidate["revision"]), key="discard-2")
+    assert response.status_code == 200, response.text
     forecasting.clear_categorizers()                     # the app was started again
     trained.clear()
     forecasting.train_candidate(user_id)
     assert versions(user_id) == [1]
+    group, = desktop.get("/ml/models")["models"]
+    assert group["active_stale"] and group["candidate"] is None
     assert trained == [12]                               # only the active version is made ready
     now = db.get_active_ml_model(user_id, NAME)
     assert (now.version, now.trained_at, now.metrics) == (1, active.trained_at, active.metrics)
@@ -257,9 +261,9 @@ def test_a_discarded_version_comes_back_only_after_the_expenses_change(desktop, 
         db.discard_ml_model_version(user_id, NAME, version)
     forecasting.train_candidate(user_id)
     assert versions(user_id) == []
-    assert "you discarded the model for your current expenses" in status()
+    assert "you discarded the model for your current expenses" in desktop.get("/ml/models")["status_line"]
     add_expenses(user_id, 1)
-    assert "no model yet" in status()
+    assert "no model yet" in desktop.get("/ml/models")["status_line"]
 
 
 def test_a_discard_counts_only_for_its_own_user(desktop):

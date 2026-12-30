@@ -1070,7 +1070,8 @@ def ml_status_line(active_version: int | None, labelled_count: int,
         return f"Keyword rules only — the newest candidate is {doubt}."
     if discarded:
         return ("Keyword rules only — you discarded the model for your current "
-                "expenses. The app trains a new one after they change.")
+                "expenses. The app trains a new one after you add or delete an "
+                "expense or change a description or category.")
     if not has_candidate:
         return ("Keyword rules only — no model yet. The app trains one in the "
                 "background, soon after it starts and then every hour, when "

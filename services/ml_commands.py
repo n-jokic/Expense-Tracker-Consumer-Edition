@@ -393,8 +393,8 @@ def ml_view(user_id: int) -> dict:
     Mirrors app_pages/settings.py tab_ml: versions grouped per name
     (oldest→newest), the ACTIVE row, the CANDIDATE (the newest version when
     it differs from the active one), the tab's verbatim candidate-status
-    strings, the stale-badge condition (active fingerprint ≠ newest
-    fingerprint) and the labelled-expense count (#23) feeding
+    strings, the stale-badge condition (active fingerprint ≠ fingerprint of
+    the expenses now, because the newest version can be discarded, NJO-162) and the labelled-expense count (#23) feeding
     forecasting.ml_status_line for the expense_categorizer — the same pure
     composition the tab renders."""
     import db as db_module
@@ -415,6 +415,7 @@ def ml_view(user_id: int) -> dict:
 
     from forecasting import (CATEGORIZER_NAME, _dataset_fingerprint,
                              categorizer_doubt, ml_status_line)
+    fingerprint = _dataset_fingerprint(expenses_df)
     groups: list[dict] = []
     active_model_id: int | None = None
     categorizer_active_version: int | None = None
@@ -446,7 +447,8 @@ def ml_view(user_id: int) -> dict:
             # tab_ml ACTIVE badge condition: the data changed since training
             "active_stale": (active is not None
                              and active["dataset_fingerprint"]
-                             != newest["dataset_fingerprint"]),
+                             != (fingerprint if name == CATEGORIZER_NAME
+                                 else newest["dataset_fingerprint"])),
             "candidate": candidate,
             "candidate_status": candidate_status,
             "versions": versions,
@@ -457,6 +459,6 @@ def ml_view(user_id: int) -> dict:
         categorizer_active_version, labelled, doubt=categorizer_doubt_text,
         has_candidate=has_candidate,
         discarded=not has_candidate and db_module.is_ml_dataset_discarded(
-            int(user_id), CATEGORIZER_NAME, _dataset_fingerprint(expenses_df)))
+            int(user_id), CATEGORIZER_NAME, fingerprint))
     return {"models": groups, "active_model_id": active_model_id,
             "status_line": status_line, "labelled_count": labelled}
