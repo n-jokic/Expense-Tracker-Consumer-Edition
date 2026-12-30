@@ -119,6 +119,7 @@ Covers English, Serbian (Latin), Macedonian (Cyrillic), German. Roles assigned p
 * **Parenthesised negatives** `(45.00)` → `-45.00`.
 * **Trailing minus** `45.00-` → `-45.00` (accounting style).
 * Strips currency symbols **and codes** (`EUR`, `RSD`, `USD`, …) from either end (`_CURRENCY_SYMBOLS` + `_CURRENCY_CODE_STRIP_RE`) so headerless cells like `"1.234,56 EUR"` are recognised; iterative strip handles both orders.
+* **Space for thousands** in a table cell (`_CELL_SPACE_THOUSANDS_RE`, NJO-149): `-2 350,40` → -2350.40, also with no-break spaces or a line break inside the number. A cell holds one number, so the rule for text lines in §4.6 is not needed. Without a header for the column, a whole number needs a sign in front (`-2 350`), because `123 456` can be a reference number. The space in `- 20,00` is removed too, so the minus is kept.
 * **Date guard**: full ISO match or `_parse_date_token(m.group(0)) is not None` → not an amount (prevents `2025-01-02` → 2025).
 * Core numeric: same locale logic as CSV — both separators → last is decimal; single-dot with all trailing groups len 3 → thousands; single-comma likewise.
 
