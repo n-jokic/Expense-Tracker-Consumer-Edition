@@ -96,9 +96,11 @@ def planner_grammar(offer_changes: bool = False) -> str:
         if arguments:
             rule = name.replace("_", "-") + "-argument"
             call += rf'({rule} (ws "," ws {rule}){{0,{len(arguments) - 1}}})? ws '
+            values = {argument: _ARGUMENT_RULES.get(argument, "text") for argument in arguments}
+            # null leaves an optional argument out, as "category": null for all.
+            values.update({argument: f'({values[argument]} | "null")' for argument in spec["optional"]})
             rules.append(f"{rule} ::= " + " | ".join(
-                rf'"\"{argument}\"" ws ":" ws {_ARGUMENT_RULES.get(argument, "text")}'
-                for argument in arguments))
+                rf'"\"{argument}\"" ws ":" ws {value}' for argument, value in values.items()))
         calls.append(call + '"}"')
     return "\n".join([r'root ::= "{" ws "\"tool\"" ws ":" ws (' + " | ".join(calls) + ') ws "}"',
                       *rules]) + _VALUE_RULES

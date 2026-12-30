@@ -129,7 +129,8 @@ def _call(tool, **arguments):
     _call("compare_periods", category="Dining Out", start_a="2025-04-01", end_a="2025-07-01",
           start_b="2024-04-01", end_b="2024-07-01"),
     _call("add_expense", amount=500, currency="RSD", description="hleb \"beli\"", date="2026-12-29",
-          category="Groceries"),
+          category="Groceries", subcategory="Bakery", notes=""),
+    _call("aggregate_spending", year=2026, month=12, category=None),
     _call("update_expense", ref="E2", date="2026-12-29", category="Намирнице"),
     _call("loan_scenario", principal_eur=10000.5), _call("aggregate_spending"),
     _call("add_expense", notes="x" * 500),
@@ -141,7 +142,7 @@ def test_the_grammar_accepts_each_good_answer(answer):
 
 @pytest.mark.parametrize("answer", [
     "I would use budget_status.", '{"tool": "budget_status"}', '{"tool": "drop_table", "arguments": {}}',
-    _call("budget_status", year="2026"), _call("budget_status", months=2),
+    _call("budget_status", year="2026"), _call("budget_status", year=None), _call("budget_status", months=2),
     _call("budget_status", year=2026, month=1, day=1), '{"tool": "budget_status", "arguments": {"year": 007}}',
     _call("budget_runway", period_start="December"), _call("search_transactions", query="x" * 201),
     '{"tool": "search_transactions", "arguments": {"query": "two\nlines"}}',  # not valid JSON
