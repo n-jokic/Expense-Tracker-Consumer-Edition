@@ -54,7 +54,8 @@ _OTHER_THOUSANDS_RE = re.compile(
 _CURRENCY_SYMBOLS = "€$£¥₣₹₽₺₴₩₪₫₱₦﷼\u20ac\u20bd\u20a4\u20b9\u20ba"
 # Currency codes optionally appended/prepended to amounts (e.g. "1.234,56 EUR", "RSD 123").
 _CURRENCY_CODES_RE = re.compile(r"^(?:EUR|RSD|USD|GBP|CHF|HRK|BAM|HUF|RON|BGN|PLN|CZK)\b|\b(?:EUR|RSD|USD|GBP|CHF|HRK|BAM|HUF|RON|BGN|PLN|CZK)$", re.IGNORECASE)
-_CURRENCY_CODE_STRIP_RE = re.compile(r"^\s*(?:EUR|RSD|USD|GBP|CHF|HRK|BAM|HUF|RON|BGN|PLN|CZK)\s+|\s+(?:EUR|RSD|USD|GBP|CHF|HRK|BAM|HUF|RON|BGN|PLN|CZK)\s*$", re.IGNORECASE)
+# A code can also touch a bracket or a minus: "20,00-RSD", "RSD(20,00)".
+_CURRENCY_CODE_STRIP_RE = re.compile(r"^\s*(?:EUR|RSD|USD|GBP|CHF|HRK|BAM|HUF|RON|BGN|PLN|CZK)(?:\s+|(?=\())|(?:\s+|(?<=[-)]))(?:EUR|RSD|USD|GBP|CHF|HRK|BAM|HUF|RON|BGN|PLN|CZK)\s*$", re.IGNORECASE)
 
 # --- Column-role vocabulary --------------------------------------------------
 _BALANCE_WORDS = re.compile(
@@ -204,6 +205,32 @@ def _parse_amount_core(raw: str):
         return None
 
 
+def _strip_sign_and_currency(s: str) -> tuple[float, str]:
+    """Take brackets, a minus at the end and the currency off a number.
+
+    Returns (-1.0 or 1.0, the rest). They are removed in any order, so that
+    "20,00- RSD" and "RSD (20,00)" keep their minus (NJO-152). A sign in front
+    stays in the rest."""
+    # Normalise typographic minus and non-breaking spaces.
+    s = s.replace("\u2212", "-").replace("\u2013", "-").replace("\u2014", "-")
+    s = s.replace("\u00a0", " ").strip()
+    sign = 1.0
+    prev = None
+    while prev != s:
+        prev = s
+        s = _CURRENCY_CODE_STRIP_RE.sub("", s).strip()
+        s = s.strip(_CURRENCY_SYMBOLS + " \t")
+        # Parenthesised negative: (45.00) -> -45.00.
+        if s.startswith("(") and s.endswith(")"):
+            sign *= -1.0
+            s = s[1:-1].strip()
+        # Trailing minus (accounting style): 45.00- -> -45.00.
+        if s.endswith("-"):
+            sign *= -1.0
+            s = s[:-1].strip()
+    return sign, s
+
+
 def _parse_amount_token(tok: str) -> float | None:
     """Parse one amount token to a float, or None.
 
@@ -217,24 +244,7 @@ def _parse_amount_token(tok: str) -> float | None:
     s = str(tok).strip()
     if not s:
         return None
-    # Normalise typographic minus and non-breaking spaces.
-    s = s.replace("\u2212", "-").replace("\u2013", "-").replace("\u2014", "-")
-    s = s.replace("\u00a0", " ").strip()
-    sign = 1.0
-    # Parenthesised negative: (45.00) -> -45.00.
-    if s.startswith("(") and s.endswith(")"):
-        sign = -1.0
-        s = s[1:-1].strip()
-    # Trailing minus (accounting style): 45.00- -> -45.00.
-    if s.endswith("-"):
-        sign *= -1.0
-        s = s[:-1].strip()
-    # Strip currency codes (EUR/RSD/...) then symbols from either end.
-    s = _CURRENCY_CODE_STRIP_RE.sub("", s).strip()
-    s = s.strip(_CURRENCY_SYMBOLS + " \t")
-    # Codes may appear after stripping symbols (e.g. "1,234.56 EUR" -> strip symbol then code)
-    s = _CURRENCY_CODE_STRIP_RE.sub("", s).strip()
-    s = s.strip(_CURRENCY_SYMBOLS + " \t")
+    sign, s = _strip_sign_and_currency(s)
     # A whole ISO date (e.g. "2025-01-02") is not an amount, even though its
     # year part matches the number pattern.
     if _DATE_ISO_RE.fullmatch(s):
@@ -266,21 +276,7 @@ def _is_pure_amount_cell(cell: str) -> bool:
 
     With a space for thousands, decimals or a sign in front are needed: "2 350,40"
     is an amount, "123 456" can be a reference number."""
-    s = str(cell or "").strip().replace("\u2212", "-").replace("\u00a0", " ")
-    if not s:
-        return False
-    if s.startswith("(") and s.endswith(")"):
-        s = s[1:-1].strip()
-    if s.endswith("-"):
-        s = s[:-1].strip()
-    # Strip currency codes and symbols iteratively (either end, either order).
-    prev = None
-    while prev != s:
-        prev = s
-        s = _CURRENCY_CODE_STRIP_RE.sub("", s).strip()
-        s = s.strip(_CURRENCY_SYMBOLS + " \t")
-        s = _CURRENCY_CODE_STRIP_RE.sub("", s).strip()
-        s = s.strip(_CURRENCY_SYMBOLS + " \t")
+    _, s = _strip_sign_and_currency(str(cell or ""))
     if not s or _DATE_ISO_RE.fullmatch(s):
         return False
     if _parse_date_token(s) is not None:
@@ -385,39 +381,54 @@ def _classify_columns(rows) -> dict:
     return roles
 
 
-def _detect_balance_column(rows):
-    """Headerless heuristic: return the index of the rightmost numeric column
-    that appears on nearly every dated row and changes monotonically (a running
-    balance), or None."""
-    if not rows:
-        return None
-    rows = [list(r) for r in rows if r]
-    if not rows:
-        return None
-    n_cols = max(len(r) for r in rows)
+def _detect_balance_column(rows, roles):
+    """Return the index of the running balance column when no header names it,
+    or None. ``roles`` are the known headers; a column with one is never the balance.
+
+    The balance is the column whose step from row to row is the amount in another
+    column. Without such a column, it is the last of two or more numeric columns,
+    when its values only rise or only fall."""
     data_rows = [
         r for r in rows
         if any(_parse_date_token(str(c or "").strip()) is not None for c in r)
     ]
     if len(data_rows) < 3:
         return None
-    col_vals = {}
-    for r in data_rows:
-        for col in range(n_cols):
-            cell = str(r[col] or "").strip() if col < len(r) else ""
-            if _parse_date_token(cell) is not None:
-                continue
-            v = _parse_amount_token(cell) if _is_pure_amount_cell(cell) else None
-            if v is not None:
-                col_vals.setdefault(col, []).append(v)
-    for col in range(n_cols - 1, -1, -1):
-        vals = col_vals.get(col, [])
-        if not vals:
+    columns = {}   # column index -> its value in each dated row, or None
+    for col in range(max(len(r) for r in data_rows)):
+        if roles.get(col) in ("date", "description"):
             continue
-        if len(vals) / len(data_rows) < 0.7:
-            continue
-        if _is_monotonic(vals):
-            return col
+        cells = [str(r[col] or "").strip() if col < len(r) else "" for r in data_rows]
+        vals = [_parse_amount_token(c) if _is_pure_amount_cell(c) else None for c in cells]
+        if any(v is not None for v in vals):
+            columns[col] = vals
+    candidates = [
+        col for col, vals in columns.items()
+        if col not in roles and sum(v is not None for v in vals) / len(vals) >= 0.7
+    ]
+
+    best, best_share = None, 0.0
+    for col in candidates:
+        vals = columns[col]
+        steps = [(i, round(abs(vals[i + 1] - vals[i]), 2)) for i in range(len(vals) - 1)
+                 if vals[i] is not None and vals[i + 1] is not None]
+        # The step belongs to the later row: the next one, or this one when the
+        # newest row is first.
+        for later in (1, 0):
+            hits = sum(
+                step != 0 and any(
+                    other[i + later] is not None and round(abs(other[i + later]), 2) == step
+                    for c, other in columns.items() if c != col)
+                for i, step in steps)
+            if steps and hits / len(steps) >= max(best_share, 0.5):
+                best, best_share = col, hits / len(steps)
+    if best is not None:
+        return best
+
+    last = max(columns, default=None)
+    if (len(columns) >= 2 and last in candidates
+            and _is_monotonic([v for v in columns[last] if v is not None])):
+        return last
     return None
 
 
@@ -556,7 +567,7 @@ def parse_table_rows(rows) -> list[dict]:
         return out
     rows = [list(r) for r in rows]
     roles = _classify_columns(rows)
-    balance_col = None if "balance" in roles.values() else _detect_balance_column(rows)
+    balance_col = None if "balance" in roles.values() else _detect_balance_column(rows, roles)
     for row in rows:
         if not row:
             continue

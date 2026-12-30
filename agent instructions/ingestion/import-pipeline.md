@@ -104,7 +104,7 @@ Covers English, Serbian (Latin), Macedonian (Cyrillic), German. Roles assigned p
 * `_HEADER_WORDS` set (date/description/debit/... plus Serbian/Macedonian/German terms) — excluded from description candidates.
 * `_NOISE_RE` — opening/closing/carried forward/bf/cf/balance/saldo/.../page N/statement period/IBAN/SWIFT/www./tel/VAT/tax id/total/subtotal/suma/ukupno/totaal — matched case-insensitively; headerless-path also checks `_is_noise(cell)` before accepting a description token. Noise lines without a date are never continuations.
 * `_BALANCE_WORDS` columns are **skipped entirely** during amount extraction.
-* Headerless balance heuristic (`_detect_balance_column`): rightmost numeric column present on ≥ 70 % of dated rows whose values are ≥ 80 % monotonic (inc or dec) → treated as running balance and skipped. Requires ≥ 3 dated rows. Used only when no header was classified as `balance`.
+* Balance without a header (`_detect_balance_column`, NJO-152): used only when no header was classified as `balance`, with ≥ 3 dated rows. A column with a known header is never taken. The balance is the column (filled on ≥ 70 % of dated rows) whose step from row to row is the amount in another column, for at least half of the steps, with the oldest or the newest row first. Without such a column, it is the last of two or more numeric columns, when its values are ≥ 80 % monotonic. One lone numeric column is the amount.
 
 ### 4.4 Debit vs credit vs amount (§ parse_table_rows)
 
@@ -117,7 +117,7 @@ Covers English, Serbian (Latin), Macedonian (Cyrillic), German. Roles assigned p
 
 * Normalises typographic minus (`\u2212/\u2013/\u2014` → `-`), NBSP → space.
 * **Parenthesised negatives** `(45.00)` → `-45.00`.
-* **Trailing minus** `45.00-` → `-45.00` (accounting style).
+* **Trailing minus** `45.00-` → `-45.00` (accounting style). Brackets, this minus and the currency are removed in any order (`_strip_sign_and_currency`, NJO-152), so `20,00- RSD` and `RSD (20,00)` are -20.00.
 * Strips currency symbols **and codes** (`EUR`, `RSD`, `USD`, …) from either end (`_CURRENCY_SYMBOLS` + `_CURRENCY_CODE_STRIP_RE`) so headerless cells like `"1.234,56 EUR"` are recognised; iterative strip handles both orders.
 * **Space for thousands** in a table cell (`_CELL_SPACE_THOUSANDS_RE`, NJO-149): `-2 350,40` → -2350.40, also with no-break spaces or a line break inside the number. A cell holds one number, so the rule for text lines in §4.6 is not needed. Without a header for the column, a whole number needs a sign in front (`-2 350`), because `123 456` can be a reference number. The space in `- 20,00` is removed too, so the minus is kept.
 * **Date guard**: full ISO match or `_parse_date_token(m.group(0)) is not None` → not an amount (prevents `2025-01-02` → 2025).
@@ -228,7 +228,7 @@ Named `bank_import_view.py` so it doesn't shadow the top-level `bank_import` mod
 |---|---|
 | `tests/test_bank_import.py` | format detection, Revolut/N26/Wise/generic normalisation, day-first dates, Serbian dot-thousands (1.234→1234), empty-but-present currency → `""` not NaN, `_clean_currency` never NaN, EUR recalculation from edited values, duplicate count of equal rows, NaN amount rejection, unknown currency → NaN→skip, suggestion telemetry, rollback when the revision bump fails |
 | `tests/test_desktop_activity_import.py` | desktop preview and apply routes |
-| `tests/test_pdf_import.py` | EU/US/ISO dates & amounts, comma decimals, Serbian thousands, parenthesised/trailing-minus/currency-symbol amounts, date≠amount guards, day-first heuristic, 2-digit year pivot, column classification (Serbian headers), balance-column ignore + headerless monotonic heuristic, debit=- / credit=+, zero/huge filters, `PAYMENT REF 1234` not misread as amount, trailing-balance uses first amount, wrapped description continuation, noise skip, borderless text-strategy fallback, mocked `extract_transactions_from_pdf` tables & text paths |
+| `tests/test_pdf_import.py` | EU/US/ISO dates & amounts, comma decimals, Serbian thousands, parenthesised/trailing-minus/currency-symbol amounts, date≠amount guards, day-first heuristic, 2-digit year pivot, column classification (Serbian headers), balance-column ignore + balance without a header, debit=- / credit=+, zero/huge filters, `PAYMENT REF 1234` not misread as amount, trailing-balance uses first amount, wrapped description continuation, noise skip, borderless text-strategy fallback, mocked `extract_transactions_from_pdf` tables & text paths |
 
 ## 10. When Changing This Pipeline
 
