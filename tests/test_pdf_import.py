@@ -1,11 +1,11 @@
 """
-Tests for PDF bank statement parsing (pdf_import.py). pdfplumber is mocked;
-the line/table parsers and their pure helpers are exercised directly.
+Tests for PDF bank statement parsing, including generated borderless PDFs.
 """
 
 from datetime import date
 
 import pandas as pd
+import pymupdf
 import pytest
 
 import pdf_import
@@ -777,3 +777,117 @@ def test_table_zero_does_not_promote_an_unrelated_column(header, cells):
     rows = [header] if header else []
     rows.append(["01.12.2026", *cells])
     assert parse_table_rows(rows) == []
+
+
+# --- NJO-151: amounts split into cells in borderless PDFs --------------------
+
+def _borderless_pdf(runs_by_row):
+    """Place separate text runs on each row without drawing table lines."""
+    with pymupdf.open() as document:
+        page = document.new_page()
+        for index, runs in enumerate(runs_by_row):
+            for x, text in runs:
+                page.insert_text((x, 72 + 19 * index), text,
+                                 fontname="cour", fontsize=10)
+        return document.tobytes()
+
+
+def _borderless_transactions(runs_by_row):
+    result = extract_transactions_from_pdf(_borderless_pdf(runs_by_row))
+    return result["description"].tolist(), result["amount"].tolist()
+
+
+@pytest.mark.parametrize(("separator", "header", "right_aligned", "signed"), [
+    (" ", True, True, True),
+    (" ", False, True, True),
+    (" ", True, False, True),
+    (".", True, True, True),
+    (" ", True, True, False),
+    (" ", True, False, False),
+])
+def test_borderless_table_keeps_amounts_and_merchant_numbers(
+    separator, header, right_aligned, signed
+):
+    merchants = ["LIDL", "IDEA 45", "PLATA", "MAXI 123", "A LONG STORE NAME"]
+    amounts = ["-2 350,40", "-1 200,00", "120 000,00", "-10,50", "-9,00"]
+    expected = [-2350.40, -1200.00, 120000.00, -10.50, -9.00]
+    if not signed:
+        amounts = [amount.lstrip("-") for amount in amounts]
+        expected = [abs(amount) for amount in expected]
+    runs = []
+    if header:
+        runs.append([(35, "Datum"), (110, "Opis"),
+                     (314 if right_aligned else 350, "Iznos")])
+    for index, (merchant, amount) in enumerate(zip(merchants, amounts), 1):
+        rendered = amount.replace(" ", separator)
+        amount_x = 350 - 6 * len(rendered) if right_aligned else 350
+        runs.append([(35, f"{index:02d}.12.2026"), (110, merchant),
+                     (amount_x, rendered)])
+
+    descriptions, parsed = _borderless_transactions(runs)
+
+    assert descriptions == merchants
+    assert parsed == pytest.approx(expected)
+
+
+@pytest.mark.parametrize(("header", "amounts", "expected"), [
+    (True, ["1.123,45", "2.123,45", "3.123,45", "4.123,45", "5.123,45"],
+     [1123.45, 2123.45, 3123.45, 4123.45, 5123.45]),
+    (True, ["2 350,40", "1 200,00", "120 000,00", "1 500,50", "1 500,00"],
+     [2350.40, 1200.00, 120000.00, 1500.50, 1500.00]),
+    (False, ["2 350,40", "1 200,00", "120 000,00", "1 500,50", "1 500,00"],
+     [2350.40, 1200.00, 120000.00, 1500.50, 1500.00]),
+])
+def test_borderless_table_with_amount_one_space_after_shop_number(header, amounts, expected):
+    # Both right-hand columns share one PDF text run, but the shop number and
+    # the amount still occupy separate columns.
+    merchants = ["MAXI 123", "LIDL 789", "IDEA 456", "ACME 321", "SHOP 987"]
+    runs = [[(35, "Date"), (110, "Shop"), (164, "Amount")]] if header else []
+    runs.extend(
+        [(35, f"{index:02d}.12.2026"), (110, f"{merchant} {amount}")]
+        for index, (merchant, amount) in enumerate(zip(merchants, amounts), 1)
+    )
+
+    descriptions, parsed = _borderless_transactions(runs)
+
+    assert descriptions == merchants
+    assert parsed == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("header", [True, False])
+def test_borderless_table_with_reference_one_space_before_amount(header):
+    references = [2, 1, 4, 3, 7]
+    amounts = ["350,40", "200,00", "175,50", "330,10", "777,70"]
+    merchants = ["SHOP A", "SHOP B", "SHOP C", "SHOP D", "SHOP E"]
+    runs = [[(35, "Date"), (110, "Shop"), (206, "Ref"), (244, "Amount")]] if header else []
+    for index, (merchant, reference, amount) in enumerate(zip(merchants, references, amounts), 1):
+        runs.append([(35, f"{index:02d}.12.2026"), (110, merchant),
+                     (242, f"{reference} "), (256, amount)])
+
+    descriptions, parsed = _borderless_transactions(runs)
+
+    assert descriptions == [f"{merchant} {reference}" for merchant, reference in zip(merchants, references)]
+    assert parsed == pytest.approx([350.40, 200.00, 175.50, 330.10, 777.70])
+
+
+def test_borderless_table_keeps_space_thousands_in_debit_and_credit():
+    runs = [[(35, "Date"), (110, "Description"), (310, "Debit"), (420, "Credit")]]
+    amounts = ["2 350,40", "120 000,00", "1 200,00", "1 500,00", "50,00", "20,00"]
+    merchants = [f"SHOP NUMBER {index}" for index in range(1, len(amounts) + 1)]
+    for index, (merchant, amount) in enumerate(zip(merchants, amounts), 1):
+        amount_right = 350 if index % 2 else 460
+        runs.append([(35, f"{index:02d}.12.2026"), (110, merchant),
+                     (amount_right - 6 * len(amount), amount)])
+
+    result = extract_transactions_from_pdf(_borderless_pdf(runs))
+
+    assert result["description"].tolist() == merchants
+    assert result["amount"].tolist() == pytest.approx(
+        [-2350.40, 120000.00, -1200.00, 1500.00, -50.00, 20.00]
+    )
+    assert result.attrs["credit_rows"] == (1, 3, 5)
+
+
+@pytest.mark.parametrize("amount", ["-\u20ac20,00", "- \u20ac20,00", "\u2212\u20ac20,00"])
+def test_pdf_amount_keeps_minus_before_currency_symbol(amount):
+    assert _parse_amount_token(amount) == pytest.approx(-20.00)

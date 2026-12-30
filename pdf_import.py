@@ -13,7 +13,9 @@ Parsing helpers are pure functions (unit-tested with mocked pdfplumber output).
 
 import io
 import re
+from collections import Counter
 from datetime import datetime
+from typing import NamedTuple
 
 import pandas as pd
 import pdfplumber
@@ -225,6 +227,8 @@ def _strip_sign_and_currency(s: str) -> tuple[float, str]:
         prev = s
         s = _CURRENCY_CODE_STRIP_RE.sub("", s).strip()
         s = s.strip(_CURRENCY_SYMBOLS + " \t")
+        if s.startswith(("-", "+")):
+            s = s[0] + s[1:].lstrip(_CURRENCY_SYMBOLS + " \t")
         # Parenthesised negative: (45.00) -> -45.00.
         if s.startswith("(") and s.endswith(")"):
             sign *= -1.0
@@ -614,13 +618,18 @@ def parse_text_lines(text: str, join_spaces: bool = True) -> list[dict]:
     return out
 
 
+class _TableTransaction(NamedTuple):
+    data: dict
+    is_credit: bool
+    amount_cell: str
+
+
 def parse_table_rows(rows) -> list[dict]:
     """Extract transactions from raw table rows (lists of cell strings)."""
-    return [row for row, _ in _parse_table_rows(rows)]
+    return [row.data for row in _parse_table_rows(rows)]
 
 
-def _parse_table_rows(rows) -> list[tuple[dict, bool]]:
-    """Return parsed transactions paired with their explicit credit status."""
+def _parse_table_rows(rows) -> list[_TableTransaction]:
     out = []
     if not rows:
         return out
@@ -696,18 +705,125 @@ def _parse_table_rows(rows) -> list[tuple[dict, bool]]:
             continue
         desc = " ".join(desc_parts).strip() or "Bank transaction"
         transaction = {"date": d, "description": desc, "amount": amount, "currency": "EUR"}
-        out.append((transaction, roles.get(amount_col) == "credit"))
+        out.append(_TableTransaction(transaction, roles.get(amount_col) == "credit",
+                                     cells[amount_col]))
     return out
 
 
 def _extract_tables(page, settings):
     try:
-        return page.extract_tables(settings)
-    except TypeError:
-        # pdfplumber mocks / older versions without table-settings support.
-        return page.extract_tables()
+        try:
+            return page.extract_tables(settings) or []
+        except TypeError:
+            # pdfplumber mocks / older versions without table-settings support.
+            return page.extract_tables() or []
     except Exception:
         return []
+
+
+def _first_table_date(row):
+    return next((date for cell in row if (date := _parse_date_token(cell))), None)
+
+
+def _has_reference_header(table):
+    for row in table:
+        if _first_table_date(row) is not None:
+            break
+        if any(_REFERENCE_WORDS.search(str(cell or "")) for cell in row):
+            return True
+    return False
+
+
+def _space_grouped_amount(cell):
+    _, amount = _strip_sign_and_currency(cell)
+    return _SPACE_THOUSANDS_RE.fullmatch(amount.lstrip("+- \t")) is not None
+
+
+def _complete_clipped_amounts(table, preserved_table, roles):
+    """Restore a final amount clipped by the table's inferred right edge."""
+    if roles & {"debit", "credit", "balance"}:
+        return table
+
+    preserved_rows = (row for row in preserved_table if _first_table_date(row) is not None)
+    repairs = []
+    saw_incomplete_number = False
+    for index, row in enumerate(table):
+        date = _first_table_date(row)
+        if date is None:
+            continue
+        preserved_row = next(preserved_rows)
+        if len(row) < 3 or len(preserved_row) != 2:
+            continue
+        # The original columns identify the full merchant text and the start
+        # of the amount, even when the alternate layout has them in one cell.
+        if _parse_date_token(row[0]) != date or _parse_date_token(preserved_row[0]) != date:
+            continue
+        description = " ".join(" ".join(cell.split()) for cell in row[1:-1] if cell)
+        combined = " ".join(str(preserved_row[1] or "").split())
+        clipped = "".join(str(row[-1] or "").split())
+        if not (description and combined.startswith(description + " ") and clipped):
+            continue
+        amount = combined[len(description) + 1:]
+        compact = "".join(amount.split())
+        if not _space_grouped_amount(amount) or not compact.startswith(clipped) or compact == clipped:
+            continue
+        saw_incomplete_number |= not _is_pure_amount_cell(str(row[-1]))
+        repairs.append((index, amount))
+
+    if not saw_incomplete_number:
+        return table
+
+    repaired = [list(row) for row in table]
+    for index, amount in repairs:
+        repaired[index][-1] = amount
+    return repaired
+
+
+def _borderless_transactions(page, tables, settings):
+    """Retry word alignment where an amount may span multiple words."""
+    rows = [_parse_table_rows(table) for table in tables]
+    preserved_tables = _extract_tables(page, {**settings, "text_keep_blank_chars": True})
+    if len(preserved_tables) != len(tables):
+        return [row for batch in rows for row in batch]
+
+    for index, (table, preserved_table) in enumerate(zip(tables, preserved_tables)):
+        original_dates = [_first_table_date(row) for row in table]
+        preserved_dates = [_first_table_date(row) for row in preserved_table]
+        if [date for date in original_dates if date] != [date for date in preserved_dates if date]:
+            continue
+
+        original_roles = set(_classify_columns(table).values())
+        preserved_roles = set(_classify_columns(preserved_table).values())
+        repaired = _complete_clipped_amounts(table, preserved_table, original_roles | preserved_roles)
+        if repaired is not table:
+            rows[index] = _parse_table_rows(repaired)
+            continue
+
+        preserved_rows = _parse_table_rows(preserved_table)
+        amounts = [row.amount_cell for row in preserved_rows]
+        grouped_amounts = [amount for amount in amounts if _space_grouped_amount(amount)]
+        # Two unsigned adjacent numbers can be a reference and a valid amount.
+        # A sign or a recognized amount column can corroborate the grouping.
+        signed_amount = any(
+            amount.startswith("+") or _parse_amount_token(amount) < 0
+            for amount in grouped_amounts
+        )
+        labeled_amount = ("amount" in original_roles
+                          or {"debit", "credit"} <= preserved_roles)
+        if not (
+                grouped_amounts
+                and (signed_amount or labeled_amount)
+                and not _has_reference_header(table)
+                and not _has_reference_header(preserved_table)
+                and all(_is_pure_amount_cell(amount) for amount in amounts)
+                and original_roles <= preserved_roles):
+            continue
+        original_counts = Counter(row.data["date"] for row in rows[index])
+        preserved_counts = Counter(row.data["date"] for row in preserved_rows)
+        if original_counts <= preserved_counts:
+            rows[index] = preserved_rows
+
+    return [row for batch in rows for row in batch]
 
 
 def extract_transactions_from_pdf(pdf_bytes: bytes) -> pd.DataFrame:
@@ -728,12 +844,11 @@ def extract_transactions_from_pdf(pdf_bytes: bytes) -> pd.DataFrame:
         for page in pdf.pages:
             rows = []
             for settings in _TABLE_SETTINGS:
-                try:
-                    tables = _extract_tables(page, settings)
-                except Exception:
-                    tables = []
-                for table in tables or []:
-                    rows.extend(_parse_table_rows(table))
+                tables = _extract_tables(page, settings)
+                if settings["vertical_strategy"] == "text" and tables:
+                    rows = _borderless_transactions(page, tables, settings)
+                else:
+                    rows = [row for table in tables for row in _parse_table_rows(table)]
                 if rows:
                     break
             if rows:
@@ -751,10 +866,10 @@ def extract_transactions_from_pdf(pdf_bytes: bytes) -> pd.DataFrame:
         if isinstance(page, str):
             all_rows.extend(parse_text_lines(next(texts), join_spaces=False))
             continue
-        for transaction, is_credit in page:
-            if is_credit:
+        for row in page:
+            if row.is_credit:
                 credit_rows.append(len(all_rows))
-            all_rows.append(transaction)
+            all_rows.append(row.data)
     df = pd.DataFrame(all_rows, columns=["date", "description", "amount", "currency"])
     clean = df.dropna(subset=["date", "amount"])
     clean.attrs["credit_rows"] = tuple(credit_rows)
