@@ -78,6 +78,11 @@ _AMOUNT_WORDS = re.compile(
     r"\bamount\b|iznos|износ|betrag|montant|importe|summe|promet|промет",
     re.IGNORECASE,
 )
+# "Poziv na broj (zaduženje)" is a reference number, not a debit amount.
+_REFERENCE_WORDS = re.compile(
+    r"\bbroj\b|\bnumber\b|nummer|\bref\b|referen|šifra|sifra",
+    re.IGNORECASE,
+)
 _DESC_WORDS = re.compile(
     r"description|opis|опис|details|narrative|transaction|svrha|namena|намена",
     re.IGNORECASE,
@@ -286,6 +291,16 @@ def _is_pure_amount_cell(cell: str) -> bool:
     return bool(_AMOUNT_RE.fullmatch(s))
 
 
+def _number_style(cell: str) -> int:
+    """How much a number cell is written like money: 2 with decimals, a sign or a
+    currency, 1 with only a thousands separator, 0 for a plain whole number."""
+    cell = str(cell).replace("\u00a0", " ").strip()
+    _, s = _strip_sign_and_currency(cell)
+    if s != cell or re.search(r"^[-+]|[.,]\d{1,2}$", s):
+        return 2
+    return 1 if "." in s or "," in s else 0
+
+
 def _is_noise(s: str) -> bool:
     return bool(_NOISE_RE.search(s or ""))
 
@@ -366,15 +381,16 @@ def _classify_columns(rows) -> dict:
         if not joined.strip():
             continue
         j = joined.lower()
+        money = " ".join(t for t in texts if not _REFERENCE_WORDS.search(t))
         if _BALANCE_WORDS.search(j):
             roles[col] = "balance"
-        elif _DEBIT_WORDS.search(j):
+        elif _DEBIT_WORDS.search(money):
             roles[col] = "debit"
-        elif _CREDIT_WORDS.search(j):
+        elif _CREDIT_WORDS.search(money):
             roles[col] = "credit"
         elif _DATE_WORDS.search(j):
             roles[col] = "date"
-        elif _AMOUNT_WORDS.search(j):
+        elif _AMOUNT_WORDS.search(money):
             roles[col] = "amount"
         elif _DESC_WORDS.search(j):
             roles[col] = "description"
@@ -387,7 +403,9 @@ def _detect_balance_column(rows, roles):
 
     The balance is the column whose step from row to row is the amount in another
     column. Without such a column, it is the last of two or more numeric columns,
-    when its values only rise or only fall."""
+    when its values only rise or only fall and it has a value next to another
+    amount (a credit column has none). Columns written less like money, such as
+    reference numbers, do not count there."""
     data_rows = [
         r for r in rows
         if any(_parse_date_token(str(c or "").strip()) is not None for c in r)
@@ -395,6 +413,7 @@ def _detect_balance_column(rows, roles):
     if len(data_rows) < 3:
         return None
     columns = {}   # column index -> its value in each dated row, or None
+    styles = {}    # column index -> its highest _number_style
     for col in range(max(len(r) for r in data_rows)):
         if roles.get(col) in ("date", "description"):
             continue
@@ -402,6 +421,7 @@ def _detect_balance_column(rows, roles):
         vals = [_parse_amount_token(c) if _is_pure_amount_cell(c) else None for c in cells]
         if any(v is not None for v in vals):
             columns[col] = vals
+            styles[col] = max(_number_style(c) for c, v in zip(cells, vals) if v is not None)
     candidates = [
         col for col, vals in columns.items()
         if col not in roles and sum(v is not None for v in vals) / len(vals) >= 0.7
@@ -425,11 +445,45 @@ def _detect_balance_column(rows, roles):
     if best is not None:
         return best
 
-    last = max(columns, default=None)
-    if (len(columns) >= 2 and last in candidates
+    money = [col for col in columns if styles[col] == max(styles.values())]
+    last = max(money, default=None)
+    if (last in candidates
+            and any(columns[last][i] is not None and columns[c][i] is not None
+                    for c in money if c != last for i in range(len(data_rows)))
             and _is_monotonic([v for v in columns[last] if v is not None])):
         return last
     return None
+
+
+def _amount_columns(rows, roles, balance_col) -> list[int]:
+    """The columns that can hold the amount, best first (NJO-154).
+
+    Columns with an amount, debit or credit header, when they hold a number.
+    Without them, the columns that are written most like money, so that a
+    reference number is not the amount. These are also added when only one of
+    debit and credit has a known header, because the other one is then unknown."""
+    headed, styles = set(), {}
+    for row in rows:
+        cells = [str(c or "").strip() for c in row]
+        if not any(_parse_date_token(c) is not None for c in cells):
+            continue
+        for col, cell in enumerate(cells):
+            role = roles.get(col)
+            if col == balance_col or _parse_date_token(cell) is not None:
+                continue
+            if role in ("amount", "debit", "credit") and _parse_amount_token(cell) is not None:
+                headed.add(col)
+            elif role is not None or not _is_pure_amount_cell(cell):
+                continue
+            styles[col] = max(styles.get(col, 0), _number_style(cell))
+    unknown = [col for col in sorted(styles)
+               if col not in headed and styles[col] == max(styles.values())]
+    if not headed:
+        return unknown
+    names = set(roles.values())
+    if "amount" in names or {"debit", "credit"} <= names:
+        return sorted(headed)
+    return sorted(headed) + unknown
 
 
 def _join_space_thousands(pages: list[str]) -> list[str]:
@@ -568,12 +622,13 @@ def parse_table_rows(rows) -> list[dict]:
     rows = [list(r) for r in rows]
     roles = _classify_columns(rows)
     balance_col = None if "balance" in roles.values() else _detect_balance_column(rows, roles)
+    amount_cols = _amount_columns(rows, roles, balance_col)
     for row in rows:
         if not row:
             continue
         cells = [str(c or "").strip() for c in row]
         d = None
-        amounts = []  # (column_index, signed_amount)
+        amounts = {}  # column index -> signed amount
         desc_parts = []
         for col, cell in enumerate(cells):
             if not cell:
@@ -593,16 +648,20 @@ def parse_table_rows(rows) -> list[dict]:
             # become the amount). Headerless cells count only when they are
             # pure numbers.
             a = None
-            if cell_date is None and role in ("amount", "debit", "credit"):
+            if cell_date is None and (
+                    role in ("amount", "debit", "credit")
+                    or (role is None and _is_pure_amount_cell(cell))):
                 a = _parse_amount_token(cell)
-            elif cell_date is None and role is None and _is_pure_amount_cell(cell):
-                a = _parse_amount_token(cell)
-            if a is not None:
+            if a is not None and col in amount_cols:
                 if role == "debit":
                     a = -abs(a)
                 elif role == "credit":
                     a = abs(a)
-                amounts.append((col, a))
+                amounts[col] = a
+                continue
+            # Another number written like money, such as a rate, is left out. A
+            # plain whole number, such as a reference, stays in the description.
+            if a is not None and _number_style(cell) > 0:
                 continue
             # Description candidate. (Row-level protection already drops
             # rows without a date/amount, so a cell-level _is_noise filter is
@@ -617,7 +676,7 @@ def parse_table_rows(rows) -> list[dict]:
             continue
         # The balance column (if any) is already excluded, so the first remaining
         # amount is the transaction amount — avoids "last amount wins".
-        amount = amounts[0][1]
+        amount = next(amounts[col] for col in amount_cols if col in amounts)
         if amount == 0 or abs(amount) > 1_000_000:
             continue
         desc = " ".join(desc_parts).strip() or "Bank transaction"
