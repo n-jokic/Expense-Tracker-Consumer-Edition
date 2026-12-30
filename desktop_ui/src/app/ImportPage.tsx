@@ -196,6 +196,12 @@ export function ImportPage({ client, live, csrfToken }: {
           <p className="muted">
             {preview.counts.importable} importable · {preview.counts.duplicate} duplicate · {preview.counts.invalid} invalid
           </p>
+          {preview.counts.unreadable > 0 && (
+            <ErrorState message={`${preview.counts.unreadable === 1
+              ? '1 row of the file is not in this list, because its'
+              : `${preview.counts.unreadable} rows of the file are not in this list, because their`
+            } date or amount could not be read. Check the file and add missing expenses by hand.`} />
+          )}
           {preview.unknown_currencies.length > 0 && (
             <ErrorState message={`Unknown currency: ${preview.unknown_currencies.join(', ')}. Those rows have no euro value yet — check them before importing.`} />
           )}

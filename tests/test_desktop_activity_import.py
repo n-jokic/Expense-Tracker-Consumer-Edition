@@ -350,6 +350,23 @@ def test_service_rejects_real_20mb_boundary_without_parsing():
         db.delete_user_account(user_id)
 
 
+def test_parse_counts_the_rows_that_could_not_be_read(keyword_only):
+    user_id = _user("unreadable")
+    try:
+        response = _client(user_id).post(
+            "/api/web/v1/activity/import/parse",
+            files={"file": ("statement.csv", (
+                "Date;Description;Amount\n2026-12-01;A;1 234,56\n2026-12-02;B;2,00\n"
+                "2026-12-03;C;€3,00\n2026-12-04;D;\n").encode(), "text/csv")})
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert [row["amount"] for row in body["rows"]] == [1234.56, 2.0]
+        assert body["counts"] == {"total": 2, "importable": 2, "duplicate": 0,
+                                  "invalid": 0, "unreadable": 1}
+    finally:
+        db.delete_user_account(user_id)
+
+
 def test_parse_drops_nonfinite_amount_rows_instead_of_500(keyword_only):
     """REQUIRED regression: "inf"/"1e400" amount cells must behave like NaN
     (dropped at parse) — never reach the response model as inf (500)."""

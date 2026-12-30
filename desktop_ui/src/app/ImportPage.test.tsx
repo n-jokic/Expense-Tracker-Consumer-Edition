@@ -49,7 +49,7 @@ const preview: ImportParseResponse = {
       duplicate: true, issues: ['Looks like an expense that is already tracked.'],
     },
   ],
-  counts: { total: 2, importable: 1, duplicate: 1, invalid: 0 },
+  counts: { total: 2, importable: 1, duplicate: 1, invalid: 0, unreadable: 0 },
 };
 
 function csvFile(): File {
@@ -77,6 +77,19 @@ describe('ImportPage', () => {
     expect(screen.getByRole('checkbox', { name: 'Import row 2' })).not.toBeChecked();
     expect(screen.getByRole('alert', { name: /XYZ/ })).toBeInTheDocument();
     expect(screen.getByText('Looks like an expense that is already tracked.')).toBeInTheDocument();
+  });
+
+  it.each([
+    [0, null],
+    [1, '1 row of the file is not in this list, because its date or amount could not be read. Check the file and add missing expenses by hand.'],
+    [2, '2 rows of the file are not in this list, because their date or amount could not be read. Check the file and add missing expenses by hand.'],
+  ])('says how many rows could not be read (%i)', async (unreadable, message) => {
+    await parsePreview({
+      bootstrap: vi.fn().mockResolvedValue(bootstrap),
+      parseImport: vi.fn().mockResolvedValue({ ...preview, counts: { ...preview.counts, unreadable } }),
+    } as unknown as ApiClient);
+    if (message) expect(screen.getByRole('alert', { name: message })).toBeInTheDocument();
+    else expect(screen.queryByText(/could not be read/)).not.toBeInTheDocument();
   });
 
   it('imports the edited date, amount and currency', async () => {
@@ -245,7 +258,7 @@ describe('ImportPage', () => {
           issues: ['Amount is not a valid number.'],
         },
       ],
-      counts: { total: 2, importable: 1, duplicate: 0, invalid: 1 },
+      counts: { total: 2, importable: 1, duplicate: 0, invalid: 1, unreadable: 0 },
     };
     const applyImport = vi.fn().mockResolvedValue({
       changed: true, revision: 10, affected_ids: ['expense-10'], message: null,

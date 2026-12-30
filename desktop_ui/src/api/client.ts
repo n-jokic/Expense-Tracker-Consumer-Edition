@@ -738,7 +738,7 @@ export type ImportPreviewRow = {
   amount_eur: number | null; category: string; subcategory: string;
   suggestion: ImportSuggestion; duplicate: boolean; issues: string[];
 };
-export type ImportCounts = { total: number; importable: number; duplicate: number; invalid: number };
+export type ImportCounts = { total: number; importable: number; duplicate: number; invalid: number; unreadable: number };
 export type ImportParseResponse = {
   format: string; statement_currency: string; invert_sign: boolean;
   unknown_currencies: string[]; rows: ImportPreviewRow[]; counts: ImportCounts;
