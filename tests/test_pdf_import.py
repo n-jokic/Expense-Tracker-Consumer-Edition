@@ -564,3 +564,78 @@ def test_table_cell_with_a_line_break():
             ["02.12.2026", "IDEA", "100\n200"]]
     # "100" above "200" is two numbers: the first one is taken, as before.
     assert [r["amount"] for r in parse_table_rows(rows)] == pytest.approx([-2350.40, 100.0])
+
+
+# --- NJO-152: the minus next to a currency, and the balance without a header --
+
+@pytest.mark.parametrize("header", [True, False])
+@pytest.mark.parametrize("cell, amount", [
+    ("20,00- RSD", -20.0),
+    ("(20,00) RSD", -20.0),
+    ("RSD (20,00)", -20.0),
+    ("20,00\u2212 RSD", -20.0),
+    ("2 350,40- RSD", -2350.40),
+    ("(2 350,40) RSD", -2350.40),
+    ("RSD (2 350,40)", -2350.40),
+    ("(20,00)\u20ac", -20.0),
+    ("\u20ac(20,00)", -20.0),
+    ("20,00-RSD", -20.0),
+    ("(20,00)RSD", -20.0),
+    ("RSD(20,00)", -20.0),
+    ("(20,00 RSD)", -20.0),
+    ("RSD 20,00-", -20.0),
+    ("-20,00 RSD", -20.0),
+    ("20,00 RSD", 20.0),
+])
+def test_table_cell_keeps_the_minus_next_to_a_currency(cell, amount, header):
+    rows = [["01.12.2026", "LIDL", cell]]
+    if header:
+        rows.insert(0, ["Datum", "Opis", "Iznos"])
+    assert [(r["amount"], r["description"]) for r in parse_table_rows(rows)] == [
+        (pytest.approx(amount), "LIDL")]
+
+
+def test_headerless_falling_amounts_are_not_the_balance():
+    rows = [
+        ["01.12.2026", "A", "-20,00", "500,00"],
+        ["02.12.2026", "B", "-35,00", "700,00"],
+        ["03.12.2026", "C", "-90,00", "610,00"],
+    ]
+    assert [r["amount"] for r in parse_table_rows(rows)] == pytest.approx([-20.0, -35.0, -90.0])
+
+
+@pytest.mark.parametrize("header", [["Datum", "Opis", "Iznos"], None])
+def test_falling_amounts_without_a_balance_column(header):
+    rows = [
+        ["01.12.2026", "A", "-20,00"],
+        ["02.12.2026", "B", "-35,00"],
+        ["03.12.2026", "C", "-90,00"],
+    ]
+    out = parse_table_rows(([header] if header else []) + rows)
+    assert [r["amount"] for r in out] == pytest.approx([-20.0, -35.0, -90.0])
+
+
+@pytest.mark.parametrize("newest_first", [False, True])
+@pytest.mark.parametrize("header", [["Datum", "Opis", "Raspolo\u017eivo", "Iznos"], None])
+def test_balance_in_front_of_the_amount_is_found_by_its_steps(header, newest_first):
+    rows = [
+        ["01.12.2026", "LIDL", "980,00", "-20,00"],
+        ["02.12.2026", "SALARY", "1.480,00", "500,00"],     # 980,00 + 500,00
+        ["03.12.2026", "RENT", "1.130,00", "-350,00"],
+        ["04.12.2026", "CAFE", "1.120,00", "-10,00"],
+    ]
+    expected = [-20.0, 500.0, -350.0, -10.0]
+    if newest_first:
+        rows.reverse()
+        expected.reverse()
+    out = parse_table_rows(([header] if header else []) + rows)
+    assert [r["amount"] for r in out] == pytest.approx(expected)
+
+
+def test_headerless_opening_balance_row_is_not_a_payment():
+    rows = [
+        ["01.12.2026", "OPENING", "", "1.000,00"],
+        ["02.12.2026", "LIDL", "20,00", "980,00"],
+        ["03.12.2026", "SALARY", "500,00", "1.480,00"],
+    ]
+    assert [r["description"] for r in parse_table_rows(rows)] == ["LIDL", "SALARY"]
