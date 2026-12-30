@@ -9,9 +9,10 @@ import './wealth.css';
 const shareFormat = new Intl.NumberFormat('en-US', { style: 'percent', maximumFractionDigits: 1 });
 
 function BalanceSheet({ wealth }: { wealth: WealthResponse }) {
-  const assets = wealth.savings_eur + wealth.portfolio_eur;
+  const assets = wealth.unallocated_eur + wealth.savings_eur + wealth.portfolio_eur;
   // Wealth's savings subtotal already includes the value of locked deposits.
   const mix = [
+    { key: 'cash', label: 'Unallocated cash', value: wealth.unallocated_eur },
     { key: 'liquid', label: 'Liquid savings', value: wealth.savings_eur - wealth.locked_eur },
     { key: 'locked', label: 'Locked', value: wealth.locked_eur },
     { key: 'portfolio', label: 'Portfolio', value: wealth.portfolio_eur },
@@ -24,7 +25,7 @@ function BalanceSheet({ wealth }: { wealth: WealthResponse }) {
       <section className="panel wealth-worth" aria-labelledby="wealth-worth-heading">
         <h2 id="wealth-worth-heading"><Wallet size={18} aria-hidden="true" />Net worth</h2>
         <strong className="wealth-worth-value" data-negative={wealth.net_worth_eur < 0}>{fromEur(wealth.net_worth_eur)}</strong>
-        <p className="muted">Savings and investments less debt</p>
+        <p className="muted">Cash, savings and investments less debt</p>
         <dl className="wealth-worth-totals">
           <div><dt>Total assets</dt><dd>{fromEur(assets)}</dd></div>
           <div><dt>Debt</dt><dd>{fromEur(wealth.debt_eur)}</dd></div>
@@ -44,6 +45,12 @@ function BalanceSheet({ wealth }: { wealth: WealthResponse }) {
         ) : (
           <p className="wealth-mix-note muted">
             {hasNegativeBalance ? 'Asset shares are unavailable while a balance is negative.' : 'No assets to break down yet.'}
+          </p>
+        )}
+        {wealth.unallocated_eur < 0 && (
+          <p className="wealth-mix-note">
+            Unallocated cash is below zero and lowers your net worth: your recorded expenses, savings and investments
+            are more than your recorded income and loans. Usually an income entry is missing.
           </p>
         )}
         <dl className="wealth-mix-rows" data-shares={showShares}>

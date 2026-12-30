@@ -437,7 +437,7 @@ run `desktop_ui/e2e/home.e2e.ts`.
 |---|---|
 | Month, quarter, year or custom period | yes, for all numbers and charts |
 | Household view | yes. Totals, categories and the largest expenses; personal numbers stay hidden |
-| Income, expenses with the change, saved, after goal funding, savings rate, fixed costs, debt, net worth | yes. Net worth also counts locked term deposits, as on the Wealth page; the legacy dashboard leaves them out |
+| Income, expenses with the change, saved, after goal funding, savings rate, fixed costs, debt, net worth | yes. Net worth also counts locked term deposits and unallocated cash (NJO-136), as on the Wealth page; the legacy dashboard leaves them out |
 | Budget alerts and progress | yes, over or close to the budget, and the budget chart |
 | Upcoming bills, allocation, plan of this month, fun money | yes |
 | One-tap logging, change the amount once, edit the buttons | yes. Changed: the legacy page allows one entry a day with the same text and amount. Here a second tap logs a second entry, and a lost reply never logs twice |
