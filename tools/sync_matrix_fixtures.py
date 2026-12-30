@@ -58,6 +58,8 @@ def build_document() -> dict:
             return tokens.setdefault(value, f"<cursor {len(tokens) + 1}>")
         if key in ("created_at", "updated_at"):
             return "<ts>"
+        if key == "deleted_at" and value and not value.startswith("2026-02-01"):
+            return "<ts>"  # a deletion on the PC, at the current time
         if key == "user_id":
             return "<uid>"
         return value

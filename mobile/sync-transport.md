@@ -142,9 +142,9 @@ Status: **normative** for the phone client and the desktop API.
 
 25. Since NJO-156 an entry that was deleted on the PC also leaves the phone when an edit of
    it waited on the phone and has the same values as the PC. The PC accepts that edit without
-   a conflict, and the response holds the deleted row again, as in 23. An edit of a deleted
-   entry with other values is always a conflict, also if its `base` is newer than the
-   deletion. An entry that stayed on a phone before that leaves it with the next edit, or
+   a conflict, and the response holds the deleted row again, as in 23. An edit that gives
+   another value to a field of a deleted entry is a conflict, also if its `base` is newer
+   than the deletion (not for dashboards). An entry that stayed on a phone before that leaves it with the next edit, or
    with a new pairing.
 
 ## Unknown fields
