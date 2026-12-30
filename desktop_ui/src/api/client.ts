@@ -747,7 +747,10 @@ export type ImportApplyRow = {
   date: string; description?: string; amount: number;
   currency?: string | null; category?: string | null; subcategory?: string | null;
 };
-export type ImportApplyRequest = { rows: ImportApplyRow[]; statement_currency?: string | null };
+export type ImportApplyRequest = {
+  rows: ImportApplyRow[]; statement_currency?: string | null;
+  skipped_duplicates?: Pick<ImportPreviewRow, 'date' | 'description' | 'amount' | 'currency'>[];
+};
 export type ImportSummary = { imported: number; skipped_duplicate: number; skipped_invalid: number; failed: number };
 export type ImportApplyResponse = {
   changed: boolean; revision: number | null; affected_ids: string[];

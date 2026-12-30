@@ -102,6 +102,23 @@ describe('ImportPage', () => {
       { date: '2026-08-31', amount: 15.5, currency: 'USD', description: 'Coop' })]);
   });
 
+  it('sends the duplicates that stay unticked, with the values from the file', async () => {
+    const applyImport = vi.fn().mockResolvedValue({
+      changed: true, revision: 9, affected_ids: [], message: null,
+      summary: { imported: 1, skipped_duplicate: 0, skipped_invalid: 0, failed: 0 },
+    });
+    await parsePreview({
+      bootstrap: vi.fn().mockResolvedValue(bootstrap),
+      parseImport: vi.fn().mockResolvedValue(preview), applyImport,
+    } as unknown as ApiClient);
+    fireEvent.change(screen.getByLabelText('Date for row 2'), { target: { value: '' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Import 1 selected row' }));
+    await waitFor(() => expect(applyImport).toHaveBeenCalled());
+    expect(applyImport.mock.calls[0][0].rows).toHaveLength(1);
+    expect(applyImport.mock.calls[0][0].skipped_duplicates).toEqual(
+      [{ date: '2026-09-02', description: 'Migros', amount: -30, currency: 'XYZ' }]);
+  });
+
   it('keeps Apply disabled when no rows are included', async () => {
     const client = {
       bootstrap: vi.fn().mockResolvedValue(bootstrap),
@@ -150,6 +167,7 @@ describe('ImportPage', () => {
         },
       ],
       statement_currency: 'EUR',
+      skipped_duplicates: [],
     });
     expect(screen.getByText(/Imported 2 · Duplicates skipped 0 · Invalid skipped 0 · Failed 0/)).toBeInTheDocument();
     expect(screen.getByRole('link', { name: 'Back to Activity' })).toBeInTheDocument();

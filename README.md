@@ -489,8 +489,10 @@ require confirmation dialogs. Every change is written to the **audit log**.
 - **Auto-categorisation**: your learned classifier first (see ML section),
   then a keyword map as fallback.
 - A review editor lets you correct categories and untick rows before import;
-  the EUR value is recalculated from what you edited, and duplicates (both
-  against the database and within the same upload) are skipped.
+  the EUR value is recalculated from what you edited, and duplicates are
+  skipped. A row is a duplicate when the app already has an expense with the
+  same date, description, original amount and currency. Equal rows are
+  counted: with two equal rows in the file and one in the app, one is imported.
 
 ### Plan — budgets & commitments
 

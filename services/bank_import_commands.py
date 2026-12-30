@@ -27,6 +27,7 @@ import csv
 import io
 import math
 import re
+from collections import Counter
 from datetime import date as _date, datetime as _datetime
 
 from services.idempotency import (ClaimMode, ErrorMap, IdempotencyEngine,
@@ -542,19 +543,30 @@ def _as_date(value):
     return None
 
 
-def _dup_key(date_value, description, amount_eur):
-    """Canonical duplicate key:
-    (date, whitespace-normalized lowercased description, amount_eur@2dp)."""
+def _dup_key(date_value, description, amount, currency):
+    """Canonical duplicate key: (date, whitespace-normalized lowercased
+    description, original amount@2dp, original currency). The EUR value is not
+    part of it, because it changes with the exchange rate (NJO-135)."""
     d = _as_date(date_value)
     if d is None:
         return None
     try:
-        ae = float(amount_eur)
+        value = float(amount)
     except (TypeError, ValueError):
         return None
-    if not math.isfinite(ae):
+    if not math.isfinite(value):
         return None
-    return (d, _norm_desc(description), round(ae, 2))
+    cur = _clean_nan_text(currency).strip().upper() or "EUR"
+    return (d, _norm_desc(description), round(value, 2), cur)
+
+
+def _take_tracked(tracked: Counter, key) -> bool:
+    """True when a tracked expense matches this file row. Each expense matches
+    one row only, so equal rows are counted and not merged."""
+    if key is None or tracked[key] <= 0:
+        return False
+    tracked[key] -= 1
+    return True
 
 
 def _clean_nan_text(value) -> str:
@@ -834,17 +846,13 @@ def preview_bank_import(user_id: int, filename: str, content_bytes: bytes,
     suggestions = _suggest_rows(list(expenses_only["description"]),
                                 user_exp, user_id)
 
-    existing_keys = set()
+    tracked: Counter = Counter()
     if user_exp is not None and not user_exp.empty:
-        for d, desc, ae in zip(user_exp["date"], user_exp["description"],
-                               user_exp["amount_eur"]):
-            key = _dup_key(d, desc, ae)
-            if key is not None:
-                existing_keys.add(key)
+        tracked.update(map(_dup_key, user_exp["date"], user_exp["description"],
+                           user_exp["amount"], user_exp["currency"]))
 
     taxonomy = db_module.known_taxonomy(user_id)
     rows: list[dict] = []
-    seen_keys: set = set()
     for (idx, df_row), suggestion in zip(expenses_only.iterrows(), suggestions):
         prepared, issue = _prepare_row(
             {"date": df_row["date"], "description": df_row["description"],
@@ -859,12 +867,9 @@ def preview_bank_import(user_id: int, filename: str, content_bytes: bytes,
             amount_eur = round(_to_eur_amount(float(df_row["amount"]),
                                               df_row["currency"], rates), 4)
         issues = [issue] if issue else []
-        duplicate = False
-        key = _dup_key(df_row["date"], df_row["description"], amount_eur) \
-            if amount_eur is not None else None
-        if key is not None:
-            duplicate = key in existing_keys or key in seen_keys
-            seen_keys.add(key)
+        duplicate = amount_eur is not None and _take_tracked(
+            tracked, _dup_key(df_row["date"], df_row["description"],
+                              df_row["amount"], df_row["currency"]))
         rows.append({
             "date": _as_date(df_row["date"]),
             "description": _clean_nan_text(df_row["description"]),
@@ -991,7 +996,7 @@ def _telemetry_write_row(prepared: dict, suggestion: dict) -> dict:
 
 
 def apply_bank_import(user_id: int, rows, idempotency_key=None,
-                      statement_currency=None) -> dict:
+                      statement_currency=None, skipped_duplicates=None) -> dict:
     """Import reviewed rows: one transaction, claim-first durable idempotency,
     audit CREATE per row, ONE revision bump when anything was imported.
 
@@ -1000,9 +1005,12 @@ def apply_bank_import(user_id: int, rows, idempotency_key=None,
     and the loop continues; a row that raises during its write is counted in
     ``failed`` and rolled back to its SAVEPOINT only — the batch is NOT
     rolled back. amount_eur is recomputed server-side (never trusted from the
-    client) and every duplicate key is re-checked against the ledger and the
-    batch. With an Idempotency-Key an exact retry replays the stored response;
-    key reuse with a different payload raises commands.IdempotencyConflict.
+    client) and every duplicate key is re-checked against the ledger.
+    ``skipped_duplicates`` are the file rows that the preview marked as
+    duplicates and the user left out: each uses up one tracked expense, so an
+    equal row that the preview offered is still imported. With an
+    Idempotency-Key an exact retry replays the stored response; key reuse
+    with a different payload raises commands.IdempotencyConflict.
 
     5E-0 decision — NOT migrated onto idempotency.run_idempotent: that
     scaffold is the SEPARATE_TXN lifecycle; this command is CALLER_TXN
@@ -1018,8 +1026,10 @@ def apply_bank_import(user_id: int, rows, idempotency_key=None,
     from sqlalchemy.orm import sessionmaker
 
     clean_rows = [_normalize_apply_row(r, statement_currency) for r in (rows or [])]
+    skipped = list(skipped_duplicates or [])
     request_hash = _request_hash({"rows": clean_rows,
-                                  "statement_currency": statement_currency})
+                                  "statement_currency": statement_currency,
+                                  "skipped_duplicates": skipped})
     session = sessionmaker(bind=get_engine(), expire_on_commit=False)()
     try:
         marker, replay = _engine().claim_on_session(
@@ -1053,15 +1063,15 @@ def apply_bank_import(user_id: int, rows, idempotency_key=None,
                 and not connection.connection.driver_connection.in_transaction):
             connection.exec_driver_sql("BEGIN IMMEDIATE")
 
-        existing_keys = set()
-        for d, desc, ae in session.query(
-                Expense.date, Expense.description, Expense.amount_eur).filter(
+        tracked = Counter(
+            _dup_key(*expense) for expense in session.query(
+                Expense.date, Expense.description, Expense.amount,
+                Expense.currency).filter(
                 Expense.user_id == int(user_id),
-                Expense.is_deleted.isnot(True)).all():
-            key = _dup_key(d, desc, ae)
-            if key is not None:
-                existing_keys.add(key)
-        seen_keys: set = set()
+                Expense.is_deleted.isnot(True)))
+        for row in skipped:
+            _take_tracked(tracked, _dup_key(row["date"], row["description"],
+                                            row["amount"], row["currency"]))
 
         imported = 0
         skipped_duplicate = 0
@@ -1071,9 +1081,9 @@ def apply_bank_import(user_id: int, rows, idempotency_key=None,
         feedback_events: list[dict] = []
 
         for prepared, suggestion in zip(candidates, suggestions):
-            key = _dup_key(prepared["date"], prepared["description"],
-                           prepared["amount_eur"])
-            if key is not None and (key in existing_keys or key in seen_keys):
+            if _take_tracked(tracked, _dup_key(
+                    prepared["date"], prepared["description"],
+                    prepared["amount"], prepared["currency"])):
                 skipped_duplicate += 1
                 continue
             write_row = _telemetry_write_row(prepared, suggestion)
@@ -1087,9 +1097,6 @@ def apply_bank_import(user_id: int, rows, idempotency_key=None,
             except Exception:
                 failed += 1
                 continue
-            if key is not None:
-                existing_keys.add(key)
-                seen_keys.add(key)
             imported += 1
             affected.append(str(obj.id))
             if write_row.get("suggest_source") and write_row.get("suggest_category"):
