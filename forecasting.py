@@ -14,6 +14,7 @@ too few rows -> no anomalies, untrained classifier -> keyword-map fallback.
 """
 
 import math
+import threading
 from dataclasses import dataclass
 from functools import lru_cache
 import pandas as pd
@@ -832,47 +833,77 @@ def categorizer_doubt(metrics: dict[str, float]) -> str | None:
             "newest expenses)")
 
 
-def _active_categorizer(expenses_df: pd.DataFrame, user_id):
-    """Train and register a candidate, but predict only from the active version.
+CATEGORIZER_NAME = "expense_categorizer"
+_ACTIVE_LOCK = threading.Lock()     # no request may use a half-trained model
+_CANDIDATE_LOCK = threading.Lock()
+_cache_clears = 0
 
-    When the expenses changed since the activation, the active version is
-    trained again from the rows stored with it (NJO-62)."""
-    name = "expense_categorizer"
-    fp = _dataset_fingerprint(expenses_df)
-    model = get_categorizer(user_id, CATEGORIZER_MODEL_VERSION, fp)
-    if model.clf is None or model.trained_fingerprint != fp:
-        if model.train(expenses_df):
-            model.trained_fingerprint = fp
+
+def _active_categorizer(expenses_df: pd.DataFrame, user_id):
+    """The model that may choose a category and its threshold, or None.
+
+    For a user this only reads (NJO-142): it is the active version, trained
+    once per app start from the rows stored with it (NJO-62)."""
     if user_id is None:
+        fp = _dataset_fingerprint(expenses_df)
+        model = get_categorizer(None, CATEGORIZER_MODEL_VERSION, fp)
+        if model.trained_fingerprint != fp and model.train(expenses_df):
+            model.trained_fingerprint = fp
         return model, CATEGORY_CONFIDENCE
     try:
-        from db import add_missing_ml_training_rows, get_ml_training_rows
-        from ml.registry import get_active, get_registered, make_model_info, register_model
-        existing = get_registered(name, user_id=user_id)
-        if model.clf is not None and not any(
-                info.dataset_fingerprint == fp for info in existing):
-            register_model(make_model_info(
-                name, 0, model.trained_rows, fp,
-                _categorizer_metrics(expenses_df)), user_id=user_id,
-                training_rows=_training_rows(expenses_df))
-        active = get_active(name, user_id=user_id)
+        from db import get_ml_training_rows
+        from ml.registry import get_active
+        active = get_active(CATEGORIZER_NAME, user_id=user_id)
         if active is None or categorizer_doubt(active.metrics):
             return None, CATEGORY_CONFIDENCE
-        if active.dataset_fingerprint == fp:
-            add_missing_ml_training_rows(user_id, name, active.version,
-                                         _training_rows(expenses_df))
-        else:
-            model = get_categorizer(user_id, CATEGORIZER_MODEL_VERSION,
-                                    active.dataset_fingerprint)
-            if model.clf is None:
-                rows = get_ml_training_rows(user_id, name, active.version)
-                if not rows or not model.train(pd.DataFrame(
-                        rows, columns=["description", "category", "subcategory"])):
-                    return None, CATEGORY_CONFIDENCE
-                model.trained_fingerprint = active.dataset_fingerprint
+        fp = active.dataset_fingerprint
+        model = get_categorizer(user_id, CATEGORIZER_MODEL_VERSION, fp)
+        if model.trained_fingerprint != fp:
+            with _ACTIVE_LOCK:
+                if model.trained_fingerprint != fp:
+                    rows = get_ml_training_rows(user_id, CATEGORIZER_NAME, active.version)
+                    if not rows and _dataset_fingerprint(expenses_df) == fp:
+                        rows = _training_rows(expenses_df)
+                    if not rows or not model.train(pd.DataFrame(
+                            rows, columns=["description", "category", "subcategory"])):
+                        return None, CATEGORY_CONFIDENCE
+                    model.trained_fingerprint = fp
         return model, float(active.metrics.get("auto_threshold", CATEGORY_CONFIDENCE))
     except Exception:
         return None, CATEGORY_CONFIDENCE
+
+
+def train_candidate(user_id: int) -> None:
+    """Get the active version ready, then train and register a candidate if
+    the labelled expenses changed.
+
+    This takes seconds, so only services/daily_jobs.py calls it, never a
+    request (NJO-142). Only the last step writes: a training that stops with
+    the app leaves nothing behind and starts again at the next run."""
+    from db import add_missing_ml_training_rows, get_expenses
+    from ml.registry import get_registered, make_model_info, register_model
+    with _CANDIDATE_LOCK:
+        clears = _cache_clears
+        expenses_df = get_expenses(user_id)
+        _active_categorizer(expenses_df, user_id)
+        fp = _dataset_fingerprint(expenses_df)
+        rows = _training_rows(expenses_df)
+        known = [info for info in get_registered(CATEGORIZER_NAME, user_id=user_id)
+                 if info.dataset_fingerprint == fp]
+        for info in known:      # a version from before the rows were stored
+            add_missing_ml_training_rows(user_id, CATEGORIZER_NAME, info.version, rows)
+        if known:
+            return
+        model = get_categorizer(user_id, CATEGORIZER_MODEL_VERSION, fp)
+        if model.trained_fingerprint != fp:
+            if not model.train(expenses_df):
+                return
+            model.trained_fingerprint = fp
+        metrics = _categorizer_metrics(expenses_df)
+        if clears != _cache_clears:
+            return      # an account was deleted, and SQLite can use its id again
+        register_model(make_model_info(CATEGORIZER_NAME, 0, model.trained_rows, fp, metrics),
+                       user_id=user_id, training_rows=rows)
 
 
 def _training_rows(expenses_df: pd.DataFrame) -> list[list[str]]:
@@ -912,22 +943,22 @@ def get_categorizer(user_id=None, model_version: int = CATEGORIZER_MODEL_VERSION
                     fingerprint: str = "") -> _CategorizerModel:
     """One classifier per (user, model version, dataset fingerprint).
 
-    The cache keys on all arguments, so when the user corrects or
-    deletes categorised expenses the fingerprint changes and a FRESH model is
-    trained on the new labels — no stale suggestions after edits. Accounts
-    never leak training data into each other's suggestions."""
+    The cache keys on all arguments, so accounts never leak training data into
+    each other's suggestions. `trained_fingerprint` is set when it is ready."""
     return _CategorizerModel()
 
 
 def clear_categorizers():
     """Drop every cached categorizer (e.g. on account deletion)."""
+    global _cache_clears
+    _cache_clears += 1
     get_categorizer.cache_clear()
 
 
 def suggest_category(expenses_df: pd.DataFrame, text: str,
                      min_confidence: float = 0.5, user_id=None):
-    """Train-on-demand categorizer. Returns (category, confidence) or
-    (None, conf) when untrained or below confidence."""
+    """Returns (category, confidence) or (None, conf) when there is no usable
+    model or the confidence is too low."""
     model, evaluated_threshold = _active_categorizer(expenses_df, user_id)
     if model is None or model.clf is None:
         return None, 0.0
@@ -1011,7 +1042,7 @@ def pick_manual_suggestion(expenses_df: pd.DataFrame, text: str,
 
 def ml_status_line(active_version: int | None, labelled_count: int,
                    min_labelled: int = MIN_LABELLED_FOR_TRAINING,
-                   doubt: str | None = None) -> str:
+                   doubt: str | None = None, has_candidate: bool = True) -> str:
     """#23: one-line state of the expense categorizer for the ML tab.
 
     Tells the user plainly whether suggestions are ML-backed right now and,
@@ -1032,6 +1063,10 @@ def ml_status_line(active_version: int | None, labelled_count: int,
                 "(then activate it above).")
     if doubt:
         return f"Keyword rules only — the newest candidate is {doubt}."
+    if not has_candidate:
+        return ("Keyword rules only — no model yet. The app trains one in the "
+                "background, soon after it starts and then every hour, when "
+                "your expenses have at least 2 categories.")
     return ("Keyword rules only — enough labelled expenses exist for a "
             "candidate; activate it above to enable ML.")
 

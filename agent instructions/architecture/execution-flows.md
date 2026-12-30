@@ -20,7 +20,7 @@ sequenceDiagram
   L->>API: start child process, wait for its health check
   L->>S: start page server, wait for its health check
   L->>J: start background loop (now, then every hour)
-  J->>J: init_db, backup_db; for each user: GitHub backup, rates older than 3 days, alert emails, milestones
+  J->>J: init_db, backup_db; for each user: GitHub backup, rates older than 3 days, alert emails, milestones, then category model training
   L->>W: open window
   W->>S: POST /api/web/v1/session/login: throttle 5/60s, bcrypt, session cookie + CSRF token
   S->>S: price refresh in a background thread after the sign-in
