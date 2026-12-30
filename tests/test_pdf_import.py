@@ -377,3 +377,35 @@ def test_parse_text_lines_noise_line_does_not_lose_pending_transaction():
     assert rows[0]["date"] == date(2025, 2, 1)
     assert rows[0]["description"] == "SUPERMARKET"
     assert rows[0]["amount"] == pytest.approx(-50.0)
+
+
+# --- NJO-137: numbers in the description of a text line ----------------------
+
+@pytest.mark.parametrize("line, amount, description", [
+    # Decimals win over a shop number; of two, the last is the balance.
+    ("LIDL SRBIJA 0183 -2.350,40", -2350.40, "LIDL SRBIJA 0183"),
+    ("MAXI 123 2.350,40", 2350.40, "MAXI 123"),
+    ("LIDL 45 1.200,00 97.649,60", 1200.0, "LIDL 45"),
+    ("LIDL 1.200,00 97.649,60", 1200.0, "LIDL"),
+    ("LIDL 45 1,200.00 97,649.60", 1200.0, "LIDL 45"),
+    ("SHOP24 14:35 (20.00) 980.00", -20.0, "SHOP24 14:35"),
+    ("V2.0 GAMES 20.00- 980.00", -20.0, "V2.0 GAMES"),
+    ("MAXI 123 12.50EUR 980.00EUR", 12.50, "MAXI 123"),
+    ("MAXI 123 €12.50 €980.00", 12.50, "MAXI 123"),
+    ("MAXI 1.234 2.350,40", 2350.40, "MAXI 1.234"),
+    ("-20.00 980.00 CARD 1234", -20.0, "CARD 1234"),
+    # A minus marks an amount, also without decimals.
+    ("LIDL 0183 -1200", -1200.0, "LIDL 0183"),
+    ("LIDL -1200 97.649,60", -1200.0, "LIDL"),
+    ("LIDL 0183 \u22121200", -1200.0, "LIDL 0183"),
+    # Then a number with a thousands separator.
+    ("MAXI 123 1.200", 1200.0, "MAXI 123"),
+    ("MAXI 123 1.200 97.649", 1200.0, "MAXI 123"),
+    # Only plain whole numbers: the first one, as before.
+    ("NETFLIX 1200", 1200.0, "NETFLIX"),
+    ("NETFLIX 1200 97649", 1200.0, "NETFLIX"),
+])
+def test_parse_text_lines_number_in_description(line, amount, description):
+    rows = parse_text_lines("01.12.2026 " + line)
+    assert [(r["amount"], r["description"]) for r in rows] == [
+        (pytest.approx(amount), description)]

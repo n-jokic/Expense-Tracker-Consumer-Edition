@@ -301,6 +301,19 @@ def _is_real_amount_token(tok: str) -> bool:
     return digits >= 3
 
 
+def _money_tokens(amts):
+    """Pick the tokens of a dated line that are written like money, so that a
+    shop or branch number is not taken as the amount. In order of preference:
+    decimals or a leading minus, then a thousands separator. Returns [] when
+    the line has only plain whole numbers."""
+    # "12.50EUR" is written like money, "V2.0" is not.
+    pure = [(t, a) for t, a in amts
+            if _is_pure_amount_cell(re.sub(r"^[A-Za-z]{3}|[A-Za-z]{3}$", "", t))]
+    return ([(t, a) for t, a in pure
+             if re.search(r"[.,]\d{1,2}\D*$", t) or t[0] in "-\u2212"]
+            or [(t, a) for t, a in pure if "." in t or "," in t])
+
+
 def _is_monotonic(vals) -> bool:
     if len(vals) < 2:
         return False
@@ -437,12 +450,18 @@ def parse_text_lines(text: str) -> list[dict]:
             pending_tx = {"date": d, "description": desc}
             continue
         pending_tx = None
+        money = _money_tokens(amts)
         # Trailing balance heuristic: with 2+ amounts the last is the running
         # balance, so the transaction amount is the FIRST amount.
-        amount = amts[0][1] if len(amts) >= 2 else amts[-1][1]
+        amount = (money or amts)[0][1]
         if amount == 0 or abs(amount) > 1_000_000:
             continue
-        desc = _AMOUNT_RE.sub("", s2).strip()
+        if money:
+            # Other numbers, such as a shop number, stay in the description.
+            used = {t for t, _ in money}
+            desc = " ".join(t for t in s2.split() if t not in used)
+        else:
+            desc = _AMOUNT_RE.sub("", s2).strip()
         desc = re.sub(r"\s{2,}", " ", desc).strip(" -–—|")
         if not desc:
             desc = "Bank transaction"

@@ -127,6 +127,7 @@ Covers English, Serbian (Latin), Macedonian (Cyrillic), German. Roles assigned p
 * Bare amount fragment on its own line completes the previous `pending_tx` (date+description without amount → joined to amount on next line). `_is_real_amount_token` rejects short integers such as page numbers. Filtered if zero/huge.
 * Wrapped description continuation appended to `out[-1]["description"]`.
 * Trailing-balance heuristic: 2+ amounts on a line → first is transaction amount, last is running balance (discarded).
+* Numbers in the description (`_money_tokens`): numbers with decimals or a leading minus count first, then numbers with a thousands separator, then plain whole numbers. Numbers that are not used, such as a shop number, stay in the description (NJO-137).
 
 ## 5. Normalised Frame Schema
 
