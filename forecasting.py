@@ -1152,9 +1152,9 @@ def detect_subscriptions(expenses_df: pd.DataFrame, min_months: int = 3) -> pd.D
     than one.
 
     Returns DataFrame with description, amount_eur (median), months_seen,
-    avg_gap_days, cadence, last_date, sorted by most recent. old_median and
-    new_median are in price_currency; without a change they are equal and
-    price_changed_on is missing.
+    avg_gap_days, cadence, amount_change_pct, last_date, sorted by most recent.
+    old_median and new_median are in price_currency; without a change they are
+    equal and price_changed_on is missing.
     """
     if expenses_df is None or expenses_df.empty:
         return pd.DataFrame()
