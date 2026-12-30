@@ -108,7 +108,7 @@ bank_import_commands  → forecasting.suggest_category_and_subcategory (inside f
 forecasting           → bank_import_commands.categorize_expense, the keyword map fallback (inside functions)
 ```
 
-**Resolution:** `forecasting.py` owns the model lifecycle (`get_categorizer, _active_categorizer, suggest_category_and_subcategory, clear_categorizers, CATEGORIZER_MODEL_VERSION`); `services/bank_import_commands.py` is a consumer that asks for a suggestion and has the keyword map (`categorize_expense`). Docs break the cycle by making `forecasting-and-anomalies.md` the contract owner; ingestion docs cross-ref it (see section 9 there). No `import cycle` at runtime because both modules import each other only inside functions that run after both modules load (verify in code if adding top-level imports).
+**Resolution:** `forecasting.py` owns the model lifecycle (`get_categorizer, _active_categorizer, train_candidate, suggest_category_and_subcategory, clear_categorizers, CATEGORIZER_MODEL_VERSION`); `services/bank_import_commands.py` is a consumer that asks for a suggestion and has the keyword map (`categorize_expense`). Docs break the cycle by making `forecasting-and-anomalies.md` the contract owner; ingestion docs cross-ref it (see section 9 there). No `import cycle` at runtime because both modules import each other only inside functions that run after both modules load (verify in code if adding top-level imports).
 
 ---
 

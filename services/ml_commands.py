@@ -452,6 +452,7 @@ def ml_view(user_id: int) -> dict:
         })
 
     status_line = ml_status_line(categorizer_active_version, labelled,
-                                 doubt=categorizer_doubt_text)
+                                 doubt=categorizer_doubt_text,
+                                 has_candidate="expense_categorizer" in by_name)
     return {"models": groups, "active_model_id": active_model_id,
             "status_line": status_line, "labelled_count": labelled}

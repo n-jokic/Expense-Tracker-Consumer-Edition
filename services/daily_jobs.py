@@ -1,5 +1,5 @@
-"""services/daily_jobs.py — backups, exchange rates, alert emails and rewards
-without a click. The launcher starts one background loop."""
+"""services/daily_jobs.py — backups, exchange rates, alert emails, rewards and
+training of the category model without a click. The launcher starts one background loop."""
 
 from __future__ import annotations
 
@@ -7,6 +7,8 @@ import logging
 import threading
 
 CHECK_EVERY_S = 3600
+# Training takes seconds and slows every page, so the first pages load before it.
+FIRST_TRAINING_AFTER_S = 60
 
 log = logging.getLogger("daily_jobs")
 
@@ -54,11 +56,32 @@ def run_due_jobs() -> None:
             log.exception("milestone awards failed for user %s", user_id)
 
 
+def train_category_models() -> None:
+    """Train a candidate for every user whose expenses changed (NJO-142)."""
+    import db as db_module
+    from forecasting import train_candidate
+    try:
+        with db_module.get_session() as session:
+            user_ids = [row.id for row in session.query(db_module.User.id)]
+    except Exception:
+        log.exception("category models failed")
+        return
+    for user_id in user_ids:
+        try:
+            train_candidate(user_id)
+        except Exception:
+            log.exception("category model failed for user %s", user_id)
+
+
 def start(stop: threading.Event) -> None:
     def loop():
         run_due_jobs()
+        if stop.wait(FIRST_TRAINING_AFTER_S):
+            return
+        train_category_models()
         while not stop.wait(CHECK_EVERY_S):
             run_due_jobs()
+            train_category_models()
 
     threading.Thread(target=loop, name="expense-tracker-daily-jobs",
                      daemon=True).start()

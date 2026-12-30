@@ -205,13 +205,13 @@ def get_categorizer(user_id, model_version, fingerprint) -> _CategorizerModel: .
 - **Fingerprint:** `len(df) + "|" + md5(sorted((desc|cat|subcat).lower().strip()))`. Any addition, deletion, or correction (category or subcategory edit) changes the fingerprint and forces a fresh model. `subcategory` missing -> filled with `""`.
 - `clear_categorizers()` calls `get_categorizer.clear()` (e.g. on account deletion).
 
-**Registry gate:** with a `user_id`, `_active_categorizer` trains and registers a candidate (`ml/registry.py`, table `ml_models`), but it predicts only from the version that the user activated. When the expenses changed after the activation, that version is trained again from the rows stored with it (`ml_models.training_rows`) and keeps serving. The keyword map answers when no version is active, when the active version did not pass its test on the newest 20 % of the expenses (`categorizer_doubt`, NJO-141), or when an active version has no stored rows and the expenses changed. The user activates models in Settings (Streamlit: ML tab; desktop: `server/desktop/ml.py`). Without a `user_id` the trained model answers directly.
+**Registry gate:** with a `user_id`, `_active_categorizer` only reads (NJO-142): it predicts from the version that the user activated, trained once per app start from the rows stored with it (`ml_models.training_rows`). `train_candidate` trains and registers a candidate (`ml/registry.py`, table `ml_models`) when the expenses changed. Only `services/daily_jobs.py` calls it, a minute after the app starts and then every hour, because it takes seconds. The keyword map answers when no version is active, when the active version did not pass its test on the newest 20 % of the expenses (`categorizer_doubt`, NJO-141), or when an active version has no stored rows and the expenses changed. The user activates models in Settings (Streamlit: ML tab; desktop: `server/desktop/ml.py`). Without a `user_id` the trained model answers directly.
 
 ### 5.3 Suggestion pipeline
 
 ```python
 suggest_category(df, text, min_confidence=0.5, user_id) -> (cat|None, conf)
-# trains on demand if clf is None or fingerprint mismatch
+# with a user_id: the active version; without: trained on demand
 ```
 
 ```python

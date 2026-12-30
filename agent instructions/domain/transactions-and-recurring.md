@@ -178,7 +178,7 @@ One-tap salary: inc_type=Salary → checkbox use_fixed (default true) when salar
 | | `persistence/encryption-and-crypto.md` | SQLCipher pragma on every Expense/Income connection |
 | | `domain/currency-and-taxonomy.md` (rates, TAXONOMY_MIGRATION remap, MAX_AMOUNT) | Amounts stored dual original+Eur; legacy cats remapped by the database migration and by sync |
 | | `domain/planning-and-wealth.md` (loan_id on Expense, salary_day cycle) | Loan payments are expenses; salary cycle uses salary_day |
-| | `intelligence/forecasting-and-anomalies.md` (categorizer retrain on expenses) | A new expense set gives a new model candidate; the activated model keeps serving |
+| | `intelligence/forecasting-and-anomalies.md` (categorizer retrain on expenses) | A new expense set gives a new model candidate at the next hourly training; the activated model keeps serving |
 | | `connectivity/notifications-and-market-data.md` (_unlogged_templates) | Bill-reminder logic |
 | **External libs** | `streamlit (st.data_editor, st.dialog, st.toast), pandas, calendar` | Editor/pagination/date math |
 

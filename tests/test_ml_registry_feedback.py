@@ -10,7 +10,7 @@ from db import (
     get_user_by_username,
 )
 from auth import hash_password
-from forecasting import clear_categorizers, suggest_category
+from forecasting import clear_categorizers, suggest_category, train_candidate
 from ml.registry import ModelInfo, activate_model, get_registered
 
 
@@ -50,6 +50,7 @@ def test_active_model_serves_until_the_user_switches(test_user):
     """NJO-62: new, edited and deleted expenses make a candidate, but the
     activated version keeps giving the same suggestions."""
     _groceries_and_streams(test_user)
+    train_candidate(test_user)
     assert _suggest(test_user) == (None, 0.0)          # only a candidate
     activate_model("expense_categorizer", 1, user_id=test_user)
     before = _suggest(test_user)
@@ -61,11 +62,14 @@ def test_active_model_serves_until_the_user_switches(test_user):
     assert _suggest(test_user) == before
     clear_categorizers()                               # the app was restarted
     assert _suggest(test_user) == before
+    train_candidate(test_user)
+    assert _suggest(test_user) == before
     assert [m.version for m in get_registered("expense_categorizer", test_user)] == [1, 2]
 
     # Too few rows are left to train a candidate.
     for expense_id in expenses["id"][:8]:
         db.soft_delete_expense(test_user, expense_id)
+    train_candidate(test_user)
     assert _suggest(test_user) == before
 
     activate_model("expense_categorizer", 2, user_id=test_user)
@@ -76,11 +80,13 @@ def test_active_model_serves_until_the_user_switches(test_user):
 
 def test_version_from_before_the_stored_rows_gets_them_while_the_data_matches(test_user):
     _groceries_and_streams(test_user)
-    _suggest(test_user)
+    train_candidate(test_user)
     with db.get_session() as s:
         s.query(db.MlModel).filter_by(user_id=test_user).update({"training_rows": None})
     activate_model("expense_categorizer", 1, user_id=test_user)
-    before = _suggest(test_user)
+    clear_categorizers()
+    before = _suggest(test_user)                       # trained on the matching expenses
+    train_candidate(test_user)
     _groceries_and_streams(test_user, 1)
     clear_categorizers()
     assert before[0] == "Groceries" and _suggest(test_user) == before
@@ -88,10 +94,11 @@ def test_version_from_before_the_stored_rows_gets_them_while_the_data_matches(te
 
 def test_old_candidates_and_their_rows_are_removed_but_not_the_active(test_user):
     _groceries_and_streams(test_user)
-    _suggest(test_user)
+    train_candidate(test_user)
     activate_model("expense_categorizer", 1, user_id=test_user)
     for _ in range(6):
         _groceries_and_streams(test_user, 1)
+        train_candidate(test_user)
         assert _suggest(test_user)[0] == "Groceries"
     models = get_registered("expense_categorizer", test_user)
     assert [m.version for m in models] == [1, 4, 5, 6, 7]
@@ -101,7 +108,7 @@ def test_old_candidates_and_their_rows_are_removed_but_not_the_active(test_user)
 def test_version_from_before_the_new_test_keeps_its_threshold(test_user):
     """NJO-141: an old version has no `test_rows` and is not tested again."""
     _groceries_and_streams(test_user)
-    _suggest(test_user)
+    train_candidate(test_user)
     with db.get_session() as s:
         s.query(db.MlModel).filter_by(user_id=test_user).update(
             {"metrics": {"accuracy": 0.0, "auto_threshold": 0.5}})

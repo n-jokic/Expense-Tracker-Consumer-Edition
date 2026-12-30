@@ -21,11 +21,9 @@ Surface (parity target: app_pages/settings.py tab_ml, the legacy ML-01 UI):
   delegates (db.activate_ml_model / db.deactivate_ml_model /
   db.discard_ml_model_version) with their exact guard semantics.
 
-Candidates are seeded THE REAL WAY: enough labelled expenses plus one call
-through the live suggest path (services.bank_import_commands.suggest_category
-→ forecasting._active_categorizer), which trains and registers the
-expense_categorizer candidate on the current dataset fingerprint — the same
-registration the legacy app performs on demand.
+Candidates are seeded THE REAL WAY: enough labelled expenses plus one call of
+forecasting.train_candidate, the training step of the daily jobs, which
+registers the expense_categorizer candidate on the current dataset fingerprint.
 """
 
 import uuid
@@ -79,12 +77,9 @@ def _add_labelled(user_id: int, description: str, category: str, n: int = 6):
         })
 
 
-def _train_candidate(user_id: int) -> dict:
-    """Drive the REAL on-demand training path: one suggest call trains the
-    categorizer on the current labelled set and registers the candidate
-    (forecasting._active_categorizer → ml.registry.register_model)."""
-    from services import bank_import_commands as bic
-    return bic.suggest_category(user_id, "hofer market run")
+def _train_candidate(user_id: int) -> None:
+    from forecasting import train_candidate
+    train_candidate(user_id)
 
 
 def _models(client: TestClient) -> dict:
@@ -231,7 +226,10 @@ def test_activate_upgrades_suggest_from_keywords_to_model(tmp_path):
         before = _suggest(client, "hofer market run")
         assert before["source"] == "keywords"
         assert before["model_version"] is None
+        body = _models(client)                        # a suggestion never trains
+        assert body["models"] == [] and "no model yet" in body["status_line"]
 
+        _train_candidate(uid)
         model_id = _models(client)["models"][0]["candidate"]["id"]
         activated = _post(client, f"/api/web/v1/ml/models/{model_id}/activate",
                           csrf)
@@ -317,7 +315,7 @@ def test_discard_removes_one_candidate_never_the_active(tmp_path):
         assert _post(client, f"/api/web/v1/ml/models/{v1_id}/activate",
                      csrf).status_code == 200
 
-        # a new labelled expense changes the fingerprint → next suggest
+        # a new labelled expense changes the fingerprint → the next training
         # registers a NEW candidate version (the active row is untouched)
         _add_labelled(uid, "weekly market run", "Groceries", n=1)
         _train_candidate(uid)

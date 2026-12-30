@@ -1,0 +1,187 @@
+"""NJO-142: a suggestion only reads; candidates are trained in the daily jobs."""
+import threading
+from datetime import date
+
+import pytest
+from desktop_client import signed_in
+from sqlalchemy import event
+
+import db
+import forecasting
+from services import account_commands, bank_import_commands, daily_jobs
+
+NAME = "expense_categorizer"
+CSV = (b"Date,Description,Amount\n2026-09-01,lidl market 77,-5.00\n"
+       b"2026-09-02,netflix 78,-9.00\n")
+
+
+def add_expenses(user_id, days=6):
+    for i in range(days):
+        for text, category in ((f"lidl market {i}", "Groceries"), (f"netflix {i}", "Entertainment")):
+            db.add_expense(user_id, {
+                "date": date(2026, 1, 1 + i), "description": text, "category": category,
+                "subcategory": "", "amount": 5.0, "currency": "EUR", "amount_eur": 5.0})
+
+
+def versions(user_id):
+    return [m.version for m in db.list_ml_models(user_id, NAME)]
+
+
+def preview_sources(user_id):
+    rows = bank_import_commands.preview_bank_import(user_id, "bank.csv", CSV)["rows"]
+    return [row["suggestion"]["source"] for row in rows]
+
+
+@pytest.fixture()
+def trained(monkeypatch):
+    """The number of rows of each training."""
+    sizes, train = [], forecasting._CategorizerModel.train
+
+    def counted(self, df):
+        sizes.append(len(df))
+        return train(self, df)
+
+    monkeypatch.setattr(forecasting._CategorizerModel, "train", counted)
+    forecasting.clear_categorizers()                     # user ids repeat between tests
+    return sizes
+
+
+@pytest.fixture()
+def writes():
+    seen = []
+
+    def note(_conn, _cursor, statement, *_rest):
+        if statement.lstrip().split(None, 1)[0].upper() not in ("SELECT", "PRAGMA"):
+            seen.append(statement)
+
+    event.listen(db.get_engine(), "before_cursor_execute", note)
+    yield seen
+    event.remove(db.get_engine(), "before_cursor_execute", note)
+
+
+def test_a_suggestion_without_an_active_model_does_not_train_or_write(desktop, trained, writes):
+    add_expenses(desktop.user_id)
+    writes.clear()
+    assert preview_sources(desktop.user_id) == ["keywords", "keywords"]
+    assert bank_import_commands.suggest_category(
+        desktop.user_id, "lidl market 1")["source"] == "keywords"
+    assert trained == [] and writes == [] and versions(desktop.user_id) == []
+
+
+def test_after_an_app_start_only_the_active_version_is_trained(desktop, trained, writes):
+    add_expenses(desktop.user_id)
+    forecasting.train_candidate(desktop.user_id)
+    db.activate_ml_model(desktop.user_id, NAME, 1)
+    add_expenses(desktop.user_id, 1)
+    forecasting.clear_categorizers()                     # the app was started again
+    trained.clear()
+    writes.clear()
+    assert preview_sources(desktop.user_id) == ["classifier", "classifier"]
+    assert preview_sources(desktop.user_id) == ["classifier", "classifier"]
+    assert trained == [12]                               # the stored rows, not the 14 of now
+    assert writes == [] and versions(desktop.user_id) == [1]
+
+
+def test_the_daily_jobs_make_one_candidate_for_each_change(desktop, trained):
+    add_expenses(desktop.user_id)
+    for _ in range(2):
+        daily_jobs.train_category_models()
+    assert versions(desktop.user_id) == [1]
+    assert trained == [12, 10]                           # the model and its test
+    assert db.get_active_ml_model(desktop.user_id, NAME) is None
+
+    db.activate_ml_model(desktop.user_id, NAME, 1)
+    trained.clear()
+    assert preview_sources(desktop.user_id) == ["classifier", "classifier"]
+    assert trained == []                                 # the job's model is used
+
+    add_expenses(desktop.user_id, 1)
+    forecasting.clear_categorizers()
+    daily_jobs.train_category_models()
+    assert versions(desktop.user_id) == [1, 2]
+    trained.clear()
+    assert preview_sources(desktop.user_id) == ["classifier", "classifier"]
+    assert trained == []                                 # the job made version 1 ready
+
+
+def test_training_waits_for_the_first_pages_and_repeats_until_the_app_stops(monkeypatch):
+    calls, stopped = [], threading.Event()
+
+    class Stop:
+        def wait(self, seconds):
+            calls.append(seconds)
+            if calls.count(daily_jobs.CHECK_EVERY_S) == 2:
+                stopped.set()
+            return stopped.is_set()
+
+    monkeypatch.setattr(daily_jobs, "run_due_jobs", lambda: calls.append("jobs"))
+    monkeypatch.setattr(daily_jobs, "train_category_models", lambda: calls.append("train"))
+    daily_jobs.start(Stop())
+    assert stopped.wait(5)
+    assert calls == ["jobs", 60, "train", 3600, "jobs", "train", 3600]
+
+
+def test_a_failed_training_does_not_stop_the_next_user(desktop, monkeypatch):
+    with signed_in("desktop_ml_other") as other:
+        asked = []
+
+        def fails(user_id):
+            asked.append(user_id)
+            raise RuntimeError("no memory")
+
+        monkeypatch.setattr(forecasting, "train_candidate", fails)
+        daily_jobs.train_category_models()
+        assert {desktop.user_id, other.user_id} <= set(asked)
+
+
+def test_two_runs_at_the_same_time_make_one_candidate(desktop, trained):
+    add_expenses(desktop.user_id)
+    runs = [threading.Thread(target=forecasting.train_candidate, args=(desktop.user_id,))
+            for _ in range(2)]
+    for run in runs:
+        run.start()
+    for run in runs:
+        run.join()
+    assert versions(desktop.user_id) == [1] and trained == [12, 10]
+
+
+def test_requests_at_the_same_time_wait_for_one_training(desktop, trained):
+    add_expenses(desktop.user_id)
+    forecasting.train_candidate(desktop.user_id)
+    db.activate_ml_model(desktop.user_id, NAME, 1)
+    forecasting.clear_categorizers()
+    trained.clear()
+    sources = []
+    requests = [threading.Thread(target=lambda: sources.append(
+        bank_import_commands.suggest_category(desktop.user_id, "lidl market 1")["source"]))
+        for _ in range(4)]
+    for request in requests:
+        request.start()
+    for request in requests:
+        request.join()
+    assert sources == ["classifier"] * 4 and trained == [12]
+
+
+def test_nothing_is_stored_when_the_training_stops_or_the_account_goes(desktop, monkeypatch):
+    add_expenses(desktop.user_id)
+
+    def closed(_df):
+        raise SystemExit                                 # the app is closed
+
+    with monkeypatch.context() as patch:
+        patch.setattr(forecasting, "_categorizer_metrics", closed)
+        with pytest.raises(SystemExit):
+            forecasting.train_candidate(desktop.user_id)
+    assert versions(desktop.user_id) == []
+
+    def deleted(_df):
+        account_commands.delete_account(desktop.user_id, "test1234")
+        return {"test_rows": 0}
+
+    with monkeypatch.context() as patch:
+        patch.setattr(forecasting, "_categorizer_metrics", deleted)
+        forecasting.train_candidate(desktop.user_id)
+    assert versions(desktop.user_id) == []
+
+    forecasting.train_candidate(desktop.user_id)         # an account without expenses
+    assert versions(desktop.user_id) == []
