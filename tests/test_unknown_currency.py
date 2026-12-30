@@ -74,6 +74,18 @@ def test_portfolio_and_net_worth_use_the_cost_and_mark_the_holding(desktop):
         desktop.get("/wealth")["net_worth_eur"])
 
 
+def test_a_holding_with_no_currency_is_in_euros(desktop):
+    _holding(desktop.user_id, currency=None, cost_total=90.0, cost_eur=90.0,
+             quantity=1.0, last_price=95.0)
+    _holding(desktop.user_id, symbol="AAPL", currency="USD", quantity=1.0,
+             last_price=10.8)
+    for path in ("/portfolio", "/wealth"):
+        assert {row["symbol"]: (round(row["value_eur"], 2), row["no_rate"])
+                for row in desktop.get(path)["holdings"]} == {
+                    "7203": (95, False), "AAPL": (10, False)}
+    assert desktop.get("/wealth")["portfolio_eur"] == 105
+
+
 def test_price_refresh_saves_no_euro_value_without_a_rate(desktop, monkeypatch):
     monkeypatch.setattr(market_data, "fetch_price", lambda *_a: 2100.0)
     holding = _holding(desktop.user_id)
@@ -154,6 +166,40 @@ def test_income_in_an_unknown_currency_is_refused(desktop):
     assert code(edit) == (422, "MUTATION_REJECTED")
 
 
+def test_a_one_tap_button_in_an_unknown_currency_is_refused(desktop):
+    db.save_settings(desktop.user_id, {"quick_presets": [{
+        "id": "ramen", "label": "Ramen", "amount": 500, "currency": "JPY"}]})
+    [preset] = desktop.get("/home/presets")["presets"]
+    assert preset["currency"] == "JPY"
+    logged = desktop.post("/home/presets/ramen/log", {})
+    assert logged.status_code == 422
+    assert "JPY" in logged.json()["error"]["message"]
+    assert db.get_expenses(desktop.user_id).empty
+
+
+@pytest.mark.parametrize("table, row, change, eur", [
+    ("income", {"date": TODAY, "source": "Gift", "income_type": "Other",
+                "budgeted": 1600.0, "budgeted_eur": 10.0, "actual": 1600.0,
+                "actual_eur": 10.0, "currency": "JPY"},
+     {"actual": 3200, "actual_eur": 20}, "actual_eur"),
+    ("expenses", {"date": TODAY, "category": "Groceries", "description": "Tea",
+                  "amount": 1600.0, "amount_eur": 10.0, "currency": "JPY"},
+     {"amount": 3200, "amount_eur": 20}, "amount_eur"),
+    ("trips", {"name": "Kyoto", "envelope_amount": 1600.0, "envelope_eur": 10.0,
+               "envelope_currency": "JPY"},
+     {"envelope_amount": 3200, "envelope_eur": 20}, "envelope_eur"),
+])
+def test_a_conflict_on_an_unknown_currency_stays_open(desktop, table, row, change, eur):
+    record_id = {"income": db.add_income, "expenses": db.add_expense,
+                 "trips": db.add_trip}[table](desktop.user_id, row)
+    conflict = db.add_sync_conflict(desktop.user_id, table, record_id, change, {})
+    with pytest.raises(ValueError, match="No exchange rate for JPY"):
+        db.resolve_sync_conflict_atomic(desktop.user_id, conflict, "device")
+    assert [c["id"] for c in db.get_sync_conflicts(desktop.user_id)] == [conflict]
+    [saved] = snapshot(desktop.user_id)[0][table]
+    assert saved[eur] == 10
+
+
 @pytest.mark.parametrize("fields", [
     {"envelope_amount": 10000, "envelope_currency": "JPY"},
     {"envelope_currency": "JPY"},
@@ -164,10 +210,14 @@ def test_sync_refuses_an_unknown_envelope_currency(desktop, fields):
         # The local currency of a trip is only a note, so it can be any code.
         {"table": "trips", "id": "trip-eur", "fields": {
             "name": "Osaka", "envelope_amount": 100, "envelope_currency": "usd",
-            "dest_currency": "JPY"}}])
+            "dest_currency": "JPY"}},
+        {"table": "trips", "id": "trip-blank", "fields": {
+            "name": "Rome", "envelope_amount": 100, "envelope_currency": "  "}}])
     assert [(row["id"], row["error"]) for row in result["failed"]] == [
         ("trip-jpy", "unknown currency JPY")]
-    [trip] = snapshot(desktop.user_id)[0]["trips"]
+    trips = {trip["id"]: trip for trip in snapshot(desktop.user_id)[0]["trips"]}
+    assert trips.pop("trip-blank")["envelope_eur"] == 100
+    [trip] = trips.values()
     assert (trip["id"], trip["envelope_currency"], trip["dest_currency"]) == (
         "trip-eur", "USD", "JPY")
     assert trip["envelope_eur"] == round(100 / 1.08, 4)
@@ -179,6 +229,9 @@ def test_settings_name_the_currencies_with_a_built_in_rate(desktop):
     db.save_settings(desktop.user_id, {"currency_rates": {"USD": 1.2, "GBP": 0}})
     assert desktop.get("/settings")["default_rates"] == [
         c for c in others if c != "USD"]
+    db.save_settings(desktop.user_id, {
+        "currency_rates": ["broken"], "rates_updated_at": db._utcnow()})
+    assert desktop.get("/settings")["default_rates"] == others
     # A downloaded rate can be equal to the built-in one.
     db.save_settings(desktop.user_id, {
         "currency_rates": {c: get_rates({})[c] for c in others if c != "BGN"},

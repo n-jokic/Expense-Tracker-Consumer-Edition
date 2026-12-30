@@ -307,8 +307,9 @@ def settings_view(user_id: int) -> dict:
     # The currencies that use a built-in rate. Saving the form stores every
     # rate that it shows, so before the first download a stored rate that is
     # equal to the built-in one is a built-in rate too.
-    stored = (settings.get("currency_rates") or {}
-              if settings.get("rates_updated_at") else {})
+    stored = settings.get("currency_rates")
+    if not isinstance(stored, dict) or not settings.get("rates_updated_at"):
+        stored = {}
     view["default_rates"] = [
         code for code, rate in DEFAULT_RATES.items()
         if code != "EUR" and view["rates"][code] == rate

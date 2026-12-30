@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { ErrorState } from '../components/States';
 import type { ApiClient, HomePresets, OneTapPreset } from '../api/client';
-import { usePlanActions } from './planActions';
+import { usePlanActions, withCurrent } from './planActions';
 
 function PresetEditor({ data, disabled, onSave, onCancel }: {
   data: HomePresets;
@@ -36,7 +36,7 @@ function PresetEditor({ data, disabled, onSave, onCancel }: {
           <input aria-label="Amount" type="number" min={0} max={1000000} step="0.01" required value={item.amount}
             onChange={(event) => edit(item.id, { amount: Number(event.target.value) })} />
           <select aria-label="Currency" value={item.currency} onChange={(event) => edit(item.id, { currency: event.target.value })}>
-            {data.currencies.map((currency) => <option key={currency}>{currency}</option>)}
+            {withCurrent(data.currencies, item.currency).map((currency) => <option key={currency}>{currency}</option>)}
           </select>
           <select aria-label="Category" value={item.category} onChange={(event) => edit(item.id, { category: event.target.value, subcategory: '' })}>
             {Object.keys(data.categories).map((category) => <option key={category}>{category}</option>)}

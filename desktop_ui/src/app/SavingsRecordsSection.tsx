@@ -60,7 +60,7 @@ export function TermEditForm({ term, goals, currencies, client, csrfToken, onCha
       </label>
       <label>Term currency
         <select value={currency} onChange={(event) => setCurrency(event.target.value)}>
-          {currencies.map((option) => <option key={option}>{option}</option>)}
+          {withCurrent(currencies, currency).map((option) => <option key={option}>{option}</option>)}
         </select>
       </label>
       <label>Term rate (% per year)

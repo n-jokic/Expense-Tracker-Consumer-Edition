@@ -1135,8 +1135,8 @@ savings, loans and trades still use the latest rate.
 **Rate validation:** zero, negative, and non-finite rates are rejected at
 entry and ignored if found in stored settings — a zero rate can never be
 silently interpreted as a 1:1 conversion. The same holds for a currency without
-a rate: a new entry is refused, and an old one is shown as "no rate"; a holding
-then counts at its cost. Settings names the currencies that use a built-in rate.
+a rate: a new entry is refused, and an old one is marked "no rate" next to its
+original amount; a holding then counts at its cost. Settings names the currencies that use a built-in rate.
 
 ## Security notes
 

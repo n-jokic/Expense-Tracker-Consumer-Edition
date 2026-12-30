@@ -129,6 +129,21 @@ describe('IncomePage', () => {
     expect(client.income).toHaveBeenCalledTimes(2);
   });
 
+  it('keeps an unknown currency of an old entry or card when another field is edited', async () => {
+    const client = await open({
+      income: vi.fn().mockResolvedValue({ ...income, entries: income.entries.map((entry) => ({ ...entry, currency: 'JPY' })) }),
+      incomeSetup: vi.fn().mockResolvedValue({ ...setup, cards: [{ ...setup.cards[0], currency: 'JPY' }] }),
+    });
+    fireEvent.click(screen.getByRole('button', { name: 'Edit Freelance 2026-10-05' }));
+    const form = screen.getByRole('form', { name: 'Edit Freelance' });
+    fireEvent.change(within(form).getByLabelText('Notes'), { target: { value: 'new' } });
+    fireEvent.click(within(form).getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(client.updateIncome).toHaveBeenCalledWith(
+      'inc-1', expect.objectContaining({ currency: 'JPY', notes: 'new' }), 'csrf', 'rev-inc', expect.any(String)));
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit card Flat rent' }));
+    expect(document.querySelector('#card-currency')).toHaveValue('JPY');
+  });
+
   it('offers no change to entries of other flows, and deletes and restores its own', async () => {
     const client = await open();
     expect(screen.queryByRole('button', { name: 'Edit Term interest 2026-10-05' })).toBeNull();
