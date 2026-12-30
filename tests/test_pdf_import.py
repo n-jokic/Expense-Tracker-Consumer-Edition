@@ -639,3 +639,104 @@ def test_headerless_opening_balance_row_is_not_a_payment():
         ["03.12.2026", "SALARY", "500,00", "1.480,00"],
     ]
     assert [r["description"] for r in parse_table_rows(rows)] == ["LIDL", "SALARY"]
+
+
+# --- NJO-154: a reference number column is not the amount ---------------------
+
+@pytest.mark.parametrize("header", [
+    ["Datum", "Broj", "Opis", "Iznos"],
+    ["Datum", "Referenca", "Opis", "Iznos"],
+    ["Date", "Ref. No", "Description", "Amount"],
+    ["Datum", "\u0160ifra", "Opis", "Iznos"],
+    ["Datum", "Belegnummer", "Verwendungszweck", "Betrag"],
+    ["Datum", "Rb.", "Opis", "Iznos"],
+    ["Datum", "Broj", "Opis", "Vrednost"],   # the amount header is not known
+    None,
+])
+@pytest.mark.parametrize("references", [
+    ["20981", "20982", "20983"], ["1", "2", "3"], ["7340012", "2340077", "9340001"],
+])
+def test_table_reference_number_is_not_the_amount(header, references):
+    # The amounts only fall, which must not make them the balance.
+    rows = [["01.12.2026", references[0], "LIDL", "-20,00"],
+            ["02.12.2026", references[1], "IDEA", "-35,00"],
+            ["03.12.2026", references[2], "MAXI", "-1.200"]]
+    expected = [(-20.0, f"{references[0]} LIDL"), (-35.0, f"{references[1]} IDEA"),
+                (-1200.0, f"{references[2]} MAXI")]
+    for n in (2, 3):
+        table = ([header] if header else []) + rows[:n]
+        assert [(r["amount"], r["description"]) for r in parse_table_rows(table)] == expected[:n]
+
+
+@pytest.mark.parametrize("header", [["Datum", "Opis", "Iznos", "Broj"], None])
+def test_table_reference_number_after_the_amount_stays_in_the_description(header):
+    rows = [["01.12.2026", "LIDL", "20,00", "20981"],
+            ["02.12.2026", "IDEA", "35,00", "20982"],
+            ["03.12.2026", "MAXI", "15,00", "20983"]]
+    out = parse_table_rows(([header] if header else []) + rows)
+    assert [(r["amount"], r["description"]) for r in out] == [
+        (20.0, "LIDL 20981"), (35.0, "IDEA 20982"), (15.0, "MAXI 20983")]
+
+
+def test_headerless_reference_amount_and_balance():
+    rows = [["01.12.2026", "7340012", "LIDL", "20,00", "980,00"],
+            ["02.12.2026", "2340077", "SALARY", "500,00", "1.480,00"],
+            ["03.12.2026", "9340001", "RENT", "350,00", "1.130,00"]]
+    assert [r["amount"] for r in parse_table_rows(rows)] == [20.0, 500.0, 350.0]
+
+
+def test_headerless_whole_amount_next_to_amounts_with_decimals():
+    rows = [["01.12.2026", "20981", "LIDL", "1200"], ["02.12.2026", "20982", "IDEA", "35,50"]]
+    assert [r["amount"] for r in parse_table_rows(rows)] == [1200.0, 35.5]
+
+
+def test_headerless_table_with_only_whole_amounts():
+    rows = [["01.12.2026", "LIDL", "1200"], ["02.12.2026", "IDEA", "350"],
+            ["03.12.2026", "MAXI", "900"]]
+    assert [r["amount"] for r in parse_table_rows(rows)] == [1200.0, 350.0, 900.0]
+
+
+def test_amount_header_wins_over_a_column_with_decimals():
+    rows = [["Date", "Rate", "Description", "Amount"],
+            ["01.12.2026", "117,25", "LIDL", "1200"], ["02.12.2026", "117,30", "IDEA", "350"]]
+    assert [(r["amount"], r["description"]) for r in parse_table_rows(rows)] == [
+        (1200.0, "LIDL"), (350.0, "IDEA")]
+
+
+def test_row_without_a_value_under_the_amount_header_is_left_out():
+    rows = [["Datum", "Broj", "Opis", "Iznos"],
+            ["01.12.2026", "20981", "LIDL", "-20,00"], ["02.12.2026", "20982", "INFO", ""]]
+    assert [r["amount"] for r in parse_table_rows(rows)] == [-20.0]
+
+
+def test_amount_header_above_the_wrong_column():
+    rows = [["Datum", "Opis", "Iznos", ""],
+            ["01.12.2026", "LIDL", "", "-20,00"], ["02.12.2026", "IDEA", "", "-35,00"]]
+    assert [r["amount"] for r in parse_table_rows(rows)] == [-20.0, -35.0]
+
+
+def test_only_the_debit_header_is_known():
+    rows = [["Datum", "Broj", "Opis", "Zadu\u017eenje", "Odobrenje"],
+            ["01.12.2026", "20981", "LIDL", "20,00", ""],
+            ["02.12.2026", "20982", "SALARY", "", "500,00"]]
+    assert [(r["amount"], r["description"]) for r in parse_table_rows(rows)] == [
+        (-20.0, "20981 LIDL"), (500.0, "20982 SALARY")]
+
+
+def test_headerless_falling_credit_column_is_not_the_balance():
+    rows = [["01.12.2026", "RENT", "1.724,47", "", "91114"],
+            ["02.12.2026", "SALARY", "", "3.169,26", "91115"],
+            ["03.12.2026", "BONUS", "", "798,37", "91116"],
+            ["04.12.2026", "REFUND", "", "424,05", "91117"]]
+    assert [r["amount"] for r in parse_table_rows(rows)] == [1724.47, 3169.26, 798.37, 424.05]
+
+
+@pytest.mark.parametrize("header", [
+    ["Datum", "Poziv na broj (zadu\u017eenje)", "Opis", "Iznos"],
+    ["Datum", "Poziv na broj zadu\u017eenja", "Opis", "Duguje"],
+])
+def test_reference_header_with_the_word_debit_is_not_a_debit_column(header):
+    rows = [["Broj ra\u010duna", "", "", ""], header,   # "account number" above the table
+            ["01.12.2026", "20981", "LIDL", "-20,00"], ["02.12.2026", "20982", "IDEA", "-35,00"]]
+    assert [(r["amount"], r["description"]) for r in parse_table_rows(rows)] == [
+        (-20.0, "20981 LIDL"), (-35.0, "20982 IDEA")]
