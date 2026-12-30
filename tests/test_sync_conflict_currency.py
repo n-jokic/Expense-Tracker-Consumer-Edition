@@ -1,5 +1,5 @@
-"""NJO-160 — "Keep mine" gives the same amount, currency and EUR value as an
-edit without a conflict, for every synced kind that holds money."""
+"""NJO-160 — "Keep mine" gives a sent amount the same currency and EUR value as
+an edit without a conflict, for every synced kind that holds money."""
 
 from datetime import date
 
@@ -35,7 +35,7 @@ every_kind = pytest.mark.parametrize("table", KINDS)
 
 
 def test_every_kind_with_money_that_can_conflict_is_covered():
-    # A recurring template has no updated_at, so its edits never conflict.
+    # A recurring template has no updated_at, so a new amount never conflicts.
     assert KINDS.keys() == {table for table in _DERIVED_PAIRS
                             if hasattr(SYNC_MODELS[table], "updated_at")}
 
@@ -149,3 +149,10 @@ def test_keep_mine_uses_the_rate_of_today_or_of_the_day_of_an_expense(phone, tab
 def test_an_envelope_with_a_null_currency_is_in_euros(phone, conflict):
     row = _after(phone, "trips", {"envelope_amount": 20, "envelope_currency": None}, conflict)
     assert (row["envelope_amount"], row["envelope_currency"], row["envelope_eur"]) == (20, None, 20)
+
+
+@pytest.mark.parametrize("conflict", [True, False])
+def test_a_removed_envelope_has_no_value(phone, conflict):
+    row = _after(phone, "trips", {"envelope_amount": None, "envelope_currency": None,
+                                  "envelope_eur": 0}, conflict)
+    assert (row["envelope_amount"], row["envelope_currency"], row["envelope_eur"]) == (None, None, 0)

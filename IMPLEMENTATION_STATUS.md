@@ -515,7 +515,7 @@ phone got the change of the PC (more than 500 waiting edits, or an edit made dur
 sync). Checked with the phone's sync code and the real sync API, not on a phone (NJO-18).
 Since NJO-160 "Keep mine" with an amount that came without a currency keeps the currency
 of the entry, and the EUR value is the one of the same edit without a conflict. Checked
-with the real sync API for all seven kinds with money that can have a conflict.
+with the real sync API for expenses, income, savings, savings accounts, loans, holdings and trips.
 Since NJO-118 the conflict card on the phone lists only the fields that the phone sent
 and that are different on the PC, with readable names. Before, it listed up to 20
 database columns, and the two buttons came after them. An amount is shown with its
