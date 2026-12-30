@@ -98,6 +98,19 @@ def test_old_candidates_and_their_rows_are_removed_but_not_the_active(test_user)
     assert {m.revision for m in models} == {1}         # only the activation counts
 
 
+def test_version_from_before_the_new_test_keeps_its_threshold(test_user):
+    """NJO-141: an old version has no `test_rows` and is not tested again."""
+    _groceries_and_streams(test_user)
+    _suggest(test_user)
+    with db.get_session() as s:
+        s.query(db.MlModel).filter_by(user_id=test_user).update(
+            {"metrics": {"accuracy": 0.0, "auto_threshold": 0.5}})
+    activate_model("expense_categorizer", 1, user_id=test_user)
+    assert _suggest(test_user)[0] == "Groceries"
+    assert get_registered("expense_categorizer", test_user)[0].metrics == {
+        "accuracy": 0.0, "auto_threshold": 0.5}
+
+
 def test_ml_feedback_is_append_only_and_canonicalized(test_user):
     eid = add_expense(test_user, {
         "date": date.today(), "category": "Dining Out", "description": "MCDONALD'S 553",

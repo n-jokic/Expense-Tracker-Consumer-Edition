@@ -159,7 +159,7 @@ def categorize_expense(description: str) -> tuple[str,str]:
 | Min rows (global) | `len(expenses_df) >= 10` **and** `category.nunique() >= 2` **and** `len(df) >= 10` after dropping NA descriptions/categories |
 | Min rows (sub) | `len(df) >= 8`, `subcategory.nunique() >= 2`, and ≥ 8 non-empty subcategories after filtering |
 | Version | `CATEGORIZER_MODEL_VERSION = 4` — bump when training pipeline changes to invalidate all cached models |
-| Thresholds | `CATEGORY_CONFIDENCE = 0.5`, `SUBCATEGORY_CONFIDENCE = 0.4`; the active version can raise the category threshold with its `auto_threshold` metric |
+| Thresholds | `CATEGORY_CONFIDENCE = 0.5`, `SUBCATEGORY_CONFIDENCE = 0.4`; the active version can raise the category threshold with its `auto_threshold` metric (see 7.4) |
 
 `_CategorizerModel.train(df)`:
 * Ensures `subcategory` column exists (`assign(subcategory="")` if missing).
@@ -196,6 +196,7 @@ def get_categorizer(user_id=None, model_version=CATEGORIZER_MODEL_VERSION, finge
 * `@st.cache_resource` keys on **all three args** (`user_id`, `model_version`, `fingerprint`): different users never share training data; bumping `CATEGORIZER_MODEL_VERSION` discards all cached models.
 * Train-on-demand: `_active_categorizer` gets the cached model for the current expenses, and if `model.clf is None or model.trained_fingerprint != fp`, calls `model.train` and stamps `model.trained_fingerprint = fp`.
 * **A new model does not serve suggestions by itself.** For a signed-in user, `_active_categorizer` registers each newly trained model as a candidate version in `ml_models` (`ml/registry.py`), together with the rows it was trained on. Suggestions come only from the version that the user activated in Settings. When the expenses changed since the activation, that version is trained again from its stored rows. Without an active version, the keyword map decides.
+* **Test of a version (`_categorizer_metrics`, NJO-141).** The labelled rows are sorted by date; a model is trained on the older 80 % and tested on the newest 20 %. `test_rows` is the size of the test, 0 when there was none (under 12 labelled rows, one category in the older rows, or an error). `auto_threshold` is stored only when some confidence reached 95 % correct. A version with `test_rows` and without `auto_threshold` can be activated, but the keyword map decides (`categorizer_doubt`) and Settings gives the reason. A version from before NJO-141 has no `test_rows` and keeps its stored threshold: its training rows have no dates, so it cannot be tested again.
 * `clear_categorizers()` → `get_categorizer.clear()` (drops all 8 entries). Called on logout and on account deletion.
 
 ### 7.5 Fallback chain — `suggest_category_and_subcategory`
@@ -204,7 +205,7 @@ def get_categorizer(user_id=None, model_version=CATEGORIZER_MODEL_VERSION, finge
 kw_cat, kw_sub = categorize_expense(text)
 
 model, threshold = _active_categorizer(expenses_df, user_id)
-if model is None or model.clf is None:   # no active version, or not trained
+if model is None or model.clf is None:   # no active version, no passed test, or not trained
   return kw_cat, kw_sub, 0.0, 0.0
 
 cat, cat_conf = model.predict(text)

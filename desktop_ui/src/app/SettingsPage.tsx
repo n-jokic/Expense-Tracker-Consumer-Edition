@@ -105,11 +105,14 @@ const AI_PROVIDER_LABELS: Record<string, string> = {
 function formatMetrics(metrics: Record<string, number>): string {
   const parts = Object.entries(metrics ?? {}).map(([key, value]) => {
     if (typeof value !== 'number' || Number.isNaN(value)) return `${key} ${value}`;
+    if (key === 'test_rows') return value > 0 ? `tested on your newest ${value === 1 ? 'expense' : `${value} expenses`}` : 'not tested';
     if (value >= 0 && value <= 1 && key !== 'auto_threshold') {
       return `${key} ${Math.round(value * 100)}%`;
     }
     return `${key} ${value.toFixed(2)}`;
   });
+  // Tested, but no confidence reached 95% correct (forecasting.categorizer_doubt).
+  if (metrics?.test_rows > 0 && !('auto_threshold' in metrics)) parts.push('not good enough yet');
   return parts.length > 0 ? parts.join(' · ') : 'no metrics';
 }
 
