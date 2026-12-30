@@ -513,6 +513,12 @@ Since NJO-123 the PC sends its version of an entry again with every new conflict
 "Keep PC" leaves the phone and the PC the same, also for an edit that waited while the
 phone got the change of the PC (more than 500 waiting edits, or an edit made during a
 sync). Checked with the phone's sync code and the real sync API, not on a phone (NJO-18).
+Since NJO-118 the conflict card on the phone lists only the fields that the phone sent
+and that are different on the PC, with readable names. Before, it listed up to 20
+database columns, and the two buttons came after them. An amount is shown with its
+currency. The text says if the entry was deleted on the phone or on the PC, and names an
+entry that is no longer on the phone. Checked with conflicts of the real sync code and by
+rendering the screen to text, not in a browser and not on a phone (NJO-18).
 Since NJO-110 the edit sheet on the phone has the visible labels and the amount
 rules of the entry form. A wrong amount is not saved, and the sheet stays open and
 says why. An amount that the user did not change keeps its exact stored value.

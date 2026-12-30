@@ -196,7 +196,7 @@ export type SnapshotStore = {
 /** True for a server row, or a queued change, that means "deleted".
  *  Loans, holdings and trips have only deleted_at. Older app versions deleted a
  *  holding by setting its position to zero. */
-function isDeletion(table: string, row: Record<string, unknown>): boolean {
+export function isDeletion(table: string, row: Record<string, unknown>): boolean {
   if (row.is_deleted === true) return true;
   if (table !== "loans" && table !== "holdings" && table !== "trips") return false;
   return row.deleted_at != null || (table === "holdings"

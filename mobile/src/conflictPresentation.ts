@@ -1,11 +1,28 @@
+import type { DisplayMoney } from "../core/src/displayMoney.ts";
+import { originalAmount } from "../core/src/conversion.ts";
+import { isDeletion, rowToExpense, rowToHolding, rowToIncome, rowToLoan, rowToSavingsEntry, rowToTermAccount } from "../core/src/merge.ts";
+import { dayLabel } from "../core/src/periods.ts";
+import type { ConflictJson } from "./syncClient.ts";
+import { describeChange, type Ledger } from "./syncText.ts";
+
 const MAX_FIELDS = 20;
 const MAX_KEY_LENGTH = 48;
 const MAX_VALUE_LENGTH = 160;
 const MAX_DEPTH = 2;
 const MAX_NESTED_KEYS = 8;
 
+/** Fields that a choice never writes, and the deletion, which the text of the card says. */
+const NOT_LISTED = new Set(["id", "user_id", "created_at", "updated_at", "revision", "is_deleted", "deleted_at"]);
+/** Names for the user. Every other field gets its own name without the underscores. */
+const NAMES: Record<string, string> = { actual: "Amount", deposited: "Amount", cost_total: "Cost basis", goal_name: "Goal", trip_id: "Trip" };
+/** The currency and the calculated EUR value that belong to an original amount. */
+const MONEY: Record<string, [currency: string, eur: string]> = {
+  amount: ["currency", "amount_eur"], actual: ["currency", "actual_eur"], deposited: ["currency", "deposited_eur"],
+  principal: ["currency", "principal_eur"], cost_total: ["currency", "cost_eur"],
+};
+
 export type ConflictField = {
-  key: string;
+  name: string;
   device: string;
   server: string;
 };
@@ -35,12 +52,11 @@ function read(value: Record<string, unknown>, key: string): unknown {
 
 function formatValue(value: unknown, depth = 0, seen = new WeakSet<object>()): string {
   if (depth > MAX_DEPTH) return "[depth limited]";
-  if (value === null) return "null";
+  if (value === null || value === undefined || value === "") return "(empty)";
   if (typeof value === "string") return truncate(value, MAX_VALUE_LENGTH);
   if (typeof value === "number" || typeof value === "boolean" || typeof value === "bigint") {
     return String(value);
   }
-  if (typeof value === "undefined") return "undefined";
   if (typeof value === "function" || typeof value === "symbol") return `[${typeof value}]`;
   if (seen.has(value)) return "[circular]";
   seen.add(value);
@@ -63,16 +79,71 @@ function has(value: Record<string, unknown>, key: string): boolean {
   }
 }
 
+/** The fields that the phone sent and that are different on the PC, with readable names. "Keep mine"
+ *  writes only the sent fields, so the other fields of the entry are no part of the choice. */
 export function formatConflictFields(deviceValue: unknown, serverValue: unknown): ConflictField[] {
   const device = isRecord(deviceValue) ? deviceValue : {};
   const server = isRecord(serverValue) ? serverValue : {};
-  const keys = [...new Set([...keysOf(device), ...keysOf(server)])]
-    .sort((a, b) => (a < b ? -1 : a > b ? 1 : 0))
-    .slice(0, MAX_FIELDS);
+  const raw = (value: unknown) => JSON.stringify(value ?? "");
+  const keys = new Set(keysOf(device).filter((key) => !NOT_LISTED.has(key) && raw(read(device, key)) !== raw(read(server, key))));
+  // An amount, its currency and its EUR value are one change.
+  for (const [amount, [currency, eur]] of Object.entries(MONEY)) {
+    if (!has(device, amount) || !(keys.has(amount) || keys.has(currency))) continue;
+    keys.add(amount);
+    keys.delete(currency);
+    keys.delete(eur);
+  }
 
-  return keys.map((key) => ({
-    key: truncate(key, MAX_KEY_LENGTH),
-    device: has(device, key) ? formatValue(read(device, key)) : "Not present",
-    server: has(server, key) ? formatValue(read(server, key)) : "Not present",
-  }));
+  return [...keys].map((key) => {
+    const [mine, theirs] = [read(device, key), read(server, key)];
+    // Long texts can be different only after the part that fits on the card.
+    let start = 0;
+    if (typeof mine === "string" && typeof theirs === "string" && Math.max(mine.length, theirs.length) > MAX_VALUE_LENGTH) {
+      while (start < mine.length && mine[start] === theirs[start]) start += 1;
+      start = Math.max(0, start - 40);
+    }
+    const text = (side: Record<string, unknown>, value: unknown) => {
+      if (!has(side, key)) return "Not present";
+      if (typeof value === "number" && key in MONEY) {
+        const currency = String(side[MONEY[key][0]] ?? server[MONEY[key][0]] ?? "");
+        return (Number(value.toFixed(2)) === value ? originalAmount(value, currency) : `${value} ${currency}`).trim();
+      }
+      if (typeof value !== "string") return formatValue(value);
+      return /^\d{4}-\d\d-\d\d$/.test(value) ? dayLabel(value) : formatValue(start > 0 ? `…${value.slice(start)}` : value);
+    };
+    const name = NAMES[key] ?? `${key.charAt(0).toUpperCase()}${key.slice(1)}`.replaceAll("_", " ").replace(/ eur$/, " (EUR)");
+    return { name: truncate(name, MAX_KEY_LENGTH), device: text(device, mine), server: text(server, theirs) };
+  }).sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
+}
+
+/** Everything that the card of a conflict says. `more` counts the fields that it does not list. */
+export function describeConflict(
+  { table_name: table, record_id: id, device_value, server_value }: Pick<ConflictJson, "table_name" | "record_id" | "device_value" | "server_value">,
+  ledger: Ledger, shown: Pick<DisplayMoney, "money" | "expenseMoney">,
+): { text: string; note: string | null; fields: ConflictField[]; more: number } {
+  const device = device_value ?? {};
+  const server = server_value ?? {};
+  // An entry that is not on this phone, because it was deleted, is named after the version of the PC.
+  const row = { ...server, id };
+  const fromPc = <T>(name: string, read: (row: Record<string, unknown>) => T) => server_value && table === name ? [read(row)] : [];
+  const change = { table, id, fields: { ...server, ...device, deleted_at: null } };
+  const onPhone = describeChange(change, ledger, shown);
+  const entry = onPhone.kind ? onPhone.text : describeChange(change, {
+    expenses: fromPc("expenses", rowToExpense), incomes: fromPc("income", rowToIncome), savings: fromPc("savings", rowToSavingsEntry),
+    accounts: fromPc("savings_accounts", rowToTermAccount), loans: fromPc("loans", rowToLoan), holdings: fromPc("holdings", rowToHolding),
+  }, shown).text;
+
+  const deletedHere = isDeletion(table, device);
+  // An entry that is on the phone again was restored on the PC after the conflict.
+  const deletedOnPc = !onPhone.kind && isDeletion(table, server);
+  const fields = !deletedHere ? formatConflictFields(device, server) : deletedOnPc ? [] : [{ name: "Deleted", device: "Yes", server: "No" }];
+  const what = deletedHere && deletedOnPc ? "deleted on the phone and on the PC."
+    : deletedOnPc ? "changed on the phone and deleted on the PC."
+    : `${deletedHere ? "deleted on the phone and changed" : "changed on the phone and"} on the PC. Choose the version to keep.`;
+  const note = deletedOnPc ? "It stays deleted with either choice, so tap one to finish."
+    : deletedHere ? null
+    : fields.length > 0 ? "The rest of the entry stays as it is on the PC."
+    : Object.keys(device).length > 0 ? "The values that the phone sent are the same on the PC."
+    : "No field values available to compare.";
+  return { text: `${entry} was ${what}`, note, fields: fields.slice(0, MAX_FIELDS), more: Math.max(0, fields.length - MAX_FIELDS) };
 }
