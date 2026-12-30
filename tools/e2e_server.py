@@ -35,7 +35,7 @@ E2E_DISPLAY_NAME = "E2E Activity User"
 
 # Kept in sync with desktop_ui/e2e/import.e2e.ts: the CSV it uploads contains
 # a row that is an exact canonical duplicate (_dup_key: date, normalized
-# description, amount_eur) of the "Lidl test purchase" expense below, so the
+# description, amount, currency) of the "Lidl test purchase" expense below, so the
 # preview flags it and apply re-checks it against the ledger. Deliberately
 # only two seed expenses so the user stays under forecasting's
 # MIN_LABELLED_FOR_TRAINING (10) and categorization suggestions keep taking

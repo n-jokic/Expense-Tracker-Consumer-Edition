@@ -217,7 +217,7 @@ def test_parse_flags_unknown_currency_instead_of_1to1(keyword_only):
         db.delete_user_account(user_id)
 
 
-def test_parse_marks_duplicates_against_existing_and_within_batch(keyword_only):
+def test_parse_marks_one_row_per_existing_expense(keyword_only):
     db.init_db()
     user_id = _user("parse_dup")
     db.add_expense(user_id, {
@@ -230,7 +230,7 @@ def test_parse_marks_duplicates_against_existing_and_within_batch(keyword_only):
         "Started Date,Description,Amount,Currency\n"
         "2026-01-15,LIDL Shop,-23.50,EUR\n"
         "2026-01-20,KFC LUNCH,-31.00,EUR\n"
-        "2026-01-20,KFC LUNCH,-31.00,EUR\n"
+        "2026-01-15,LIDL Shop,-23.50,EUR\n"
     ).encode()
     try:
         with _client(user_id) as client:
@@ -239,8 +239,8 @@ def test_parse_marks_duplicates_against_existing_and_within_batch(keyword_only):
                 files={"file": ("dups.csv", csv_bytes, "text/csv")})
         assert response.status_code == 200
         rows = response.json()["rows"]
-        assert [r["duplicate"] for r in rows] == [True, False, True]
-        assert response.json()["counts"]["duplicate"] == 2
+        assert [r["duplicate"] for r in rows] == [True, False, False]
+        assert response.json()["counts"]["duplicate"] == 1
     finally:
         db.delete_user_account(user_id)
 
@@ -508,19 +508,43 @@ def test_apply_skips_duplicates_invalid_and_continues(keyword_only):
                          currency="XYZ"),                              # invalid (no rate)
                     _row(date="2026-01-17", description="KFC LUNCH",
                          amount=31.0),                                 # imports
-                    _row(date="2026-01-17", description="KFC LUNCH",
-                         amount=31.0),                                 # dup within batch
                 ]))
         assert response.status_code == 200
         body = response.json()
         assert body["summary"]["imported"] == 1
-        assert body["summary"]["skipped_duplicate"] == 2
+        assert body["summary"]["skipped_duplicate"] == 1
         assert body["summary"]["skipped_invalid"] == 3
         assert body["summary"]["failed"] == 0
         assert body["changed"] is True
         expenses = db.get_expenses(user_id)
         assert len(expenses) == 2  # seeded + KFC only
         assert set(expenses["description"]) == {"lidl shop", "KFC LUNCH"}
+    finally:
+        db.delete_user_account(user_id)
+
+
+def test_apply_counts_the_duplicates_that_were_left_out(keyword_only):
+    db.init_db()
+    user_id = _user("apply_left_out")
+    file_row = {"date": "2026-01-15", "description": "LIDL Shop",
+                "amount": 23.5, "currency": "EUR"}
+    try:
+        with _client(user_id) as client:
+            def apply(key, **extra):
+                response = client.post(
+                    "/api/web/v1/activity/import/apply",
+                    headers={"Idempotency-Key": key},
+                    json={"rows": [_row()], **extra})
+                assert response.status_code == 200
+                return response.json()["summary"]
+
+            assert apply("left-out-1")["imported"] == 1
+            assert apply("left-out-2")["skipped_duplicate"] == 1
+            second = apply("left-out-3", skipped_duplicates=[file_row])
+            assert second["imported"] == 1
+            assert apply("left-out-3", skipped_duplicates=[file_row]) == second
+            assert apply("left-out-4", skipped_duplicates=[file_row])["imported"] == 0
+        assert len(db.get_expenses(user_id)) == 2
     finally:
         db.delete_user_account(user_id)
 

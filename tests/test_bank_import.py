@@ -233,12 +233,70 @@ def test_edited_amount_and_currency_drive_eur(test_user):
     assert df.iloc[0]["currency"] == "RSD"
 
 
-def test_duplicate_row_within_upload_skipped(test_user):
-    row = _row()
-    summary = _save(test_user, row, row)
-    assert summary["imported"] == 1
-    assert summary["skipped_duplicate"] == 1
-    assert len(get_expenses(test_user)) == 1
+TICKETS = ("Date,Description,Amount,Currency\n"
+           "2026-12-01,Bus ticket,-1.00,EUR\n"
+           "2026-12-01,Coffee,-2.50,EUR\n"
+           "2026-12-01,Bus ticket,-1.00,EUR\n")
+
+
+def _import_file(user_id, text, currency=None, tick=(), untick=()):
+    """Preview a file and import it as the Import page does. ``tick`` and
+    ``untick`` are the row numbers that the user changes in the review."""
+    preview = bank_import_commands.preview_bank_import(
+        user_id, "statement.csv", text.encode(), statement_currency=currency)
+    fields = ("date", "description", "amount", "currency")
+    rows, left_out = [], []
+    for i, row in enumerate(preview["rows"]):
+        if i in tick or (not row["duplicate"] and i not in untick):
+            rows.append({k: row[k] for k in (*fields, "category", "subcategory")})
+        elif row["duplicate"]:
+            left_out.append({k: row[k] for k in fields})
+    summary = apply_bank_import(
+        user_id, rows, statement_currency=preview["statement_currency"],
+        skipped_duplicates=left_out)["summary"]
+    return preview["counts"], summary
+
+
+@pytest.mark.parametrize("tracked, imported", [(0, 2), (1, 1), (2, 0), (3, 0)])
+def test_equal_rows_are_counted(test_user, tracked, imported):
+    ticket = _row(date=date(2026, 12, 1), description="bus  TICKET", amount=1, currency="EUR")
+    assert _save(test_user, *[ticket] * tracked)["imported"] == tracked
+    counts, summary = _import_file(test_user, TICKETS)
+    assert counts["importable"] == summary["imported"] == imported + 1  # + the coffee
+    assert counts["duplicate"] == 2 - imported
+    assert len(get_expenses(test_user)) == tracked + imported + 1
+    counts, summary = _import_file(test_user, TICKETS)
+    assert counts["importable"] == summary["imported"] == 0
+
+
+def test_removed_and_added_rows_keep_the_count(test_user):
+    assert _import_file(test_user, TICKETS, untick=(0,))[1]["imported"] == 2
+    # One ticket is tracked now, so the file offers only the other one.
+    counts, _ = _import_file(test_user, TICKETS, untick=(2,))
+    assert counts["duplicate"] == 2 and counts["importable"] == 1
+    # A duplicate that the user ticks is skipped, the other ticket is imported.
+    _, summary = _import_file(test_user, TICKETS, tick=(0,))
+    assert (summary["imported"], summary["skipped_duplicate"]) == (1, 1)
+    assert len(get_expenses(test_user)) == 3
+
+
+@pytest.mark.parametrize("currency_column", [True, False])
+def test_new_rate_adds_no_rows(test_user, currency_column):
+    lines = [f"2026-12-{i:02d},Shop {i},-{i}.37" for i in range(1, 21)]
+    text = ("Date,Description,Amount,Currency\n" + "".join(f"{x},USD\n" for x in lines)
+            if currency_column else
+            "Date,Description,Amount\n" + "".join(f"{x}\n" for x in lines))
+    currency = None if currency_column else "USD"
+    for rate, new in ((1.10, 20), (1.10, 0), (1.105, 0), (1.18, 0)):
+        save_settings(test_user, {"currency_rates": {"USD": rate}})
+        counts, summary = _import_file(test_user, text, currency)
+        assert counts["importable"] == summary["imported"] == new
+    assert len(get_expenses(test_user)) == 20
+
+
+def test_same_number_in_another_currency_is_no_duplicate(test_user):
+    assert _save(test_user, _row(currency="USD"), _row(currency="EUR"))["imported"] == 2
+    assert _save(test_user, _row(currency="usd"), _row(currency=""))["skipped_duplicate"] == 2
 
 
 def test_nan_amount_skipped(test_user):

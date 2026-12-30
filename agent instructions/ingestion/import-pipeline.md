@@ -180,15 +180,15 @@ On **Import N expenses** click, `_save_edited_rows` pairs each included row with
 
 1. With an idempotency key, claim it first. An exact retry returns the stored result.
 2. `_prepare_row` checks each row: positive amount, known category and subcategory, non-empty description, valid date, known currency, and `0 < amount_eur <= MAX_AMOUNT`. `amount_eur` is always recalculated with `_to_eur_amount` from the **edited** values. A failed check counts as `skipped_invalid`.
-3. Build the existing keys from the stored, non-deleted expenses: `_dup_key` = `(date, description with single spaces in lower case, round(amount_eur, 2))`. A row whose key is in the ledger or earlier in this upload counts as `skipped_duplicate`.
+3. Count the keys of the stored, non-deleted expenses: `_dup_key` = `(date, description with single spaces in lower case, round(amount, 2), currency)`, with the original amount and currency, so a new exchange rate changes nothing. Each stored expense matches one row (`_take_tracked`); a matched row counts as `skipped_duplicate`, and further equal rows are imported. The page also sends the duplicates that the user left out (`skipped_duplicates`), so the import counts the same rows as the preview.
 4. Write each row in its own savepoint with its ML telemetry (`suggest_*`), `notes="Imported from bank statement"` and one audit entry. A row that raises is rolled back alone and counts as `failed`.
 5. Bump the data revision once, in the same transaction, if any row was imported. After the commit, record the suggestions in `ml_feedback_events`.
 
 The result has `summary` = `{imported, skipped_duplicate, skipped_invalid, failed}`, the new `revision` and up to 10 `affected_ids`. The Streamlit page copies the revision into its session snapshot, so the next read is fresh.
 
 > **Dedup signals (three layers):**
-> 1. **Cross-DB**: date + normalised description + rounded EUR amount against all stored, non-deleted expenses.
-> 2. **Within-upload**: same key added to the set after each insert.
+> 1. **Cross-DB**: date + normalised description + original amount and currency against all stored, non-deleted expenses.
+> 2. **Within-upload**: equal rows are counted, not merged. With n equal rows and m stored ones, max(n - m, 0) are imported.
 > 3. **Pre-filter**: `normalize_*.dropna` + zero/huge amount filters remove malformed rows before review.
 
 > **No STOP sentinel:** bank import uses dedup keys, not a `STOP` row marker. Any "STOP" string in a file is treated as an ordinary description (and likely dropped for lacking a parseable amount).
@@ -220,7 +220,7 @@ Named `bank_import_view.py` so it doesn't shadow the top-level `bank_import` mod
 
 | File | What it proves |
 |---|---|
-| `tests/test_bank_import.py` | format detection, Revolut/N26/Wise/generic normalisation, day-first dates, Serbian dot-thousands (1.234→1234), empty-but-present currency → `""` not NaN, `_clean_currency` never NaN, EUR recalculation from edited values, within-upload dedup, NaN amount rejection, unknown currency → NaN→skip, suggestion telemetry, rollback when the revision bump fails |
+| `tests/test_bank_import.py` | format detection, Revolut/N26/Wise/generic normalisation, day-first dates, Serbian dot-thousands (1.234→1234), empty-but-present currency → `""` not NaN, `_clean_currency` never NaN, EUR recalculation from edited values, duplicate count of equal rows, NaN amount rejection, unknown currency → NaN→skip, suggestion telemetry, rollback when the revision bump fails |
 | `tests/test_desktop_activity_import.py` | desktop preview and apply routes |
 | `tests/test_pdf_import.py` | EU/US/ISO dates & amounts, comma decimals, Serbian thousands, parenthesised/trailing-minus/currency-symbol amounts, date≠amount guards, day-first heuristic, 2-digit year pivot, column classification (Serbian headers), balance-column ignore + headerless monotonic heuristic, debit=- / credit=+, zero/huge filters, `PAYMENT REF 1234` not misread as amount, trailing-balance uses first amount, wrapped description continuation, noise skip, borderless text-strategy fallback, mocked `extract_transactions_from_pdf` tables & text paths |
 

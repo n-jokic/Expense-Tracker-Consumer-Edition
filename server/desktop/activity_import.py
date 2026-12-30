@@ -89,12 +89,24 @@ class ImportApplyRow(BaseModel):
     subcategory: str | None = Field(default=None, max_length=80)
 
 
+class ImportSkippedDuplicate(BaseModel):
+    """A row that the preview marked as a duplicate and the user left out."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    date: Date
+    description: str
+    amount: float
+    currency: str
+
+
 class ImportApplyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     rows: list[ImportApplyRow] = Field(min_length=1, max_length=2000)
     statement_currency: str | None = Field(default=None, min_length=1,
                                            max_length=12)
+    skipped_duplicates: list[ImportSkippedDuplicate] = Field(default_factory=list)
 
 
 class ImportSummary(BaseModel):
@@ -193,6 +205,7 @@ def register_activity_import_routes(
                 [row.model_dump() for row in body.rows],
                 idempotency_key=idempotency_key,
                 statement_currency=body.statement_currency,
+                skipped_duplicates=[row.model_dump() for row in body.skipped_duplicates],
             )
         except (bic.ImportCommandError, commands.CommandError) as exc:
             raise _reject_import(exc) from exc

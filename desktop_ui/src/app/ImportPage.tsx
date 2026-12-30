@@ -132,6 +132,9 @@ export function ImportPage({ client, live, csrfToken }: {
           subcategory: subcategory || null,
         })),
         statement_currency: preview?.statement_currency || statementCurrency || null,
+        // Without these the server cannot tell a second equal purchase from the tracked one.
+        skipped_duplicates: rows.filter((row) => row.row.duplicate && !row.include)
+          .map(({ row: { date, description, amount, currency } }) => ({ date, description, amount, currency })),
       }, csrfToken, operationKeys.key(scope)));
       setSummary(result);
     } catch (reason) {
