@@ -92,6 +92,8 @@ class MutationResponse(BaseModel):
 
 def _response(result: Any, message: str | None = None) -> MutationResponse:
     token = getattr(result, "undo_token", None)
+    if message and getattr(result, "note", None):
+        message = f"{message} {result.note}"
     return MutationResponse(
         changed=bool(result.changed),
         revision=result.revision,

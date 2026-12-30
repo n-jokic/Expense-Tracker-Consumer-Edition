@@ -737,6 +737,8 @@ export type ImportPreviewRow = {
   date: string; description: string; amount: number; currency: string;
   amount_eur: number | null; category: string; subcategory: string;
   suggestion: ImportSuggestion; duplicate: boolean; issues: string[];
+  /** No exchange rate for the day of the row: amount_eur uses the latest one. */
+  latest_rate: boolean;
 };
 export type ImportCounts = { total: number; importable: number; duplicate: number; invalid: number; unreadable: number };
 export type ImportParseResponse = {

@@ -27,9 +27,13 @@ export function estimateEur(
 export const isEstimated = ({ table, fields }: ChangeInput) =>
   table === "expenses" && "amount" in fields && fields.currency !== "EUR";
 
-/** Says which estimates of this phone the PC replaced with another value. */
+/** `latestRate`: the PC has no rate for the day of this expense. An older PC does not say it. */
+export type AppliedEntry = { table: string; id: string; latestRate?: boolean };
+
+/** Says which estimates of this phone the PC replaced with another value, and which values do not
+ *  use the rate of their day. */
 export function correctedEstimates(
-  sent: ChangeInput[], applied: Array<{ table: string; id: string }>,
+  sent: ChangeInput[], applied: AppliedEntry[],
   remaps: Array<{ table: string; from: string; to: string }>, snapshot: SyncSnapshot,
 ): string {
   const lines: string[] = [];
@@ -42,7 +46,10 @@ export function correctedEstimates(
     const [estimate, final] = [amount_eur, row.amount_eur].map((eur) => formatAmount(Number(eur), "EUR"));
     if (estimate !== final) lines.push(`${originalAmount(Number(amount), String(currency))} is ${final}, not ${estimate}`);
   }
-  if (lines.length === 0) return "";
   const more = lines.length > 3 ? `, and ${lines.length - 3} more` : "";
-  return `The PC used its own rate: ${lines.slice(0, 3).join("; ")}${more}.`;
+  const latest = applied.filter((a) => a.latestRate).length;
+  return [
+    lines.length ? `The PC used its own rate: ${lines.slice(0, 3).join("; ")}${more}.` : "",
+    latest ? `The PC has no exchange rate for the day of ${latest} expense${latest === 1 ? "" : "s"}, so it used its latest rate.` : "",
+  ].filter(Boolean).join(" ");
 }

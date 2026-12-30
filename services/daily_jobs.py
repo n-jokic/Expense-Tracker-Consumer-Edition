@@ -18,6 +18,7 @@ def run_due_jobs() -> None:
     from github_backup import maybe_auto_backup
     from rates import rates_are_stale
     from services.alert_emails import send_due_emails
+    from services.day_rates import update_history
     from services.rewards_commands import award_due
     from services.settings_commands import rates_refresh
     try:
@@ -28,6 +29,10 @@ def run_due_jobs() -> None:
     except Exception:
         log.exception("daily backup failed")
         return
+    try:
+        update_history()
+    except Exception as exc:  # often only offline; the next run continues
+        log.warning("exchange rates of earlier days failed: %s", exc)
     for user_id in user_ids:
         try:
             maybe_auto_backup(user_id, db_module.get_settings(user_id))

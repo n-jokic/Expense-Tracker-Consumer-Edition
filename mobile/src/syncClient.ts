@@ -3,6 +3,7 @@
  * primitives in core/sync.ts; token persistence is the store's job.
  * Transport policy lives in mobile/sync-transport.md.
  */
+import type { AppliedEntry } from "../core/src/conversion.ts";
 import { parseBootstrap, summarizeSyncResult, type BootstrapJson, type ChangeInput, type RejectedEntry } from "../core/src/sync.ts";
 
 export const PROTOCOL_VERSION = 4;
@@ -171,7 +172,7 @@ export type PushOutcome = {
   failedIds: string[];
   failedEntries: RejectedEntry[];
   /** Raw applied entries for precise outbox acks. */
-  appliedEntries: Array<{ table: string; id: string }>;
+  appliedEntries: AppliedEntry[];
   /** Entries the server stored as conflicts; they are acked too. */
   conflictEntries: Array<{ table: string; id: string }>;
   /** Server-side id remaps (create collided with another user's id). */
@@ -220,7 +221,7 @@ export async function pushChanges(
   const appliedEntries = rawApplied
     .map((a) => a as Record<string, unknown>)
     .filter((a) => typeof a.table === "string" && typeof a.id === "string")
-    .map((a) => ({ table: a.table as string, id: a.id as string }));
+    .map((a) => ({ table: a.table as string, id: a.id as string, latestRate: a.latest_rate === true }));
   const conflictEntries = (Array.isArray(json.conflicts) ? json.conflicts : [])
     .map((c) => c as Record<string, unknown>)
     .filter((c) => typeof c.table === "string" && typeof c.id === "string")

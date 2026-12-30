@@ -319,24 +319,19 @@ async def _add_expense_impl(amount: float, category: str, description: str = "",
         desc = normalize_description(description, required=True)
         cur = validate_currency(currency or "EUR")
         when = _canon_parse_date(date_str)
-        rates = _user_rates()
-        ae = to_eur(amt, cur, rates)
-        row = {
-            "date": when, "category": cat, "subcategory": sub,
-            "description": desc, "amount": amt, "currency": cur,
-            "amount_eur": ae, "recurring": False, "notes": "",
-            "via": "mcp",
-        }
         # #26 E2: MCP bookings go through the audited command layer — same
         # validation/audit/revision parity as the in-app agent path.
         from services import commands as _cmd
+        ae = _cmd._expense_to_eur(uid, amt, cur, when)
         res = _cmd.add_expense(uid, description=desc, amount_eur=ae,
                                category=cat, subcategory=sub, date=when,
                                currency=cur, amount=amt, via="mcp")
         return {"ok": True, "id": (res.affected_ids[0] if res.affected_ids
                                    else ""), "amount_eur": round(ae, 2),
                 "date": when.isoformat(),
-                "message": f"Logged expense '{desc}' ({cat}) for {amt:g} {cur}."}
+                "message": " ".join(filter(None, (
+                    f"Logged expense '{desc}' ({cat}) for {amt:g} {cur}.",
+                    res.note)))}
     except Exception as e:
         return _err(e)
 

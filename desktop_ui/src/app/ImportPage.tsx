@@ -60,6 +60,7 @@ export function ImportPage({ client, live, csrfToken }: {
   const includedRows = rows.filter((row) => row.include);
   const incomplete = includedRows.some((row) => row.date < '1900' || !Number(row.amount));
   const currencies = Object.keys(bootstrap.rates).sort();
+  const latestRateRows = rows.filter((row) => row.row.latest_rate).length;
 
   function categoryOptions(current: string): string[] {
     const categories = bootstrap?.taxonomy.categories ?? [];
@@ -176,7 +177,7 @@ export function ImportPage({ client, live, csrfToken }: {
           <li>Wise: website → Statement → CSV</li>
           <li>Any other bank: a CSV with the columns Date, Description and Amount, or a PDF statement</li>
         </ul>
-        <p className="muted">Only expenses are imported, credits are skipped. If your bank writes expenses as positive amounts next to negative credits, select Invert amounts. Amounts are converted to EUR with your rates when you import.</p>
+        <p className="muted">Only expenses are imported, credits are skipped. If your bank writes expenses as positive amounts next to negative credits, select Invert amounts. Amounts are converted to EUR with the exchange rate of their day when you import.</p>
       </details>
       {error && <ErrorState message={error} />}
       {summary && (
@@ -196,6 +197,9 @@ export function ImportPage({ client, live, csrfToken }: {
           <p className="muted">
             {preview.counts.importable} importable · {preview.counts.duplicate} duplicate · {preview.counts.invalid} invalid
           </p>
+          {latestRateRows > 0 && (
+            <p className="muted">{latestRateRows === 1 ? '1 row has' : `${latestRateRows} rows have`} no exchange rate for the day of the expense. The latest rate is used.</p>
+          )}
           {preview.counts.unreadable > 0 && (
             <ErrorState message={`${preview.counts.unreadable === 1
               ? '1 row of the file is not in this list, because its'
@@ -276,6 +280,7 @@ export function ImportPage({ client, live, csrfToken }: {
                     <td>{edited ? 'on import' : row.row.amount_eur === null ? '—' : `€${row.row.amount_eur.toFixed(2)}`}</td>
                     <td>
                       {edited && <span className="muted">Checked again on import</span>}
+                      {!edited && row.row.latest_rate && <span className="muted">Latest exchange rate</span>}
                       {!edited && row.row.duplicate && <span className="duplicate-badge">Duplicate</span>}
                       {!edited && row.row.issues.length > 0 && (
                         <ul className="import-issues">

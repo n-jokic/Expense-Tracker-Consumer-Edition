@@ -295,13 +295,18 @@ def _expense_currency(v) -> str:
         raise CommandError(str(exc)) from exc
 
 
-def _expense_to_eur(user_id: int, amount: float, currency: str) -> float:
+def _expense_to_eur(user_id: int, amount: float, currency: str,
+                    day=None) -> float:
+    """Convert with the rate of ``day``; without a day, or without a rate of
+    that day, with the latest rate."""
     from db import get_settings
     from domain.money import get_rates, to_eur
+    from services.day_rates import rates_of_day
 
     try:
         converted = to_eur(amount, currency,
-                           get_rates(get_settings(int(user_id)) or {}))
+                           {**get_rates(get_settings(int(user_id)) or {}),
+                            **rates_of_day(day)})
     except (TypeError, ValueError) as exc:
         raise CommandError(str(exc)) from exc
     return _expense_amount(converted, "amount_eur")
@@ -309,7 +314,7 @@ def _expense_to_eur(user_id: int, amount: float, currency: str) -> float:
 
 def _synchronize_expense_money(user_id: int, obj, updates: dict) -> dict:
     """Keep original amount/currency authoritative without rewriting history."""
-    if not {"amount", "amount_eur", "currency"}.intersection(updates):
+    if not {"amount", "amount_eur", "currency", "date"}.intersection(updates):
         return updates
 
     values = dict(updates)
@@ -317,6 +322,12 @@ def _synchronize_expense_money(user_id: int, obj, updates: dict) -> dict:
     currency = _expense_currency(values.get("currency", current_currency))
     amount_supplied = "amount" in values
     eur_supplied = "amount_eur" in values
+    day = values.get("date", obj.date)
+    if (currency == current_currency
+            and (day == obj.date or currency == "EUR")
+            and values.get("amount", obj.amount) == obj.amount
+            and values.get("amount_eur", obj.amount_eur) == obj.amount_eur):
+        return updates  # the EUR value stays, also after a rate change
 
     if currency == "EUR":
         if eur_supplied and not amount_supplied:
@@ -331,20 +342,18 @@ def _synchronize_expense_money(user_id: int, obj, updates: dict) -> dict:
         values["amount"] = amount
         values["amount_eur"] = derived
     elif amount_supplied:
-        derived = _expense_to_eur(user_id, values["amount"], currency)
+        derived = _expense_to_eur(user_id, values["amount"], currency, day)
         if eur_supplied and values["amount_eur"] != derived:
             raise CommandError("amount_eur must match amount and currency conversion.")
         values["amount_eur"] = derived
-    elif eur_supplied:
-        current_eur = _expense_amount(getattr(obj, "amount_eur", 0),
-                                      "amount_eur")
-        if currency != current_currency or values["amount_eur"] != current_eur:
-            raise CommandError(
-                "amount is required to change a non-EUR expense without a stored historical rate.")
-    elif currency != current_currency:
+    elif eur_supplied and (currency != current_currency
+                           or values["amount_eur"] != obj.amount_eur):
+        raise CommandError(
+            "amount is required to change the EUR value of a non-EUR expense.")
+    else:
         current_amount = _expense_amount(getattr(obj, "amount", 0), "amount")
         values["amount_eur"] = _expense_to_eur(user_id, current_amount,
-                                                currency)
+                                                currency, day)
 
     if "currency" in values:
         values["currency"] = currency
@@ -2275,6 +2284,7 @@ MAX_AGENT_MUTATIONS_PER_DAY = 20
 @dataclass(frozen=True)
 class CommandResultWithUndo(CommandResult):
     undo_token: object | None = None
+    note: str | None = None  # says that the latest rate was used, not the day's
 
 
 def _audit_via(user_id: int, action: str, table: str, obj_id: str,
@@ -2343,6 +2353,7 @@ def _command_result_from_raw(raw: dict) -> CommandResultWithUndo:
         affected_ids=tuple(str(value) for value in (raw.get("affected_ids") or ())),
         rejected=int(raw.get("rejected", 0) or 0),
         undo_token=token,
+        note=raw.get("note"),
     )
 
 
@@ -2437,12 +2448,14 @@ def _recurring_for_expense(session, user_id: int, row: dict) -> str:
             Recurring.user_id == int(user_id), Recurring.active.is_(True),
             Recurring.is_deleted.isnot(True),
             Recurring.description == row["description"],
-            Recurring.category == row["category"]):
-        if round(other.amount_eur or 0.0, 2) == round(row["amount_eur"], 2):
+            Recurring.category == row["category"],
+            Recurring.currency == row["currency"]):
+        if round(other.amount or 0.0, 2) == round(row["amount"], 2):
             return other.id
     values = {key: row[key] for key in (
         "category", "subcategory", "description", "amount", "currency",
-        "amount_eur", "notes")}
+        "notes")}
+    values["amount_eur"] = _expense_to_eur(user_id, row["amount"], row["currency"])
     template = Recurring(user_id=int(user_id), active=True, **values)
     session.add(template)
     session.flush()
@@ -2466,6 +2479,7 @@ def add_expense(user_id: int, *, description: str,
     value. ``recurring`` also saves a recurring template. ``suggestion`` is
     the category guess the user saw (source, category, confidence); keeping
     or changing it is feedback for the categorizer."""
+    from services.day_rates import latest_rate_note
     from services.undo import make_undo_token
 
     if amount_eur is None and amount is None:
@@ -2501,7 +2515,7 @@ def add_expense(user_id: int, *, description: str,
         if cur != "EUR":
             raise CommandError("amount is required for non-EUR expenses.")
     else:
-        converted = _expense_to_eur(user_id, amt, cur)
+        converted = _expense_to_eur(user_id, amt, cur, d)
         if ae is not None and converted != ae:
             raise CommandError("amount_eur must match amount and currency conversion.")
         ae = converted
@@ -2529,7 +2543,8 @@ def add_expense(user_id: int, *, description: str,
                     Expense.user_id == int(user_id), Expense.date == d,
                     Expense.is_deleted.isnot(True)):
                 if (same_text(other.description) == same_text(desc)
-                        and round(other.amount_eur or 0.0, 2) == round(ae, 2)):
+                        and other.currency == cur
+                        and round(other.amount or 0.0, 2) == round(amt, 2)):
                     raise DuplicateExpense(
                         f"{desc} with the same amount is already booked on {d}.")
         if recurring:
@@ -2548,7 +2563,7 @@ def add_expense(user_id: int, *, description: str,
                   {"via": via, "command": "add_expense", "amount_eur": ae})
         booked.append(obj.id)
         return {"changed": True, "affected_ids": [obj.id],
-                "undo_token": token.to_dict()}
+                "undo_token": token.to_dict(), "note": latest_rate_note(cur, d)}
 
     result = _atomic_expense(int(user_id), "expense.create", request,
                              idempotency_key, mutate)
@@ -2613,6 +2628,7 @@ def _update_expense_command(user_id: int, expense_id: str, updates: dict,
                             if_match: str | None = None
                             ) -> CommandResultWithUndo:
     """Edit an expense; the undo token re-applies the previous values."""
+    from services.day_rates import latest_rate_note
     from services.undo import make_undo_token
 
     clean: dict = {}
@@ -2701,6 +2717,8 @@ def _update_expense_command(user_id: int, expense_id: str, updates: dict,
         result = {"changed": True, "affected_ids": [str(expense_id)]}
         if token_data is not None:
             result["undo_token"] = token_data
+        if not inverse and "amount_eur" in effective:
+            result["note"] = latest_rate_note(updated.currency, updated.date)
         return result
 
     return _atomic_expense(int(user_id), _operation or "expense.update",
