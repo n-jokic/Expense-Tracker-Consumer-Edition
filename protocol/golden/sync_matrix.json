@@ -578,7 +578,43 @@
         "failed": [],
         "snapshot": {
           "dashboards": [],
-          "expenses": [],
+          "expenses": [
+            {
+              "amount": 12.5,
+              "amount_eur": 12.5,
+              "category": "Groceries",
+              "created_at": "<ts>",
+              "currency": "EUR",
+              "date": "2026-01-10",
+              "deleted_at": null,
+              "description": "From A",
+              "id": "m-1",
+              "is_deleted": false,
+              "loan_id": null,
+              "loan_payment_type": "regular",
+              "loan_surcharge_eur": 0.0,
+              "notes": "",
+              "rec_template_id": null,
+              "recurring": false,
+              "subcategory": "",
+              "suggest_accepted": null,
+              "suggest_category": null,
+              "suggest_confidence": null,
+              "suggest_merchant": null,
+              "suggest_model_version": null,
+              "suggest_source": null,
+              "suggest_subcategory": null,
+              "suggest_subcategory_accepted": null,
+              "suggest_subcategory_confidence": null,
+              "suggest_subcategory_source": null,
+              "trip_id": null,
+              "updated_at": "<ts>",
+              "user_id": "<uid>",
+              "x_tag": {
+                "label": "A"
+              }
+            }
+          ],
           "holdings": [],
           "income": [],
           "loans": [],
@@ -840,6 +876,185 @@
       "status": 200
     },
     {
+      "lost": false,
+      "name": "PC edit reaches phone B during an edit",
+      "phone": "B",
+      "request": {
+        "changes": [],
+        "schema_version": 4,
+        "since": "<cursor 7>",
+        "snapshot_page": 0
+      },
+      "response": {
+        "applied": [],
+        "conflicts": [],
+        "cursor": "<cursor 11>",
+        "failed": [],
+        "snapshot": {
+          "dashboards": [],
+          "expenses": [
+            {
+              "amount": 12.5,
+              "amount_eur": 12.5,
+              "category": "Groceries",
+              "created_at": "<ts>",
+              "currency": "EUR",
+              "date": "2026-01-10",
+              "deleted_at": null,
+              "description": "From B",
+              "id": "m-1",
+              "is_deleted": false,
+              "loan_id": null,
+              "loan_payment_type": "regular",
+              "loan_surcharge_eur": 0.0,
+              "notes": "PC note",
+              "rec_template_id": null,
+              "recurring": false,
+              "subcategory": "",
+              "suggest_accepted": null,
+              "suggest_category": null,
+              "suggest_confidence": null,
+              "suggest_merchant": null,
+              "suggest_model_version": null,
+              "suggest_source": null,
+              "suggest_subcategory": null,
+              "suggest_subcategory_accepted": null,
+              "suggest_subcategory_confidence": null,
+              "suggest_subcategory_source": null,
+              "trip_id": null,
+              "updated_at": "<ts>",
+              "user_id": "<uid>",
+              "x_tag": {
+                "label": "B"
+              }
+            }
+          ],
+          "holdings": [],
+          "income": [],
+          "loans": [],
+          "recurring": [],
+          "savings": [],
+          "savings_accounts": [],
+          "trips": []
+        },
+        "snapshot_page": 0,
+        "truncated": false
+      },
+      "status": 200
+    },
+    {
+      "lost": false,
+      "name": "waiting edit conflicts",
+      "phone": "B",
+      "request": {
+        "changes": [
+          {
+            "base": "<cursor 7>",
+            "fields": {
+              "notes": "B note"
+            },
+            "id": "m-1",
+            "table": "expenses"
+          }
+        ],
+        "schema_version": 4,
+        "since": "<cursor 11>",
+        "snapshot_page": 0
+      },
+      "response": {
+        "applied": [],
+        "conflicts": [
+          {
+            "id": "m-1",
+            "table": "expenses"
+          }
+        ],
+        "cursor": "<cursor 12>",
+        "failed": [],
+        "snapshot": {
+          "dashboards": [],
+          "expenses": [
+            {
+              "amount": 12.5,
+              "amount_eur": 12.5,
+              "category": "Groceries",
+              "created_at": "<ts>",
+              "currency": "EUR",
+              "date": "2026-01-10",
+              "deleted_at": null,
+              "description": "From B",
+              "id": "m-1",
+              "is_deleted": false,
+              "loan_id": null,
+              "loan_payment_type": "regular",
+              "loan_surcharge_eur": 0.0,
+              "notes": "PC note",
+              "rec_template_id": null,
+              "recurring": false,
+              "subcategory": "",
+              "suggest_accepted": null,
+              "suggest_category": null,
+              "suggest_confidence": null,
+              "suggest_merchant": null,
+              "suggest_model_version": null,
+              "suggest_source": null,
+              "suggest_subcategory": null,
+              "suggest_subcategory_accepted": null,
+              "suggest_subcategory_confidence": null,
+              "suggest_subcategory_source": null,
+              "trip_id": null,
+              "updated_at": "<ts>",
+              "user_id": "<uid>",
+              "x_tag": {
+                "label": "B"
+              }
+            }
+          ],
+          "holdings": [],
+          "income": [],
+          "loans": [],
+          "recurring": [],
+          "savings": [],
+          "savings_accounts": [],
+          "trips": []
+        },
+        "snapshot_page": 0,
+        "truncated": false
+      },
+      "status": 200
+    },
+    {
+      "lost": false,
+      "name": "phone B after Keep PC",
+      "phone": "B",
+      "request": {
+        "changes": [],
+        "schema_version": 4,
+        "since": "<cursor 12>",
+        "snapshot_page": 0
+      },
+      "response": {
+        "applied": [],
+        "conflicts": [],
+        "cursor": "<cursor 13>",
+        "failed": [],
+        "snapshot": {
+          "dashboards": [],
+          "expenses": [],
+          "holdings": [],
+          "income": [],
+          "loans": [],
+          "recurring": [],
+          "savings": [],
+          "savings_accounts": [],
+          "trips": []
+        },
+        "snapshot_page": 0,
+        "truncated": false
+      },
+      "status": 200
+    },
+    {
       "lost": true,
       "name": "deletion, response lost",
       "phone": "A",
@@ -868,7 +1083,7 @@
           }
         ],
         "conflicts": [],
-        "cursor": "<cursor 11>",
+        "cursor": "<cursor 14>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -951,7 +1166,7 @@
           }
         ],
         "conflicts": [],
-        "cursor": "<cursor 12>",
+        "cursor": "<cursor 15>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -1012,13 +1227,13 @@
       "request": {
         "changes": [],
         "schema_version": 4,
-        "since": "<cursor 7>",
+        "since": "<cursor 13>",
         "snapshot_page": 0
       },
       "response": {
         "applied": [],
         "conflicts": [],
-        "cursor": "<cursor 13>",
+        "cursor": "<cursor 16>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -1079,13 +1294,13 @@
       "request": {
         "changes": [],
         "schema_version": 4,
-        "since": "<cursor 12>",
+        "since": "<cursor 15>",
         "snapshot_page": 0
       },
       "response": {
         "applied": [],
         "conflicts": [],
-        "cursor": "<cursor 14>",
+        "cursor": "<cursor 17>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -1110,13 +1325,13 @@
       "request": {
         "changes": [],
         "schema_version": 4,
-        "since": "<cursor 13>",
+        "since": "<cursor 16>",
         "snapshot_page": 0
       },
       "response": {
         "applied": [],
         "conflicts": [],
-        "cursor": "<cursor 15>",
+        "cursor": "<cursor 18>",
         "failed": [],
         "snapshot": {
           "dashboards": [],

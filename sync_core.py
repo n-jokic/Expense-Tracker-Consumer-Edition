@@ -1243,7 +1243,7 @@ def apply_changes(user_id: int, changes: list, since=None) -> dict:
 
 
 def snapshot_page(user_id: int, since=None, limit: int = SNAPSHOT_LIMIT,
-                  after=None, until=None):
+                  after=None, until=None, conflicts=()):
     """One stable keyset page plus the next per-table cursor.
 
     ``until`` freezes timestamped membership. Rows changed after that instant
@@ -1251,6 +1251,11 @@ def snapshot_page(user_id: int, since=None, limit: int = SNAPSHOT_LIMIT,
     advanced to ``until``, never to the end of a multi-request transfer.
 
     Rows from just before ``since`` are sent again (SNAPSHOT_OVERLAP).
+
+    The rows of ``conflicts`` (from apply_changes) are sent even if they did not
+    change after ``since``: the device can show its own version, because its cursor
+    passed the server's change while the edit waited (NJO-123). ``updated_at`` stays,
+    so the edits of other devices do not conflict.
 
     Loans, holdings and dashboards are always sent in full, so a device that
     lost a response still receives every row and deletion.
@@ -1280,7 +1285,9 @@ def snapshot_page(user_id: int, since=None, limit: int = SNAPSHOT_LIMIT,
                 qq = (s.query(model).filter(model.user_id == user_id)
                       .order_by(id_col.asc()))
             if since is not None and has_stamp:
-                qq = qq.filter(stamp_col > since - SNAPSHOT_OVERLAP)
+                qq = qq.filter(or_(
+                    stamp_col > since - SNAPSHOT_OVERLAP,
+                    id_col.in_([c["id"] for c in conflicts if c["table"] == table])))
             if until is not None and has_stamp:
                 qq = qq.filter(stamp_col <= until)
             if after.get(table) is not None:

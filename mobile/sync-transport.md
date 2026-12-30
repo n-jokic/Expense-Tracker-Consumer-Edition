@@ -126,6 +126,14 @@ Status: **normative** for the phone client and the desktop API.
    response sends the row again, because the phone already shows its own version. Only
    the version of the PC can be kept. The phone stores the owner (`managed_by`), makes
    these fields read-only, and asks for everything once after the update, as in 13.
+23. Since NJO-123 the response that reports a conflict also holds the PC's row of that
+   entry when the row did not change after `since`. A row that changes again during the
+   sync comes with the next one, as usual. An edit can wait while the
+   cursor passes the PC change of its entry: it is after the first 500, or it was made
+   during that sync. The phone then shows its own version on top of the PC's. When the
+   edit becomes a conflict, the phone gets the PC's version back, so "Keep PC" leaves
+   both the same. `updated_at` does not change, so another phone notices nothing. A
+   conflict that an older PC version recorded does not send the row again.
 
 ## Unknown fields
 
@@ -169,7 +177,7 @@ the API by `tools/sync_matrix_fixtures.py` and replayed by the phone code in
 | v4 phone, v4 PC | Unknown fields make the round trip unchanged on all nine tables. | U, recording |
 | Request without a version | Accepted as v4 (older clients). | `tests/test_schema_negotiation.py` |
 | Offline | An offline create and its edits stay in one queued entry and survive a restart. | recording, `edits.test.ts` |
-| Conflict | A stale edit is stored once, with both versions. Either choice reaches both phones. | U, C, recording |
+| Conflict | A stale edit is stored once, with both versions. Either choice reaches both phones, also for an edit that waited during a sync (23). | U, C, recording |
 | Tombstone | The deletion reaches the other phone and keeps the unknown fields. | U, C, recording |
 | Retry | A lost response is sent again. The repeated change is applied once. | C, recording |
 | Duplicate | A repeated create makes no second row; a repeated conflict makes no second conflict. | U, C, recording |

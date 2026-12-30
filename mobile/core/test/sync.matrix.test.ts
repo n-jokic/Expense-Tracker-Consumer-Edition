@@ -17,12 +17,13 @@ const step = (name: string) => steps.find((s: { name: string }) => s.name === na
 const newPhone = () => ({ store: new MemoryStore(), outbox: new Outbox(), cursor: null as string | null });
 type Phone = ReturnType<typeof newPhone>;
 
-/** The sync of AppProvider.push, against one recorded response. */
-async function replay(phone: Phone, s: any) {
+/** The sync of AppProvider.send, against one recorded response. */
+async function replay(phone: Phone, s: any, duringSync = () => {}) {
   const original = globalThis.fetch;
   let request: unknown;
   globalThis.fetch = async (_url, init) => {
     request = JSON.parse(String(init?.body));
+    duringSync();
     if (s.lost) throw new TypeError("network lost");
     return new Response(JSON.stringify(s.response), { status: s.status });
   };
@@ -60,6 +61,11 @@ test("the phone builds the recorded requests and both phones converge", async ()
       continue;
     }
     if (edits[s.name]) phone.outbox.push("expenses", "m-1", edits[s.name], phone.cursor);
+    if (s.name === "PC edit reaches phone B during an edit") {
+      await replay(phone, s, () => phone.outbox.push("expenses", "m-1", { notes: "B note" }, phone.cursor));
+      assert.equal((await phone.store.listExpenses())[0].notes, "B note", "the waiting edit stays on top");
+      continue;
+    }
     if (s.lost) {
       await assert.rejects(replay(phone, s), /network lost/);
       assert.equal(phone.outbox.size, 1, "a lost response keeps the change queued");
@@ -72,6 +78,9 @@ test("the phone builds the recorded requests and both phones converge", async ()
       const [other] = await phones.B.store.listExpenses(); // it did not sync after the PC edit
       assert.deepEqual(rows, [{ ...other, notes: "PC note" }]);
       assert.equal(rows[0].description, "From B");
+    }
+    if (s.name === "waiting edit conflicts" || s.name === "phone B after Keep PC") {
+      assert.deepEqual(await phones.B.store.listExpenses(), await phones.A.store.listExpenses());
     }
   }
   assert.deepEqual(await phones.A.store.listExpenses(), []);

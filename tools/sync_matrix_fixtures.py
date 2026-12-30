@@ -101,6 +101,15 @@ def build_document() -> dict:
         sync("a protected name is rejected", "A", {"revision": 1})
         db.update_expense(uid, "m-1", {"notes": "PC note"})
         sync("PC edit reaches phone A", "A")
+        # The user of phone B edits the notes during this sync, so the edit waits
+        # while the cursor passes the PC edit (NJO-123).
+        base = cursors["B"]
+        sync("PC edit reaches phone B during an edit", "B")
+        sync("waiting edit conflicts", "B", {"notes": "B note"}, base=base)
+        [waiting] = client.get("/api/v2/conflicts", headers=headers["B"]).json()["conflicts"]
+        client.post(f"/api/v2/conflicts/{waiting['id']}/resolve",
+                    headers=headers["B"], json={"choice": "server"})
+        sync("phone B after Keep PC", "B")
         deletion = {"is_deleted": True, "deleted_at": "2026-02-01T10:00:00.000Z"}
         sync("deletion, response lost", "A", deletion, lost=True)
         sync("repeated deletion", "A", deletion)
