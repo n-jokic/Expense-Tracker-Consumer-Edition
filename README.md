@@ -354,8 +354,8 @@ each action with its evidence.
   category/subcategory, editable later like any expense). You can change the
   buttons and their amounts.
 - **Last 7 days**: a mini sparkline of daily spending right under the KPIs.
-- **Net worth strip**: today's savings balances + portfolio value − total
-  debt, so the whole financial picture is one glance away.
+- **Net worth strip**: today's unallocated cash + savings balances + portfolio
+  value − total debt, so the whole financial picture is one glance away.
 - **Budget alerts & progress bars** for the current month, including the
   "near limit" (≥ 85 %) and "exceeded" states.
 - **🎈 Fun money**: a guilt-free monthly allowance across categories you pick;

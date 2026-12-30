@@ -979,15 +979,22 @@ def get_portfolio_metrics(user_id: int) -> dict:
     return fin.portfolio_metrics(holdings)
 
 
-def get_net_worth(user_id: int, asof: date | None = None) -> dict:
-    asof = asof or date.today()
+def get_net_worth(user_id: int) -> dict:
+    """Unallocated cash + savings + portfolio - debt, all of today.
+
+    There is no date argument, because the cash, the savings balances and the
+    prices are only known for today. The cash can be negative (expenses without
+    a recorded income) and then lowers the net worth.
+    """
+    cash = unallocated_funds_eur(user_id)
     sv_summary = get_savings_summary(user_id)
-    locked = get_locked_savings(user_id, asof)
+    locked = get_locked_savings(user_id)
     portfolio = get_portfolio_metrics(user_id)
-    debt = get_debt_summary(user_id, asof)
+    debt = get_debt_summary(user_id)
     savings_val = sv_summary["total_balance_eur"] + locked
-    net = savings_val + portfolio["value"] - debt["total_debt_eur"]
-    return {"savings_eur": round(savings_val, 2),
+    net = cash + savings_val + portfolio["value"] - debt["total_debt_eur"]
+    return {"unallocated_eur": cash,
+            "savings_eur": round(savings_val, 2),
             "locked_eur": round(locked, 2),
             "portfolio_eur": round(portfolio["value"], 2),
             "debt_eur": debt["total_debt_eur"],

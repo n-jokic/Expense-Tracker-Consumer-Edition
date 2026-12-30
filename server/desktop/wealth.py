@@ -50,6 +50,7 @@ class WealthResponse(BaseModel):
 
     as_of: Date
     net_worth_eur: float
+    unallocated_eur: float
     savings_eur: float
     locked_eur: float
     portfolio_eur: float
@@ -89,13 +90,11 @@ def register_wealth_routes(api, current_user: Callable[..., dict[str, Any]]) -> 
 
     @router.get("/wealth", response_model=WealthResponse, responses=_ERROR_RESPONSES)
     def wealth(
-        as_of: Date | None = Query(None),
         limit: int = Query(50, ge=1, le=100),
         user: dict[str, Any] = Depends(current_user),
     ) -> WealthResponse:
         uid = int(user["user_id"])
-        selected = as_of or Date.today()
-        net_worth = finance.get_net_worth(uid, selected)
+        net_worth = finance.get_net_worth(uid)
         holdings = db.get_holdings(uid)
         # Same conversion as finance_queries.get_portfolio_metrics (643-663):
         # utils.get_rates over the user's settings, last_price / rate for
@@ -117,8 +116,9 @@ def register_wealth_routes(api, current_user: Callable[..., dict[str, Any]]) -> 
             for _, row in holdings.head(limit).iterrows()
         ]
         return WealthResponse(
-            as_of=selected,
+            as_of=Date.today(),
             net_worth_eur=_number(net_worth.get("net_worth_eur")),
+            unallocated_eur=_number(net_worth.get("unallocated_eur")),
             savings_eur=_number(net_worth.get("savings_eur")),
             locked_eur=_number(net_worth.get("locked_eur")),
             portfolio_eur=_number(net_worth.get("portfolio_eur")),

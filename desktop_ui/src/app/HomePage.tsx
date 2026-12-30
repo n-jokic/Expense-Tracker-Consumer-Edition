@@ -229,7 +229,7 @@ export function HomePage({ client, live, csrfToken }: { client: ApiClient; live:
               monthPlan={<LeftToSpend plan={overview.month_plan} budgets={budgets} />} />
             {(overview.net_worth_eur !== 0 || overview.debt_eur > 0) && (
               <div className="kpi-grid">
-                {overview.net_worth_eur !== 0 && <Metric label="Net worth" value={fromEur(overview.net_worth_eur)} note="Today" />}
+                <Metric label="Net worth" value={fromEur(overview.net_worth_eur)} note={overview.allocation.unallocated_eur < 0 ? 'Today · lowered by negative unallocated cash' : 'Today'} />
                 {overview.debt_eur > 0 && <Metric label="Total debt" value={fromEur(overview.debt_eur)} note={overview.debt_free_date ? `Today · debt-free by ${overview.debt_free_date.slice(0, 7)}` : 'Today'} />}
               </div>
             )}

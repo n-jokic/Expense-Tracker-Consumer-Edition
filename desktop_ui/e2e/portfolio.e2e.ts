@@ -25,6 +25,8 @@ test('portfolio: buy, sell, import a broker file and remove a holding', async ({
   const row = holdings.getByRole('row').filter({ hasText: 'VWCE' });
   await expect(row).toContainText('€1,000.00');
   expect(await unallocated()).toBe(4000);
+  // Cash became shares at cost, so the net worth stays.
+  await expect(page.getByRole('region', { name: 'Net worth' }).getByText('€5,000.00').first()).toBeVisible();
 
   await page.getByRole('button', { name: 'Sell VWCE' }).click();
   const sale = page.getByRole('form', { name: 'Sell VWCE' });

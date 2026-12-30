@@ -475,7 +475,7 @@ export type InsightsResponse = {
 // value_eur (quantity * last_price converted to EUR, the legacy portfolio
 // Value column) so the page derives Gain = value_eur - cost_eur.
 export type WealthResponse = {
-  as_of: string; net_worth_eur: number; savings_eur: number; locked_eur: number; portfolio_eur: number; debt_eur: number;
+  as_of: string; net_worth_eur: number; unallocated_eur: number; savings_eur: number; locked_eur: number; portfolio_eur: number; debt_eur: number;
   holdings: Array<{ id: string; symbol: string; name: string; quantity: number; currency: string; cost_eur: number; last_price: number; last_price_date: string | null; value_eur: number }>;
 };
 // GET /portfolio: open holdings with their lots, all trades and value per day.
@@ -1207,11 +1207,7 @@ export function createApiClient(baseUrl = '') {
       post<{ summary: string | null; message: string | null }>('/api/web/v1/insights/summary', {}, csrfToken),
     cycleForecast: (method: ForecastMethod) =>
       get<InsightsResponse['forecast_depth']>('/api/web/v1/insights/cycle?method=' + method),
-    wealth: (asOf?: string, limit = 50) => {
-      const params = new URLSearchParams({ limit: String(limit) });
-      if (asOf) params.set('as_of', asOf);
-      return get<WealthResponse>('/api/web/v1/wealth?' + params.toString());
-    },
+    wealth: (limit = 50) => get<WealthResponse>('/api/web/v1/wealth?limit=' + limit),
     household: () => get<HouseholdResponse>('/api/web/v1/household'),
     createHousehold: (body: HouseholdCreateInput, csrfToken: string, idempotencyKey?: string) =>
       post<HouseholdMutationResponse>('/api/web/v1/household', body, csrfToken, idempotencyKey),
