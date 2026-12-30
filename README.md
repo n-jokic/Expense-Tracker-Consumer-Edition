@@ -853,6 +853,9 @@ templates — nothing else changes. Configure it in
 3. In the app: Settings → Notifications → AI assistant → provider **Local
    Gemma model**. **GPU layers**: `-1` puts everything on the GPU (2 GB VRAM
    is plenty for the 1B model); `0` runs on CPU (a few seconds per summary).
+   **Context size** is how much the model can read at once. `4096` tokens are
+   enough for most Ask questions. A larger value reads more results, but needs
+   more memory.
 4. Press **Test summary** to verify.
 
 GGUF model weights are never included in the installer.

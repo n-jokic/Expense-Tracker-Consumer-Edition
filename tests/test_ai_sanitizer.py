@@ -347,6 +347,14 @@ def test_local_chat_keeps_local_context_but_strips_credentials(monkeypatch):
     captured = {}
 
     class FakeModel:
+        metadata = {}
+
+        def n_ctx(self):
+            return 4096
+
+        def tokenize(self, text):
+            return text.split()
+
         def create_chat_completion(self, **kw):
             captured["messages"] = kw["messages"]
             return {"choices": [{"message": {"content": "local ok"}}]}

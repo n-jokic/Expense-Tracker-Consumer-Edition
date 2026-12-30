@@ -138,7 +138,7 @@ Canonical defaults in `_SETTINGS_DEFAULTS` (`db.py:3865`):
 - **Rates:** `exchange_rate, default_currency, currency_rates JSON, rates_updated_at`.
 - **Notifications:** `salary_*, bill_reminder_days, weekly_summary, hourly_rate, fun_money/categories/bonus/bonuses, travel_budget/categories, sent_markers, email_alerts, smtp_*, smtp_password_enc (Fernet)`.
 - **Backups:** `gh_backup_enabled, gh_repo ("owner/name"), gh_token_enc (Fernet), gh_retention_days (14), gh_last_*`.
-- **AI:** `ai_provider ("none"|"local"|"api"), ai_local_model, ai_local_gpu_layers, ai_api_base/model, ai_api_key_enc (Fernet), ai_api_kind ("openai_compatible"|"anthropic"|"gemini")`.
+- **AI:** `ai_provider ("none"|"local"|"api"), ai_local_model, ai_local_gpu_layers, ai_local_context, ai_api_base/model, ai_api_key_enc (Fernet), ai_api_kind ("openai_compatible"|"anthropic"|"gemini")`.
 - **Assistant and mail inbox:** `agent_confirm_threshold_eur (500), agent_call_counts, imap_host, imap_user, imap_app_password_enc (Fernet)`.
 - **Layout and automation:** `ui_layout, quick_presets, auto_alloc_rules, tax_model`.
 - `get_settings(user_id)` returns defaults when no row; `save_settings` ignores `id/user_id` writes and warns on unknown keys.

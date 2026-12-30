@@ -572,6 +572,7 @@ export type AiSettingsView = {
   ai_api_model: string | null;
   ai_local_model: string | null;
   ai_local_gpu_layers: number | null;
+  ai_local_context: number | null;
   api_key_set: boolean;
   ai_local_runtime_ready: boolean | null;
   ai_local_runtime_diagnostic: string | null;
@@ -581,7 +582,7 @@ export type AiSettingsUpdateInput = {
   ai_provider?: 'none' | 'local' | 'api';
   ai_api_kind?: 'openai_compatible' | 'anthropic' | 'gemini';
   ai_api_base?: string; ai_api_model?: string;
-  ai_local_model?: string; ai_local_gpu_layers?: number;
+  ai_local_model?: string; ai_local_gpu_layers?: number; ai_local_context?: number;
   ai_api_key?: string;
 };
 export type AiTestSummaryResponse = {
