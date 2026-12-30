@@ -1043,7 +1043,7 @@ are local to your data, degrade gracefully, and never block the UI.
 - **Algorithm:** TF-IDF features (words, 2-word groups, and groups of 3 to 5
   characters) fed to a multinomial Logistic Regression.
 - **Training:** in the background, a minute after the app starts and then every
-  hour when the data changed, from your expense descriptions and the categories
+  hour when no version has the current data yet, from your expense descriptions and the categories
   you (or the app) assigned. A bank import preview or a suggestion never trains
   a new version. It needs at least 10 rows across at least 2
   categories; below that it stays silent and the keyword map is used.

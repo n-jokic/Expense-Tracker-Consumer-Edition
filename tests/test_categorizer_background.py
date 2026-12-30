@@ -38,8 +38,10 @@ def trained(monkeypatch):
     sizes, train = [], forecasting._CategorizerModel.train
 
     def counted(self, df):
-        sizes.append(len(df))
-        return train(self, df)
+        done = train(self, df)
+        if done:
+            sizes.append(len(df))
+        return done
 
     monkeypatch.setattr(forecasting._CategorizerModel, "train", counted)
     forecasting.clear_categorizers()                     # user ids repeat between tests
@@ -83,6 +85,8 @@ def test_after_an_app_start_only_the_active_version_is_trained(desktop, trained,
 
 
 def test_the_daily_jobs_make_one_candidate_for_each_change(desktop, trained):
+    daily_jobs.train_category_models()                   # users of other test files
+    trained.clear()
     add_expenses(desktop.user_id)
     for _ in range(2):
         daily_jobs.train_category_models()
@@ -160,6 +164,40 @@ def test_requests_at_the_same_time_wait_for_one_training(desktop, trained):
     for request in requests:
         request.join()
     assert sources == ["classifier"] * 4 and trained == [12]
+
+
+def test_a_new_account_with_the_same_id_does_not_get_the_old_expenses(desktop, monkeypatch):
+    add_expenses(desktop.user_id)
+    forecasting.train_candidate(desktop.user_id)
+    db.activate_ml_model(desktop.user_id, NAME, 1)
+    add_expenses(desktop.user_id, 1)
+    forecasting.clear_categorizers()
+    train, new_ids = forecasting._CategorizerModel.train, []
+
+    def account_replaced(self, df):
+        if not new_ids:                                  # the active version is trained first
+            account_commands.delete_account(desktop.user_id, "test1234")
+            new_ids.append(db.create_user("ml_same_id", "same@example.test", "x", "Same id"))
+        return train(self, df)
+
+    monkeypatch.setattr(forecasting._CategorizerModel, "train", account_replaced)
+    try:
+        forecasting.train_candidate(desktop.user_id)
+        assert new_ids == [desktop.user_id] and versions(desktop.user_id) == []
+    finally:
+        db.delete_user_account(new_ids[0])
+
+
+def test_a_ready_model_does_not_wait_for_another_training(desktop):
+    add_expenses(desktop.user_id)
+    forecasting.train_candidate(desktop.user_id)
+    db.activate_ml_model(desktop.user_id, NAME, 1)
+    sources = []
+    with forecasting._ACTIVE_LOCK:
+        request = threading.Thread(target=lambda: sources.extend(preview_sources(desktop.user_id)))
+        request.start()
+        request.join(30)
+        assert sources == ["classifier", "classifier"]
 
 
 def test_nothing_is_stored_when_the_training_stops_or_the_account_goes(desktop, monkeypatch):

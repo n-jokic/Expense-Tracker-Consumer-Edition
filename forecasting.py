@@ -836,6 +836,7 @@ def categorizer_doubt(metrics: dict[str, float]) -> str | None:
 CATEGORIZER_NAME = "expense_categorizer"
 _ACTIVE_LOCK = threading.Lock()     # no request may use a half-trained model
 _CANDIDATE_LOCK = threading.Lock()
+_cache_clears = 0
 
 
 def _active_categorizer(expenses_df: pd.DataFrame, user_id):
@@ -856,16 +857,17 @@ def _active_categorizer(expenses_df: pd.DataFrame, user_id):
         if active is None or categorizer_doubt(active.metrics):
             return None, CATEGORY_CONFIDENCE
         fp = active.dataset_fingerprint
-        with _ACTIVE_LOCK:
-            model = get_categorizer(user_id, CATEGORIZER_MODEL_VERSION, fp)
-            if model.trained_fingerprint != fp:
-                rows = get_ml_training_rows(user_id, CATEGORIZER_NAME, active.version)
-                if not rows and _dataset_fingerprint(expenses_df) == fp:
-                    rows = _training_rows(expenses_df)
-                if not rows or not model.train(pd.DataFrame(
-                        rows, columns=["description", "category", "subcategory"])):
-                    return None, CATEGORY_CONFIDENCE
-                model.trained_fingerprint = fp
+        model = get_categorizer(user_id, CATEGORIZER_MODEL_VERSION, fp)
+        if model.trained_fingerprint != fp:
+            with _ACTIVE_LOCK:
+                if model.trained_fingerprint != fp:
+                    rows = get_ml_training_rows(user_id, CATEGORIZER_NAME, active.version)
+                    if not rows and _dataset_fingerprint(expenses_df) == fp:
+                        rows = _training_rows(expenses_df)
+                    if not rows or not model.train(pd.DataFrame(
+                            rows, columns=["description", "category", "subcategory"])):
+                        return None, CATEGORY_CONFIDENCE
+                    model.trained_fingerprint = fp
         return model, float(active.metrics.get("auto_threshold", CATEGORY_CONFIDENCE))
     except Exception:
         return None, CATEGORY_CONFIDENCE
@@ -881,6 +883,7 @@ def train_candidate(user_id: int) -> None:
     from db import add_missing_ml_training_rows, get_expenses
     from ml.registry import get_registered, make_model_info, register_model
     with _CANDIDATE_LOCK:
+        clears = _cache_clears
         expenses_df = get_expenses(user_id)
         _active_categorizer(expenses_df, user_id)
         fp = _dataset_fingerprint(expenses_df)
@@ -897,8 +900,8 @@ def train_candidate(user_id: int) -> None:
                 return
             model.trained_fingerprint = fp
         metrics = _categorizer_metrics(expenses_df)
-        if get_categorizer(user_id, CATEGORIZER_MODEL_VERSION, fp) is not model:
-            return              # the account was deleted during the training
+        if clears != _cache_clears:
+            return      # an account was deleted, and SQLite can use its id again
         register_model(make_model_info(CATEGORIZER_NAME, 0, model.trained_rows, fp, metrics),
                        user_id=user_id, training_rows=rows)
 
@@ -947,6 +950,8 @@ def get_categorizer(user_id=None, model_version: int = CATEGORIZER_MODEL_VERSION
 
 def clear_categorizers():
     """Drop every cached categorizer (e.g. on account deletion)."""
+    global _cache_clears
+    _cache_clears += 1
     get_categorizer.cache_clear()
 
 
