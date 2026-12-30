@@ -39,7 +39,7 @@ type ImportParseResponse = {
   unknown_currencies: string[];
   rows: Array<{ date: string; description: string; amount: number; currency: string;
     amount_eur: number | null; duplicate: boolean; issues: string[] }>;
-  counts: { total: number; importable: number; duplicate: number; invalid: number; unreadable: number; incoming: number };
+  counts: { total: number; importable: number; duplicate: number; invalid: number; unreadable: number; incoming: number; above_amount_limit: number };
   incoming_totals: Array<{ currency: string; amount: number }>;
 };
 type ImportApplyResponse = {
@@ -109,7 +109,10 @@ test('import vertical slice: parse CSV, duplicate flag, apply with idempotency, 
   const parseResponse = await parseResponsePromise;
   expect(parseResponse.ok(), 'import parse should succeed').toBeTruthy();
   const parsed = await parseResponse.json() as ImportParseResponse;
-  expect(parsed.counts).toEqual({ total: 3, importable: 1, duplicate: 1, invalid: 1, unreadable: 1, incoming: 1 });
+  expect(parsed.counts).toEqual({
+    total: 3, importable: 1, duplicate: 1, invalid: 1,
+    unreadable: 1, incoming: 1, above_amount_limit: 0,
+  });
   expect(parsed.incoming_totals).toEqual([{ currency: 'RSD', amount: 90000 }]);
   expect(parsed.statement_currency).toBe('EUR');
   expect(parsed.unknown_currencies).toEqual(['XYZ']);

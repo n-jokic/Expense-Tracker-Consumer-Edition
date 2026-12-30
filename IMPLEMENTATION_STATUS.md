@@ -196,7 +196,7 @@ or G2 are from the reviews of September and October 2026.
 |---|---|---|
 | Dashboard (KPIs, attention, recent, charts) | Home route `/` | KPIs/attention/recent + charts (5B); periods, household view, one-tap logging and saved charts @NJO-14 |
 | Log expense | Activity route `/activity` | near-full (5A, NJO-44: coverage table below) |
-| Bank import view | Import route `/import` (5A e2e-proven); date, amount and currency can be edited in the review, and the format help is shown @NJO-14 | ✅ |
+| Bank import view | Import route `/import` (5A e2e-proven); date, amount and currency can be edited in the review, and the format help is shown @NJO-14. PDF review reports rows omitted by the original-currency amount limit @NJO-150 | ✅ |
 | Budgets | Plan route `/plan` (5C mutations) | all actions @NJO-46 (coverage table below) |
 | Savings | Plan route savings section (5D complete incl. verified rework) + terms & interest (5E complete: open/settle/archive/restore + monthly interest post; PlanPage term section; terms e2e) | goal, entry and term edits, trash, projections and charts @NJO-14 (coverage table below) |
 | Recurring/loans/big purchases | Plan route | all actions @NJO-13 (coverage tables below) |
