@@ -17,7 +17,7 @@ import math
 import threading
 from dataclasses import dataclass
 from functools import lru_cache
-from statistics import median
+from statistics import median, median_low
 import pandas as pd
 
 MIN_HISTORY_MONTHS = 6
@@ -1099,30 +1099,39 @@ def _classify_gap(days: float) -> str | None:
 # Price change of a regular payment (NJO-128)
 PRICE_WINDOW = 12            # only the last payments count
 PRICE_TOLERANCE = 0.01       # a smaller change is the same price
+PRICE_RISE_SHOWN = 0.0995    # Insights shows a rise from 10.0%
 PRICE_USUAL_STEPS = 5        # a bill that varies must change by more than 5 usual steps ...
 PRICE_VARIABLE_MIN = 6       # ... and needs this many payments to know its usual step
 
 
-def _last_price_change(prices: list[float]) -> tuple[int, float, float] | None:
+def _last_price_change(prices: list[float],
+                       tolerance: float = PRICE_TOLERANCE) -> tuple[int, float, float] | None:
     """The last lasting change in prices p[0..n-1], oldest first, or None.
 
     Returns (k, old, new), where p[k] is the first payment with the new price:
-        old = median of the 3 payments before k, new = median(p[k:])
+        old = median of the 3 payments before k, or p[k-1] when there are
+              fewer or when p[k-1] is between that median and new
+        new = lower median of p[k:]
         u   = median of the steps |p[i] - p[i-1]| except the one at k (usual step)
-        limit = max(1% of old, 5 u)
+        limit = max(tolerance * old, 5 u)
     k is a change when the step at k and |new - old| are both above the limit,
-    and the latest payment is still at the new price: |p[-1] - new| <= limit.
+    the latest payment is still at the new price, |p[-1] - new| <= limit, and
+    p[k-1] was not one odd payment, |p[k-2] - new| > limit.
     A fixed price has u = 0, so one payment is enough. When u is above 1% of
-    old, the bill varies, and fewer than 6 payments prove nothing.
+    old, the bill varies: then 6 payments are needed, 3 of them before k.
     """
     steps = [abs(after - before) for before, after in zip(prices, prices[1:])]
-    for k in range(len(prices) - 1, 1, -1):
-        old, new = median(prices[max(k - 3, 0):k]), median(prices[k:])
-        usual = median(steps[:k - 1] + steps[k:])
-        if usual > PRICE_TOLERANCE * old and len(prices) < PRICE_VARIABLE_MIN:
+    for k in range(len(prices) - 1, 0, -1):
+        old = median(prices[k - 3:k]) if k >= 3 else prices[k - 1]
+        new = median_low(prices[k:])
+        if min(old, new) < prices[k - 1] < max(old, new):
+            old = prices[k - 1]
+        usual = median(steps[:k - 1] + steps[k:] or [0.0])
+        if usual > PRICE_TOLERANCE * old and (len(prices) < PRICE_VARIABLE_MIN or k < 3):
             continue
-        limit = max(PRICE_TOLERANCE * old, PRICE_USUAL_STEPS * usual)
-        if steps[k - 1] > limit and abs(new - old) > limit and abs(prices[-1] - new) <= limit:
+        limit = max(tolerance * old, PRICE_USUAL_STEPS * usual)
+        if (min(steps[k - 1], abs(new - old)) > limit >= abs(prices[-1] - new)
+                and (k < 2 or abs(prices[k - 2] - new) > limit)):
             return k, old, new
     return None
 
@@ -1235,12 +1244,14 @@ def detect_subscriptions(expenses_df: pd.DataFrame, min_months: int = 3) -> pd.D
         except Exception:
             rep_cat = grp.iloc[0].get("category", "")
         narrative = None
-        if amount_change_pct >= 10:
+        # A smaller change after it does not hide a large rise.
+        rise = _last_price_change(prices, PRICE_RISE_SHOWN)
+        if rise and rise[2] > rise[1]:
             old_text, new_text = (
                 f"€{price:.2f}" if price_currency == "EUR" else f"{price:.2f} {price_currency}"
-                for price in (old_median, new_median))
+                for price in rise[1:])
             narrative = (f"{rep_desc} appears to have increased from {old_text} "
-                         f"to {new_text} since {price_changed_on.date()}.")
+                         f"to {new_text} since {paid['date'].iloc[rise[0]].date()}.")
         groups.append({
             "description": rep_desc,
             "merchant_key": merchant_key,

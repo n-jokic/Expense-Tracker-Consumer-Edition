@@ -281,6 +281,10 @@ def _payments(amounts, currency="EUR", rates=None):
     ([8, 8, 8, 10, 10, 10, 11], 10, 11, 6),                   # an older change does not hide the last
     ([10, 10, 10, 10, 25, 10, 10, 13], 10, 13, 7),            # nor does one odd payment
     ([10, 10, 10, 13, 13, 13, 25, 13], 10, 13, 3),
+    ([10, 10, 10, 13, 15], 13, 15, 4),                        # two increases close together
+    ([8, 10, 13, 13, 13], 10, 13, 2),
+    ([10, 13, 13], 10, 13, 1),                                # one payment at the old price
+    ([10, 10, 10, 25, 12], 10, 12, 4),
     ([50, 52, 48, 51, 49, 80, 78, 82], 49, 80, 5),            # a bill that varies, on a new level
 ])
 def test_a_price_change_is_found_in_the_latest_payments(amounts, old, new, first):
@@ -302,13 +306,19 @@ def test_a_price_change_is_found_in_the_latest_payments(amounts, old, new, first
     [10, 10, 10, 25, 10],                                     # one odd payment, then as before
     [52, 48, 61, 55, 47, 58, 66],                             # a bill that varies each month
     [52, 48, 61, 70],                                         # the same with few payments
-    [10, 13, 13],                                             # one payment is not yet an old price
+    [10, 25, 10, 10, 10],
     [10] * 5 + [13] * 12,                                     # a year ago
 ])
 def test_no_price_change_is_reported_for(amounts):
     row = detect_subscriptions(_payments(amounts)).iloc[0]
     assert row["price_changed_on"] is None and row["price_change_narrative"] is None
     assert row["amount_change_pct"] == 0 and row["old_median"] == row["new_median"]
+
+
+def test_insights_still_shows_a_large_rise_after_a_small_change():
+    row = detect_subscriptions(_payments([10, 10, 10, 13, 13.2])).iloc[0]
+    assert (row["old_median"], row["new_median"]) == (13, 13.2)
+    assert "from €10.00 to €13.00 since 2025-04-03" in row["price_change_narrative"]
 
 
 def test_price_changes_are_compared_in_the_currency_of_the_payments():

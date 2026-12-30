@@ -277,7 +277,7 @@ def _deterministic_answer(tool: str, result: dict) -> str:
                 changed.append(f"{row['description']} from {old} to {new} since {row['price_changed_on'][:10]}")
         varies = "A bill that varies is named only when it changes much more than usual."
         if not changed:
-            return (f"No price change above 1% in {len(rows)} regular payment{'' if len(rows) == 1 else 's'}, "
+            return (f"No clear price change in {len(rows)} regular payment{'' if len(rows) == 1 else 's'}, "
                     f"looking at the last 12 payments of each [{calc}]. {varies}")
         return f"Price changes in the last 12 payments of each [{calc}]: {'; '.join(changed)}. {varies}"
     if tool == "budget_runway":

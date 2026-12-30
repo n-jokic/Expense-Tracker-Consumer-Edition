@@ -281,7 +281,7 @@ def test_savings_progress_uses_the_goal_of_the_question(user):
 
 def test_price_changes_are_named_and_a_stable_price_is_not_one(user):
     _regular(user, "Gym", [20.0] * 6, "Health")
-    assert "No price change above 1% in 1 regular payment," in _answer(user, "Subscription price increases")
+    assert "No clear price change in 1 regular payment," in _answer(user, "Subscription price increases")
     _regular(user, "Netflix", [10.0, 10.0, 10.0, 13.0, 13.0, 13.0])
     answer = _answer(user, "Subscription price increases")
     since = date.today() - timedelta(days=60)
