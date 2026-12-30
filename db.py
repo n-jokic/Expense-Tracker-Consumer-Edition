@@ -862,6 +862,7 @@ class UserSettings(Base):
     ai_provider          = Column(String, default="none")     # none | local | api
     ai_local_model       = Column(String, nullable=True)      # GGUF file path
     ai_local_gpu_layers  = Column(Integer, default=-1)        # -1 = all to GPU
+    ai_local_context     = Column(Integer, default=4096)      # llm.LOCAL_CONTEXT_SIZES
     ai_api_base          = Column(String, nullable=True)      # OpenAI-compatible
     ai_api_model         = Column(String, nullable=True)
     ai_api_key_enc       = Column(String, nullable=True)      # Fernet-encrypted
@@ -1072,6 +1073,7 @@ def _migrate(engine):
         "ai_provider": "VARCHAR DEFAULT 'none'",
         "ai_local_model": "VARCHAR",
         "ai_local_gpu_layers": "INTEGER DEFAULT -1",
+        "ai_local_context": "INTEGER DEFAULT 4096",
         "ai_api_base": "VARCHAR",
         "ai_api_model": "VARCHAR",
         "ai_api_key_enc": "VARCHAR",
@@ -3904,6 +3906,7 @@ _SETTINGS_DEFAULTS = {
     "gh_retention_days": 14, "gh_last_backup_at": None,
     "gh_last_status": None, "gh_last_error": None,
     "ai_provider": "none", "ai_local_model": None, "ai_local_gpu_layers": -1,
+    "ai_local_context": 4096,
     "ai_api_base": None, "ai_api_model": None, "ai_api_key_enc": None,
     "ui_layout": {},
     # C1: user-editable one-tap presets; None/[] => built-in defaults.

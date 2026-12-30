@@ -75,7 +75,7 @@ from services import settings_commands
 # above all ai_api_key_enc — must never appear.
 AI_ALLOWED_KEYS = {
     "ai_provider", "ai_api_kind", "ai_api_base", "ai_api_model",
-    "ai_local_model", "ai_local_gpu_layers",
+    "ai_local_model", "ai_local_gpu_layers", "ai_local_context",
     "api_key_set", "ai_local_runtime_ready", "ai_local_runtime_diagnostic",
     "revision",
 }
@@ -209,6 +209,7 @@ def test_ai_view_initial_state_is_the_exact_allowlist():
         assert body["ai_api_model"] is None
         assert body["ai_local_model"] is None
         assert body["ai_local_gpu_layers"] == -1   # the legacy number_input default
+        assert body["ai_local_context"] == 4096
         assert body["api_key_set"] is False
         # runtime status is only evaluated for the local provider
         assert body["ai_local_runtime_ready"] is None
@@ -395,7 +396,7 @@ def test_non_secret_fields_round_trip():
             # local provider branch: path + GPU layers round-trip
             local = _ai_patch(client, {
                 "ai_provider": "local", "ai_local_model": "C:\\models\\g.gguf",
-                "ai_local_gpu_layers": 27,
+                "ai_local_gpu_layers": 27, "ai_local_context": 8192,
             }, key="rt-2")
             assert local.status_code == 200, local.json()
             body = _ai_get(client).json()
@@ -403,6 +404,7 @@ def test_non_secret_fields_round_trip():
             assert body["ai_local_model"] == "C:\\models\\g.gguf"
             assert body["ai_local_gpu_layers"] == 27
             assert db.get_settings(user)["ai_local_gpu_layers"] == 27
+            assert body["ai_local_context"] == db.get_settings(user)["ai_local_context"] == 8192
     finally:
         db.delete_user_account(user)
 
@@ -485,6 +487,7 @@ def test_ai_validation_matrix():
                 {"ai_provider": "local", "ai_local_model": "x" * 501},
                 {"ai_provider": "local", "ai_local_gpu_layers": -2},
                 {"ai_provider": "local", "ai_local_gpu_layers": 1000},
+                {"ai_provider": "local", "ai_local_context": 5000},
                 {"ai_provider": "api", "nonsense": True},
                 {"ai_provider": "api", "ocr_cloud_fallback": True},
                 {"ai_provider": "api", "ai_api_key_enc": "evil-ciphertext"},

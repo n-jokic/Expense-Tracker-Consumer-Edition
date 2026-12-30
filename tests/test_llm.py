@@ -197,6 +197,13 @@ def test_none_provider_never_touches_requests(monkeypatch):
 class _FakeLlama:
     def __init__(self, text="local text"):
         self._text = text
+        self.metadata = {}
+
+    def n_ctx(self):
+        return 4096
+
+    def tokenize(self, text):
+        return text.split()
 
     def create_chat_completion(self, **kw):
         assert kw["max_tokens"] == 256
@@ -217,7 +224,7 @@ def test_local_provider_errors_return_none(monkeypatch):
                                 {"ai_provider": "local",
                                  "ai_local_model": "x.gguf"}) is None
 
-    class _BoomModel:
+    class _BoomModel(_FakeLlama):
         def create_chat_completion(self, **kw):
             raise RuntimeError("model crashed")
 

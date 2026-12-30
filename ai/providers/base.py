@@ -56,12 +56,16 @@ class GenerationRequest:
     # turns). Providers may map this to their native structured-output mode;
     # it is never set for prose composition requests.
     wants_json: bool = False
+    # The shape of that JSON. Only a provider with the json_schema capability
+    # uses it.
+    json_schema: dict | None = None
 
 
 @dataclass
 class GenerationResult:
     text: str | None
     diagnostic: str = ""
+    too_long: bool = False  # the prompt does not fit into max_context
 
 
 @runtime_checkable

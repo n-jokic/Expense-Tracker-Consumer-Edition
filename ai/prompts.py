@@ -48,20 +48,59 @@ def repair_prompt(question: str, previous_output: str,
     return "\n".join(parts)
 
 
-def planner_tool_reference(offer_changes: bool = False) -> str:
-    """Compact per-tool argument reference rendered into the planner prompt so
-    small models stop guessing argument names. ``offer_changes`` shows the
-    mutation tools with the arguments of ai.changes."""
-    try:
-        from ai.tool_registry import MUTATION_TOOLS, TOOL_SCHEMAS
-    except Exception:
-        return ""
+def _planner_tools(offer_changes: bool) -> list[tuple[str, dict]]:
+    """The tools of the planner by name. ``offer_changes`` gives the mutation
+    tools the arguments of ai.changes."""
+    from ai.tool_registry import MUTATION_TOOLS, TOOL_SCHEMAS
     if offer_changes:
         from ai.changes import CHANGE_SCHEMAS
         TOOL_SCHEMAS = {**{name: spec for name, spec in TOOL_SCHEMAS.items()
                            if name not in MUTATION_TOOLS}, **CHANGE_SCHEMAS}
+    return sorted(TOOL_SCHEMAS.items())
+
+
+_DATE = {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}
+# Without a limit, a small model can repeat itself until the answer is cut off.
+_TEXT = {"type": "string", "maxLength": 200}
+# JSON type of each planner argument; every other argument is a text.
+_ARGUMENT_TYPES: dict[str, dict] = {
+    **dict.fromkeys(("year", "month", "n", "limit", "months", "term_months", "due_day"),
+                    {"type": "integer"}),
+    **dict.fromkeys(("total_budget_eur", "principal_eur", "annual_rate_pct", "extra_monthly_eur",
+                     "purchase_eur", "multiplier", "amount", "amount_eur"), {"type": "number"}),
+    **dict.fromkeys(("start_a", "end_a", "start_b", "end_b", "period_start", "date"), _DATE),
+    "dry_run": {"type": "boolean"}, "updates": {"type": "object"},
+}
+
+
+def planner_json_schema(offer_changes: bool = False) -> dict:
+    """JSON schema of one planner answer: a tool call or ``__answer__``.
+
+    No argument is required here. A model that must write a month or a rate
+    invents one; the app fills a missing month from the question and asks for
+    the rest."""
+    calls = [{"type": "object", "properties": {"tool": {"const": "__answer__"}},
+              "required": ["tool"], "additionalProperties": False}]
+    for name, spec in _planner_tools(offer_changes):
+        arguments = {argument: _ARGUMENT_TYPES.get(argument, _TEXT)
+                     for argument in [*spec["required"], *spec["optional"]]}
+        calls.append({"type": "object", "properties": {
+            "tool": {"const": name},
+            "arguments": {"type": "object", "properties": arguments,
+                          "additionalProperties": False}},
+            "required": ["tool", "arguments"], "additionalProperties": False})
+    return {"anyOf": calls}
+
+
+def planner_tool_reference(offer_changes: bool = False) -> str:
+    """Compact per-tool argument reference rendered into the planner prompt so
+    small models stop guessing argument names."""
+    try:
+        tools = _planner_tools(offer_changes)
+    except Exception:
+        return ""
     lines = []
-    for name, spec in sorted(TOOL_SCHEMAS.items()):
+    for name, spec in tools:
         req = list(spec.get("required", []))
         opt = list(spec.get("optional", []))
         parts = req + ([f"optional: {', '.join(opt)}"] if opt else [])
