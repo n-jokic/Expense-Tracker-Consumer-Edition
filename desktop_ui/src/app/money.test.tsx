@@ -24,6 +24,7 @@ describe('display currency', () => {
     expect(fromRecord(8.5, 1000, 'RSD')).toBe('1,000 din');
     expect(fromRecord(10, 10, 'EUR')).toBe('1,172 din (10.00 EUR)');
     expect(fromRecord(10, 11, 'USD')).toBe('1,172 din (11.00 USD)');
+    expect(fromRecord(10, 1600, 'JPY')).toBe('1,172 din (1600.00 JPY, no rate)');
   });
 
   it.each([undefined, 0, Number.NaN])('falls back to EUR when the rate is %s', (rate) => {

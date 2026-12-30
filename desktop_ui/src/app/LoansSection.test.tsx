@@ -51,6 +51,13 @@ describe('LoansSection', () => {
     expect(screen.getByText(/debt-free by 2026-12-01/)).toBeInTheDocument();
   });
 
+  it('opens a loan whose currency has no rate, without an amount to pay', async () => {
+    await open([loan({ currency: 'JPY', remaining: null, expected_payment: null })]);
+    expect(screen.getByRole('article', { name: 'Car' })).toHaveTextContent('Remaining €900.00 (no rate for JPY)');
+    click('Log payment for Car');
+    expect(screen.getByLabelText('Payment (JPY)')).toHaveValue(null);
+  });
+
   it('creates a loan', async () => {
     const client = await open([]);
     click('New loan');

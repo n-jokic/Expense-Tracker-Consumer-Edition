@@ -12,7 +12,7 @@ const key = expect.any(String);
 function holding(overrides: Partial<PortfolioHolding> = {}): PortfolioHolding {
   return {
     id: 'h1', symbol: 'VWCE', name: 'All-World', quantity: 10, currency: 'EUR', cost_eur: 1200,
-    last_price: 130, last_price_date: '2026-09-04', value_eur: 1300, basis_rate: 1, revision: 'rev-1',
+    last_price: 130, last_price_date: '2026-09-04', value_eur: 1300, no_rate: false, basis_rate: 1, revision: 'rev-1',
     lots: [{ date: '2026-01-02', quantity: 10, cost_eur: 1200, rate: 1 }], ...overrides,
   };
 }
@@ -66,6 +66,16 @@ describe('PortfolioSection', () => {
     expect(row).toHaveTextContent('No price€400.00€400.00 at cost€0.00');
     expect(screen.getByText('Market value').parentElement).toHaveTextContent('€1,700.00');
     expect(screen.getByText(/^No price yet: AAPL\. The totals use the cost\./)).toBeInTheDocument();
+  });
+
+  it('marks a holding without an exchange rate and does not offer its sale', async () => {
+    await open({ holdings: [holding(), { ...apple, currency: 'JPY', value_eur: 400, no_rate: true }] });
+    const row = within(screen.getByRole('table', { name: 'Portfolio holdings' })).getByRole('row', { name: /AAPL/ });
+    expect(row).toHaveTextContent('150 JPY€400.00€400.00 no rate, at cost€0.00');
+    expect(screen.getByText('Market value').parentElement).toHaveTextContent('€1,700.00');
+    expect(screen.getByText(/^No exchange rate: AAPL \(JPY\)\. The totals use the cost\./)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Sell AAPL' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Sell VWCE' })).toBeEnabled();
   });
 
   it('keeps the value history after all holdings are sold', async () => {

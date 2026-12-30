@@ -86,7 +86,7 @@ G3_SETTINGS_KEYS = {
     "display_name", "default_currency", "monthly_budget", "fun_money",
     "fun_categories", "travel_budget", "travel_categories", "salary_day",
     "bill_reminder_days", "agent_confirm_threshold_eur", "rates",
-    "rates_updated_at", "revision",
+    "rates_updated_at", "default_rates", "revision",
 }
 
 # Legacy strings (app_pages/settings_ai.py), pinned verbatim.

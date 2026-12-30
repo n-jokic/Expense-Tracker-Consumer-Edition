@@ -259,6 +259,7 @@ def sell_holding_units(user_id: int, holding_id: str, qty: float,
     import db as _db
     from db import (Holding, HoldingLot, Income, PortfolioTransaction,
                     log_audit)
+    from domain.money import SUPPORTED_CURRENCIES
 
     qty = round(_finite_amount(qty, "Quantity"), 8)
     price = _finite_amount(price_per_unit, "Price")
@@ -306,6 +307,8 @@ def sell_holding_units(user_id: int, holding_id: str, qty: float,
                 .order_by(HoldingLot.lot_date.asc().nullslast(),
                           HoldingLot.created_at.asc()).all())
 
+        if (h.currency or "EUR") not in SUPPORTED_CURRENCIES:
+            raise CommandError(f"unsupported currency {h.currency!r}")
         fx_sell = _holding_fx(h)
         remaining = qty
         c_eur = c_orig = 0.0

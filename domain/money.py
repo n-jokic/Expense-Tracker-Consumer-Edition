@@ -64,24 +64,30 @@ def get_rates(settings: dict) -> dict:
     return rates
 
 
-def to_eur(amount: float, currency: str, rates: dict) -> float:
-    if currency == "EUR":
-        return round(float(amount), 4)
-    r = _valid_rate(rates.get(currency, 1.0))
+def find_rate(currency: str | None, rates: dict) -> float | None:
+    """1 EUR in this currency, or None when there is no usable rate. A missing
+    rate must never become 1. A row without a currency is in euros."""
+    if not currency or currency == "EUR":
+        return 1.0
+    return _valid_rate(rates.get(currency))
+
+
+def _required_rate(currency: str, rates: dict) -> float:
+    r = find_rate(currency, rates)
+    if r is None and currency not in rates:
+        raise ValueError(f"No exchange rate for {currency}")
     if r is None:
         raise ValueError(f"Invalid exchange rate for {currency}: "
                          f"{rates.get(currency)!r} \u2014 must be > 0 and finite")
-    return round(float(amount) / r, 4)
+    return r
+
+
+def to_eur(amount: float, currency: str, rates: dict) -> float:
+    return round(float(amount) / _required_rate(currency, rates), 4)
 
 
 def to_display(eur: float, currency: str, rates: dict) -> float:
-    if currency == "EUR":
-        return float(eur)
-    r = _valid_rate(rates.get(currency, 1.0))
-    if r is None:
-        raise ValueError(f"Invalid exchange rate for {currency}: "
-                         f"{rates.get(currency)!r} \u2014 must be > 0 and finite")
-    return float(eur) * r
+    return float(eur) * _required_rate(currency, rates)
 
 
 def to_display_row(eur: float, orig_amount: float, orig_currency: str,

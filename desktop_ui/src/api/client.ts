@@ -311,8 +311,8 @@ export type LoanInput = {
 export type LoanItem = Omit<LoanInput, 'start_date'> & {
   id: string; start_date: string | null; principal_eur: number;
   status: 'active' | 'paid_off';
-  monthly_payment_eur: number; remaining_eur: number; remaining: number;
-  expected_payment: number; remaining_months: number; payoff_date: string | null;
+  monthly_payment_eur: number; remaining_eur: number; remaining: number | null;
+  expected_payment: number | null; remaining_months: number; payoff_date: string | null;
   interest_paid_eur: number; next_interest_eur: number; next_principal_eur: number;
   total_cost_eur: number; repaid_ratio: number; overdue: boolean;
   payments: Array<{ id: string; date: string; amount_eur: number; surcharge_eur: number; type: string }>;
@@ -333,7 +333,7 @@ export type PurchaseInput = {
 };
 export type PurchaseItem = Omit<PurchaseInput, 'funding_source' | 'new_goal_name' | 'new_goal_target_eur'> & {
   id: string; funding_source: 'unallocated' | 'savings_goal' | null;
-  price_eur: number; buy_price_eur: number; funding_summary: string;
+  price_eur: number; buy_price_eur: number | null; funding_summary: string;
   work_hours: number | null; quadrant: string | null; revision: string;
 };
 export type PurchasesResponse = {
@@ -481,7 +481,7 @@ export type WealthResponse = {
 // GET /portfolio: open holdings with their lots, all trades and value per day.
 export type PortfolioHolding = {
   id: string; symbol: string; name: string; quantity: number; currency: string;
-  cost_eur: number; last_price: number; last_price_date: string | null; value_eur: number;
+  cost_eur: number; last_price: number; last_price_date: string | null; value_eur: number; no_rate: boolean;
   basis_rate: number; revision: string;
   lots: Array<{ date: string | null; quantity: number; cost_eur: number; rate: number }>;
 };
@@ -547,7 +547,7 @@ export type SettingsView = {
   salary_day: number | null; bill_reminder_days: number | null;
   agent_confirm_threshold_eur: number | null;
   rates: Record<string, number>;
-  rates_updated_at: string | null;
+  rates_updated_at: string | null; default_rates: string[];
   revision: string;
 };
 export type SettingsUpdateInput = {
