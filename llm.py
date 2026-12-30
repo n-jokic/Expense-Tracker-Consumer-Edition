@@ -62,7 +62,7 @@ class LocalResult:
 
 
 # Context sizes (tokens) that the settings offer for the local model. A step
-# of the Ask assistant with two full tool results needs about 2,400 tokens, so
+# of the Ask assistant with two full tool results needs up to 3,000 tokens, so
 # 2048 is too small for it. A larger context needs more memory.
 LOCAL_CONTEXT_SIZES = (2048, 4096, 8192, 16384, 32768)
 DEFAULT_LOCAL_CONTEXT = 4096
@@ -111,12 +111,18 @@ def _context_setting(settings: dict) -> int:
     return size if size in LOCAL_CONTEXT_SIZES else DEFAULT_LOCAL_CONTEXT
 
 
+def _trained_context(model) -> int:
+    """Tokens that the model was trained for, up to the largest setting."""
+    name = model.metadata.get("general.architecture")
+    trained = str(model.metadata.get(f"{name}.context_length") or "")
+    largest = LOCAL_CONTEXT_SIZES[-1]
+    return min(int(trained), largest) if trained.isdecimal() else largest
+
+
 def _context_limit(model) -> int:
     """Tokens that the loaded model can use: its context, or less if it was
     trained for less."""
-    name = model.metadata.get("general.architecture")
-    trained = int(model.metadata.get(f"{name}.context_length") or 0)
-    return min(model.n_ctx(), trained or model.n_ctx())
+    return min(model.n_ctx(), _trained_context(model))
 
 
 def local_context_size(settings: dict) -> int:
@@ -214,9 +220,9 @@ def local_diagnostic() -> str:
 
 
 def _local_chat(settings: dict, system: str, user: str, max_tokens: int,
-                json_schema: dict | None = None) -> LocalResult:
-    """One answer of the local model. With ``json_schema`` the model can write
-    only JSON of that shape, and the same prompt gives the same answer."""
+                wants_json: bool = False, json_grammar: str | None = None) -> LocalResult:
+    """One answer of the local model. With ``wants_json`` the same prompt gives
+    the same answer, in the form of ``json_grammar`` (any JSON without it)."""
     global _last_result
     # Local model = nothing leaves the device, so local context (paths,
     # emails, raw rows) is preserved — but credential-shaped strings are
@@ -234,18 +240,21 @@ def _local_chat(settings: dict, system: str, user: str, max_tokens: int,
             needed = (len(model.tokenize(f"{system}\n{user}".encode("utf-8")))
                       + _TEMPLATE_TOKENS + int(max_tokens))
             if needed > limit:
-                larger = ("choose a larger context size in Settings → AI assistant"
-                          if limit == _context_setting(settings)
-                          else "use a model with a larger context")
+                larger = (", or choose a larger context size in Settings → AI assistant"
+                          if limit < _trained_context(model) else "")
                 result = LocalResult(None, (
                     f"This is too long for the local model: it needs about {needed} "
-                    f"tokens, and the context holds {limit}. Ask a shorter question, "
-                    f"or {larger}."), too_long=True)
+                    f"tokens, and the context holds {limit}. Ask a shorter "
+                    f"question{larger}."), too_long=True)
                 _last_result = result
                 return result
-            style = ({"temperature": 0.7, "top_p": 0.9} if json_schema is None else
-                     {"temperature": 0.0, "response_format": {
-                         "type": "json_object", "schema": json_schema}})
+            if not wants_json:
+                style = {"temperature": 0.7, "top_p": 0.9}
+            elif json_grammar:
+                from llama_cpp import LlamaGrammar
+                style = {"temperature": 0.0, "grammar": LlamaGrammar.from_string(json_grammar)}
+            else:
+                style = {"temperature": 0.0, "response_format": {"type": "json_object"}}
             out = model.create_chat_completion(
                 messages=[{"role": "system", "content": system},
                           {"role": "user", "content": user}],

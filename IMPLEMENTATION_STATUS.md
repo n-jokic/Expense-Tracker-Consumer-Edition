@@ -520,7 +520,8 @@ currency. The text says if the entry was deleted on the phone or on the PC, and 
 entry that is no longer on the phone. Checked with conflicts of the real sync code and by
 rendering the screen to text, not in a browser and not on a phone (NJO-18).
 Since NJO-144 the local AI model answers the JSON steps of Ask at temperature 0 and with a
-schema of the tools, so an answer is always a tool call in the right form. Its context
+grammar of the tools. It can only write a tool call in the right form or say that it is
+ready to answer; only an answer that reaches the length limit is cut off. Its context
 size is a setting (4096 tokens by default, before always 2048). A step that does not fit
 leaves out the chat history, then answers from the results it has, then says that the
 question is too long. Checked with llama.cpp 0.3.34 and small models with random weights

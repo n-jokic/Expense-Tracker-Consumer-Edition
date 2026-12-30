@@ -1,9 +1,9 @@
-"""The local model answers planner calls with JSON of a fixed shape and without
-chance, and its context size is a setting (NJO-144). The model is a fake; the
-last test uses the real grammar converter of llama.cpp where it is installed."""
+"""The local model answers planner calls with JSON of a fixed form and without
+chance, and its context size is a setting (NJO-144). The model is a fake."""
 
 import inspect
 import json
+import re
 import sys
 import types
 from datetime import date
@@ -14,7 +14,8 @@ import llm
 from ai import orchestrator, prompts
 from ai.providers.base import GenerationRequest, GenerationResult
 from ai.providers.llama_cpp import LlamaCppProvider
-from ai.tool_registry import TOOL_SCHEMAS, TOOLS
+from ai.router import parse_local_tool_json
+from ai.tool_registry import TOOLS
 
 
 class FakeLlama:
@@ -47,7 +48,8 @@ def settings(tmp_path, monkeypatch):
     class Model(FakeLlama):
         loads, calls = [], []
 
-    monkeypatch.setitem(sys.modules, "llama_cpp", types.SimpleNamespace(Llama=Model))
+    monkeypatch.setitem(sys.modules, "llama_cpp", types.SimpleNamespace(
+        Llama=Model, LlamaGrammar=types.SimpleNamespace(from_string=lambda text: ("grammar", text))))
     monkeypatch.setattr(llm, "_local_cache", ())
     monkeypatch.setattr(llm, "_last_result", None)
     path = tmp_path / "model.gguf"
@@ -61,24 +63,25 @@ def _model():
 
 # ── JSON answers ─────────────────────────────────────────────────────────────
 
-def test_a_json_call_has_no_chance_and_sends_the_schema(settings):
-    schema = prompts.planner_json_schema(True)
-    LlamaCppProvider(settings).generate(GenerationRequest(
-        "s", "u", wants_json=True, json_schema=schema))
-    LlamaCppProvider(settings).generate(GenerationRequest("s", "u", wants_json=True))
-    LlamaCppProvider(settings).generate(GenerationRequest("s", "u"))
+def test_a_json_call_has_no_chance_and_follows_the_grammar(settings):
+    provider = LlamaCppProvider(settings)
+    provider.generate(GenerationRequest("s", "u", wants_json=True, json_grammar="root ::= x"))
+    provider.generate(GenerationRequest("s", "u", wants_json=True))
+    provider.generate(GenerationRequest("s", "u"))
     planner, any_json, prose = _model().calls
     assert planner["temperature"] == any_json["temperature"] == 0
-    assert planner["response_format"] == {"type": "json_object", "schema": schema}
-    assert any_json["response_format"] == {"type": "json_object", "schema": {"type": "object"}}
-    assert prose["temperature"] == 0.7 and "response_format" not in prose
+    assert planner["grammar"] == ("grammar", "root ::= x")
+    assert any_json["response_format"] == {"type": "json_object"}
+    assert prose["temperature"] == 0.7
+    assert "grammar" not in prose and "response_format" not in prose
+    assert provider.capabilities.json_schema is False
 
 
 @pytest.mark.parametrize("answers", [
     ["not json", "still not json"],                                    # repair of the format
     ['{"tool": "loan_scenario", "arguments": {}}', "not json"],        # repair of the arguments
 ])
-def test_every_planner_call_of_ask_sends_the_schema(monkeypatch, answers):
+def test_every_planner_call_of_ask_sends_the_grammar(monkeypatch, answers):
     seen, left = [], iter(answers)
 
     class Provider:
@@ -90,33 +93,78 @@ def test_every_planner_call_of_ask_sends_the_schema(monkeypatch, answers):
     orchestrator.orchestrate(1, "Tell me about my loan plans", {}, offer_changes=True)
     assert len(seen) == 2
     assert all(request.wants_json for request in seen)
-    assert all(request.json_schema == prompts.planner_json_schema(True) for request in seen)
+    assert all(request.json_grammar == prompts.planner_grammar(True) for request in seen)
+
+
+def _pattern(grammar: str) -> re.Pattern:
+    """The grammar as a regular expression. It has no recursion, and its
+    character classes and repetitions are written the same way."""
+    rules = dict(line.split(" ::= ", 1) for line in grammar.strip().splitlines())
+    token = re.compile(r'"(?:\\.|[^"\\])*"|\[(?:\\.|[^\]\\])*\]|\{\d+(?:,\d+)?\}|[a-z][a-z-]*|[()|?]|\s+')
+
+    def expand(rule: str) -> str:
+        parts, position = [], 0
+        while position < len(rule):
+            text = token.match(rule, position).group()
+            position += len(text)
+            if text[0] == '"':
+                parts.append(re.escape(json.loads(text)))
+            elif text[0].isalpha():
+                parts.append(f"(?:{expand(rules[text])})")
+            elif not text.isspace():
+                parts.append("(?:" if text == "(" else text)
+        return "".join(parts)
+
+    return re.compile(expand(rules["root"]))
+
+
+def _call(tool, **arguments):
+    return json.dumps({"tool": tool, "arguments": arguments}, ensure_ascii=False)
+
+
+@pytest.mark.parametrize("answer", [
+    '{"tool": "__answer__"}', '{"tool":"debt_summary","arguments":{}}',
+    '{\n  "tool": "budget_status",\n  "arguments": {\n    "year": 2026,\n    "month": 12\n  }\n}',
+    # Any order, and every part can be missing: the app asks or fills it.
+    _call("compare_periods", category="Dining Out", start_a="2025-04-01", end_a="2025-07-01",
+          start_b="2024-04-01", end_b="2024-07-01"),
+    _call("add_expense", amount=500, currency="RSD", description="hleb \"beli\"", date="2026-12-29",
+          category="Groceries"),
+    _call("update_expense", ref="E2", date="2026-12-29", category="Намирнице"),
+    _call("loan_scenario", principal_eur=10000.5), _call("aggregate_spending"),
+    _call("add_expense", notes="x" * 500),
+])
+def test_the_grammar_accepts_each_good_answer(answer):
+    assert _pattern(prompts.planner_grammar(True)).fullmatch(answer)
+    assert "__answer__" in answer or parse_local_tool_json(answer)
+
+
+@pytest.mark.parametrize("answer", [
+    "I would use budget_status.", '{"tool": "budget_status"}', '{"tool": "drop_table", "arguments": {}}',
+    _call("budget_status", year="2026"), _call("budget_status", months=2),
+    _call("budget_status", year=2026, month=1, day=1), '{"tool": "budget_status", "arguments": {"year": 007}}',
+    _call("budget_runway", period_start="December"), _call("search_transactions", query="x" * 201),
+    '{"tool": "search_transactions", "arguments": {"query": "two\nlines"}}',  # not valid JSON
+    _call("delete_expense", ref="E1", confirm=True), _call("delete_expense", expense_id="1"),
+])
+def test_the_grammar_refuses_each_bad_answer(answer):
+    assert not _pattern(prompts.planner_grammar(True)).fullmatch(answer)
 
 
 @pytest.mark.parametrize("offer_changes", [False, True])
-def test_the_schema_offers_the_tools_and_arguments_of_the_prompt(offer_changes):
-    calls = {call["properties"]["tool"]["const"]: call["properties"].get("arguments")
-             for call in prompts.planner_json_schema(offer_changes)["anyOf"]}
-    assert calls.pop("__answer__") is None
-    shown = {name: arguments.rstrip(")").replace("optional: ", "")
-             for name, arguments in (line.split("(") for line in
-                                     prompts.planner_tool_reference(offer_changes).splitlines())}
-    assert {name: ", ".join(arguments["properties"]) for name, arguments in calls.items()} == shown
-    # A model that must write a month or an interest rate invents one.
-    assert not any("required" in arguments for arguments in calls.values())
-
-
-def test_the_argument_types_match_the_tools():
-    expected = {"int": "integer", "float": "number", "str": "string", "bool": "boolean",
-                "dict": "object"}
-    schema = prompts.planner_json_schema(False)
-    for call in schema["anyOf"][1:]:
-        name = call["properties"]["tool"]["const"]
-        parameters = inspect.signature(TOOLS[name]).parameters
-        for argument, spec in call["properties"]["arguments"]["properties"].items():
-            annotation = parameters[argument].annotation
-            if annotation is not inspect.Parameter.empty:
-                assert spec["type"] == expected[annotation.split(" | ")[0]], (name, argument)
+def test_the_grammar_has_every_argument_of_the_prompt(offer_changes):
+    pattern = _pattern(prompts.planner_grammar(offer_changes))
+    values = ("text", 1, "2026-12-30", True, {"amount": 1.5})
+    for line in prompts.planner_tool_reference(offer_changes).splitlines():
+        name, arguments = line.rstrip(")").split("(")
+        assert pattern.fullmatch(_call(name))
+        for argument in filter(None, arguments.replace("optional: ", "").split(", ")):
+            accepted = [value for value in values if pattern.fullmatch(_call(name, **{argument: value}))]
+            assert accepted, (name, argument)
+            if not offer_changes:  # the functions say which type they take
+                annotation = inspect.signature(TOOLS[name]).parameters[argument].annotation
+                assert {"int": 1, "float": 1, "bool": True, "dict": {"amount": 1.5}}.get(
+                    str(annotation).split(" | ")[0], accepted[0]) in accepted, (name, argument)
 
 
 # ── Context size ─────────────────────────────────────────────────────────────
@@ -139,6 +187,16 @@ def test_a_new_context_size_loads_the_model_again(settings):
     assert [load["n_ctx"] for load in _model().loads] == [4096, 8192]
 
 
+def test_the_old_model_is_released_before_the_new_one_is_loaded(settings, monkeypatch):
+    held = []
+    load = _model().__init__
+    monkeypatch.setattr(_model(), "__init__", lambda self, **kwargs: (
+        held.append(llm._local_cache), load(self, **kwargs))[1])
+    for size in (4096, 8192):
+        LlamaCppProvider({**settings, "ai_local_context": size}).generate(GenerationRequest("s", "u"))
+    assert held == [(), ()]
+
+
 def test_the_cpu_fallback_keeps_the_context_size(settings, monkeypatch):
     class NoGpu(_model()):
         def __init__(self, **kwargs):
@@ -148,7 +206,9 @@ def test_the_cpu_fallback_keeps_the_context_size(settings, monkeypatch):
 
     monkeypatch.setattr(sys.modules["llama_cpp"], "Llama", NoGpu)
     settings["ai_local_context"] = 8192
-    assert LlamaCppProvider(settings).generate(GenerationRequest("s", "u")).text
+    provider = LlamaCppProvider(settings)
+    assert provider.generate(GenerationRequest("s", "u")).text
+    assert provider.capabilities.max_context == llm._local_cache[2] == 8192
     assert [(load["n_gpu_layers"], load["n_ctx"]) for load in NoGpu.loads] == [(-1, 8192), (0, 8192)]
 
 
@@ -158,7 +218,7 @@ def test_a_model_trained_for_less_gives_the_real_value(settings, monkeypatch):
     result = provider.generate(GenerationRequest("s", "word " * 3000))
     assert provider.capabilities.max_context == 2048
     assert result.too_long and "holds 2048" in result.diagnostic
-    assert "use a model with a larger context" in result.diagnostic
+    assert result.diagnostic.endswith("Ask a shorter question.")  # a larger setting does not help
 
 
 # ── Too long for the context ─────────────────────────────────────────────────
@@ -171,7 +231,16 @@ def test_a_prompt_that_leaves_no_room_for_the_answer_is_not_sent(settings):
     assert "larger context size in Settings → AI assistant" in result.diagnostic
     assert llm.local_diagnostic() == result.diagnostic
     assert _model().calls == []
-    assert provider.generate(GenerationRequest("s", "word " * 3700, max_tokens=256)).text
+    # 256 for the answer, 64 for the chat template, 1 for the system prompt
+    assert provider.generate(GenerationRequest("s", "word " * 3775, max_tokens=256)).text
+    assert provider.generate(GenerationRequest("s", "word " * 3776, max_tokens=256)).too_long
+
+
+def test_the_largest_context_is_not_followed_by_the_advice_to_enlarge_it(settings, monkeypatch):
+    monkeypatch.setattr(_model(), "trained", 131072)
+    settings["ai_local_context"] = 32768
+    result = LlamaCppProvider(settings).generate(GenerationRequest("s", "word " * 33000))
+    assert result.too_long and result.diagnostic.endswith("Ask a shorter question.")
 
 
 class _Provider:
@@ -222,15 +291,3 @@ def test_ask_answers_from_the_results_that_it_has(monkeypatch):
         _prompt_length() + 100, '{"tool": "debt_summary", "arguments": {}}', ""))
     assert result["error"] is None
     assert result["answer"] == "Debt: €1200.00 total, €100.00/month [debt_summary]"
-
-
-# ── The real converter ───────────────────────────────────────────────────────
-
-@pytest.mark.parametrize("offer_changes", [False, True])
-def test_llama_cpp_accepts_the_schema(offer_changes):
-    """llama-cpp-python hides a schema that it cannot convert and then allows
-    any JSON. CI does not install it."""
-    grammar = pytest.importorskip("llama_cpp.llama_grammar")
-    text = grammar.json_schema_to_gbnf(json.dumps(prompts.planner_json_schema(offer_changes)))
-    assert all(f'\\"{name}\\"' in text for name in TOOL_SCHEMAS if offer_changes is False)
-    assert '\\"__answer__\\"' in text

@@ -17,13 +17,13 @@ class LlamaCppProvider:
     def capabilities(self) -> ProviderCapabilities:
         from llm import local_context_size
 
-        return ProviderCapabilities(native_tool_calls=False, json_schema=True, vision=False,
+        # JSON answers follow a grammar; a JSON schema is not accepted.
+        return ProviderCapabilities(native_tool_calls=False, json_schema=False, vision=False,
                                     max_context=local_context_size(self.settings))
 
     def generate(self, request: GenerationRequest) -> GenerationResult:
         from llm import _local_chat  # reuse llm.py's local chat helper
 
-        schema = (request.json_schema or {"type": "object"}) if request.wants_json else None
         res = _local_chat(self.settings, request.system, request.user, request.max_tokens,
-                          json_schema=schema)
+                          wants_json=request.wants_json, json_grammar=request.json_grammar)
         return GenerationResult(text=res.text, diagnostic=res.diagnostic, too_long=res.too_long)

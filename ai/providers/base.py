@@ -56,9 +56,8 @@ class GenerationRequest:
     # turns). Providers may map this to their native structured-output mode;
     # it is never set for prose composition requests.
     wants_json: bool = False
-    # The shape of that JSON. Only a provider with the json_schema capability
-    # uses it.
-    json_schema: dict | None = None
+    # The exact form of that JSON as a llama.cpp grammar, for the local model.
+    json_grammar: str | None = None
 
 
 @dataclass

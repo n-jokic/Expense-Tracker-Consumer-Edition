@@ -172,7 +172,7 @@ _last_result: LocalResult | None = None # backing store for local_diagnostic()
 - **Constructor:** `Llama(model_path=path, n_ctx=context, n_gpu_layers=gpu_layers, verbose=False)`.
 - **Vulkan failure fallback:** If construction raises and `gpu_layers != 0`, retries once with `n_gpu_layers=0` (CPU), stores `_last_result = LocalResult(None, "Vulkan initialization failed; using CPU fallback. Original error: {e}")` and caches `(path, 0, context, model)`. If CPU also fails (or `gpu_layers==0` originally), returns `LocalResult(None, "Could not load this GGUF model: {e}")`.
 - Thread-safe via `with _local_lock:` in `_local_chat`.
-- **JSON calls** (`GenerationRequest.wants_json`): temperature 0 and `response_format` with the schema of `ai.prompts.planner_json_schema`, which llama.cpp turns into a grammar. The schema makes no argument required, so that the model does not have to invent one. Prose keeps temperature 0.7.
+- **JSON calls** (`GenerationRequest.wants_json`): temperature 0 and the grammar of `ai.prompts.planner_grammar` (tool names, argument names and value types; any order, nothing required, so that the model does not have to invent a value). An answer that reaches `max_tokens` can still be cut off. Prose keeps temperature 0.7.
 - **Too long:** when prompt + answer do not fit, nothing is sent and the result has `too_long=True` and a message. Ask first leaves out the chat history, then answers from the results that it has, then shows the message. `python -m qa.eval_local_model model.gguf` asks a real model the 100 evaluation questions.
 
 ### 3.4 Diagnostics

@@ -59,37 +59,49 @@ def _planner_tools(offer_changes: bool) -> list[tuple[str, dict]]:
     return sorted(TOOL_SCHEMAS.items())
 
 
-_DATE = {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"}
-# Without a limit, a small model can repeat itself until the answer is cut off.
-_TEXT = {"type": "string", "maxLength": 200}
-# JSON type of each planner argument; every other argument is a text.
-_ARGUMENT_TYPES: dict[str, dict] = {
-    **dict.fromkeys(("year", "month", "n", "limit", "months", "term_months", "due_day"),
-                    {"type": "integer"}),
+# Grammar (GBNF of llama.cpp) for the values of a planner answer.
+_VALUE_RULES = r"""
+ws ::= | " " | "\n" [ \t]{0,20}
+char ::= [^"\\\x7F\x00-\x1F] | "\\" (["\\/bfnrt] | "u" [0-9a-fA-F]{4})
+text ::= "\"" char{0,200} "\""
+notes ::= "\"" char{0,500} "\""
+integer ::= "-"? ("0" | [1-9] [0-9]{0,8})
+number ::= "-"? ("0" | [1-9] [0-9]{0,11}) ("." [0-9]{1,6})?
+date ::= "\"" [0-9]{4} "-" [0-9]{2} "-" [0-9]{2} "\""
+boolean ::= "true" | "false"
+field ::= text ws ":" ws (text | number | boolean | "null")
+fields ::= "{" ws (field (ws "," ws field){0,9})? ws "}"
+"""
+# Value rule of each planner argument; every other argument is a text.
+_ARGUMENT_RULES = {
+    **dict.fromkeys(("year", "month", "n", "limit", "months", "term_months", "due_day"), "integer"),
     **dict.fromkeys(("total_budget_eur", "principal_eur", "annual_rate_pct", "extra_monthly_eur",
-                     "purchase_eur", "multiplier", "amount", "amount_eur"), {"type": "number"}),
-    **dict.fromkeys(("start_a", "end_a", "start_b", "end_b", "period_start", "date"), _DATE),
-    "dry_run": {"type": "boolean"}, "updates": {"type": "object"},
+                     "purchase_eur", "multiplier", "amount", "amount_eur"), "number"),
+    **dict.fromkeys(("start_a", "end_a", "start_b", "end_b", "period_start", "date"), "date"),
+    "notes": "notes", "dry_run": "boolean", "updates": "fields",
 }
 
 
-def planner_json_schema(offer_changes: bool = False) -> dict:
-    """JSON schema of one planner answer: a tool call or ``__answer__``.
+def planner_grammar(offer_changes: bool = False) -> str:
+    """Grammar of one planner answer: a tool call or ``__answer__``.
 
-    No argument is required here. A model that must write a month or a rate
-    invents one; the app fills a missing month from the question and asks for
-    the rest."""
-    calls = [{"type": "object", "properties": {"tool": {"const": "__answer__"}},
-              "required": ["tool"], "additionalProperties": False}]
+    The arguments can come in any order and none is required, unlike with a
+    JSON schema in llama.cpp. A model that must write a month or a rate
+    invents one, and one that writes the date first could not add a category
+    any more. validate_tool_call and ai.changes check what is missing."""
+    calls, rules = [r'"\"__answer__\""'], []
     for name, spec in _planner_tools(offer_changes):
-        arguments = {argument: _ARGUMENT_TYPES.get(argument, _TEXT)
-                     for argument in [*spec["required"], *spec["optional"]]}
-        calls.append({"type": "object", "properties": {
-            "tool": {"const": name},
-            "arguments": {"type": "object", "properties": arguments,
-                          "additionalProperties": False}},
-            "required": ["tool", "arguments"], "additionalProperties": False})
-    return {"anyOf": calls}
+        arguments = [*spec["required"], *spec["optional"]]
+        call = rf'"\"{name}\"" ws "," ws "\"arguments\"" ws ":" ws "{{" ws '
+        if arguments:
+            rule = name.replace("_", "-") + "-argument"
+            call += rf'({rule} (ws "," ws {rule}){{0,{len(arguments) - 1}}})? ws '
+            rules.append(f"{rule} ::= " + " | ".join(
+                rf'"\"{argument}\"" ws ":" ws {_ARGUMENT_RULES.get(argument, "text")}'
+                for argument in arguments))
+        calls.append(call + '"}"')
+    return "\n".join([r'root ::= "{" ws "\"tool\"" ws ":" ws (' + " | ".join(calls) + ') ws "}"',
+                      *rules]) + _VALUE_RULES
 
 
 def planner_tool_reference(offer_changes: bool = False) -> str:
