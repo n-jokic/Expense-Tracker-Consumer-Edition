@@ -226,7 +226,7 @@ Checked against the code on 2026-12-28 (NJO-16).
 | Legacy action | Desktop | Evidence |
 |---|---|---|
 | Household: create, join, leave, remove a member, new invite code, sharing settings | yes (G2) | `tests/test_desktop_household.py`, `HouseholdPage.test.tsx`. No browser run |
-| Import: CSV and PDF, statement currency, inverted signs, review, skip duplicates | yes (5A, NJO-14); the review says how many CSV rows could not be read (NJO-146) and how many incoming payments are left out (NJO-139) | `tests/test_desktop_activity_import.py`, `ImportPage.test.tsx`, `desktop_ui/e2e/import.e2e.ts` (CSV) |
+| Import: CSV and PDF, statement currency, inverted signs, review, skip duplicates | yes (5A, NJO-14); the review says how many CSV rows could not be read (NJO-146) and how many incoming payments are left out (NJO-139). PDF previews use debit and credit headers, including Isplata and Uplata, to leave out incoming payments even when there are no expenses (NJO-153). Zero placeholders can precede a nonzero debit or credit (NJO-155). Borderless PDF tables preserve space-grouped amounts and signs (NJO-151) | `tests/test_pdf_import.py`, `tests/test_desktop_activity_import.py`, `ImportPage.test.tsx`, `desktop_ui/e2e/import.e2e.ts` (CSV) |
 | Audit log: list, only changes by the agent | yes (G4), and a filter by action | `tests/test_desktop_audit_log.py`, `AuditLogPage.test.tsx`. No browser run |
 
 ### NJO-13: action coverage of the recurring, loan and big purchase pages
