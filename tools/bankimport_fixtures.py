@@ -35,6 +35,40 @@ DESC_CASES = [
     "",
     "Wolt delivery",
     "world class fitness",
+    # A keyword inside a longer word is no match (NJO-140).
+    "TAXI BEOGRAD",
+    "CURRENT ACCOUNT FEE",
+    "DIGITAL OCEAN",
+    "LAS VEGAS HOTEL",
+    "WATERSTONES BOOKS",
+    "STEAMBOAT TOUR",
+    "DIGITAL OCEAN DIGI MOBIL",
+    # Several words, symbols and digits next to the keyword.
+    "Credit card payment",
+    "H&M 0123",
+    "NIS PETROL 123",
+    "NETFLIX.COM",
+    "UBER*TRIP",
+    "GOOGLE_ADS",
+    "LIDL0183",
+    "BP#123",
+    "McDonald's",
+    # Endings and one-word names that have their own entry.
+    "MCDONALDS 45",
+    "GLOVOAPP",
+    "STEAMGAMES.COM",
+    "Otplata kredita",
+    "SRBIJAGAS NOVI SAD",
+    "Taxes",
+    # Letters outside a-z, also as a letter plus a separate mark.
+    "GAŠA PEKARA",
+    "ČGAS",
+    "GASŽ",
+    "PETROL ŠABAC",
+    "GAS\u030c",
+    "ГАС GAS",
+    "ЖGAS",
+    "GAS²",
 ]
 
 # label, columns

@@ -15,6 +15,7 @@ import pytest
 from services import bank_import_commands
 from services.bank_import_commands import (
     ImportFileInvalid, apply_bank_import, detect_bank_format, normalize_bank_csv, categorize_expense,
+    KEYWORD_MAP,
     _clean_currency, _to_eur_amount, _to_numeric_locale,
 )
 from pdf_import import _parse_amount_token
@@ -116,6 +117,30 @@ def test_categorize_known_keyword():
     assert categorize_expense("tax payment") == ("Fees & Taxes", "Taxes & Fees")
     assert categorize_expense("zara") == ("Shopping", "Clothing & Accessories")
     assert categorize_expense("rent") == ("Housing & Utilities", "Rent / Mortgage")
+
+
+@pytest.mark.parametrize("description", [
+    "TAXI BEOGRAD", "CURRENT ACCOUNT FEE", "DIGITAL OCEAN", "LAS VEGAS HOTEL",
+    "WATERSTONES BOOKS", "STEAMBOAT TOUR", "GAŠA PEKARA", "GAS\u030cA PEKARA",
+])
+def test_categorize_ignores_a_keyword_inside_a_longer_word(description):
+    assert categorize_expense(description) == ("Other", "Miscellaneous")
+
+
+@pytest.mark.parametrize("description, subcategory", [
+    ("NIS PETROL 123", "Fuel"), ("NETFLIX.COM", "Streaming Services"),
+    ("LIDL0183", "Groceries"), ("H&M 0123", "Clothing & Accessories"),
+    ("credit card payment", "Credit Card"), ("BP#123", "Fuel"),
+    ("DIGITAL OCEAN DIGI MOBIL", "Internet & Phone"),  # the second place counts
+    ("MCDONALDS 45", "Restaurants & Takeaway"), ("Otplata kredita", "Loan Repayment"),
+])
+def test_categorize_matches_whole_words_next_to_digits_and_symbols(description, subcategory):
+    assert categorize_expense(description)[1] == subcategory
+
+
+def test_categorize_finds_every_keyword_of_the_map():
+    for keyword, result in KEYWORD_MAP.items():
+        assert categorize_expense(f"POS {keyword.upper()} 12") == result, keyword
 
 
 def test_categorize_unknown_falls_back_to_other():

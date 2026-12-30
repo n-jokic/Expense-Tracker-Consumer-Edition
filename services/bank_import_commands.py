@@ -27,6 +27,7 @@ import csv
 import io
 import math
 import re
+import unicodedata
 from collections import Counter
 from datetime import date as _date, datetime as _datetime
 from functools import lru_cache
@@ -74,6 +75,8 @@ class ImportUnsupportedType(ImportCommandError):
 
 # ── Keyword-based auto-categorisation ────────────────
 
+# Whole words only, so plural forms, other endings and names written as one
+# word ("glovoapp") are entries of their own. The first match wins.
 KEYWORD_MAP = {
     # Groceries
     "lidl":           ("Groceries", "Groceries"),
@@ -86,53 +89,75 @@ KEYWORD_MAP = {
     "edeka":          ("Groceries", "Groceries"),
     "tesco":          ("Groceries", "Groceries"),
     "supermarket":    ("Groceries", "Groceries"),
+    "supermarkets":  ("Groceries", "Groceries"),
     "grocery":        ("Groceries", "Groceries"),
     # Dining Out
     "mcdonald":       ("Dining Out", "Restaurants & Takeaway"),
+    "mcdonalds":     ("Dining Out", "Restaurants & Takeaway"),
     "kfc":            ("Dining Out", "Restaurants & Takeaway"),
     "burger king":    ("Dining Out", "Restaurants & Takeaway"),
     "subway":         ("Dining Out", "Restaurants & Takeaway"),
     "pizza":          ("Dining Out", "Restaurants & Takeaway"),
+    "pizzas":        ("Dining Out", "Restaurants & Takeaway"),
     "restaurant":     ("Dining Out", "Restaurants & Takeaway"),
+    "restaurants":   ("Dining Out", "Restaurants & Takeaway"),
+    "restaurante":   ("Dining Out", "Restaurants & Takeaway"),
     "wolt":           ("Dining Out", "Food Delivery"),
     "glovo":          ("Dining Out", "Food Delivery"),
+    "glovoapp":      ("Dining Out", "Food Delivery"),
     "bolt food":      ("Dining Out", "Food Delivery"),
     "deliveroo":      ("Dining Out", "Food Delivery"),
     "starbucks":      ("Dining Out", "Coffee & Snacks"),
     "costa":          ("Dining Out", "Coffee & Snacks"),
     "cafe":           ("Dining Out", "Coffee & Snacks"),
+    "cafes":         ("Dining Out", "Coffee & Snacks"),
+    "cafeteria":     ("Dining Out", "Coffee & Snacks"),
     "coffee":         ("Dining Out", "Coffee & Snacks"),
+    "coffeeshop":    ("Dining Out", "Coffee & Snacks"),
     # Transport
     "uber":           ("Transport", "Taxi / Uber"),
+    "ubereats":      ("Transport", "Taxi / Uber"),
     "bolt":           ("Transport", "Taxi / Uber"),
     "cabify":         ("Transport", "Taxi / Uber"),
     "petrol":         ("Transport", "Fuel"),
     "fuel":           ("Transport", "Fuel"),
+    "fuels":         ("Transport", "Fuel"),
     "benzina":        ("Transport", "Fuel"),
+    "benzinarie":    ("Transport", "Fuel"),
     "rompetrol":      ("Transport", "Fuel"),
     "omv":            ("Transport", "Fuel"),
     "shell":          ("Transport", "Fuel"),
-    "bp ":            ("Transport", "Fuel"),
+    "bp":            ("Transport", "Fuel"),
     "metrorex":       ("Transport", "Public Transit"),
     "stb":            ("Transport", "Public Transit"),
     "transit":        ("Transport", "Public Transit"),
     "parking":        ("Transport", "Parking"),
+    "parkinga":      ("Transport", "Parking"),
+    "parkingservis": ("Transport", "Parking"),
     # Housing & Utilities
     "rent":           ("Housing & Utilities", "Rent / Mortgage"),
     "chiria":         ("Housing & Utilities", "Rent / Mortgage"),
     "mortgage":       ("Housing & Utilities", "Rent / Mortgage"),
+    "mortgages":     ("Housing & Utilities", "Rent / Mortgage"),
     "electrica":      ("Housing & Utilities", "Electricity"),
     "enel":           ("Housing & Utilities", "Electricity"),
     "electricity":    ("Housing & Utilities", "Electricity"),
     "gas":            ("Housing & Utilities", "Gas & Heating"),
+    "srbijagas":     ("Housing & Utilities", "Gas & Heating"),
+    "beogas":        ("Housing & Utilities", "Gas & Heating"),
+    "erdgas":        ("Housing & Utilities", "Gas & Heating"),
     "water":          ("Housing & Utilities", "Water"),
     "internet":       ("Housing & Utilities", "Internet & Phone"),
+    "interneta":     ("Housing & Utilities", "Internet & Phone"),
     "digi":           ("Housing & Utilities", "Internet & Phone"),
     "orange":         ("Housing & Utilities", "Internet & Phone"),
     "vodafone":       ("Housing & Utilities", "Internet & Phone"),
     "telekom":        ("Housing & Utilities", "Internet & Phone"),
+    "telekoma":      ("Housing & Utilities", "Internet & Phone"),
+    "telekomunikacije":("Housing & Utilities", "Internet & Phone"),
     # Health
     "gym":            ("Health", "Gym & Fitness"),
+    "gyms":          ("Health", "Gym & Fitness"),
     "fitness":        ("Health", "Gym & Fitness"),
     "world class":    ("Health", "Gym & Fitness"),
     "pharmacy":       ("Health", "Pharmacy"),
@@ -140,22 +165,36 @@ KEYWORD_MAP = {
     "catena":         ("Health", "Pharmacy"),
     "sensiblu":       ("Health", "Pharmacy"),
     "doctor":         ("Health", "Doctor / Specialist"),
+    "doctors":       ("Health", "Doctor / Specialist"),
     "dentist":        ("Health", "Dental"),
+    "dentists":      ("Health", "Dental"),
     "dental":         ("Health", "Dental"),
+    "dentalna":      ("Health", "Dental"),
     # Entertainment
     "netflix":        ("Entertainment", "Streaming Services"),
     "spotify":        ("Entertainment", "Streaming Services"),
     "hbo":            ("Entertainment", "Streaming Services"),
+    "hbomax":        ("Entertainment", "Streaming Services"),
     "disney":         ("Entertainment", "Streaming Services"),
+    "disneyplus":    ("Entertainment", "Streaming Services"),
     "amazon prime":   ("Entertainment", "Streaming Services"),
     "apple tv":       ("Entertainment", "Streaming Services"),
     "cinema":         ("Entertainment", "Cinema & Theater"),
+    "cinemas":       ("Entertainment", "Cinema & Theater"),
+    "cinematograf":  ("Entertainment", "Cinema & Theater"),
     "movie":          ("Entertainment", "Cinema & Theater"),
+    "movies":        ("Entertainment", "Cinema & Theater"),
     "theater":        ("Entertainment", "Cinema & Theater"),
+    "theaters":      ("Entertainment", "Cinema & Theater"),
     "concert":        ("Entertainment", "Concerts & Events"),
+    "concerts":      ("Entertainment", "Concerts & Events"),
     "festival":       ("Entertainment", "Concerts & Events"),
+    "festivals":     ("Entertainment", "Concerts & Events"),
     "steam":          ("Entertainment", "Hobbies"),
+    "steamgames":    ("Entertainment", "Hobbies"),
+    "steampowered":  ("Entertainment", "Hobbies"),
     "playstation":    ("Entertainment", "Hobbies"),
+    "playstationnetwork":("Entertainment", "Hobbies"),
     "xbox":           ("Entertainment", "Hobbies"),
     # Shopping
     "zara":           ("Shopping", "Clothing & Accessories"),
@@ -163,7 +202,9 @@ KEYWORD_MAP = {
     "mango":          ("Shopping", "Clothing & Accessories"),
     "clothing":       ("Shopping", "Clothing & Accessories"),
     "haircut":        ("Shopping", "Haircut & Grooming"),
+    "haircuts":      ("Shopping", "Haircut & Grooming"),
     "salon":          ("Shopping", "Haircut & Grooming"),
+    "salons":        ("Shopping", "Haircut & Grooming"),
     # Subscriptions & Software
     "adobe":          ("Subscriptions & Software", "Subscriptions & Software"),
     "microsoft":      ("Subscriptions & Software", "Subscriptions & Software"),
@@ -171,12 +212,24 @@ KEYWORD_MAP = {
     "dropbox":        ("Subscriptions & Software", "Subscriptions & Software"),
     # Fees & Taxes
     "tax":            ("Fees & Taxes", "Taxes & Fees"),
+    "taxes":         ("Fees & Taxes", "Taxes & Fees"),
+    "taxe":          ("Fees & Taxes", "Taxes & Fees"),
+    "taxa":          ("Fees & Taxes", "Taxes & Fees"),
     "anaf":           ("Fees & Taxes", "Taxes & Fees"),
     # Loans & Debt
     "loan payment":   ("Loans & Debt", "Loan Repayment"),
+    "loan payments": ("Loans & Debt", "Loan Repayment"),
     "installment":    ("Loans & Debt", "Loan Repayment"),
+    "installments":  ("Loans & Debt", "Loan Repayment"),
     "kredit":         ("Loans & Debt", "Loan Repayment"),
+    "kredita":       ("Loans & Debt", "Loan Repayment"),
+    "krediti":       ("Loans & Debt", "Loan Repayment"),
+    "kreditna":      ("Loans & Debt", "Loan Repayment"),
+    "kreditne":      ("Loans & Debt", "Loan Repayment"),
+    "kreditni":      ("Loans & Debt", "Loan Repayment"),
+    "kreditkarte":   ("Loans & Debt", "Loan Repayment"),
     "credit card":    ("Loans & Debt", "Credit Card"),
+    "credit cards":  ("Loans & Debt", "Credit Card"),
     "mastercard":     ("Loans & Debt", "Credit Card"),
     "visa":           ("Loans & Debt", "Credit Card"),
     "interest":       ("Loans & Debt", "Interest"),
@@ -184,11 +237,15 @@ KEYWORD_MAP = {
 
 
 def categorize_expense(description: str) -> tuple[str, str]:
-    """Return (category, subcategory) based on keyword matching."""
-    desc_lower = description.lower()
+    """Return (category, subcategory) of the first keyword in the text that has
+    no letter directly before or after it (digits and symbols are allowed)."""
+    # NFC: "š" can also arrive as "s" + a separate mark, which is no letter.
+    text = unicodedata.normalize("NFC", description).lower()
     for keyword, (cat, subcat) in KEYWORD_MAP.items():
-        if keyword in desc_lower:
-            return cat, subcat
+        for found in re.finditer(re.escape(keyword), text):
+            start, end = found.span()
+            if not (text[start - 1:start].isalpha() or text[end:end + 1].isalpha()):
+                return cat, subcat
     return "Other", "Miscellaneous"
 
 

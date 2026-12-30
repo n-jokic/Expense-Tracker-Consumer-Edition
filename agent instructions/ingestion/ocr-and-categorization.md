@@ -126,20 +126,18 @@ Returns the raw line (preserving case).
 ```python
 KEYWORD_MAP: dict[str, tuple[str,str]] = {
   "lidl": ("Groceries","Groceries"),
-  # ... about 100 entries ...
+  # ... about 150 entries ...
   "interest": ("Loans & Debt","Interest"),
 }
 def categorize_expense(description: str) -> tuple[str,str]:
-  desc_lower = description.lower()
-  for keyword, (cat,subcat) in KEYWORD_MAP.items():  # insertion order
-    if keyword in desc_lower:   # lowercase substring containment
-      return cat, subcat
+  # NFC, lowercase; insertion order; the first keyword with no letter
+  # directly before or after it wins
   return "Other","Miscellaneous"
 ```
 
-* **Key** is a lowercase substring (single or multi-word like `"burger king"`, `"bolt food"`, `"world class"`, `"amazon prime"`), matched via `in` — not word-boundary.
+* **Key** is a lowercase word or several words (`"burger king"`, `"bolt food"`, `"world class"`, `"amazon prime"`), matched as whole words: a letter directly before or after it means no match, digits and symbols are allowed (`LIDL0183`, `NETFLIX.COM`). Plural forms, other endings and one-word names (`"taxes"`, `"kredita"`, `"glovoapp"`) need their own entry.
+* **Phone twin**: `mobile/core/src/bankImport.ts` holds the same map and rule. After a change, edit both and run `tools/bankimport_fixtures.py`.
 * **Order matters**: first matching keyword wins (dict insertion order). Shadowing example: `"bolt"` before `"bolt food"` would shadow — current map puts `"bolt food"` first in its block, so Food Delivery wins over Taxi/Uber when the description is `bolt food`. Be careful when adding.
-* **Snippet**: `"bp "` has a trailing space to avoid matching words containing "bp".
 * **Coverage** (categories): Groceries, Dining Out (Restaurants & Takeaway / Food Delivery / Coffee & Snacks), Transport (Taxi/Uber, Fuel, Public Transit, Parking), Housing & Utilities (Rent, Electricity, Gas, Water, Internet, Phone), Health (Gym, Pharmacy, Doctor, Dental), Entertainment (Streaming, Cinema, Concerts, Hobbies), Shopping (Clothing, Haircut), Subscriptions & Software, Fees & Taxes, Loans & Debt.
 * **Default fallback**: `("Other","Miscellaneous")` — not a separate "Groceries default"; every unknown merchant maps to Other. The forecasting fallback chain's final fallback is therefore Other, verified in `categorize_expense`.
 * Pure function — safe to call from any thread, no I/O.
