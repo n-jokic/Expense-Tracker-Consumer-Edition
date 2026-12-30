@@ -269,6 +269,21 @@ describe('SettingsPage', () => {
       .toBeInTheDocument();
   });
 
+  it('shows how a version was tested', async () => {
+    const [group] = mlData.models;
+    const candidate = (metrics: Record<string, number>) => baseClient({
+      mlModels: vi.fn().mockResolvedValue({
+        ...mlData, models: [{ ...group, candidate: { ...group.candidate!, metrics } }],
+      }),
+    });
+    const { unmount } = render(<SettingsPage client={candidate({ accuracy: 0.5, test_rows: 1 })} live />);
+    expect(await screen.findByText('accuracy 50% · tested on your newest expense · not good enough yet · trained on 43 rows'))
+      .toBeInTheDocument();
+    unmount();
+    render(<SettingsPage client={candidate({ test_rows: 0 })} live />);
+    expect(await screen.findByText('not tested · trained on 43 rows')).toBeInTheDocument();
+  });
+
   it('offers only the legacy actions per state and pins their call shapes', async () => {
     const activateMlModel = vi.fn().mockResolvedValue(
       mutationResult('expense_categorizer v2 activated.'));

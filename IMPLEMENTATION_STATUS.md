@@ -217,7 +217,7 @@ proven: a real API key and a real local model.
 | Model file and GPU layers, or address, model and key | yes. The key is write-only |
 | Test summary, with a notice of what is sent | yes |
 | See the model versions with their metrics | yes |
-| Activate, deactivate, discard a version | yes, revision-checked @NJO-9. An activated version keeps serving after new expenses @NJO-62 |
+| Activate, deactivate, discard a version | yes, revision-checked @NJO-9. An activated version keeps serving after new expenses @NJO-62. A version is tested on the newest 20 % of the expenses; when it is untested or never reaches 95 % correct, the keywords choose and the page says so @NJO-141 |
 
 ### Household, bank import and audit log pages
 

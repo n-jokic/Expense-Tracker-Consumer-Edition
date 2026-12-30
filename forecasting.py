@@ -780,43 +780,56 @@ class _CategorizerModel:
 CATEGORIZER_MODEL_VERSION = 4
 
 # Confidence thresholds for the combined suggestion pipeline.
-# Derive from evaluation: Auto-apply ≥ threshold giving ≥95% precision,
-# suggest-only below that. Current 0.5 is the fallback.
+# A tested version can raise the category value to the confidence that gave
+# ≥95% precision (`auto_threshold`).
 CATEGORY_CONFIDENCE    = 0.5
 SUBCATEGORY_CONFIDENCE = 0.4
 
-
-def suggest_threshold_for_precision(y_true, y_prob, target_precision: float = 0.95) -> float:
-    """Return threshold achieving ≥ target_precision if possible (helper for M2)."""
-    try:
-        from sklearn.metrics import precision_recall_curve
-        precisions, _recalls, thresholds = precision_recall_curve(y_true, y_prob)
-        for prec, thr in zip(precisions[:-1], thresholds):
-            if prec >= target_precision:
-                return float(thr)
-    except Exception:
-        pass
-    return 0.5
+#: Labelled rows needed to test a candidate: 10 to train on and 2 to test.
+MIN_LABELLED_FOR_TEST = 12
 
 
 def _categorizer_metrics(expenses_df: pd.DataFrame) -> dict[str, float]:
-    """Evaluate a small held-out tail; fall back to a non-empty safe report."""
-    if len(expenses_df) < 12:
-        return {"accuracy": 0.0, "auto_threshold": CATEGORY_CONFIDENCE}
-    split = max(2, len(expenses_df) // 5)
-    train, holdout = expenses_df.iloc[:-split], expenses_df.iloc[-split:]
+    """Train on the older labelled expenses and test on the newest 20 %.
+
+    `auto_threshold` is present only when the model reached 95 % correct at
+    some confidence. `test_rows` is 0 when no test was possible (NJO-141)."""
+    from ml.evaluation import evaluate_classification, suggest_threshold_for_precision
+    # get_expenses gives the newest first.
+    df = expenses_df.dropna(subset=["description", "category"]).sort_values(
+        "date", kind="stable")
+    if len(df) < MIN_LABELLED_FOR_TEST:
+        return {"test_rows": 0}
+    split = len(df) // 5
+    train, holdout = df.iloc[:-split], df.iloc[-split:]
     probe = _CategorizerModel()
     if not probe.train(train):
-        return {"accuracy": 0.0, "auto_threshold": CATEGORY_CONFIDENCE}
-    predictions, confidences = zip(*(probe.predict(text) for text in holdout["description"]))
+        return {"test_rows": 0}
     try:
-        from ml.evaluation import evaluate_classification, suggest_threshold_for_precision
+        predictions, confidences = zip(*(probe.predict(text) for text in holdout["description"]))
         metrics = evaluate_classification(holdout["category"], predictions)
         correct = [actual == predicted for actual, predicted in zip(holdout["category"], predictions)]
-        metrics["auto_threshold"] = suggest_threshold_for_precision(correct, confidences)
-        return metrics or {"accuracy": 0.0, "auto_threshold": CATEGORY_CONFIDENCE}
+        threshold = suggest_threshold_for_precision(correct, confidences)
     except Exception:
-        return {"accuracy": 0.0, "auto_threshold": CATEGORY_CONFIDENCE}
+        return {"test_rows": 0}
+    metrics["test_rows"] = split
+    if threshold is not None:
+        metrics["auto_threshold"] = threshold
+    return metrics
+
+
+def categorizer_doubt(metrics: dict[str, float]) -> str | None:
+    """Why a model version may not choose a category, or None when it may.
+
+    A version from before NJO-141 has no `test_rows` and keeps its stored
+    threshold: its rows were saved without dates, so it cannot be tested again."""
+    if "test_rows" not in metrics or "auto_threshold" in metrics:
+        return None
+    if not metrics["test_rows"]:
+        return (f"not tested yet (a test needs {MIN_LABELLED_FOR_TEST} labelled "
+                "expenses, with at least 2 categories in the older ones)")
+    return ("not good enough yet (it did not reach 95% correct on your "
+            "newest expenses)")
 
 
 def _active_categorizer(expenses_df: pd.DataFrame, user_id):
@@ -843,7 +856,7 @@ def _active_categorizer(expenses_df: pd.DataFrame, user_id):
                 _categorizer_metrics(expenses_df)), user_id=user_id,
                 training_rows=_training_rows(expenses_df))
         active = get_active(name, user_id=user_id)
-        if active is None:
+        if active is None or categorizer_doubt(active.metrics):
             return None, CATEGORY_CONFIDENCE
         if active.dataset_fingerprint == fp:
             add_missing_ml_training_rows(user_id, name, active.version,
@@ -997,13 +1010,19 @@ def pick_manual_suggestion(expenses_df: pd.DataFrame, text: str,
 
 
 def ml_status_line(active_version: int | None, labelled_count: int,
-                   min_labelled: int = MIN_LABELLED_FOR_TRAINING) -> str:
+                   min_labelled: int = MIN_LABELLED_FOR_TRAINING,
+                   doubt: str | None = None) -> str:
     """#23: one-line state of the expense categorizer for the ML tab.
 
     Tells the user plainly whether suggestions are ML-backed right now and,
-    when not, exactly what is missing before a candidate can train."""
+    when not, exactly what is missing before a candidate can train. `doubt`
+    is the categorizer_doubt of the active version, or of the candidate when
+    none is active."""
     v = active_version if active_version else None
     n = max(int(labelled_count or 0), 0)
+    if v and doubt:
+        return (f"Keyword rules choose the category — the active ML model "
+                f"v{v} is {doubt}.")
     if v:
         return f"ML model v{v} active — suggestions come from your own history."
     missing = max(min_labelled - n, 0)
@@ -1011,6 +1030,8 @@ def ml_status_line(active_version: int | None, labelled_count: int,
         return (f"Keyword rules only — {missing} more labelled expense"
                 f"{'s' if missing != 1 else ''} until a candidate can train "
                 "(then activate it above).")
+    if doubt:
+        return f"Keyword rules only — the newest candidate is {doubt}."
     return ("Keyword rules only — enough labelled expenses exist for a "
             "candidate; activate it above to enable ML.")
 

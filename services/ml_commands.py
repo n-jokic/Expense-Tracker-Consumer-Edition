@@ -413,9 +413,11 @@ def ml_view(user_id: int) -> dict:
     for item in items:
         by_name.setdefault(item["name"], []).append(item)
 
+    from forecasting import categorizer_doubt, ml_status_line
     groups: list[dict] = []
     active_model_id: int | None = None
     categorizer_active_version: int | None = None
+    categorizer_doubt_text: str | None = None
     for name in sorted(by_name):
         versions = sorted(by_name[name], key=lambda item: item["version"])
         active = next((v for v in versions if v["is_active"]), None)
@@ -430,6 +432,8 @@ def ml_view(user_id: int) -> dict:
         else:
             candidate_status = (f"Candidate v{newest['version']} — newer "
                                 f"than the active v{active['version']}")
+        if name == "expense_categorizer":
+            categorizer_doubt_text = categorizer_doubt((active or newest)["metrics"])
         if active is not None:
             if active_model_id is None:
                 active_model_id = active["id"]
@@ -447,7 +451,7 @@ def ml_view(user_id: int) -> dict:
             "versions": versions,
         })
 
-    from forecasting import ml_status_line
-    status_line = ml_status_line(categorizer_active_version, labelled)
+    status_line = ml_status_line(categorizer_active_version, labelled,
+                                 doubt=categorizer_doubt_text)
     return {"models": groups, "active_model_id": active_model_id,
             "status_line": status_line, "labelled_count": labelled}

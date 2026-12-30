@@ -69,7 +69,7 @@ def _web_user(tmp_path, label: str):
     return client, login.json()["csrf_token"], int(user_id)
 
 
-def _add_labelled(user_id: int, description: str, category: str, n: int = 5):
+def _add_labelled(user_id: int, description: str, category: str, n: int = 6):
     """Seed labelled expenses through the real storage path (db.add_expense)."""
     for i in range(n):
         db.add_expense(user_id, {
@@ -143,7 +143,7 @@ def test_ml_models_candidate_shape_and_status_line(tmp_path):
         _train_candidate(uid)
 
         body = _models(client)
-        assert body["labelled_count"] == 10
+        assert body["labelled_count"] == 12
         assert body["status_line"] == STATUS_READY
         assert body["active_model_id"] is None
         assert len(body["models"]) == 1
@@ -161,13 +161,60 @@ def test_ml_models_candidate_shape_and_status_line(tmp_path):
         assert candidate["name"] == NAME
         assert candidate["version"] == 1
         assert candidate["is_active"] is False
-        assert candidate["trained_rows"] == 10
-        assert candidate["metrics"] == {"accuracy": 0.0, "auto_threshold": 0.5}
+        assert candidate["trained_rows"] == 12
+        assert set(candidate["metrics"]) == {
+            "accuracy", "precision", "recall", "f1", "test_rows", "auto_threshold"}
+        assert candidate["metrics"]["accuracy"] == 1.0
+        assert candidate["metrics"]["test_rows"] == 2
         assert group["versions"] == [candidate]
         # server filesystem details never reach the wire
         raw = client.get("/api/web/v1/ml/models").text
         assert "artifact" not in raw
         assert str(tmp_path) not in raw
+    finally:
+        client.close()
+        db.delete_user_account(uid)
+
+
+# ── A model without a passed test does not choose (NJO-141) ───────────────────
+
+@pytest.mark.parametrize(("label", "status_line"), [
+    ("untested", "Keyword rules only — the newest candidate is not tested yet "
+     "(a test needs 12 labelled expenses, with at least 2 categories in the "
+     "older ones)."),
+    ("weak", "Keyword rules only — the newest candidate is not good enough yet "
+     "(it did not reach 95% correct on your newest expenses)."),
+])
+def test_model_without_a_passed_test_leaves_the_choice_to_keywords(
+        tmp_path, label, status_line):
+    client, csrf, uid = _web_user(tmp_path, label)
+    try:
+        if label == "untested":
+            _add_labelled(uid, "hofer market run", "Groceries", n=5)
+            _add_labelled(uid, "trattoria dolce vita", "Dining Out", n=5)
+        else:
+            # The newest 2 of 12 have a category the older ones contradict.
+            for day in range(1, 13):
+                db.add_expense(uid, {
+                    "date": date(2026, 9, day),
+                    "description": "hofer market run" if day % 2 else "trattoria dolce vita",
+                    "category": ("Travel" if day > 10 else
+                                 "Groceries" if day % 2 else "Dining Out"),
+                    "subcategory": "", "amount": 10.0, "currency": "EUR",
+                    "amount_eur": 10.0})
+        _train_candidate(uid)
+        body = _models(client)
+        assert body["status_line"] == status_line
+        candidate = body["models"][0]["candidate"]
+        assert "auto_threshold" not in candidate["metrics"]
+
+        activated = _post(client, f"/api/web/v1/ml/models/{candidate['id']}/activate", csrf)
+        assert activated.status_code == 200, activated.json()
+        after = _suggest(client, "hofer market run")
+        assert after["source"] == "keywords" and after["confidence"] is None
+        assert _models(client)["status_line"] == status_line.replace(
+            "Keyword rules only — the newest candidate is",
+            "Keyword rules choose the category — the active ML model v1 is")
     finally:
         client.close()
         db.delete_user_account(uid)
