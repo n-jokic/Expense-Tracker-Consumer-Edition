@@ -498,11 +498,9 @@ def _recompute_derived_eur(table: str, clean: dict, rates: dict, existing=None) 
             # nullable, so a base-less envelope write (legacy row with a NULL
             # base) hits the same 'amt is not None' guard as every other pair
             # and keeps the client value only when nothing can be recomputed.
-            cur = clean.get("envelope_currency")
-            if cur is None and existing is not None:
-                cur = getattr(existing, "envelope_currency", None)
-            if cur is None:
-                cur = "EUR"
+            # A sent null is stored, and means EUR like an empty text.
+            cur = clean.get("envelope_currency",
+                            getattr(existing, "envelope_currency", None)) or "EUR"
             amt = clean.get("envelope_amount")
             if amt is None and existing is not None and "envelope_eur" in clean:
                 amt = getattr(existing, "envelope_amount", None)
