@@ -122,7 +122,7 @@ Phone                          API /api/v2/sync (Bearer token)              sync
   |              if not found → create_record (uuid remap if the id belongs to another user)
   |    _bump_after_sync(user_id, result) → bump_data_revision(include_household=True) if applied|conflicts
   |    on the last page: store the cursor for the device and return it       |
-  |    snapshot(user_id, since) → the 9 tables of SYNC_MODELS, rows changed after since minus SNAPSHOT_OVERLAP (10 s); loans, holdings and dashboards always in full; SNAPSHOT_LIMIT per table and page
+  |    snapshot(user_id, since) → the 9 tables of SYNC_MODELS, rows changed after since minus SNAPSHOT_OVERLAP (10 s), and the row of each new conflict; loans, holdings and dashboards always in full; SNAPSHOT_LIMIT per table and page
   |<── {applied:[{id,table,status,(new_id)}], conflicts:[{id,table}], failed:[{id,table,error}], snapshot, truncated, snapshot_page, cursor}
   | Phone merges snapshot, records new_ids for remapped creates               |
 ```

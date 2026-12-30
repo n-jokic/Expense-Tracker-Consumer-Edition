@@ -115,6 +115,77 @@ def test_stale_edit_after_the_first_500_conflicts(user, phone):
     assert phone.rows[rid]["description"] == "PC"
 
 
+DELETED = {"is_deleted": True, "deleted_at": "2026-02-01T10:00:00.000Z"}
+
+
+@pytest.mark.parametrize("on_pc, on_phone", [
+    ({"description": "PC", "amount": 7.0}, {"description": "phone"}),
+    ("deleted", {"description": "phone"}),
+    ({"description": "PC"}, DELETED),
+], ids=["both edited", "deleted on the PC", "deleted on the phone"])
+def test_keep_pc_after_a_waiting_edit_shows_the_pc_version(
+        user, phone, monkeypatch, on_pc, on_phone):
+    """NJO-123: the cursor passes the PC change while the edit waits, because it is
+    after the first 500 or was made during that sync. The conflict comes one sync later."""
+    monkeypatch.setattr(api.sync_core, "SNAPSHOT_OVERLAP", timedelta(0))
+    rid = _pc_expense(user)
+    phone.sync()
+    waiting = phone.edit(rid, **on_phone)
+    if on_pc == "deleted":
+        db.soft_delete_expense(user, rid)
+    else:
+        db.update_expense(user, rid, on_pc)
+    phone.sync()
+    pc_version = phone.rows[rid]
+    phone.rows[rid] = {**pc_version, **on_phone}  # it shows the waiting edit on top
+
+    assert phone.sync(waiting)["conflicts"] == [{"id": rid, "table": "expenses"}]
+    assert phone.rows[rid] == pc_version
+    [conflict] = db.get_sync_conflicts(user)
+    db.resolve_sync_conflict_atomic(user, conflict["id"], "server")
+    assert phone.sync()["snapshot"]["expenses"] == []
+    assert phone.rows[rid] == pc_version
+
+
+def test_keep_pc_changes_nothing_for_a_second_phone(user, phone, monkeypatch):
+    """NJO-123: the first phone gets the row again, but the row does not look changed."""
+    monkeypatch.setattr(api.sync_core, "SNAPSHOT_OVERLAP", timedelta(0))
+    rid = _pc_expense(user)
+    phone.sync()
+    waiting = phone.edit(rid, description="phone")
+    db.update_expense(user, rid, {"description": "PC"})
+    phone.sync()
+    second = Phone(phone.client, user)
+    second.sync()
+    offline = second.edit(rid, description="second phone")
+
+    phone.sync(waiting)
+    [conflict] = db.get_sync_conflicts(user)
+    db.resolve_sync_conflict_atomic(user, conflict["id"], "server")
+    assert second.sync()["snapshot"]["expenses"] == []
+    assert second.sync(offline)["conflicts"] == []
+    phone.sync()
+    assert phone.rows[rid]["description"] == "second phone"
+
+
+def test_the_row_of_a_conflict_can_come_on_a_later_page(user, phone, monkeypatch):
+    monkeypatch.setattr(api.sync_core, "SNAPSHOT_OVERLAP", timedelta(0))
+    old = sorted(_pc_expense(user) for _ in range(4))
+    phone.sync()
+    waiting = [phone.edit(rid, description="phone") for rid in old[1:]]
+    for rid in old[1:]:
+        db.update_expense(user, rid, {"description": "PC"})
+    phone.sync()
+    real = api.sync_core.snapshot_page
+    monkeypatch.setattr(api.sync_core, "snapshot_page",
+                        lambda *a, **k: real(*a, **{**k, "limit": 2}))
+    first = phone.sync(*waiting)
+    last = phone.client.post("/api/v2/sync", headers=phone.headers, json={
+        "since": NOTHING_STORED, "snapshot_page": 1}).json()
+    assert first["truncated"] and not last["truncated"]
+    assert [r["id"] for p in (first, last) for r in p["snapshot"]["expenses"]] == old[1:]
+
+
 def test_stale_edit_after_a_lost_response_conflicts(user, phone):
     rid = _pc_expense(user)
     phone.sync()
