@@ -33,6 +33,16 @@ _AMOUNT_RE = re.compile(
     r"(?<![\d.,])([-+]?)(\d+(?:[.,]\d{1,3})*)(?![\d.,])"
 )
 
+# "2 350,40", with an optional sign, bracket or currency symbol in front. In text
+# lines, "2" can also be a shop number; see _join_space_thousands.
+_SPACE_THOUSANDS_RE = re.compile(
+    r"(?<!\S)([-+\u2212\u2013(€$£]*)([1-9]\d{0,2}(?:\s\d{3})+([.,])\d{1,2})(?![\d.,])"
+)
+# "2.350,40", "2,350.40" and "2350,40": thousands written without a space.
+_OTHER_THOUSANDS_RE = re.compile(
+    r"(?<![\d.,])(?:\d{1,3}(?:[.,]\d{3})+|\d{4,})[.,]\d{1,2}(?![\d.,])"
+)
+
 # Currency symbols stripped before amount parsing.
 _CURRENCY_SYMBOLS = "€$£¥₣₹₽₺₴₩₪₫₱₦﷼\u20ac\u20bd\u20a4\u20b9\u20ba"
 # Currency codes optionally appended/prepended to amounts (e.g. "1.234,56 EUR", "RSD 123").
@@ -397,12 +407,68 @@ def _detect_balance_column(rows):
     return None
 
 
-def parse_text_lines(text: str) -> list[dict]:
+def _join_space_thousands(pages: list[str]) -> list[str]:
+    """Write "2 350,40" as "2350,40" when the statement uses a space for
+    thousands (NJO-147).
+
+    One line cannot tell "SHOP 2 350,40" (2,350.40) from "SHOP 2" with 350.40,
+    so all pages are counted. A number shows the space when something in front
+    of it rules out a shop number: a sign, another amount, or the title of a
+    balance or total line. Without more such numbers than numbers like
+    "2.350,40" or "2350,40", nothing is joined and "2" stays in the description.
+    """
+    spaces = others = 0
+    balances = set()   # last number of each line
+    for line in "\n".join(pages).splitlines():
+        dated = _parse_date_token(line) is not None
+        for rx in _DATE_RES:
+            line = rx.sub(" ", line)
+        others += len(_OTHER_THOUSANDS_RE.findall(line))
+        for m in _SPACE_THOUSANDS_RE.finditer(line):
+            before = line[:m.start()]
+            amount = re.search(r"\d([.,])\d{1,2}[-)]?(?:\s?[A-Z]{3})?\s+$", before)
+            title = not dated and _is_noise(before) and not re.search(r"\d", before)
+            if m[1] or title or (amount and amount[1] == m[3]):
+                spaces += 1
+        balances.add(_last_number(line))
+    if spaces <= others:
+        return pages
+
+    def join(m):
+        number = m[2]
+        balance = _last_number(m.string)
+        if not m[1] and balance is not None and m.string[m.end():].strip():
+            # "MAXI 123 350,40 97 649,60": use 350,40 only when it, and not
+            # 123 350,40, is the step between two balances of the statement.
+            groups = number.split()
+            for i in range(len(groups)):
+                value = _parse_amount_core("".join(groups[i:]))
+                if {round(balance + value, 2), round(balance - value, 2)} & balances:
+                    return " ".join(groups[:i] + ["".join(groups[i:])])
+        return m[1] + "".join(number.split())
+
+    return ["\n".join(_SPACE_THOUSANDS_RE.sub(join, line) for line in page.splitlines())
+            for page in pages]
+
+
+def _last_number(line: str) -> float | None:
+    """The last number with decimals of a line, with spaces read as thousands."""
+    line = _SPACE_THOUSANDS_RE.sub(lambda m: m[1] + "".join(m[2].split()), line)
+    numbers = re.findall(r"(?<!\S)\S*\d[.,]\d{1,2}(?!\S*\d)\S*", line)
+    return _parse_amount_token(numbers[-1]) if numbers else None
+
+
+def parse_text_lines(text: str, join_spaces: bool = True) -> list[dict]:
     """Extract transactions from plain text lines (date ... description ... amount).
 
     Transactions whose amount wraps onto its own line (date+description on one
     line, bare amount on the next) are joined back together.
+
+    ``join_spaces=False``: the caller has already used _join_space_thousands on
+    all pages of the statement.
     """
+    if join_spaces:
+        text = _join_space_thousands([text or ""])[0]
     out = []
     pending_tx = None   # dated line still waiting for its amount fragment
     for raw in (text or "").splitlines():
@@ -549,7 +615,7 @@ def extract_transactions_from_pdf(pdf_bytes: bytes) -> pd.DataFrame:
 
     Returns the normalized DataFrame (date, description, amount, currency).
     """
-    all_rows = []
+    pages = []  # for each page its table rows, or its text when it has none
     try:
         pdf = pdfplumber.open(io.BytesIO(pdf_bytes))
     except Exception as e:
@@ -558,24 +624,29 @@ def extract_transactions_from_pdf(pdf_bytes: bytes) -> pd.DataFrame:
         return pd.DataFrame(columns=["date", "description", "amount", "currency"])
     with pdf:
         for page in pdf.pages:
-            parsed_any = False
+            rows = []
             for settings in _TABLE_SETTINGS:
                 try:
                     tables = _extract_tables(page, settings)
                 except Exception:
                     tables = []
                 for t in tables or []:
-                    parsed = parse_table_rows(t)
-                    if parsed:
-                        all_rows.extend(parsed)
-                        parsed_any = True
-                if parsed_any:
+                    rows.extend(parse_table_rows(t))
+                if rows:
                     break
-            if not parsed_any:
+            if rows:
+                pages.append(rows)
+            else:
                 try:
                     text = page.extract_text() or ""
                 except Exception:
                     text = ""
-                all_rows.extend(parse_text_lines(text))
+                pages.append(text)
+    texts = iter(_join_space_thousands([p for p in pages if isinstance(p, str)]))
+    all_rows = []
+    for page in pages:
+        if isinstance(page, str):
+            page = parse_text_lines(next(texts), join_spaces=False)
+        all_rows.extend(page)
     df = pd.DataFrame(all_rows, columns=["date", "description", "amount", "currency"])
     return df.dropna(subset=["date", "amount"])

@@ -130,6 +130,7 @@ Covers English, Serbian (Latin), Macedonian (Cyrillic), German. Roles assigned p
 * Wrapped description continuation appended to `out[-1]["description"]`.
 * Trailing-balance heuristic: 2+ amounts on a line → first is transaction amount, last is running balance (discarded).
 * Numbers in the description (`_money_tokens`): numbers with decimals or a leading minus count first, then numbers with a thousands separator, then plain whole numbers. Numbers that are not used, such as a shop number, stay in the description (NJO-137).
+* Space as thousands separator (`_join_space_thousands`, NJO-147): `2 350,40` is joined to 2,350.40 only when the text pages of the statement show that the bank writes a space for thousands: a sign, another amount or a balance title stands in front of such a number, more often than numbers like `2.350,40` or `2350,40` occur. Without such a sign, `2` stays in the description and the amount is 350.40. In `MAXI 123 350,40 97 299,20`, the step between two balances shows if the amount is 350.40 or 123,350.40; without a match, the longer number is used.
 
 ## 5. Normalised Frame Schema
 
