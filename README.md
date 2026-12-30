@@ -1045,16 +1045,21 @@ are local to your data, degrade gracefully, and never block the UI.
   import and receipt OCR, learned **from your own labelled expenses only**.
 - **Algorithm:** TF-IDF features (words, 2-word groups, and groups of 3 to 5
   characters) fed to a multinomial Logistic Regression.
-- **Training:** on demand, from your expense descriptions and the categories
-  you (or the app) assigned. It needs at least 10 rows across at least 2
+- **Training:** in the background, a minute after the app starts and then every
+  hour when no version has the current data yet, from your expense descriptions and the categories
+  you (or the app) assigned. A bank import preview or a suggestion never trains
+  a new version. It needs at least 10 rows across at least 2
   categories; below that it stays silent and the keyword map is used.
 - **Per-user isolation:** one model per account — training data never leaks
   between users.
 - **Freshness:** the model is cached per
   `(user, model version, dataset fingerprint)`. Any correction, addition, or
-  deletion of an expense changes the fingerprint and trains a new candidate.
+  deletion of an expense changes the fingerprint, and the next training makes a
+  new candidate.
   The active version keeps the expenses it was trained on in the database, so it
-  gives the same suggestions until you activate another version. Account deletion
+  gives the same suggestions until you activate another version. After an app
+  start it is trained again from them, by the background job or by the first
+  suggestion, whichever comes first. Account deletion
   clears the cache. A version activated before this was added can need one more
   activation of the newest candidate.
 - **Precedence:** classifier → keyword map → manual review. You always see and
@@ -1106,8 +1111,8 @@ ML tab shows exactly one of these states:
 
 - **No cloud processing, no cross-user training, no LLM "financial advice".**
   All models train on the server from your data alone.
-- Everything is **server-side and lazy**: models train only when there is
-  enough data, run quickly on one machine, and fall back to transparent
+- Everything is **server-side**: models train only when there is
+  enough data, run on one machine, and fall back to transparent
   rule-based behaviour otherwise.
 - Receipt images are processed in memory and never stored.
 

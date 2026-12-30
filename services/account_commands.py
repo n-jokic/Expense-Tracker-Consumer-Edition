@@ -122,5 +122,5 @@ def delete_account(user_id: int, password: str) -> None:
     stored, message = auth.check_password(user_id, password)
     if stored is None:
         raise rejected(message)
-    clear_categorizers()
     delete_user_account(int(user_id))
+    clear_categorizers()    # last: it also stops a training that read the old expenses
