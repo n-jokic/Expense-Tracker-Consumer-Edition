@@ -522,6 +522,14 @@ database columns, and the two buttons came after them. An amount is shown with i
 currency. The text says if the entry was deleted on the phone or on the PC, and names an
 entry that is no longer on the phone. Checked with conflicts of the real sync code and by
 rendering the screen to text, not in a browser and not on a phone (NJO-18).
+Since NJO-144 the local AI model answers the JSON steps of Ask at temperature 0 and with a
+grammar of the tools. It can only write a tool call in the right form or say that it is
+ready to answer; only an answer that reaches the length limit is cut off. Its context
+size is a setting (4096 tokens by default, before always 2048). A step that does not fit
+leaves out the chat history, then answers from the results it has, then says that the
+question is too long. Checked with llama.cpp 0.3.34 and small models with random weights
+and real tokenizers, which shows the form but not if the right tool is chosen: no trained
+model could be downloaded there. `python -m qa.eval_local_model model.gguf` measures that.
 Since NJO-110 the edit sheet on the phone has the visible labels and the amount
 rules of the entry form. A wrong amount is not saved, and the sheet stays open and
 says why. An amount that the user did not change keeps its exact stored value.

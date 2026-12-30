@@ -575,6 +575,7 @@ def orchestrate(
     external = _external_provider(settings)  # AI-01 sanitizer mode
     executed_mutations: list = []             # #26 E4: undo offers for the UI
     system = P.PLANNER_SYSTEM + (changes.CHANGE_INSTRUCTIONS if offer_changes else "")
+    grammar = P.planner_grammar(offer_changes)
     for iteration in range(MAX_TOOL_CALLS):
         # Build planner prompt with context so far
         prior_results = ""
@@ -604,8 +605,13 @@ def orchestrate(
             planner_user = P.planner_user_prompt(q, today, hist_block, prior_results,
                                                  offer_changes)
             req = GenerationRequest(system=system, user=planner_user,
-                                    max_tokens=256, wants_json=True)
+                                    max_tokens=256, wants_json=True, json_grammar=grammar)
             res = provider.generate(req)
+            if res.too_long and hist_block:
+                req.user = P.planner_user_prompt(q, today, "", prior_results, offer_changes)
+                res = provider.generate(req)
+            if res.too_long and not tool_calls:
+                return {"answer": None, "error": res.diagnostic, "tool_calls": []}
             text = (res.text or "").strip()
             if not text:
                 break
@@ -628,7 +634,7 @@ def orchestrate(
                 repair_req = GenerationRequest(
                     system=system,
                     user=P.repair_prompt(q, text),
-                    max_tokens=256, wants_json=True,
+                    max_tokens=256, wants_json=True, json_grammar=grammar,
                 )
                 repair_res = provider.generate(repair_req)
                 parsed = parse_local_tool_json((repair_res.text or "").strip())
@@ -681,7 +687,7 @@ def orchestrate(
                     system=system,
                     user=P.repair_prompt(q, text, error=err,
                                          schema_text=schema_text),
-                    max_tokens=256, wants_json=True,
+                    max_tokens=256, wants_json=True, json_grammar=grammar,
                 )
                 repaired = parse_local_tool_json(
                     (provider.generate(repair_req).text or "").strip())

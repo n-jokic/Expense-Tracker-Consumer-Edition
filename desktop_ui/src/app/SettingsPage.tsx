@@ -92,6 +92,9 @@ const AI_KIND_LABELS: Record<string, string> = {
   gemini: 'Google Gemini',
 };
 
+// LOCAL_CONTEXT_SIZES in llm.py.
+const AI_LOCAL_CONTEXT_SIZES = [2048, 4096, 8192, 16384, 32768];
+
 // Legacy parity (app_pages/settings_ai.py): the provider select wording.
 const AI_PROVIDER_LABELS: Record<string, string> = {
   none: 'Off',
@@ -156,6 +159,7 @@ export function SettingsPage({ client, live, onAccountDeleted = () => {} }: { cl
   const [aiApiModel, setAiApiModel] = useState(AI_API_DEFAULTS.openai_compatible.model);
   const [aiLocalModel, setAiLocalModel] = useState('');
   const [aiLocalGpu, setAiLocalGpu] = useState('-1');
+  const [aiLocalContext, setAiLocalContext] = useState('4096');
   const [aiKey, setAiKey] = useState('');
   const original = useRef<SettingsView | null>(null);
   const operationKeys = useRef(createOperationKeys('settings')).current;
@@ -224,6 +228,7 @@ export function SettingsPage({ client, live, onAccountDeleted = () => {} }: { cl
     setAiApiModel(aiApiValue(kind, 'model', view.ai_api_model ?? ''));
     setAiLocalModel(view.ai_local_model ?? '');
     setAiLocalGpu(String(view.ai_local_gpu_layers ?? -1));
+    setAiLocalContext(String(view.ai_local_context ?? 4096));
     setAiKey('');
   }
 
@@ -270,6 +275,7 @@ export function SettingsPage({ client, live, onAccountDeleted = () => {} }: { cl
     if (aiProvider === 'local') {
       body.ai_local_model = aiLocalModel.trim();
       body.ai_local_gpu_layers = Number(aiLocalGpu);
+      body.ai_local_context = Number(aiLocalContext);
     } else if (aiProvider === 'api') {
       body.ai_api_kind = (aiApiKind === 'anthropic' || aiApiKind === 'gemini')
         ? aiApiKind : 'openai_compatible';
@@ -520,6 +526,16 @@ export function SettingsPage({ client, live, onAccountDeleted = () => {} }: { cl
                          value={aiLocalGpu}
                          onChange={(event) => setAiLocalGpu(event.target.value)} />
                 </p>
+                <p className="activity-row">
+                  <label htmlFor="ai-local-context">Context size (tokens)</label>
+                  <select id="ai-local-context" value={aiLocalContext}
+                          onChange={(event) => setAiLocalContext(event.target.value)}>
+                    {AI_LOCAL_CONTEXT_SIZES.map((size) => (
+                      <option key={size} value={size}>{size}</option>
+                    ))}
+                  </select>
+                </p>
+                <p className="muted">A larger context lets the model read longer questions and more results, but needs more memory.</p>
               </>
             )}
             {aiProvider === 'api' && (

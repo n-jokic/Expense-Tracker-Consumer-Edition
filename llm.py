@@ -58,12 +58,21 @@ class LocalResult:
     actionable diagnostic for the UI when it failed."""
     text: str | None
     diagnostic: str = ""
+    too_long: bool = False  # the prompt does not fit into the local context
 
+
+# Context sizes (tokens) that the settings offer for the local model. A step
+# of the Ask assistant with two full tool results needs up to 3,000 tokens, so
+# 2048 is too small for it. A larger context needs more memory.
+LOCAL_CONTEXT_SIZES = (2048, 4096, 8192, 16384, 32768)
+DEFAULT_LOCAL_CONTEXT = 4096
+# Room for what the chat template of the model adds around the messages.
+_TEMPLATE_TOKENS = 64
 
 # One local generation at a time; the model is loaded once per
-# (path, gpu_layers) pair.
+# (path, gpu_layers, context size).
 _local_lock = threading.Lock()
-_local_cache: tuple = ()  # (model_path, gpu_layers, llama instance) or ()
+_local_cache: tuple = ()  # (model_path, gpu_layers, context, llama instance) or ()
 _last_result: LocalResult | None = None  # backing store for local_diagnostic()
 
 
@@ -97,6 +106,37 @@ def _runtime_missing_diagnostic() -> str:
     return LOCAL_RUNTIME_INSTALL_HINT
 
 
+def _context_setting(settings: dict) -> int:
+    size = settings.get("ai_local_context")
+    return size if size in LOCAL_CONTEXT_SIZES else DEFAULT_LOCAL_CONTEXT
+
+
+def _trained_context(model) -> int:
+    """Tokens that the model was trained for, up to the largest setting."""
+    name = model.metadata.get("general.architecture")
+    trained = str(model.metadata.get(f"{name}.context_length") or "")
+    largest = LOCAL_CONTEXT_SIZES[-1]
+    return min(int(trained), largest) if trained.isdecimal() else largest
+
+
+def _context_limit(model) -> int:
+    """Tokens that the loaded model can use: its context, or less if it was
+    trained for less."""
+    return min(model.n_ctx(), _trained_context(model))
+
+
+def local_context_size(settings: dict) -> int:
+    """The context of the local model in tokens. Before the model is loaded,
+    this is the setting."""
+    size = _context_setting(settings)
+    path = (str(settings.get("ai_local_model") or "").strip()
+            or find_bundled_model())
+    cached = _local_cache  # another thread can load a model meanwhile
+    if cached and cached[0] == path and cached[2] == size:
+        return _context_limit(cached[3])
+    return size
+
+
 def _get_local_model(settings: dict):
     """Load (once) and return the llama-cpp model for the configured path."""
     global _local_cache, _last_result
@@ -115,9 +155,9 @@ def _get_local_model(settings: dict):
                          else settings["ai_local_gpu_layers"])
     except (TypeError, ValueError):
         gpu_layers = -1
-    if (len(_local_cache) == 3 and _local_cache[0] == path
-            and _local_cache[1] == gpu_layers and _local_cache[2] is not None):
-        return _local_cache[2]
+    context = _context_setting(settings)
+    if _local_cache and _local_cache[:3] == (path, gpu_layers, context):
+        return _local_cache[3]
     try:
         # Optional dependency, imported lazily. Catch Exception (not just
         # ImportError): missing Vulkan/MSVC DLLs raise OSError here and must
@@ -127,18 +167,19 @@ def _get_local_model(settings: dict):
         _last_result = LocalResult(None, _runtime_missing_diagnostic())
         log.warning("llama_cpp import failed", exc_info=True)
         return None
+    _local_cache = ()  # free the memory of the previous model first
     try:
-        model = Llama(model_path=path, n_ctx=2048, n_gpu_layers=gpu_layers,
+        model = Llama(model_path=path, n_ctx=context, n_gpu_layers=gpu_layers,
                       verbose=False)
     except Exception as e:
         if gpu_layers != 0:
             try:
-                model = Llama(model_path=path, n_ctx=2048, n_gpu_layers=0,
+                model = Llama(model_path=path, n_ctx=context, n_gpu_layers=0,
                               verbose=False)
                 _last_result = LocalResult(None, (
                     "Vulkan initialization failed; using CPU fallback. "
                     f"Original error: {e}"))
-                _local_cache = (path, 0, model)
+                _local_cache = (path, 0, context, model)
                 log.warning("local LLM Vulkan load failed; using CPU fallback: %s", e)
                 return model
             except Exception as cpu_error:
@@ -147,7 +188,7 @@ def _get_local_model(settings: dict):
             _last_result = LocalResult(None, f"Could not load this GGUF model: {e}")
         log.warning("could not load local LLM model %r: %s", path, e)
         return None
-    _local_cache = (path, gpu_layers, model)
+    _local_cache = (path, gpu_layers, context, model)
     log.info("loaded local LLM model %s", path)
     return model
 
@@ -178,7 +219,10 @@ def local_diagnostic() -> str:
     return _last_result.diagnostic if _last_result else ""
 
 
-def _local_chat(settings: dict, system: str, user: str, max_tokens: int) -> LocalResult:
+def _local_chat(settings: dict, system: str, user: str, max_tokens: int,
+                wants_json: bool = False, json_grammar: str | None = None) -> LocalResult:
+    """One answer of the local model. With ``wants_json`` the same prompt gives
+    the same answer, in the form of ``json_grammar`` (any JSON without it)."""
     global _last_result
     # Local model = nothing leaves the device, so local context (paths,
     # emails, raw rows) is preserved — but credential-shaped strings are
@@ -190,10 +234,31 @@ def _local_chat(settings: dict, system: str, user: str, max_tokens: int) -> Loca
         if model is None:
             return LocalResult(None, local_diagnostic())
         try:
+            # llama.cpp cuts the answer short when prompt and answer together
+            # do not fit, so check it before.
+            limit = _context_limit(model)
+            needed = (len(model.tokenize(f"{system}\n{user}".encode("utf-8")))
+                      + _TEMPLATE_TOKENS + int(max_tokens))
+            if needed > limit:
+                larger = (", or choose a larger context size in Settings → AI assistant"
+                          if limit < _trained_context(model) else "")
+                result = LocalResult(None, (
+                    f"This is too long for the local model: it needs about {needed} "
+                    f"tokens, and the context holds {limit}. Ask a shorter "
+                    f"question{larger}."), too_long=True)
+                _last_result = result
+                return result
+            if not wants_json:
+                style = {"temperature": 0.7, "top_p": 0.9}
+            elif json_grammar:
+                from llama_cpp import LlamaGrammar
+                style = {"temperature": 0.0, "grammar": LlamaGrammar.from_string(json_grammar)}
+            else:
+                style = {"temperature": 0.0, "response_format": {"type": "json_object"}}
             out = model.create_chat_completion(
                 messages=[{"role": "system", "content": system},
                           {"role": "user", "content": user}],
-                max_tokens=int(max_tokens), temperature=0.7, top_p=0.9,
+                max_tokens=int(max_tokens), **style,
             )
             text = out["choices"][0]["message"]["content"]
             result = LocalResult(text.strip() or None)

@@ -85,7 +85,7 @@ function mutationResult(message: string) {
 // — the stored key only ever appears as the api_key_set boolean.
 const aiData: AiSettingsView = {
   ai_provider: 'none', ai_api_kind: null, ai_api_base: null, ai_api_model: null,
-  ai_local_model: null, ai_local_gpu_layers: -1,
+  ai_local_model: null, ai_local_gpu_layers: -1, ai_local_context: 4096,
   api_key_set: false, ai_local_runtime_ready: null, ai_local_runtime_diagnostic: null,
   revision: 'ai-rev-1',
 };
@@ -444,11 +444,11 @@ describe('SettingsPage', () => {
     expect(screen.getByText('API key: set')).toBeInTheDocument();
   });
 
-  it('shows the saved runtime diagnostic and GPU layers for the local provider', async () => {
+  it('shows the saved runtime diagnostic, GPU layers and context size for the local provider', async () => {
     const client = baseClient({
       aiSettings: vi.fn().mockResolvedValue({
         ...aiData, ai_provider: 'local', ai_local_model: 'Z:\\nope.gguf',
-        ai_local_gpu_layers: 27,
+        ai_local_gpu_layers: 27, ai_local_context: 8192,
         ai_local_runtime_ready: false,
         ai_local_runtime_diagnostic: 'GGUF model file does not exist: Z:\\nope.gguf',
       }),
@@ -458,6 +458,7 @@ describe('SettingsPage', () => {
                      { target: { value: 'local' } });
     expect(screen.getByLabelText('GGUF model file path')).toHaveValue('Z:\\nope.gguf');
     expect(screen.getByLabelText('GPU layers (-1 = all to GPU, 0 = CPU)')).toHaveValue(27);
+    expect(screen.getByLabelText('Context size (tokens)')).toHaveValue('8192');
     expect(screen.getByText(
       'Runtime missing — GGUF model file does not exist: Z:\\nope.gguf')).toBeInTheDocument();
     // the key line belongs to the api branch only
@@ -531,7 +532,7 @@ describe('SettingsPage', () => {
       .toBeInTheDocument();
   });
 
-  it('pins the local-provider save call shape (path + GPU layers only)', async () => {
+  it('pins the local-provider save call shape (path, GPU layers and context size only)', async () => {
     const updateAiSettings = vi.fn().mockResolvedValue(mutationResult('AI settings saved.'));
     const client = baseClient({ updateAiSettings });
     render(<SettingsPage client={client} live />);
@@ -541,10 +542,12 @@ describe('SettingsPage', () => {
                      { target: { value: 'C:\\models\\gemma.gguf' } });
     fireEvent.change(screen.getByLabelText('GPU layers (-1 = all to GPU, 0 = CPU)'),
                      { target: { value: '0' } });
+    expect(screen.getByLabelText('Context size (tokens)')).toHaveValue('4096');
+    fireEvent.change(screen.getByLabelText('Context size (tokens)'), { target: { value: '16384' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save AI settings' }));
     await waitFor(() => expect(updateAiSettings).toHaveBeenCalledExactlyOnceWith({
       ai_provider: 'local', ai_local_model: 'C:\\models\\gemma.gguf',
-      ai_local_gpu_layers: 0,
+      ai_local_gpu_layers: 0, ai_local_context: 16384,
     }, 'csrf-token', 'ai-rev-1', expect.any(String)));
     // the api branch fields never travel for the local provider
     const sent = updateAiSettings.mock.calls[0][0] as Record<string, unknown>;

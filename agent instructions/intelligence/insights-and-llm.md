@@ -148,6 +148,7 @@ Model location (first match wins):
 Settings keys:
 - `ai_local_model: str` — absolute GGUF path.
 - `ai_local_gpu_layers: int` — `-1` = all on GPU, `0` = CPU, `N>0` = N layers on GPU. Non-numeric garbage -> `-1`. Stored as `int`.
+- `ai_local_context: int` — context size in tokens, one of `LOCAL_CONTEXT_SIZES`; anything else -> `DEFAULT_LOCAL_CONTEXT` (4096). `LlamaCppProvider.capabilities.max_context` gives the real value (`local_context_size`): less than the setting when the loaded model was trained for less.
 - `ai_api_key_enc: str` — **Fernet-encrypted** (see §3.5), `decrypt_str`’d inside `llm.py` and the adapters in `ai/providers/`.
 - `ai_api_kind: str` — `openai_compatible`, `anthropic` or `gemini`; it selects the adapter (`ai.orchestrator._get_provider`).
 - `ai_api_base: str` — a blank value, or a default of another API family, becomes the default of the selected family (`API_DEFAULTS`, `resolve_endpoint` in `ai/providers/base.py`).
@@ -157,20 +158,22 @@ Settings keys:
 
 ```python
 _local_lock = threading.Lock()          # one generation at a time
-_local_cache: tuple = ()                # (path, gpu_layers, llama_instance) | ()
+_local_cache: tuple = ()                # (path, gpu_layers, context, llama_instance) | ()
 _last_result: LocalResult | None = None # backing store for local_diagnostic()
 ```
 
 - Clears `_last_result = LocalResult(None, "")` on entry (no stale diagnostics, A2.3).
 - **GPU layers** parsing is inside `try: int(...); except (TypeError, ValueError): gpu_layers=-1`.
-- **Cache key is `(path, gpu_layers)`** — changing `gpu_layers` without an app restart forces a fresh `Llama(...)` construction; same pair returns the cached instance.
+- **Cache key is `(path, gpu_layers, context)`** — changing `gpu_layers` or the context size without an app restart forces a fresh `Llama(...)` construction (the old model is released first); the same key returns the cached instance.
 - **`llama_cpp` import is lazy inside the function** with `except Exception` (not just `ImportError`): missing Vulkan/MSVC DLLs raise `OSError` on attribute access — caught with `_runtime_missing_diagnostic()`.
 - **`_runtime_missing_diagnostic() -> str`:**
   - `getattr(sys, "frozen", False) == True` (PyInstaller installed build) -> `"The bundled llama.cpp runtime is unavailable. Reinstall Expense Tracker."`
   - Otherwise (source run) -> `LOCAL_RUNTIME_INSTALL_HINT` (exact `pip install … --extra-index-url … llama-cpp-python==0.3.34` command). Verified by `test_local_import_importerror_message_source_vs_frozen`.
-- **Constructor:** `Llama(model_path=path, n_ctx=2048, n_gpu_layers=gpu_layers, verbose=False)`.
-- **Vulkan failure fallback:** If construction raises and `gpu_layers != 0`, retries once with `n_gpu_layers=0` (CPU), stores `_last_result = LocalResult(None, "Vulkan initialization failed; using CPU fallback. Original error: {e}")` and caches `(path, 0, model)`. If CPU also fails (or `gpu_layers==0` originally), returns `LocalResult(None, "Could not load this GGUF model: {e}")`.
+- **Constructor:** `Llama(model_path=path, n_ctx=context, n_gpu_layers=gpu_layers, verbose=False)`.
+- **Vulkan failure fallback:** If construction raises and `gpu_layers != 0`, retries once with `n_gpu_layers=0` (CPU), stores `_last_result = LocalResult(None, "Vulkan initialization failed; using CPU fallback. Original error: {e}")` and caches `(path, 0, context, model)`. If CPU also fails (or `gpu_layers==0` originally), returns `LocalResult(None, "Could not load this GGUF model: {e}")`.
 - Thread-safe via `with _local_lock:` in `_local_chat`.
+- **JSON calls** (`GenerationRequest.wants_json`): temperature 0 and the grammar of `ai.prompts.planner_grammar` (tool names, argument names and value types; any order, nothing required, so that the model does not have to invent a value). An answer that reaches `max_tokens` can still be cut off. Prose keeps temperature 0.7.
+- **Too long:** when prompt + answer do not fit, nothing is sent and the result has `too_long=True` and a message. Ask first leaves out the chat history, then answers from the results that it has, then shows the message. `python -m qa.eval_local_model model.gguf` asks a real model the 100 evaluation questions.
 
 ### 3.4 Diagnostics
 

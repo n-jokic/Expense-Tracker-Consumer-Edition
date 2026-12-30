@@ -50,7 +50,7 @@ const needsModel: AskResponse = {
 
 const aiNone: AiSettingsView = {
   ai_provider: 'none', ai_api_kind: null, ai_api_base: null, ai_api_model: null,
-  ai_local_model: null, ai_local_gpu_layers: null,
+  ai_local_model: null, ai_local_gpu_layers: null, ai_local_context: null,
   revision: 'ai-rev', api_key_set: false, ai_local_runtime_ready: null,
   ai_local_runtime_diagnostic: null,
 };
