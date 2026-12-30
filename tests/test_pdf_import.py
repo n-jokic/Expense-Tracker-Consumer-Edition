@@ -411,6 +411,59 @@ def test_parse_text_lines_number_in_description(line, amount, description):
         (pytest.approx(amount), description)]
 
 
+# --- NJO-148: a tagged foreign amount or an amount on the next line -----------
+
+@pytest.mark.parametrize("line, amount", [
+    ("AMAZON 10,00 EUR 1.172,50 97.649,60", 1172.50),
+    ("AMAZON 10,00EUR 1.172,50 97.649,60", 1172.50),
+    ("AMAZON 10,00 EUR \u22121.172,50 97.649,60", -1172.50),
+    ("AMAZON 10,00 EUR 1.172,50- 97.649,60", -1172.50),
+    ("AMAZON 10,00 EUR (1.172,50) 97.649,60", -1172.50),
+    ("AMAZON 1.200,00 0,00 97.649,60", 1200.00),
+    ("AMAZON -1.200,00 -5,00 97.649,60", -1200.00),
+])
+def test_text_statement_uses_local_amount_without_taking_credit_fee_or_balance(line, amount):
+    rows = parse_text_lines("01.12.2026 " + line)
+    assert [(row["amount"], row["description"]) for row in rows] == [(amount, "AMAZON")]
+
+
+def test_currency_tag_with_only_an_amount_and_balance_keeps_first_amount():
+    rows = parse_text_lines("01.12.2026 AMAZON 10,00 EUR 97.649,60")
+    assert [row["amount"] for row in rows] == [10.00]
+
+
+@pytest.mark.parametrize("text, amount, description", [
+    ("LIDL 0183\n-2.350,40", -2350.40, "LIDL 0183"),
+    ("LIDL 0183\nPage 2 of 5\n-2.350,40", -2350.40, "LIDL 0183"),
+    ("LIDL\n-20.00 980.00", -20.00, "LIDL"),
+    ("LIDL\n0183 -20.00", -20.00, "LIDL"),
+    ("LIDL\n20.00 \u20ac", 20.00, "LIDL"),
+    ("LIDL\n\u20ac 20.00", 20.00, "LIDL"),
+    ("LIDL\n| -20,00", -20.00, "LIDL"),
+    ("LIDL\n|-20,00", -20.00, "LIDL"),
+    ("LIDL 0183\n|-20,00", -20.00, "LIDL 0183"),
+    ("LIDL\n-20,00|", -20.00, "LIDL"),
+    ("LIDL\n-20,00 DR", -20.00, "LIDL"),
+    ("LIDL\n20,00 CR", 20.00, "LIDL"),
+    ("NETFLIX 1200\nCard reference 1234\n-20.00", -20.00, "NETFLIX 1200"),
+    ("LIDL\n- 20,00", -20.00, "LIDL"),
+    ("LIDL\n2\n1200", 1200.00, "LIDL"),
+    ("NETFLIX 1200\n-20.00", -20.00, "NETFLIX 1200"),
+    ("NETFLIX 1200\n980", 1200.00, "NETFLIX"),
+    ("NETFLIX 1200", 1200.00, "NETFLIX"),
+])
+def test_text_statement_prefers_formatted_wrapped_amount_to_dated_integer(text, amount, description):
+    rows = parse_text_lines("01.12.2026 " + text)
+    assert [(row["amount"], row["description"]) for row in rows] == [(amount, description)]
+
+
+def test_text_statement_flushes_whole_amount_before_the_next_transaction():
+    rows = parse_text_lines("01.12.2026 NETFLIX 1200\n02.12.2026 LIDL -20.00")
+    assert [(row["amount"], row["description"]) for row in rows] == [
+        (1200.00, "NETFLIX"), (-20.00, "LIDL"),
+    ]
+
+
 # --- NJO-147: a space as thousands separator in a text line -------------------
 
 def _amounts(*lines):
