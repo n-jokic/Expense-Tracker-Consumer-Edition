@@ -1117,9 +1117,10 @@ def _price_changes(prices: list[float]):
 
     k is a change when the step at k and |new - old| are above the limit, the
     latest payment is still on the same side of old by more than the limit,
-    and neither p[k-1] nor p[k] is one odd payment: |p[k-2] - new| and
-    |p[k+1] - old| are above the limit. With a fixed price one payment is
-    enough. A bill that varies needs 6 payments, 3 of them before k.
+    and neither p[k-1] nor p[k] is one odd payment: |p[k-2] - new|,
+    |p[k+1] - old| and |p[k+1] - p[k-1]| are above the limit. With a fixed
+    price one payment is enough. A bill that varies needs 6 payments, 3 of
+    them before k.
     """
     n = len(prices)
     steps = [abs(after - before) for before, after in zip(prices, prices[1:])]
@@ -1136,7 +1137,8 @@ def _price_changes(prices: list[float]):
         rise = 1 if new > old else -1
         if (min(steps[k - 1], rise * (new - old), rise * (prices[-1] - old)) > limit
                 and (k < 2 or abs(prices[k - 2] - new) > limit)
-                and (k + 1 == n or abs(prices[k + 1] - old) > limit)):
+                and (k + 1 == n or min(abs(prices[k + 1] - old),
+                                       abs(prices[k + 1] - prices[k - 1])) > limit)):
             yield k, old, new
 
 

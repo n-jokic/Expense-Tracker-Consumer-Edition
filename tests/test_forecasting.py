@@ -285,6 +285,8 @@ def _payments(amounts, currency="EUR", rates=None):
     ([8, 10, 13, 13, 13], 10, 13, 2),
     ([10, 13, 13], 10, 13, 1),                                # one payment at the old price
     ([10, 10, 10, 25, 12], 10, 12, 4),
+    ([10, 10, 10, 20, 15, 20, 20, 20], 10, 20, 3),            # one odd payment after the change
+    ([13, 13, 13, 10, 11, 10, 10], 13, 10, 3),
     ([10] * 5 + [13] * 12, 10, 13, 5),                        # the first of the last 12 payments
     ([50, 52, 48, 51, 49, 80, 78, 82], 49, 80, 5),            # a bill that varies, on a new level
 ])
