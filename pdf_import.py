@@ -38,6 +38,13 @@ _AMOUNT_RE = re.compile(
 _SPACE_THOUSANDS_RE = re.compile(
     r"(?<!\S)([-+\u2212\u2013(€$£]*)([1-9]\d{0,2}(?:\s\d{3})+([.,])\d{1,2})(?![\d.,])"
 )
+# The same in a table cell, which holds one number, so "2" cannot be a shop number.
+# Whole numbers must be on one line: "100" above "200" is two numbers. The first
+# part is the space in "- 20,00", which would lose the minus.
+_CELL_SPACE_THOUSANDS_RE = re.compile(
+    r"^[-+]\s+(?=\d)|"
+    r"(?<![\d.,])[1-9]\d{0,2}(?:(?:\s\d{3})+[.,]\d{1,2}|(?:[^\S\r\n]\d{3})+)(?![\d.,])"
+)
 # "2.350,40", "2,350.40" and "2350,40": thousands written without a space.
 _OTHER_THOUSANDS_RE = re.compile(
     r"(?<![\d.,])(?:\d{1,3}(?:[.,]\d{3})+|\d{4,})[.,]\d{1,2}(?![\d.,])"
@@ -201,8 +208,9 @@ def _parse_amount_token(tok: str) -> float | None:
     """Parse one amount token to a float, or None.
 
     Accepts integers ("1200"), Serbian thousands ("1.200"), decimal forms
-    ("1.234,56" / "1,234.56"), parenthesised negatives ("(45.00)") and
-    currency symbols. Dates are recognised and never parsed as amounts.
+    ("1.234,56" / "1,234.56"), a space for thousands ("1 234,56"),
+    parenthesised negatives ("(45.00)") and currency symbols. Dates are recognised
+    and never parsed as amounts.
     """
     if tok is None:
         return None
@@ -231,6 +239,7 @@ def _parse_amount_token(tok: str) -> float | None:
     # year part matches the number pattern.
     if _DATE_ISO_RE.fullmatch(s):
         return None
+    s = _CELL_SPACE_THOUSANDS_RE.sub(lambda m: "".join(m[0].split()), s)
     m = _AMOUNT_RE.search(s)
     if not m:
         return None
@@ -253,7 +262,10 @@ def _is_pure_amount_cell(cell: str) -> bool:
     Strips both currency symbols (€/$/...) and currency codes (EUR/RSD/...) on
     either end so headerless amounts like "1.234,56 EUR" or "RSD 1.234,56"
     are recognised (previously returned 0 rows). Per-value thousands heuristic
-    is handled by _parse_amount_core, not here."""
+    is handled by _parse_amount_core, not here.
+
+    With a space for thousands, decimals or a sign in front are needed: "2 350,40"
+    is an amount, "123 456" can be a reference number."""
     s = str(cell or "").strip().replace("\u2212", "-").replace("\u00a0", " ")
     if not s:
         return False
@@ -273,6 +285,8 @@ def _is_pure_amount_cell(cell: str) -> bool:
         return False
     if _parse_date_token(s) is not None:
         return False
+    if re.search(r"^[-+]|[.,]\d{1,2}$", s):
+        s = _CELL_SPACE_THOUSANDS_RE.sub(lambda m: "".join(m[0].split()), s)
     return bool(_AMOUNT_RE.fullmatch(s))
 
 

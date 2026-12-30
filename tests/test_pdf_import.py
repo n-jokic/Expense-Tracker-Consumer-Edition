@@ -505,3 +505,62 @@ def test_space_thousands_shown_on_another_page(monkeypatch):
     monkeypatch.setattr("pdf_import.pdfplumber.open", lambda _: Pdf())
     df = extract_transactions_from_pdf(b"")
     assert df["amount"].tolist() == [pytest.approx(2350.40), pytest.approx(-1200.0)]
+
+
+# --- NJO-149: a space as thousands separator in a table cell ------------------
+
+@pytest.mark.parametrize("space", [" ", "\u00a0", "\u202f"])
+@pytest.mark.parametrize("header", [True, False])
+@pytest.mark.parametrize("cell, amount", [
+    ("-2 350,40", -2350.40),
+    ("\u22122 350,40", -2350.40),
+    ("- 2 350,40", -2350.40),
+    ("- 20,00", -20.0),
+    ("(2 350,40)", -2350.40),
+    ("2 350,40-", -2350.40),
+    ("2 350,40", 2350.40),
+    ("2 350.40", 2350.40),
+    ("2 350,40 RSD", 2350.40),
+    ("\u20ac 123 350,40", 123350.40),
+    ("-2 350", -2350.0),
+])
+def test_table_cell_space_thousands(cell, amount, header, space):
+    rows = [["01.12.2026", "MAXI 123", cell.replace(" ", space)]]
+    if header:
+        rows.insert(0, ["Datum", "Opis", "Iznos"])
+    assert [(r["amount"], r["description"]) for r in parse_table_rows(rows)] == [
+        (pytest.approx(amount), "MAXI 123")]
+
+
+def test_table_balance_with_space_thousands_is_not_the_amount():
+    rows = [
+        ["01.12.2026", "LIDL", "-2 350,40", "97 649,60"],
+        ["02.12.2026", "IDEA", "-1 200,00", "96 449,60"],
+        ["03.12.2026", "MAXI", "-20,00", "96 429,60"],
+    ]
+    expected = [(pytest.approx(a), d) for a, d in
+                [(-2350.40, "LIDL"), (-1200.0, "IDEA"), (-20.0, "MAXI")]]
+    for table in (rows, [["Datum", "Opis", "Iznos", "Stanje"]] + rows):
+        assert [(r["amount"], r["description"]) for r in parse_table_rows(table)] == expected
+
+
+def test_table_debit_and_credit_with_space_thousands():
+    rows = [
+        ["Datum", "Opis", "Duguje", "Potra\u017euje", "Saldo"],
+        ["01.12.2026", "RENT", "45 000,00", "", "52 649,60"],
+        ["02.12.2026", "SALARY", "", "120 000", "172 649,60"],
+    ]
+    assert [r["amount"] for r in parse_table_rows(rows)] == pytest.approx([-45000.0, 120000.0])
+
+
+def test_headerless_reference_number_with_a_space_is_not_the_amount():
+    rows = [["01.12.2026", "123 456", "-2 350,40"]]
+    assert [(r["amount"], r["description"]) for r in parse_table_rows(rows)] == [
+        (pytest.approx(-2350.40), "123 456")]
+
+
+def test_table_cell_with_a_line_break():
+    rows = [["Datum", "Opis", "Iznos"], ["01.12.2026", "LIDL", "-2\n350,40"],
+            ["02.12.2026", "IDEA", "100\n200"]]
+    # "100" above "200" is two numbers: the first one is taken, as before.
+    assert [r["amount"] for r in parse_table_rows(rows)] == pytest.approx([-2350.40, 100.0])
