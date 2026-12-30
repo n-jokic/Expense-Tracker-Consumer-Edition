@@ -753,3 +753,27 @@ def test_payment_words_inside_generic_headers_preserve_column_roles(
             ["02.03.2026", "Plata", "90.000,00"]]
     assert [(r["description"], r["amount"]) for r in parse_table_rows(rows)] == [
         ("Lidl 1234", -2350.0), ("Plata", 90000.0)]
+
+
+@pytest.mark.parametrize("side_headers, side_values, expected", [
+    pytest.param(("Potražuje", "Duguje"), ("0,00", "20,00"), [-20.0], id="debit"),
+    pytest.param(("Duguje", "Potražuje"), ("0,00", "500,00"), [500.0], id="credit"),
+    pytest.param(("Duguje", "Potražuje"), ("0,00", "0,00"), [], id="only-zero"),
+])
+def test_table_zero_placeholder_does_not_hide_the_transaction(side_headers, side_values, expected):
+    rows = [["Datum", "Opis", *side_headers, "Stanje"],
+            ["01.12.2026", "LIDL", *side_values, "1.200,00"]]
+    assert [r["amount"] for r in parse_table_rows(rows)] == expected
+
+
+@pytest.mark.parametrize("header, cells", [
+    pytest.param([], ["Info", "0", "20981"], id="headerless-reference"),
+    pytest.param(["Date", "Description", "Amount", "Original amount"],
+                 ["Info", "0,00", "57,30"], id="secondary-amount"),
+    pytest.param(["Date", "Description", "Debit", "Credit", "Original amount"],
+                 ["Info", "0,00", "0,00", "57,30"], id="both-sides-zero"),
+])
+def test_table_zero_does_not_promote_an_unrelated_column(header, cells):
+    rows = [header] if header else []
+    rows.append(["01.12.2026", *cells])
+    assert parse_table_rows(rows) == []

@@ -682,6 +682,15 @@ def _parse_table_rows(rows) -> list[tuple[dict, bool]]:
         # The balance column (if any) is already excluded, so the first remaining
         # amount is the transaction amount — avoids "last amount wins".
         amount_col = next(col for col in amount_cols if col in amounts)
+        role = roles.get(amount_col)
+        if amounts[amount_col] == 0 and role in ("debit", "credit"):
+            # Only an explicit opposite side can replace a zero placeholder.
+            opposite_role = "credit" if role == "debit" else "debit"
+            amount_col = next(
+                (col for col in amount_cols
+                 if roles.get(col) == opposite_role and amounts.get(col, 0) != 0),
+                amount_col,
+            )
         amount = amounts[amount_col]
         if amount == 0 or abs(amount) > 1_000_000:
             continue
