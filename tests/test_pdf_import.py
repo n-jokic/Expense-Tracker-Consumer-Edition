@@ -409,3 +409,99 @@ def test_parse_text_lines_number_in_description(line, amount, description):
     rows = parse_text_lines("01.12.2026 " + line)
     assert [(r["amount"], r["description"]) for r in rows] == [
         (pytest.approx(amount), description)]
+
+
+# --- NJO-147: a space as thousands separator in a text line -------------------
+
+def _amounts(*lines):
+    rows = parse_text_lines("\n".join(lines))
+    return [(r["amount"], r["description"]) for r in rows]
+
+
+@pytest.mark.parametrize("space", [" ", "\u00a0", "\u202f"])
+@pytest.mark.parametrize("line, amount, description", [
+    ("LIDL 2 350,40 97 649,60", 2350.40, "LIDL"),
+    ("LIDL -2 350,40 97 649,60", -2350.40, "LIDL"),
+    ("LIDL -2 350,40", -2350.40, "LIDL"),
+    ("LIDL \u22122 350,40", -2350.40, "LIDL"),
+    ("LIDL (2 350,40) 97 649,60", -2350.40, "LIDL"),
+    ("LIDL 2 350.40 97 649.60", 2350.40, "LIDL"),
+    ("LIDL 2 350,40 RSD 97 649,60 RSD", 2350.40, "LIDL RSD RSD"),
+    ("LIDL 45 2 350,40 97 649,60", 2350.40, "LIDL 45"),
+    ("LIDL 0183 350,40 97 649,60", 350.40, "LIDL 0183"),
+    ("LIDL 012 350,40 97 649,60", 350.40, "LIDL 012"),
+])
+def test_text_line_space_thousands(line, amount, description, space):
+    assert _amounts("01.12.2026 " + line.replace(" ", space)) == [
+        (pytest.approx(amount), description)]
+
+
+@pytest.mark.parametrize("other", [
+    "02.12.2026 IDEA -20,00 97 649,60",
+    "02.12.2026 IDEA -1 200,00",
+    "Novo stanje: 97 649,60",
+])
+def test_text_line_space_thousands_shown_by_another_line(other):
+    assert _amounts("01.12.2026 LIDL 2 350,40", other)[0] == (
+        pytest.approx(2350.40), "LIDL")
+
+
+@pytest.mark.parametrize("other", [
+    "02.12.2026 IDEA 20,00 97.649,60",
+    "02.12.2026 IDEA 20,00 97649,60",
+    # The statement gives no sign: the number in front stays a shop number.
+    "02.12.2026 IDEA 20,00",
+    # One sign for each notation is no clear reason either.
+    "02.12.2026 IDEA -1 200,00\n03.12.2026 IDEA 1.200,00",
+    # A short date is not an amount in front of a balance.
+    "02.12.26 123 350.40",
+])
+def test_text_line_shop_number_stays_out_of_the_amount(other):
+    assert _amounts("01.12.2026 MAXI 123 350,40", other)[0] == (
+        pytest.approx(350.40), "MAXI 123")
+
+
+def test_text_line_dot_thousands_with_comma_decimal_amounts_in_english_notation():
+    assert _amounts("01.12.2026 MAXI 123 350.40 97,649.60") == [
+        (pytest.approx(350.40), "MAXI 123")]
+
+
+@pytest.mark.parametrize("newest_first", [False, True])
+def test_text_line_balances_tell_a_shop_number_from_thousands(newest_first):
+    lines = [
+        "01.12.2026 IDEA 50,00 97 649,60",
+        "02.12.2026 MAXI 123 350,40 97 299,20",     # 97 649,60 - 350,40
+        "03.12.2026 RENT 12 350,40 84 948,80",      # 97 299,20 - 12 350,40
+    ]
+    expected = [(50.0, "IDEA"), (350.40, "MAXI 123"), (12350.40, "RENT")]
+    if newest_first:
+        lines.reverse()
+        expected.reverse()
+    assert _amounts(*lines) == [(pytest.approx(a), d) for a, d in expected]
+
+
+def test_space_thousands_shown_on_another_page(monkeypatch):
+    texts = ["01.12.2026 LIDL 2 350,40", "02.12.2026 IDEA -1 200,00"]
+
+    class Page:
+        def __init__(self, text):
+            self.text = text
+
+        def extract_tables(self, settings=None):
+            return []
+
+        def extract_text(self):
+            return self.text
+
+    class Pdf:
+        pages = [Page(t) for t in texts]
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+    monkeypatch.setattr("pdf_import.pdfplumber.open", lambda _: Pdf())
+    df = extract_transactions_from_pdf(b"")
+    assert df["amount"].tolist() == [pytest.approx(2350.40), pytest.approx(-1200.0)]
