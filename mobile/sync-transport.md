@@ -126,8 +126,9 @@ Status: **normative** for the phone client and the desktop API.
    response sends the row again, because the phone already shows its own version. Only
    the version of the PC can be kept. The phone stores the owner (`managed_by`), makes
    these fields read-only, and asks for everything once after the update, as in 13.
-23. Since NJO-123 the response that reports a conflict always holds the PC's row of that
-   entry, also when the row did not change after `since`. An edit can wait while the
+23. Since NJO-123 the response that reports a conflict also holds the PC's row of that
+   entry when the row did not change after `since`. A row that changes again during the
+   sync comes with the next one, as usual. An edit can wait while the
    cursor passes the PC change of its entry: it is after the first 500, or it was made
    during that sync. The phone then shows its own version on top of the PC's. When the
    edit becomes a conflict, the phone gets the PC's version back, so "Keep PC" leaves
