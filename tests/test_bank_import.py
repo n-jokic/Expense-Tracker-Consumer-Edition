@@ -531,3 +531,64 @@ def test_file_with_only_a_balance_is_rejected(balance):
 def test_single_debit_column_keeps_its_values():
     out = _read("Datum;Opis;Isplata;Stanje\n01.12.2026;Shop;12,50;500,00\n")
     assert out["amount"].tolist() == [12.5]
+
+
+# ── NJO-145: a dot for thousands when no amount has decimals ──────────────────
+
+@pytest.mark.parametrize("text, amounts", [
+    ("Datum;Opis;Iznos\n01.12.2026;A;-2.350\n", [-2350.0]),
+    ("Datum;Opis;Isplata;Uplata\n01.12.2026;A;2.350;\n02.12.2026;B;;90.000\n",
+     [-2350.0, 90000.0]),
+    ("Datum;Opis;Iznos;Stanje\n01.12.2026;A;-2.350;97.649,60\n", [-2350.0]),
+    ("Datum,Opis,Iznos\n01.12.2026,A,-2.350\n", [-2350.0]),
+    ("Datum\tOpis\tIznos\n01.12.2026\tA\t-2.350\n", [-2350.0]),
+])
+def test_dot_thousands_without_decimals(text, amounts):
+    assert _read(text)["amount"].tolist() == amounts
+
+
+@pytest.mark.parametrize("amount, value", [
+    ("12.50", 12.5), ("-10", -10.0), ("1,234.56", 1234.56), ("1.234,56", 1234.56),
+    ("12.5", 12.5), ("0.125", 0.125), ("1234.567", 1234.567), ("1.234.567", 1234567.0),
+])
+def test_clear_amounts_are_read_as_written(amount, value):
+    out = _read(f"Date;Description;Amount\n2026-12-01;A;{amount}\n")
+    assert out["amount"].tolist() == [value]
+
+
+@pytest.mark.parametrize("other, value", [
+    ("-12.50", -12.345), ("-1,234.56", -12.345), ("-1234.500", -12.345),
+    ("-12,50", -12345.0), ("-1.234,56", -12345.0), ("-1.234.567", -12345.0),
+    ("-10", -12345.0),
+])
+def test_other_amounts_decide_what_three_digits_after_a_dot_mean(other, value):
+    out = _read(f"Date;Description;Amount\n2026-12-01;A;-12.345\n2026-12-02;B;{other}\n")
+    assert out["amount"].iloc[0] == value
+
+
+@pytest.mark.parametrize("text", [
+    "Date;Description;Amount\n2026-12-01;A;-12.345\n2026-12-02;B;-12.50\n2026-12-03;C;-12,50\n",
+    "Date;Description;Amount;Balance\n2026-12-01;A;-12.345;500.00\n",
+    "Date;Description;Amount;Balance\n2026-12-01;A;-12.345;500,00\n2026-12-02;B;-12.50;487,50\n",
+])
+def test_unclear_thousands_are_rejected(text):
+    with pytest.raises(ImportFileInvalid, match="-12.345 is not clear"):
+        _read(text)
+
+
+@pytest.mark.parametrize("header, row", [
+    ("Started Date,Description,Amount,Currency", "2026-12-01,A,{},EUR"),
+    ("Date,Payee,Amount (EUR)", "2026-12-01,A,{}"),
+    ("Date,Description,Source amount (after fees),Source currency", "2026-12-01,A,{},EUR"),
+])
+def test_known_banks_use_a_dot_for_decimals(header, row):
+    for amount, value in (("-12.50", -12.5), ("-10", -10.0), ("-12.345", -12.345)):
+        assert _read(f"{header}\n{row.format(amount)}\n")["amount"].tolist() == [value]
+
+
+def test_empty_cells_stay_empty_and_numbers_in_text_stay_as_written():
+    out = _read("Date;Description;Amount;Currency\n2026-12-01;;-1.50;\n"
+                ";No date;-2.50;EUR\n2026-12-03;No amount;;EUR\n2026-12-04;0042;-3.50;usd\n")
+    assert out["description"].tolist() == ["", "0042"]
+    assert out["currency"].tolist() == ["", "USD"]
+    assert out["amount"].tolist() == [-1.5, -3.5]

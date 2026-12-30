@@ -45,7 +45,7 @@ savings flows, market-price fetching.
 
 Handles four notations in one path:
 
-1. **Per-value pure dot-thousands** (Serbian `1.234`): each token examined independently — pure 3-digit dot groups → dots stripped (no column-wide all-or-nothing check that misparsed mixed `1.200`/`1.50`).
+1. **Pure dot-thousands** (Serbian `1.234`): pure 3-digit dot groups → dots stripped, unless `dot_decimal` is set. `_dot_is_decimal` sets it per file (NJO-145): `12.345` is 12.345 when another amount can only have a dot for decimals (`12.50`, `1,234.56`, `0.125`), or in a Revolut, N26 or Wise file without a comma for decimals; it is 12,345 when the file has a comma for decimals or no sign of either. A file with signs of both, or with a dot for decimals only in the balance, raises `ImportFileInvalid`. `_read_csv_dataframe` reads every cell as text, so that pandas cannot turn `2.350` into 2.35 first.
 2. **Both separators**: last separator is the decimal (`1.234,56` → EU, `1,234.56` → US) per token.
 3. **Single comma**: `12,50` → `12.50` per token, but `1,234` (pure 3-digit comma groups) → 1234. A leading sign is kept.
 4. **Fallback**: `pd.to_numeric` on raw, filled by per-value `conv`.
