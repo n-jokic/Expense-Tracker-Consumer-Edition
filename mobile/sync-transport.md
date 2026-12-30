@@ -134,6 +134,11 @@ Status: **normative** for the phone client and the desktop API.
    edit becomes a conflict, the phone gets the PC's version back, so "Keep PC" leaves
    both the same. `updated_at` does not change, so another phone notices nothing. A
    conflict that an older PC version recorded does not send the row again.
+24. Since NJO-160 "Keep mine" calculates the EUR value of a sent amount like an edit
+   without a conflict: an amount that came without a currency is in the currency that the
+   entry has on the PC, with the latest rate, or for an expense the rate of its day.
+   Before, such an amount counted as euros, except for expenses. An edit on the phone
+   always sends an amount with its currency.
 
 ## Unknown fields
 

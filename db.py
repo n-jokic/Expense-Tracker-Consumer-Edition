@@ -5185,18 +5185,12 @@ def resolve_sync_conflict_atomic(user_id, conflict_id, choice, session=None):
                 target = (s.query(_SYNC_MODELS[existing.table_name])
                           .filter_by(id=record_id, user_id=user_id).first())
                 if target is not None:  # raises, so that the conflict stays open
-                    from domain.money import find_rate
                     sync_core.check_managed_entry(
                         s, existing.table_name, target, clean)
-                    # The device value can leave out the currency of the
-                    # record. One without a rate raises, never converts 1:1.
-                    currency = getattr(target, "envelope_currency" if
-                                       existing.table_name == "trips"
-                                       else "currency", None)
-                    if (existing.table_name == "expenses"
-                            or find_rate(currency, rates) is None):
-                        sync_core._recompute_derived_eur(
-                            existing.table_name, clean, rates, existing=target)
+                    # The device value can leave out the currency or the day
+                    # of the record, and validate_fields does not know them.
+                    sync_core._recompute_derived_eur(
+                        existing.table_name, clean, rates, existing=target)
                 try:
                     applied = _apply_record_fields_in_session(
                         s, user_id, existing.table_name, record_id, clean)
