@@ -26,6 +26,8 @@ function totalsText(totals: ImportParseResponse['incoming_totals']): string {
 
 const CONFLICT_HINT = 'The operation may have already succeeded — check the Activity list before retrying.';
 
+const PDF_AMOUNT_LIMIT = 1_000_000;
+
 function errorMessage(reason: unknown, fallback: string): string {
   const message = reason instanceof Error ? reason.message : fallback;
   if ((reason as { status?: number }).status === 409) return `${message} ${CONFLICT_HINT}`;
@@ -68,6 +70,10 @@ export function ImportPage({ client, live, csrfToken }: {
   const incomplete = includedRows.some((row) => row.date < '1900' || !Number(row.amount));
   const currencies = Object.keys(bootstrap.rates).sort();
   const latestRateRows = rows.filter((row) => row.row.latest_rate).length;
+  const aboveAmountLimit = preview?.counts.above_amount_limit ?? 0;
+  const exceedsPdfAmountLimit = (row: ImportRowState) =>
+    preview?.format === 'pdf' && Number(row.amount) > PDF_AMOUNT_LIMIT;
+  const hasOversizedEdit = includedRows.some(exceedsPdfAmountLimit);
 
   function categoryOptions(current: string): string[] {
     const categories = bootstrap?.taxonomy.categories ?? [];
@@ -125,7 +131,7 @@ export function ImportPage({ client, live, csrfToken }: {
 
   async function applyStatement(event: FormEvent) {
     event.preventDefault();
-    if (!csrfToken || includedRows.length === 0) return;
+    if (!csrfToken || includedRows.length === 0 || hasOversizedEdit) return;
     setApplying(true);
     setError(null);
     const scope = 'import-apply';
@@ -216,11 +222,18 @@ export function ImportPage({ client, live, csrfToken }: {
               : `${preview.counts.unreadable} rows of the file are not in this list, because their`
             } date or amount could not be read. Check the file and add missing expenses by hand.`} />
           )}
+          {aboveAmountLimit > 0 && (
+            <ErrorState message={(
+              aboveAmountLimit === 1 ? '1 row was' : `${aboveAmountLimit} rows were`
+            ) + ' left out because the amount limit is 1,000,000 in the statement currency.'} />
+          )}
           {preview.unknown_currencies.length > 0 && (
             <ErrorState message={`Unknown currency: ${preview.unknown_currencies.join(', ')}. Those rows have no euro value yet — check them before importing.`} />
           )}
           {rows.length === 0 ? (
-            <EmptyState message="This file has no expenses to import. If these payments are expenses, change Invert amounts and parse the file again." />
+            <EmptyState message={preview.counts.incoming > 0
+              ? 'This file has no expenses to import. If these payments are expenses, change Invert amounts and parse the file again.'
+              : 'This file has no expenses to import.'} />
           ) : (<>
           <div className="table-scroll">
             <table aria-label="Import preview" className="import-table">
@@ -284,6 +297,7 @@ export function ImportPage({ client, live, csrfToken }: {
                     </td>
                     <td>
                       <input type="number" step="0.01" aria-label={`Amount for row ${index + 1}`} value={row.amount}
+                             max={preview.format === 'pdf' ? PDF_AMOUNT_LIMIT : undefined}
                              onChange={(event) => setRow(index, { amount: event.target.value })} />
                       <select aria-label={`Currency for row ${index + 1}`} value={row.currency}
                               onChange={(event) => setRow(index, { currency: event.target.value })}>
@@ -292,7 +306,9 @@ export function ImportPage({ client, live, csrfToken }: {
                     </td>
                     <td>{edited ? 'on import' : row.row.amount_eur === null ? '—' : `€${row.row.amount_eur.toFixed(2)}`}</td>
                     <td>
-                      {edited && <span className="muted">Checked again on import</span>}
+                      {exceedsPdfAmountLimit(row)
+                        ? <span>Amount exceeds the 1,000,000 limit.</span>
+                        : edited && <span className="muted">Checked again on import</span>}
                       {!edited && row.row.latest_rate && <span className="muted">Latest exchange rate</span>}
                       {!edited && row.row.duplicate && <span className="duplicate-badge">Duplicate</span>}
                       {!edited && row.row.issues.length > 0 && (
@@ -308,7 +324,7 @@ export function ImportPage({ client, live, csrfToken }: {
             </table>
           </div>
           <form className="inline-form" aria-label="Apply import" onSubmit={applyStatement}>
-            <button type="submit" disabled={!csrfToken || applying || includedRows.length === 0 || incomplete}>
+            <button type="submit" disabled={!csrfToken || applying || includedRows.length === 0 || incomplete || hasOversizedEdit}>
               {applying ? 'Importing…' : `Import ${includedRows.length} selected row${includedRows.length === 1 ? '' : 's'}`}
             </button>
             {incomplete && <p className="muted">Every selected row needs a date (1900 or later) and an amount.</p>}

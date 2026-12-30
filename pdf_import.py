@@ -12,6 +12,7 @@ Parsing helpers are pure functions (unit-tested with mocked pdfplumber output).
 """
 
 import io
+import math
 import re
 from collections import Counter
 from datetime import datetime
@@ -19,6 +20,8 @@ from typing import NamedTuple
 
 import pandas as pd
 import pdfplumber
+
+from domain.money import MAX_AMOUNT
 
 # --- Date patterns -----------------------------------------------------------
 # Ambiguous dd.mm.yyyy / mm.dd.yyyy / dd-mm-yyyy (day-first by default;
@@ -630,7 +633,7 @@ def parse_text_lines(text: str, join_spaces: bool = True) -> list[dict]:
                 if (amount_only and formatted) or (pending_fallback is None and amount_like):
                     # The first monetary value wins over the trailing balance.
                     amount = money[1][1] if marker is not None else (money or amts)[0][1]
-                    if not (amount == 0 or abs(amount) > 1_000_000):
+                    if amount and math.isfinite(amount):
                         out.append({**pending_tx, "amount": amount})
                     pending_tx = None
                     pending_fallback = None
@@ -663,7 +666,7 @@ def parse_text_lines(text: str, join_spaces: bool = True) -> list[dict]:
 
         # Without a tagged original amount, take the first monetary value.
         amount = money[1][1] if marker is not None else (money or amts)[0][1]
-        if amount == 0 or abs(amount) > 1_000_000:
+        if not amount or not math.isfinite(amount):
             continue
         if money:
             used = {t for t, _ in money}
@@ -764,13 +767,38 @@ def _parse_table_rows(rows) -> list[_TableTransaction]:
                 amount_col,
             )
         amount = amounts[amount_col]
-        if amount == 0 or abs(amount) > 1_000_000:
+        if not amount or not math.isfinite(amount):
             continue
         desc = " ".join(desc_parts).strip() or "Bank transaction"
         transaction = {"date": d, "description": desc, "amount": amount, "currency": "EUR"}
         out.append(_TableTransaction(transaction, roles.get(amount_col) == "credit",
                                      cells[amount_col]))
     return out
+
+
+def _add_oversized_table_rows(rows, table_rows):
+    """Keep table-only rows an alternate extraction of the same page missed."""
+    if not table_rows:
+        return rows
+
+    def key(row):
+        # Spaces, memo lines and debit headers can change text or signs between
+        # strategies. Count occurrences so equal payments are kept separately.
+        return row.data["date"], abs(row.data["amount"])
+
+    matches = {}
+    for index in reversed(range(len(rows))):
+        matches.setdefault(key(rows[index]), []).append(index)
+    for row in table_rows:
+        indexes = matches.get(key(row))
+        if indexes:
+            index = indexes.pop()
+            # Preserve a credit label whichever layout identified it.
+            if row.is_credit or not rows[index].is_credit:
+                rows[index] = row
+        else:
+            rows.append(row)
+    return rows
 
 
 def _extract_tables(page, settings):
@@ -896,7 +924,7 @@ def extract_transactions_from_pdf(pdf_bytes: bytes) -> pd.DataFrame:
     Its credit_rows attribute contains the indices of transactions read from
     an explicit credit column.
     """
-    pages = []  # for each page its table rows, or its text when it has none
+    pages = []  # table rows and, when needed, fallback text for each page
     try:
         pdf = pdfplumber.open(io.BytesIO(pdf_bytes))
     except Exception as e:
@@ -905,31 +933,37 @@ def extract_transactions_from_pdf(pdf_bytes: bytes) -> pd.DataFrame:
         return pd.DataFrame(columns=["date", "description", "amount", "currency"])
     with pdf:
         for page in pdf.pages:
-            rows = []
+            oversized_rows = []
             for settings in _TABLE_SETTINGS:
                 tables = _extract_tables(page, settings)
                 if settings["vertical_strategy"] == "text" and tables:
                     rows = _borderless_transactions(page, tables, settings)
                 else:
                     rows = [row for table in tables for row in _parse_table_rows(table)]
-                if rows:
+                if any(abs(row.data["amount"]) <= MAX_AMOUNT for row in rows):
+                    pages.append((_add_oversized_table_rows(rows, oversized_rows), None))
                     break
-            if rows:
-                pages.append(rows)
+                # Keep the first oversized-only result while trying the remaining
+                # layout and text for valid rows from the same page.
+                if rows and not oversized_rows:
+                    oversized_rows = rows
             else:
                 try:
                     text = page.extract_text() or ""
                 except Exception:
                     text = ""
-                pages.append(text)
-    texts = iter(_join_space_thousands([p for p in pages if isinstance(p, str)]))
+                pages.append((oversized_rows, text))
+    texts = iter(_join_space_thousands([text for _, text in pages if text is not None]))
     all_rows = []
     credit_rows = []
-    for page in pages:
-        if isinstance(page, str):
-            all_rows.extend(parse_text_lines(next(texts), join_spaces=False))
-            continue
-        for row in page:
+    for rows, text in pages:
+        if text is not None:
+            text_rows = [
+                _TableTransaction(row, False, "")
+                for row in parse_text_lines(next(texts), join_spaces=False)
+            ]
+            rows = _add_oversized_table_rows(text_rows, rows)
+        for row in rows:
             if row.is_credit:
                 credit_rows.append(len(all_rows))
             all_rows.append(row.data)

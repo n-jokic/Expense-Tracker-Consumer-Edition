@@ -205,17 +205,25 @@ def test_parse_table_rows_headerless_balance_heuristic():
     assert out[0]["description"] == "LIDL"
 
 
-def test_parse_table_rows_filters_zero_and_huge_amounts():
+def test_parse_table_rows_filters_zero_and_keeps_large_amounts_for_validation():
     rows = [
         ["01.02.2025", "ZERO", "0.00"],
         ["02.02.2025", "HUGE", "2000000.00"],
         ["03.02.2025", "OK", "-50.00"],
     ]
     out = parse_table_rows(rows)
-    assert [r["amount"] for r in out] == pytest.approx([-50.0])
+    assert [r["amount"] for r in out] == pytest.approx([2000000.0, -50.0])
 
 
 # --- Text fallback -----------------------------------------------------------
+
+@pytest.mark.parametrize("amount", ["-1.234.567,89", "-1234567,89", "-1 234 567,89"])
+@pytest.mark.parametrize("separator", [" ", "\n"])
+def test_parse_text_lines_keeps_large_amounts_for_validation(amount, separator):
+    rows = parse_text_lines(f"01.12.2026 FLAT{separator}{amount}\n02.12.2026 SHOP -20,00")
+    assert [r["amount"] for r in rows] == pytest.approx([-1234567.89, -20.0])
+    assert [r["description"] for r in rows] == ["FLAT", "SHOP"]
+
 
 def test_parse_text_lines_trailing_balance_uses_first_amount():
     rows = parse_text_lines("01.02.2025 LIDL -20.00 980.00")
