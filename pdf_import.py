@@ -541,19 +541,62 @@ def _last_number(line: str) -> float | None:
     return _parse_amount_token(numbers[-1]) if numbers else None
 
 
+def _is_untagged_amount(token):
+    return (_is_pure_amount_cell(token)
+            and not _CURRENCY_CODES_RE.search(token)
+            and not any(char in _CURRENCY_SYMBOLS for char in token))
+
+
+def _foreign_amount_marker(tokens, money):
+    """Locate a tagged original amount before the local amount and balance."""
+    if len(money) != 3:
+        return None
+    original, local, balance = (token for token, _ in money)
+    if not (_is_untagged_amount(local) and _is_untagged_amount(balance)):
+        return None
+
+    index = tokens.index(original)
+    following = tokens[index + 1:]
+    if _CURRENCY_CODES_RE.fullmatch(original[-3:]) and following[:2] == [local, balance]:
+        return index
+    if (len(following) >= 3 and _CURRENCY_CODES_RE.fullmatch(following[0])
+            and following[1:3] == [local, balance]):
+        return index + 1
+    return None
+
+
+def _is_standalone_currency(token):
+    return bool(_CURRENCY_CODES_RE.fullmatch(token)) or not token.strip(_CURRENCY_SYMBOLS)
+
+
+def _is_wrapped_amount_line(tokens):
+    """Recognize an amount-only continuation, optionally with a currency code."""
+    return all(
+        _is_pure_amount_cell(token)
+        or _is_standalone_currency(token)
+        or (_CURRENCY_CODES_RE.fullmatch(token[-3:]) and _is_pure_amount_cell(token[:-3]))
+        for token in tokens
+    )
+
+
+def _text_description(text):
+    return re.sub(r"\s{2,}", " ", text).strip(" -–—|")
+
+
 def parse_text_lines(text: str, join_spaces: bool = True) -> list[dict]:
     """Extract transactions from plain text lines (date ... description ... amount).
 
-    Transactions whose amount wraps onto its own line (date+description on one
-    line, bare amount on the next) are joined back together.
+    A formatted amount on its own line takes precedence over a plain number
+    on the dated line. Otherwise the dated number remains a fallback.
 
-    ``join_spaces=False``: the caller has already used _join_space_thousands on
-    all pages of the statement.
+    With join_spaces=False the caller has already joined space-grouped amounts
+    across the statement.
     """
     if join_spaces:
         text = _join_space_thousands([text or ""])[0]
     out = []
-    pending_tx = None   # dated line still waiting for its amount fragment
+    pending_tx = None
+    pending_fallback = None
     for raw in (text or "").splitlines():
         s = raw.strip()
         if not s:
@@ -563,58 +606,78 @@ def parse_text_lines(text: str, join_spaces: bool = True) -> list[dict]:
         s2 = s
         for rx in _DATE_RES:
             s2 = rx.sub(" ", s2)
-        amts = [(t, a) for t in s2.split() if (a := _parse_amount_token(t)) is not None]
         if d is None:
-            # Noise lines (summary/balance/page furniture) are never
-            # continuations: skip them without clearing the pending
-            # transaction. A page footer like 'Page 2 of 5' between a dated
-            # line and its amount fragment must NOT orphan that transaction.
-            # The pending tx clears only when a NEW dated line begins (below).
+            s2 = s2.replace("|", " ").replace("\u2502", " ")
+            s2 = re.sub(r"(?<!\S)([-+\u2212\u2013\u2014])\s+(?=\d)", r"\1", s2)
+        tokens = s2.split()
+        amts = [(t, a) for t in tokens if (a := _parse_amount_token(t)) is not None]
+        money = _money_tokens(amts)
+        marker = _foreign_amount_marker(tokens, money)
+        if d is None:
+            # Keep pending transactions across page furniture such as 'Page 2 of 5'.
             if _is_noise(s):
                 continue
-            if any(_is_real_amount_token(t) for t, _ in amts):
-                # Bare amount fragment: complete the previous dated line if one
-                # is waiting (transaction split across lines). Only tokens that
-                # look like real amounts (decimal separator or 3+ digits) may
-                # complete a pending tx, so a page number '2' does not win.
-                if pending_tx is not None:
-                    amount = amts[-1][1]
+            amount_like = any(_is_real_amount_token(t) for t, _ in amts)
+            if pending_tx is not None and amts:
+                amount_only = _is_wrapped_amount_line(tokens)
+                formatted = bool(money) or any(
+                    _number_style(t) == 2 or _is_standalone_currency(t)
+                    for t in tokens
+                )
+                # Require stronger evidence to displace a dated amount. When
+                # there is no dated amount, keep accepting existing amount
+                # continuations with labels such as CR or DR.
+                if (amount_only and formatted) or (pending_fallback is None and amount_like):
+                    # The first monetary value wins over the trailing balance.
+                    amount = money[1][1] if marker is not None else (money or amts)[0][1]
                     if not (amount == 0 or abs(amount) > 1_000_000):
                         out.append({**pending_tx, "amount": amount})
                     pending_tx = None
+                    pending_fallback = None
+                if amount_only or amount_like:
+                    continue
+            if amount_like:
                 continue
-            # Wrapped description continuation of the previous transaction.
-            if out:
-                cont = re.sub(r"\s{2,}", " ", s).strip(" -–—|")
-                if cont:
-                    out[-1]["description"] += " " + cont
+            # Wrapped description continuation of the current transaction.
+            cont = _text_description(s)
+            if cont and pending_tx is not None:
+                pending_tx["description"] += " " + cont
+                if pending_fallback is not None:
+                    pending_fallback["description"] += " " + cont
+            elif cont and out:
+                out[-1]["description"] += " " + cont
             continue
-        # Has a date.
-        if not amts:
-            # Maybe the amount wraps onto the next line.
-            desc = _AMOUNT_RE.sub("", s2).strip()
-            desc = re.sub(r"\s{2,}", " ", desc).strip(" -–—|")
-            if not desc:
-                desc = "Bank transaction"
-            pending_tx = {"date": d, "description": desc}
-            continue
+
+        if pending_fallback is not None:
+            out.append(pending_fallback)
         pending_tx = None
-        money = _money_tokens(amts)
-        # Trailing balance heuristic: with 2+ amounts the last is the running
-        # balance, so the transaction amount is the FIRST amount.
-        amount = (money or amts)[0][1]
+        pending_fallback = None
+        if not money:
+            pending_tx = {
+                "date": d,
+                "description": _text_description(s2) or "Bank transaction",
+                "currency": "EUR",
+            }
+            if not amts:
+                continue
+
+        # Without a tagged original amount, take the first monetary value.
+        amount = money[1][1] if marker is not None else (money or amts)[0][1]
         if amount == 0 or abs(amount) > 1_000_000:
             continue
         if money:
-            # Other numbers, such as a shop number, stay in the description.
             used = {t for t, _ in money}
-            desc = " ".join(t for t in s2.split() if t not in used)
+            desc = " ".join(t for i, t in enumerate(tokens) if t not in used and i != marker)
         else:
             desc = _AMOUNT_RE.sub("", s2).strip()
-        desc = re.sub(r"\s{2,}", " ", desc).strip(" -–—|")
-        if not desc:
-            desc = "Bank transaction"
-        out.append({"date": d, "description": desc, "amount": amount, "currency": "EUR"})
+        row = {"date": d, "description": _text_description(desc) or "Bank transaction",
+               "amount": amount, "currency": "EUR"}
+        if money:
+            out.append(row)
+        else:
+            pending_fallback = row
+    if pending_fallback is not None:
+        out.append(pending_fallback)
     return out
 
 
