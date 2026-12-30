@@ -284,7 +284,22 @@ def test_price_changes_are_named_and_a_stable_price_is_not_one(user):
     assert "No price change above 1% in 1 regular payment," in _answer(user, "Subscription price increases")
     _regular(user, "Netflix", [10.0, 10.0, 10.0, 13.0, 13.0, 13.0])
     answer = _answer(user, "Subscription price increases")
-    assert "Netflix from €10.00 to €13.00" in answer and "Gym" not in answer
+    since = date.today() - timedelta(days=60)
+    assert f"Netflix from €10.00 to €13.00 since {since}" in answer and "Gym" not in answer
+
+
+def test_a_price_change_in_the_last_payment_is_named_but_not_a_bill_that_varies(user):
+    _regular(user, "Power company", [52.0, 48.0, 61.0, 55.0, 47.0, 66.0], "Housing & Utilities")
+    _regular(user, "Netflix", [10.0] * 5 + [13.0])
+    for index in range(6):  # the same price in dollars, at a different rate each month
+        amount = 10.0 if index else 12.0
+        db.add_expense(user, {"date": date.today() - timedelta(days=30 * index), "description": "Github",
+                              "amount": amount, "currency": "USD",
+                              "amount_eur": amount * (0.8 + index / 20), "category": "Entertainment"})
+    answer = _answer(user, "Subscription price increases")
+    assert f"Netflix from €10.00 to €13.00 since {date.today()}" in answer
+    assert f"Github from 10.00 USD to 12.00 USD since {date.today()}" in answer
+    assert "Power" not in answer and "last 12 payments" in answer
 
 
 def test_unusual_expenses_are_listed(user):

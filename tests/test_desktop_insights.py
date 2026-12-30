@@ -860,9 +860,9 @@ def test_insights_subscriptions_detected_with_cadence_and_amount_stats(users):
         "months_seen": 4,
         "avg_gap_days": 30.0,                     # (31 + 28 + 31) / 3
         "cadence": "monthly",
-        "amount_change_pct": 50.0,                # 10 -> 15 medians
+        "amount_change_pct": 100.0,               # the last payment
         "price_change_narrative":
-            "Spotify Premium appears to have increased from €10.00 to €15.00.",
+            "Spotify Premium appears to have increased from €10.00 to €20.00 since 2026-04-05.",
         "last_date": "2026-04-05",
     }
 
@@ -901,7 +901,7 @@ def test_insights_subscriptions_mixed_rows_never_serialize_nan_narrative(users):
     assert by_name["GymPass"]["price_change_narrative"] is None
     assert by_name["GymPass"]["amount_change_pct"] == 0.0
     assert by_name["Spotify Premium"]["price_change_narrative"] == (
-        "Spotify Premium appears to have increased from €10.00 to €15.00.")
+        "Spotify Premium appears to have increased from €10.00 to €20.00 since 2026-04-05.")
 
 
 def test_insights_subscriptions_most_recent_first_and_capped_by_limit(users):

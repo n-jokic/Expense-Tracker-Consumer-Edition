@@ -270,14 +270,16 @@ def _deterministic_answer(tool: str, result: dict) -> str:
         # The records hold every regular payment, also those with the same price.
         changed = []
         for row in rows:
-            old, new = float(row.get("old_median") or 0), float(row.get("new_median") or 0)
-            if abs(new - old) > 0.01 * old:
-                changed.append(f"{row['description']} from €{old:.2f} to €{new:.2f}")
-        compared = "comparing the typical price of the older and the newer half of the payments"
+            if row["price_changed_on"]:
+                old, new = (f"€{row[key]:.2f}" if row["price_currency"] == "EUR"
+                            else f"{row[key]:.2f} {row['price_currency']}"
+                            for key in ("old_median", "new_median"))
+                changed.append(f"{row['description']} from {old} to {new} since {row['price_changed_on'][:10]}")
+        varies = "A bill that varies is named only when it changes much more than usual."
         if not changed:
-            return (f"No price change above 1% in {len(rows)} regular "
-                    f"payment{'' if len(rows) == 1 else 's'}, {compared} [{calc}].")
-        return f"Price changes, {compared} [{calc}]: {'; '.join(changed)}."
+            return (f"No price change above 1% in {len(rows)} regular payment{'' if len(rows) == 1 else 's'}, "
+                    f"looking at the last 12 payments of each [{calc}]. {varies}")
+        return f"Price changes in the last 12 payments of each [{calc}]: {'; '.join(changed)}. {varies}"
     if tool == "budget_runway":
         total, left, days = result["total_budget_eur"], result["remaining_eur"], result["days_remaining"]
         if total <= 0:

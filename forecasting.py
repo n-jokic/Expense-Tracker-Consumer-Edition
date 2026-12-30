@@ -17,6 +17,7 @@ import math
 import threading
 from dataclasses import dataclass
 from functools import lru_cache
+from statistics import median
 import pandas as pd
 
 MIN_HISTORY_MONTHS = 6
@@ -1095,15 +1096,50 @@ def _classify_gap(days: float) -> str | None:
     return None
 
 
+# Price change of a regular payment (NJO-128)
+PRICE_WINDOW = 12            # only the last payments count
+PRICE_TOLERANCE = 0.01       # a smaller change is the same price
+PRICE_USUAL_STEPS = 5        # a bill that varies must change by more than 5 usual steps ...
+PRICE_VARIABLE_MIN = 6       # ... and needs this many payments to know its usual step
+
+
+def _last_price_change(prices: list[float]) -> tuple[int, float, float] | None:
+    """The last lasting change in prices p[0..n-1], oldest first, or None.
+
+    Returns (k, old, new), where p[k] is the first payment with the new price:
+        old = median of the 3 payments before k, new = median(p[k:])
+        u   = median of the steps |p[i] - p[i-1]| except the one at k (usual step)
+        limit = max(1% of old, 5 u)
+    k is a change when the step at k and |new - old| are both above the limit,
+    and the latest payment is still at the new price: |p[-1] - new| <= limit.
+    A fixed price has u = 0, so one payment is enough. When u is above 1% of
+    old, the bill varies, and fewer than 6 payments prove nothing.
+    """
+    steps = [abs(after - before) for before, after in zip(prices, prices[1:])]
+    for k in range(len(prices) - 1, 1, -1):
+        old, new = median(prices[max(k - 3, 0):k]), median(prices[k:])
+        usual = median(steps[:k - 1] + steps[k:])
+        if usual > PRICE_TOLERANCE * old and len(prices) < PRICE_VARIABLE_MIN:
+            continue
+        limit = max(PRICE_TOLERANCE * old, PRICE_USUAL_STEPS * usual)
+        if steps[k - 1] > limit and abs(new - old) > limit and abs(prices[-1] - new) <= limit:
+            return k, old, new
+    return None
+
+
 def detect_subscriptions(expenses_df: pd.DataFrame, min_months: int = 3) -> pd.DataFrame:
     """Find recurring merchant charges with cadence detection (M6).
 
     Groups on merchant_key (domain/merchant normalized), examines transaction
-    gaps for weekly/monthly/quarterly/annual cadence, allows amount drift,
-    and detects median amount changes.
+    gaps for weekly/monthly/quarterly/annual cadence, and finds the last price
+    change (_last_price_change) in the last PRICE_WINDOW payments. Prices are
+    compared in the currency of these payments, or in euros when they have more
+    than one.
 
     Returns DataFrame with description, amount_eur (median), months_seen,
-    avg_gap_days, cadence, amount_change_pct, last_date, sorted by most recent.
+    avg_gap_days, cadence, last_date, sorted by most recent. old_median and
+    new_median are in price_currency; without a change they are equal and
+    price_changed_on is None.
     """
     if expenses_df is None or expenses_df.empty:
         return pd.DataFrame()
@@ -1165,24 +1201,29 @@ def detect_subscriptions(expenses_df: pd.DataFrame, min_months: int = 3) -> pd.D
             # allow if dominant_share high but avg slightly off — still accept if 80% gaps in range
             if dominant_share < 0.8:
                 continue
-        # Amount drift: median overall, old vs new median
         amounts = grp["amount_eur"].dropna().astype(float)
         if amounts.empty:
             continue
         median_amt = float(amounts.median())
-        # split half for drift
-        half = len(amounts) // 2
-        old_median = median_amt
-        new_median = median_amt
+        # Price change in the last payments. Rows without a date or a price
+        # (a free month, a refund) say nothing about it.
+        paid = grp[grp["date"].notna() & (grp["amount_eur"] > 0)]
+        paid = paid.sort_values("date", kind="stable").tail(PRICE_WINDOW)
+        prices, price_currency = paid["amount_eur"], "EUR"
+        if {"amount", "currency"} <= set(paid.columns):
+            # In euros, a stable price in dollars moves with the exchange rate.
+            codes = paid["currency"].fillna("EUR").astype(str).str.upper().unique()
+            if len(codes) == 1 and codes[0] not in ("", "EUR") and (paid["amount"] > 0).all():
+                prices, price_currency = paid["amount"], codes[0]
+        prices = [float(price) for price in prices]
+        change = _last_price_change(prices)
+        price_changed_on = None
+        old_median = new_median = median(prices) if prices else median_amt
         amount_change_pct = 0.0
-        if half >= 2:
-            sorted_by_date = grp.sort_values("date")
-            old_median = float(sorted_by_date["amount_eur"].iloc[:half].median())
-            new_median = float(sorted_by_date["amount_eur"].iloc[half:].median())
-            if old_median > 0:
-                amount_change_pct = round((new_median - old_median) / old_median * 100, 1)
-            else:
-                amount_change_pct = 0.0
+        if change:
+            first, old_median, new_median = change
+            price_changed_on = paid["date"].iloc[first]
+            amount_change_pct = round((new_median - old_median) / old_median * 100, 1)
         # Pick representative description: most frequent original description for this merchant
         try:
             rep_desc = grp["description"].mode().iloc[0] if not grp["description"].mode().empty else grp.iloc[0]["description"]
@@ -1194,9 +1235,12 @@ def detect_subscriptions(expenses_df: pd.DataFrame, min_months: int = 3) -> pd.D
         except Exception:
             rep_cat = grp.iloc[0].get("category", "")
         narrative = None
-        if old_median > 0 and amount_change_pct >= 10:
-            narrative = (f"{rep_desc} appears to have increased from "
-                         f"€{old_median:.2f} to €{new_median:.2f}.")
+        if amount_change_pct >= 10:
+            old_text, new_text = (
+                f"€{price:.2f}" if price_currency == "EUR" else f"{price:.2f} {price_currency}"
+                for price in (old_median, new_median))
+            narrative = (f"{rep_desc} appears to have increased from {old_text} "
+                         f"to {new_text} since {price_changed_on.date()}.")
         groups.append({
             "description": rep_desc,
             "merchant_key": merchant_key,
@@ -1204,6 +1248,8 @@ def detect_subscriptions(expenses_df: pd.DataFrame, min_months: int = 3) -> pd.D
             "amount_eur": median_amt,
             "old_median": old_median,
             "new_median": new_median,
+            "price_currency": price_currency,
+            "price_changed_on": price_changed_on,
             "months_seen": len(grp),
             "avg_gap_days": round(avg_gap, 1),
             "cadence": cadence,

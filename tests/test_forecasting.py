@@ -261,6 +261,83 @@ def test_detect_subscriptions_reports_material_price_increase():
     assert "increased" in out.iloc[0]["price_change_narrative"]
 
 
+def _payments(amounts, currency="EUR", rates=None):
+    """One payment a month of one merchant; `rates` are euros for one unit of the currency."""
+    currencies = [currency] * len(amounts) if isinstance(currency, str) else currency
+    rates = rates or [1.0] * len(amounts)
+    return pd.DataFrame([
+        {"date": pd.Timestamp(2025, 1, 3) + pd.DateOffset(months=index), "category": "Entertainment",
+         "description": "Netflix", "amount": amount, "currency": code,
+         "amount_eur": round(amount * rate, 2)}
+        for index, (amount, code, rate) in enumerate(zip(amounts, currencies, rates))])
+
+
+# (payments, old price, new price, number of the first payment with the new price)
+@pytest.mark.parametrize("amounts, old, new, first", [
+    ([10, 10, 10, 10, 10, 13], 10, 13, 5),                    # the ticket: only the last payment
+    ([10, 10, 13], 10, 13, 2),                                # few payments
+    ([10, 10, 10, 13, 13, 13], 10, 13, 3),
+    ([13, 13, 13, 13, 13, 10], 13, 10, 5),                    # a decrease
+    ([8, 8, 8, 10, 10, 10, 11], 10, 11, 6),                   # an older change does not hide the last
+    ([10, 10, 10, 10, 25, 10, 10, 13], 10, 13, 7),            # nor does one odd payment
+    ([10, 10, 10, 13, 13, 13, 25, 13], 10, 13, 3),
+    ([50, 52, 48, 51, 49, 80, 78, 82], 49, 80, 5),            # a bill that varies, on a new level
+])
+def test_a_price_change_is_found_in_the_latest_payments(amounts, old, new, first):
+    frame = _payments(amounts)
+    row = detect_subscriptions(frame.sample(frac=1, random_state=1)).iloc[0]
+    assert (row["old_median"], row["new_median"]) == (old, new)
+    assert row["price_changed_on"] == frame["date"][first]
+    assert row["amount_change_pct"] == round((new - old) / old * 100, 1)
+    narrative = row["price_change_narrative"]
+    if new >= old * 1.1:
+        assert f"from €{old:.2f} to €{new:.2f} since {frame['date'][first].date()}" in narrative
+    else:
+        assert narrative is None
+
+
+@pytest.mark.parametrize("amounts", [
+    [12.99] * 8,                                              # a stable price
+    [10, 10, 10, 10, 10, 10.05],                              # below 1%
+    [10, 10, 10, 25, 10],                                     # one odd payment, then as before
+    [52, 48, 61, 55, 47, 58, 66],                             # a bill that varies each month
+    [52, 48, 61, 70],                                         # the same with few payments
+    [10, 13, 13],                                             # one payment is not yet an old price
+    [10] * 5 + [13] * 12,                                     # a year ago
+])
+def test_no_price_change_is_reported_for(amounts):
+    row = detect_subscriptions(_payments(amounts)).iloc[0]
+    assert row["price_changed_on"] is None and row["price_change_narrative"] is None
+    assert row["amount_change_pct"] == 0 and row["old_median"] == row["new_median"]
+
+
+def test_price_changes_are_compared_in_the_currency_of_the_payments():
+    rates = [0.80, 0.84, 0.92, 0.95, 0.99, 1.10]
+    stable = detect_subscriptions(_payments([10.0] * 6, "USD", rates)).iloc[0]
+    assert stable["price_changed_on"] is None and stable["new_median"] == 10
+    # In euros this increase is hidden: 9.90 and then 9.88.
+    raised = detect_subscriptions(_payments([10.0] * 5 + [13.0], "usd", rates[:5] + [0.76])).iloc[0]
+    assert (raised["old_median"], raised["new_median"], raised["price_currency"]) == (10, 13, "USD")
+    assert "from 10.00 USD to 13.00 USD since 2025-06-03" in raised["price_change_narrative"]
+
+
+def test_payments_in_two_currencies_are_compared_in_euros():
+    frame = _payments([10.0] * 5 + [9.0], ["USD"] * 5 + ["EUR"], [0.9] * 5 + [1.0])
+    same = detect_subscriptions(frame).iloc[0]
+    assert same["price_changed_on"] is None and same["price_currency"] == "EUR"
+    frame.loc[5, ["amount", "amount_eur"]] = 12.0
+    raised = detect_subscriptions(frame).iloc[0]
+    assert (raised["old_median"], raised["new_median"], raised["price_currency"]) == (9, 12, "EUR")
+
+
+def test_a_free_month_or_a_missing_date_is_not_a_price():
+    frame = _payments([10, 10, 10, 0, 10, 10, 0])
+    frame = pd.concat([frame, frame.tail(1).assign(date=pd.NaT, amount=99.0, amount_eur=99.0)])
+    assert detect_subscriptions(frame).iloc[0]["price_changed_on"] is None
+    free = detect_subscriptions(_payments([0, 0, 0])).iloc[0]
+    assert free["price_changed_on"] is None and free["amount_change_pct"] == 0
+
+
 def test_detect_subscriptions_ignores_irregular():
     rows = [
         {"date": pd.Timestamp(2025, 1, 3), "category": "X", "description": "one-off", "amount_eur": 10.0},

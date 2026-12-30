@@ -37,7 +37,7 @@ const data: InsightsResponse = {
       description: 'Spotify Premium', category: 'Fun', amount_eur: 12.5,
       months_seen: 4, avg_gap_days: 30, cadence: 'monthly',
       amount_change_pct: 50,
-      price_change_narrative: 'Spotify Premium appears to have increased from €10.00 to €15.00.',
+      price_change_narrative: 'Spotify Premium appears to have increased from €10.00 to €15.00 since 2026-04-05.',
       last_date: '2026-04-05',
     },
   ],
@@ -202,7 +202,7 @@ describe('InsightsPage', () => {
     render(<InsightsPage client={client} live csrfToken="csrf" />);
     expect(await screen.findByText('Spotify Premium')).toBeInTheDocument();
     expect(screen.getByText(/monthly · 4 months · every ~30 days/)).toBeInTheDocument();
-    expect(screen.getByText('Spotify Premium appears to have increased from €10.00 to €15.00.')).toBeInTheDocument();
+    expect(screen.getByText('Spotify Premium appears to have increased from €10.00 to €15.00 since 2026-04-05.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Add Spotify Premium to recurring bills' }));
     expect(await screen.findByText('Template saved.')).toBeInTheDocument();
     expect(createRecurring).toHaveBeenCalledWith(expect.objectContaining({
