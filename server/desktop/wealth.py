@@ -19,6 +19,7 @@ from fastapi import APIRouter, Depends, Query
 from pydantic import BaseModel, ConfigDict, Field
 
 import db
+from domain.money import find_rate, get_rates
 from services import finance_queries as finance
 from .contracts import ErrorResponse
 
@@ -43,6 +44,7 @@ class HoldingItem(BaseModel):
     # as finance_queries.get_portfolio_metrics — the legacy portfolio table's
     # Value column (Gain = value_eur - cost_eur is client-side).
     value_eur: float
+    no_rate: bool  # no exchange rate for the currency: value_eur is the cost
 
 
 class WealthResponse(BaseModel):
@@ -74,15 +76,12 @@ def _date(value: Any) -> Date | None:
 
 def _holding_value_eur(row: Any, rates: dict[str, float]) -> float:
     """quantity * last_price-in-EUR — the legacy portfolio Value column."""
-    currency = str(row.get("currency") or "EUR")
     price = _number(row.get("last_price"))
-    if price <= 0:  # no price yet: the cost, as in finance.portfolio_metrics
+    rate = find_rate(row.get("currency"), rates)
+    # No price yet, or no rate: the cost, as in finance.portfolio_metrics
+    if price <= 0 or rate is None:
         return _number(row.get("cost_eur"))
-    price_eur = price
-    if currency != "EUR":
-        rate = rates.get(currency, 1.0) or 1.0
-        price_eur = price / rate
-    return _number(row.get("quantity")) * price_eur
+    return _number(row.get("quantity")) * (price / rate)
 
 
 def register_wealth_routes(api, current_user: Callable[..., dict[str, Any]]) -> None:
@@ -97,9 +96,8 @@ def register_wealth_routes(api, current_user: Callable[..., dict[str, Any]]) -> 
         net_worth = finance.get_net_worth(uid)
         holdings = db.get_holdings(uid)
         # Same conversion as finance_queries.get_portfolio_metrics (643-663):
-        # utils.get_rates over the user's settings, last_price / rate for
+        # get_rates over the user's settings, last_price / rate for
         # non-EUR rows with a live price.
-        from utils import get_rates  # keep near call site to limit import coupling
         rates = get_rates(db.get_settings(uid))
         holding_rows = [] if holdings is None or holdings.empty else [
             HoldingItem(
@@ -112,6 +110,7 @@ def register_wealth_routes(api, current_user: Callable[..., dict[str, Any]]) -> 
                 last_price=_number(row.get("last_price")),
                 last_price_date=_date(row.get("last_price_date")),
                 value_eur=_holding_value_eur(row, rates),
+                no_rate=find_rate(row.get("currency"), rates) is None,
             )
             for _, row in holdings.head(limit).iterrows()
         ]

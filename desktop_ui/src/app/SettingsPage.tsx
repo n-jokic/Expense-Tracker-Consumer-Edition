@@ -441,7 +441,9 @@ export function SettingsPage({ client, live, onAccountDeleted = () => {} }: { cl
         </details>
         <p className="muted">{settings.rates_updated_at
           ? `Rates last updated from the live API: ${settings.rates_updated_at}`
-          : 'Rates never fetched from the live API — using built-in defaults.'}</p>
+          : 'Rates never fetched from the live API'}
+          {settings.default_rates.length === options.length - 1 ? ' — using built-in defaults.'
+            : settings.default_rates.length > 0 && `. Built-in default rates are in use for ${settings.default_rates.join(', ')}.`}</p>
         </div>
         {formError && <p role="alert" aria-label={formError}>{formError}</p>}
         {savedMessage && <p role="status" aria-label={savedMessage}>{savedMessage}</p>}

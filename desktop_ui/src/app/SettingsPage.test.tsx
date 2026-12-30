@@ -39,7 +39,7 @@ const settingsData: SettingsView = {
   travel_budget: 300, travel_categories: null, salary_day: 27,
   bill_reminder_days: 3, agent_confirm_threshold_eur: 50,
   rates: { EUR: 1, USD: 1.08, RSD: 117 },
-  rates_updated_at: null, revision: 'rev-1',
+  rates_updated_at: null, default_rates: ['USD', 'RSD'], revision: 'rev-1',
 };
 
 // Pinned GET /ml/models shape (Wave 8-A, legacy tab_ml as data): one group
@@ -168,6 +168,19 @@ describe('SettingsPage', () => {
     expect(screen.getByLabelText('1 EUR = ? USD')).toHaveValue(1.08);
     expect(screen.getByLabelText('1 EUR = ? RSD')).toHaveValue(117);
     expect(screen.getByRole('button', { name: 'Save settings' })).toBeDisabled();
+  });
+
+  it.each([
+    [null, ['USD', 'RSD'], 'Rates never fetched from the live API — using built-in defaults.'],
+    [null, ['USD'], 'Rates never fetched from the live API. Built-in default rates are in use for USD.'],
+    ['2026-09-05T12:00:00', ['RSD'],
+      'Rates last updated from the live API: 2026-09-05T12:00:00. Built-in default rates are in use for RSD.'],
+    ['2026-09-05T12:00:00', [], 'Rates last updated from the live API: 2026-09-05T12:00:00'],
+  ])('says how old the rates are (%s) and which are built in (%s)', async (updated, defaults, text) => {
+    render(<SettingsPage client={baseClient({
+      settings: vi.fn().mockResolvedValue({ ...settingsData, rates_updated_at: updated, default_rates: defaults }),
+    })} live />);
+    expect(await screen.findByText(text)).toBeInTheDocument();
   });
 
   it('saves ONLY the changed fields through the pinned PATCH body', async () => {

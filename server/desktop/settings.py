@@ -96,6 +96,8 @@ class SettingsResponse(BaseModel):
     # 1 EUR = X) — what the legacy currency form seeds its editor from.
     rates: dict[str, float] = Field(default_factory=dict)
     rates_updated_at: datetime | None = None
+    # The currencies whose effective rate is the built-in one.
+    default_rates: list[str]
     revision: str
 
 

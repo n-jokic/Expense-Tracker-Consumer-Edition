@@ -70,6 +70,7 @@ class PortfolioHolding(BaseModel):
     last_price: float
     last_price_date: _iso_date | None
     value_eur: float
+    no_rate: bool  # no exchange rate for the currency: value_eur is the cost
     basis_rate: float
     lots: list[Lot]
     revision: str

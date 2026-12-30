@@ -300,10 +300,20 @@ def settings_view(user_id: int) -> dict:
     """Read model for GET /settings: the strict allowlist projection plus the
     caller's display name and effective rates. Read-only, no bump."""
     import db as db_module
-    from domain.money import get_rates
+    from domain.money import DEFAULT_RATES, find_rate, get_rates
     settings = db_module.get_settings(int(user_id)) or {}
     view = {key: settings.get(key) for key in _SETTINGS_VIEW_KEYS}
     view["rates"] = get_rates(settings)
+    # The currencies that use a built-in rate. Saving the form stores every
+    # rate that it shows, so before the first download a stored rate that is
+    # equal to the built-in one is a built-in rate too.
+    stored = settings.get("currency_rates")
+    if not isinstance(stored, dict) or not settings.get("rates_updated_at"):
+        stored = {}
+    view["default_rates"] = [
+        code for code, rate in DEFAULT_RATES.items()
+        if code != "EUR" and view["rates"][code] == rate
+        and find_rate(code, stored) is None]
     with db_module.get_session() as session:
         row = (session.query(db_module.User)
                .filter(db_module.User.id == int(user_id)).first())

@@ -188,11 +188,11 @@ export function toEur(
   currency: string,
   rates: Record<string, unknown>,
 ): number {
-  if (currency === "EUR") return pyRound(Number(amount), 4);
-  const raw = Object.prototype.hasOwnProperty.call(rates, currency)
-    ? rates[currency]
-    : 1.0;
-  const r = validRate(raw);
+  if (!currency || currency === "EUR") return pyRound(Number(amount), 4);
+  if (!Object.prototype.hasOwnProperty.call(rates, currency)) {
+    throw new Error(`No exchange rate for ${currency}`);
+  }
+  const r = validRate(rates[currency]);
   if (r === null) throw new Error(invalidRatePrefix(currency));
   return pyRound(Number(amount) / r, 4);
 }

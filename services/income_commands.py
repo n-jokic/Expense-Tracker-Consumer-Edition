@@ -343,7 +343,7 @@ def log_income(user_id: int, *, income_type: str = "Other",
                 if card is None:
                     raise IncomeCommandError(404, "INCOME_CARD_NOT_FOUND",
                                              "Income card not found.")
-                kind, code = card.income_type or "Other", card.currency or "EUR"
+                kind, code = card.income_type or "Other", _currency(card.currency)
                 actual = amount if amount is not None else card.amount
                 day = date or _payday(today, card.due_day)
                 entry |= {
@@ -357,7 +357,7 @@ def log_income(user_id: int, *, income_type: str = "Other",
             if use_fixed_salary:
                 if kind != "Salary" or not salary_active:
                     raise _rejected("There is no active fixed salary to log.")
-                actual, code = salary, settings["salary_currency"] or "EUR"
+                actual, code = salary, _currency(settings["salary_currency"])
                 entry["date"] = _payday(today, settings["salary_day"] or 1)
             elif kind == "Hourly":
                 entry["hours"] = _amount(hours, "hours")
@@ -372,11 +372,12 @@ def log_income(user_id: int, *, income_type: str = "Other",
         entry |= {"income_type": kind, "currency": code, "actual": actual,
                   "budgeted": planned, "actual_eur": to_eur(actual, code, rates),
                   "budgeted_eur": to_eur(planned, code, rates)}
-        salary_code = settings["salary_currency"] or "EUR"
-        higher = (actual > salary + 0.005 if code == salary_code else
-                  entry["actual_eur"] > to_eur(salary, salary_code, rates) + 0.005)
         is_raise = (record_raise and card_id is None and not use_fixed_salary
-                    and kind == "Salary" and salary_active and higher)
+                    and kind == "Salary" and salary_active)
+        if is_raise:
+            salary_code = _currency(settings["salary_currency"])
+            is_raise = (actual > salary + 0.005 if code == salary_code else
+                        entry["actual_eur"] > to_eur(salary, salary_code, rates) + 0.005)
         return entry, is_raise
 
     def _execute(validated) -> IncomeOutcome:
@@ -469,11 +470,11 @@ def update_income(user_id: int, income_id: str, updates: dict, *,
                 clean["currency"] = _currency(clean["currency"])
             clean = {k: v for k, v in clean.items() if v != getattr(row, k)}
             rates = get_rates(db.get_settings(user_id, session=s))
-            code = clean.get("currency", row.currency or "EUR")
             for field in ("actual", "budgeted"):
                 if field in clean or "currency" in clean:
                     clean[f"{field}_eur"] = to_eur(
-                        clean.get(field, getattr(row, field) or 0.0), code, rates)
+                        clean.get(field, getattr(row, field) or 0.0),
+                        _currency(clean.get("currency", row.currency)), rates)
             if clean:
                 db.update_income(user_id, str(income_id), clean, session=s)
         return IncomeOutcome(revision=revision, affected_ids=(str(income_id),),

@@ -106,6 +106,7 @@ export function PortfolioSection({ client, csrfToken, onChanged }: {
     .map((holding) => ({ label: holding.symbol, value: holding.value_eur }));
   const currencies = withCurrent(Object.keys(bootstrap?.rates ?? {}).sort(), buy.currency);
   const unpriced = holdings.filter((holding) => holding.last_price <= 0).map((holding) => holding.symbol);
+  const noRate = holdings.filter((holding) => holding.no_rate).map((holding) => `${holding.symbol} (${holding.currency})`);
   const history = (
     <section>
       <h3>Value over time</h3>
@@ -147,6 +148,11 @@ export function PortfolioSection({ client, csrfToken, onChanged }: {
               {`No price yet: ${unpriced.join(', ')}. The totals use the cost. The value over time starts with the first price.`}
             </p>
           )}
+          {noRate.length > 0 && (
+            <p className="muted">
+              {`No exchange rate: ${noRate.join(', ')}. The totals use the cost. You cannot sell these holdings here.`}
+            </p>
+          )}
           <div className="charts-grid">
             <section>
               <h3>Allocation</h3>
@@ -176,10 +182,10 @@ export function PortfolioSection({ client, csrfToken, onChanged }: {
                         <td>{holding.quantity}</td>
                         <td>{holding.last_price > 0 ? `${holding.last_price} ${holding.currency}` : 'No price'}{holding.last_price_date && <small className="muted">{` · ${holding.last_price_date}`}</small>}</td>
                         <td>{fromEur(holding.cost_eur)}</td>
-                        <td>{fromEur(holding.value_eur)}{holding.last_price <= 0 && <small className="muted"> at cost</small>}</td>
+                        <td>{fromEur(holding.value_eur)}{(holding.no_rate || holding.last_price <= 0) && <small className="muted">{holding.no_rate ? ' no rate, at cost' : ' at cost'}</small>}</td>
                         <td><span>{signed(gain)}</span>{holding.cost_eur > 0 && <small className="muted">{` ${((gain / holding.cost_eur) * 100).toFixed(1)}%`}</small>}</td>
                         <td>
-                          <button type="button" disabled={busy} aria-label={`Sell ${holding.symbol}`} onClick={() => {
+                          <button type="button" disabled={busy || holding.no_rate} aria-label={`Sell ${holding.symbol}`} onClick={() => {
                             setOpen({ id: holding.id, view: 'sell' });
                             setSale({ quantity: '', price: String(holding.last_price || ''), date: todayIso(), tax: '0' });
                           }}>Sell</button>

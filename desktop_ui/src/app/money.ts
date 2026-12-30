@@ -51,5 +51,6 @@ export function fromEur(amountEur: number): string {
  * as it is when it is already in the display currency. */
 export function fromRecord(amountEur: number, amount: number, currency: string): string {
   if (currency === display.currency) return format(amount, currency);
-  return `${fromEur(amountEur)} (${amount.toFixed(2)} ${currency})`;
+  const noRate = currency in SYMBOLS ? '' : ', no rate';
+  return `${fromEur(amountEur)} (${amount.toFixed(2)} ${currency}${noRate})`;
 }

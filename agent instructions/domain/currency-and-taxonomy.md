@@ -258,7 +258,7 @@ def _valid_rate(v):
     return f
 ```
 
-A zero rate must **never** be silently interpreted as 1:1 (`test_rate_validation`). `get_rates` drops invalid stored values and falls back to defaults; `to_eur`/`to_display` **raise `ValueError`** on an invalid rate instead of converting.
+A zero rate must **never** be silently interpreted as 1:1 (`test_rate_validation`). `get_rates` drops invalid stored values and falls back to defaults; `to_eur`/`to_display` **raise `ValueError`** on an invalid or a missing rate instead of converting. A page that must still open asks `find_rate`, which returns `None` without a usable rate; never replace that `None` with 1 (NJO-143).
 
 ---
 

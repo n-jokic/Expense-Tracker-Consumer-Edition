@@ -37,7 +37,8 @@ TODAY = date.today()
 _WEALTH_FIELDS = {"as_of", "net_worth_eur", "unallocated_eur", "savings_eur", "locked_eur",
                   "portfolio_eur", "debt_eur", "holdings"}
 _HOLDING_FIELDS = {"id", "symbol", "name", "quantity", "currency",
-                   "cost_eur", "last_price", "last_price_date", "value_eur"}
+                   "cost_eur", "last_price", "last_price_date", "value_eur",
+                   "no_rate"}
 
 
 def _user(suffix: str) -> int:

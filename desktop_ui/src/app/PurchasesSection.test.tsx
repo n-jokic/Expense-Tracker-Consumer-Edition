@@ -102,6 +102,13 @@ describe('PurchasesSection', () => {
     expect(screen.getByRole('form', { name: 'Buy Laptop' })).toBeInTheDocument();
   });
 
+  it('does not offer to buy an item whose currency has no rate', async () => {
+    await open([item({ currency: 'JPY', buy_price_eur: null })]);
+    click('Buy Laptop');
+    expect(screen.getByRole('form', { name: 'Buy Laptop' })).toHaveTextContent('There is no exchange rate for JPY.');
+    expect(screen.getByRole('button', { name: 'Log expense' })).toBeDisabled();
+  });
+
   it('moves an item inside its category', async () => {
     const client = await open([item(), item({ id: 'p2', name: 'Phone' })]);
     expect(screen.getByRole('button', { name: 'Move Laptop up' })).toBeDisabled();
