@@ -8,7 +8,7 @@ from datetime import date
 from statistics import median
 
 import finance as fin
-from domain.money import MAX_SAVINGS_TARGET, to_eur
+from domain.money import MAX_SAVINGS_TARGET, find_rate, to_eur
 from services import purchase_commands
 from services.idempotency import canonical_request_hash
 from services.plan_commands import (PlanCommandError, PlanOutcome,
@@ -53,8 +53,10 @@ def list_purchases(user_id: int) -> dict:
     layout = read_layout(settings, "big_purchases")
     rank = category_rank(layout, db_module.effective_taxonomy(int(user_id))[0])
     savings = db_module.get_savings(int(user_id)).to_dict("records")
-    salary_eur = to_eur(float(settings.get("salary_amount") or 0.0),
-                        settings.get("salary_currency") or "EUR", rates)
+    salary_currency = settings.get("salary_currency") or "EUR"
+    salary_eur = (to_eur(float(settings.get("salary_amount") or 0.0),
+                         salary_currency, rates)
+                  if find_rate(salary_currency, rates) else 0.0)
     hourly_rate, rate_source = fin.derive_hourly_rate(
         db_module.get_income(int(user_id)), salary_eur)
     with db_module.get_session() as session:
@@ -71,16 +73,19 @@ def list_purchases(user_id: int) -> dict:
                     session, int(user_id), ref)
                 ref = goals.get(name, ref)
             price_eur = float(row.price_eur or 0.0)
+            currency = row.currency or "EUR"
             pending = row.status != "bought"
             items.append({
                 "id": row.id, "name": row.name or "",
                 "category": row.category or "",
                 "price": float(row.price or 0.0),
-                "currency": row.currency or "EUR",
+                "currency": currency,
                 "price_eur": round(price_eur, 2),
                 # What a purchase costs now: buying uses the current rates.
+                # None without a rate: the item cannot be bought then.
                 "buy_price_eur": round(to_eur(
-                    float(row.price or 0.0), row.currency or "EUR", rates), 2),
+                    float(row.price or 0.0), currency, rates), 2)
+                if find_rate(currency, rates) else None,
                 "usage_hours": float(row.usage_hours or 0.0),
                 "importance": int(row.importance or 3),
                 "status": row.status or "wishlist", "notes": row.notes or "",

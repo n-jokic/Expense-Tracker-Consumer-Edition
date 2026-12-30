@@ -12,6 +12,7 @@ import uuid
 from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timezone
 
+from domain.money import find_rate
 from services.idempotency import canonical_request_hash
 from services.plan_commands import (PlanCommandError, PlanOutcome,
                                     check_revision, rejected, run_plan_command,
@@ -60,15 +61,16 @@ def portfolio(user_id: int) -> dict:
         for row in rows:
             quantity = float(row.quantity or 0.0)
             price = float(row.last_price or 0.0)
-            rate = rates.get(row.currency or "EUR") or 1.0
+            rate = find_rate(row.currency, rates)
             holdings[row.id] = {
                 "id": row.id, "symbol": row.symbol or "", "name": row.name or "",
                 "quantity": quantity, "currency": row.currency or "EUR",
                 "cost_eur": float(row.cost_eur or 0.0), "last_price": price,
                 "last_price_date": (row.last_price_date.date()
                                     if row.last_price_date else None),
-                "value_eur": (quantity * price / rate if price > 0
+                "value_eur": (quantity * price / rate if price > 0 and rate
                               else float(row.cost_eur or 0.0)),
+                "no_rate": rate is None,
                 "basis_rate": _holding_fx(row), "lots": [],
                 "revision": _holding_revision(row)}
         lots = (session.query(HoldingLot)
@@ -101,10 +103,15 @@ def portfolio(user_id: int) -> dict:
                         .filter(HoldingLot.holding_id == Holding.id).exists())
                 .all())
         sold_ids = {row.id for row in sold}
+        no_rate = {row.id for row in [*rows, *sold]
+                   if find_rate(row.currency, rates) is None}
         snapshots: dict[str, dict[date, HoldingPrice]] = {}
         for snapshot in (session.query(HoldingPrice)
                          .filter(HoldingPrice.holding_id.in_(
                              [*holdings, *sold_ids]))):
+            if snapshot.holding_id in no_rate and not (
+                    (snapshot.value_eur or 0.0) > 0 and snapshot.quantity):
+                continue  # the EUR value of this day is unknown
             snapshots.setdefault(snapshot.holding_id, {})[snapshot.date] = snapshot
         days = {day for prices in snapshots.values() for day in prices}
         days |= {sold_on[id] for id in snapshots if id in sold_ids}
@@ -137,7 +144,7 @@ def portfolio(user_id: int) -> dict:
                         unit_value = float(snapshot.value_eur) / quantity
                     else:
                         unit_value = (float(snapshot.price or 0.0)
-                                      / (rates.get(row.currency or "EUR") or 1.0))
+                                      / find_rate(row.currency, rates))
                         estimated = True
                     priced_quantity = quantity
                 values[day] += quantity * unit_value
@@ -162,12 +169,15 @@ def buy(user_id: int, fields: dict, *,
         idempotency_key: str | None = None) -> PlanOutcome:
     """Record a buy. ``total`` is the full amount paid, fees included."""
     def execute(session, rates):
+        rate = find_rate(fields["currency"], rates)
+        if rate is None:
+            raise rejected(f"Currency {fields['currency']!r} is not supported.")
         result = record_portfolio_buy(
             int(user_id), symbol=fields["symbol"], name=fields["name"].strip(),
             quantity=fields["quantity"],
             price=fields["total"] / fields["quantity"],
             currency=fields["currency"],
-            fx_rate=rates.get(fields["currency"]) or 1.0,
+            fx_rate=rate,
             trade_date=fields["trade_date"], session=session)
         return (True, result.affected_ids,
                 f"{fields['symbol'].strip().upper()} buy recorded.")
@@ -237,7 +247,7 @@ def refresh_prices(user_id: int, *,
         holdings = (session.query(db_module.Holding)
                     .filter(db_module.Holding.user_id == int(user_id),
                             db_module.Holding.deleted_at.is_(None)).all())
-        updated, missing = [], []
+        updated, missing, no_rate = [], [], []
         for holding in holdings:
             price = prices.get(holding.symbol)
             if not price:
@@ -246,14 +256,20 @@ def refresh_prices(user_id: int, *,
             db_module.update_holding(int(user_id), holding.id, {
                 "last_price": price,
                 "last_price_date": datetime.now(timezone.utc)}, session=session)
+            updated.append(holding.id)
+            rate = find_rate(holding.currency, rates)
+            if rate is None:
+                no_rate.append(f"{holding.symbol} ({holding.currency})")
+                continue
             db_module.add_holding_price(
                 holding.id, price, quantity=holding.quantity or 0.0,
-                rate=rates.get(holding.currency or "EUR") or 1.0,
-                session=session)
-            updated.append(holding.id)
+                rate=rate, session=session)
         message = f"Updated {len(updated)} of {len(holdings)} prices."
         if missing:
             message += f" No price found for {', '.join(missing)}."
+        if no_rate:
+            message += (f" No exchange rate for {', '.join(no_rate)}, so the "
+                        "totals use the cost.")
         return bool(updated), tuple(updated), message
 
     return run_plan_command(

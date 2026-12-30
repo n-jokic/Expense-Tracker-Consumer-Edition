@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from domain.money import get_currency_symbol, to_display, to_display_row
+from domain.money import (find_rate, get_currency_symbol, to_display,
+                          to_display_row)
 
 
 def _fmt_number(v: float, currency: str) -> str:
@@ -13,6 +14,9 @@ def _fmt_number(v: float, currency: str) -> str:
 
 
 def fmt(eur: float, currency: str, rates: dict) -> str:
+    """An EUR amount in the display currency, or in EUR without a rate."""
+    if find_rate(currency, rates) is None:
+        currency = "EUR"
     return _fmt_number(to_display(eur, currency, rates), currency)
 
 

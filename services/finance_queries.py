@@ -35,6 +35,7 @@ from domain.money import (
     NEAR_LIMIT_THRESHOLD,
     SAVINGS_GOAL_PCT,
     SAVINGS_TARGET_PCT,
+    find_rate,
     get_rates,
     to_eur,
 )
@@ -785,9 +786,12 @@ def forecast_depth(user_id: int, salary_day: int = 10,
     # Anchor on the latest salary entry (forecast.py:41-58).
     latest_salary = None
     settings = db.get_settings(user_id) or {}
-    salary_eur = to_eur(float(settings.get("salary_amount") or 0.0),
-                        settings.get("salary_currency") or "EUR",
-                        get_rates(settings))
+    # Without a rate for the salary, the latest salary entry is used below.
+    rates = get_rates(settings)
+    salary_currency = settings.get("salary_currency") or "EUR"
+    salary_eur = (to_eur(float(settings.get("salary_amount") or 0.0),
+                         salary_currency, rates)
+                  if find_rate(salary_currency, rates) else 0.0)
     income = db.get_income(user_id)
     if income is not None and not income.empty:
         salary_rows = income
@@ -962,17 +966,12 @@ def get_portfolio_metrics(user_id: int) -> dict:
     if df.empty:
         return fin.portfolio_metrics([])
     # Need rates to convert last_price -> last_price_eur
-    # Reuse utils.get_rates on the user's settings.
-    from utils import get_rates  # keep near call site to limit import coupling
     rates = get_rates(db.get_settings(user_id))
     holdings = []
     for _, h in df.iterrows():
-        cur = str(h.get("currency") or "EUR")
-        price = float(h.get("last_price") or 0.0)
-        price_eur = price
-        if cur != "EUR" and price > 0:
-            r = rates.get(cur, 1.0) or 1.0
-            price_eur = price / r
+        rate = find_rate(h.get("currency"), rates)
+        # Without a rate the holding counts at cost, as without a price.
+        price_eur = float(h.get("last_price") or 0.0) / rate if rate else 0.0
         holdings.append({"quantity": float(h.get("quantity") or 0.0),
                          "last_price_eur": price_eur,
                          "cost_eur": float(h.get("cost_eur") or 0.0)})

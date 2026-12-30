@@ -1451,9 +1451,47 @@
       {
         "amount": 55.55,
         "currency": "XYZ",
-        "expect": 55.55,
+        "expect_error_prefix": "No exchange rate for XYZ",
         "rates": {
           "EUR": 1.0
+        }
+      },
+      {
+        "amount": 10000.0,
+        "currency": "JPY",
+        "expect_error_prefix": "No exchange rate for JPY",
+        "rates": {
+          "BAM": 1.9558,
+          "BGN": 1.9558,
+          "CHF": 0.94,
+          "CZK": 25.0,
+          "EUR": 1.0,
+          "GBP": 0.85,
+          "HRK": 7.5345,
+          "HUF": 400.0,
+          "PLN": 4.3,
+          "RON": 5.0,
+          "RSD": 117.0,
+          "USD": 1.08
+        }
+      },
+      {
+        "amount": 55.55,
+        "currency": "",
+        "expect": 55.55,
+        "rates": {
+          "BAM": 1.9558,
+          "BGN": 1.9558,
+          "CHF": 0.94,
+          "CZK": 25.0,
+          "EUR": 1.0,
+          "GBP": 0.85,
+          "HRK": 7.5345,
+          "HUF": 400.0,
+          "PLN": 4.3,
+          "RON": 5.0,
+          "RSD": 117.0,
+          "USD": 1.08
         }
       },
       {

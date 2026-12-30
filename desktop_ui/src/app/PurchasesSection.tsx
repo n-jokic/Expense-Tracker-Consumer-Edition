@@ -261,7 +261,9 @@ export function PurchasesSection({ client, csrfToken, bootstrap, onChanged }: {
           <h3>{panel.kind === 'buy' ? 'Buy' : 'Delete'} {panel.item.name}?</h3>
           {panel.kind === 'buy' ? (
             <p>
-              This logs an expense of {fromEur(panel.item.buy_price_eur)} with today&apos;s date.
+              {panel.item.buy_price_eur === null
+                ? `There is no exchange rate for ${panel.item.currency}. Edit the item and choose another currency first.`
+                : `This logs an expense of ${fromEur(panel.item.buy_price_eur)} with today's date.`}
               {panel.item.funding_summary && ` ${panel.item.funding_summary}.`}
             </p>
           ) : (
@@ -270,7 +272,7 @@ export function PurchasesSection({ client, csrfToken, bootstrap, onChanged }: {
               {panel.item.status === 'bought' && ' The expense remains, and a refund is then no longer possible.'}
             </p>
           )}
-          <button type="submit" disabled={!csrfToken || busy}>
+          <button type="submit" disabled={!csrfToken || busy || (panel.kind === 'buy' && panel.item.buy_price_eur === null)}>
             {panel.kind === 'buy' ? 'Log expense' : 'Delete item'}
           </button>
           <button type="button" onClick={() => setPanel(null)}>Cancel</button>

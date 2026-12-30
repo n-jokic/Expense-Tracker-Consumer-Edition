@@ -49,11 +49,11 @@ def test_to_display_rejects_invalid_rates():
         to_display(10, "USD", {"USD": 0.0})
 
 
-def test_missing_currency_still_defaults_to_1_to_1():
-    # Unknown currencies were always assumed 1:1 — that behavior is kept,
-    # but only for MISSING keys, never for explicitly invalid values.
-    assert to_eur(50, "XYZ", {"EUR": 1.0}) == 50.0
-    assert to_display(50, "XYZ", {"EUR": 1.0}) == 50.0
+def test_missing_rate_is_rejected_instead_of_1_to_1():
+    with pytest.raises(ValueError, match="No exchange rate for XYZ"):
+        to_eur(50, "XYZ", {"EUR": 1.0})
+    with pytest.raises(ValueError, match="No exchange rate for XYZ"):
+        to_display(50, "XYZ", {"EUR": 1.0})
 
 
 def test_sanitized_rates_convert_cleanly():

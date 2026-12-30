@@ -10,7 +10,6 @@ import pandas as pd
 
 import db
 import llm
-from domain.money import SUPPORTED_CURRENCIES
 from domain.periods import (Period, due_date_for, filter_started_templates,
                             quarter_period, unlogged_templates, year_period)
 from finance import without_term_transfers
@@ -123,7 +122,8 @@ def load_presets(user_id: int, session=None) -> list[dict]:
             "id": str(raw.get("id") or f"p{i}"),
             "label": str(raw.get("label") or f"Preset {i + 1}")[:60],
             "amount": amount,
-            "currency": raw.get("currency") if raw.get("currency") in SUPPORTED_CURRENCIES else "EUR",
+            # An unknown code stays, so that logging it is refused.
+            "currency": str(raw.get("currency") or "EUR")[:12],
             "category": category,
             "subcategory": subcategory if subcategory in categories.get(category, []) else "",
             "description": str(raw.get("description") or f"Quick {i + 1}")[:240],

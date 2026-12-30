@@ -561,7 +561,9 @@ def validate_fields(table: str, fields: dict, rates: dict | None = None,
                     errors.append(f"{k} too long")
                     continue
                 # Currency enum validation
-                if k == "currency":
+                if k == "envelope_currency" and not s.strip():
+                    clean[k] = ""  # means EUR, as for the readers
+                elif k in ("currency", "envelope_currency"):
                     cur = s.strip().upper()
                     if cur not in SUPPORTED_CURRENCIES:
                         errors.append(f"unknown currency {cur}")

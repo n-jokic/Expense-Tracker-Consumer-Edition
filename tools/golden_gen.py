@@ -81,8 +81,10 @@ def build_document() -> dict:
     add_to_eur(217.5, "USD", custom)
     add_to_eur(11730.0, "RSD", custom)
 
-    # Missing rate key falls back to 1.0 (engine contract).
+    # A missing rate raises; it is never 1.0. No currency means EUR.
     add_to_eur(55.55, "XYZ", {"EUR": 1.0})
+    add_to_eur(10000.0, "JPY", base)
+    add_to_eur(55.55, "", base)
 
     # Invalid rates raise ValueError (zero / negative / null).
     add_to_eur(10.0, "USD", {"USD": 0})

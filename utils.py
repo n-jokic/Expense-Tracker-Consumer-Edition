@@ -29,7 +29,7 @@ from domain.money import (
     NEAR_LIMIT_THRESHOLD, SAVINGS_TARGET_PCT, SAVINGS_GOAL_PCT,
     BACKUP_RETENTION_DAYS, MAX_AMOUNT, MAX_SAVINGS_TARGET,
     DEFAULT_FUN_CATEGORIES, DEFAULT_TRAVEL_CATEGORIES,
-    get_currency_symbol, get_rates, to_eur, to_display, to_display_row,
+    find_rate, get_currency_symbol, get_rates, to_eur, to_display, to_display_row,
 )
 # ── domain/periods ─────────────────────────────────────────────────────────
 from domain.periods import (
