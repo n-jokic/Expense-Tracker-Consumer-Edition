@@ -75,8 +75,10 @@ def test_portfolio_and_net_worth_use_the_cost_and_mark_the_holding(desktop):
 
 
 def test_a_holding_with_no_currency_is_in_euros(desktop):
-    _holding(desktop.user_id, currency=None, cost_total=90.0, cost_eur=90.0,
-             quantity=1.0, last_price=95.0)
+    holding = _holding(desktop.user_id, cost_total=90.0, cost_eur=90.0,
+                       quantity=1.0, last_price=95.0)
+    with db.get_session() as session:  # the model writes EUR for None
+        session.query(db.Holding).filter_by(id=holding).update({"currency": None})
     _holding(desktop.user_id, symbol="AAPL", currency="USD", quantity=1.0,
              last_price=10.8)
     for path in ("/portfolio", "/wealth"):
