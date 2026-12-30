@@ -292,6 +292,75 @@ def test_parse_pdf_via_monkeypatched_extractor(keyword_only, monkeypatch):
         db.delete_user_account(user_id2)
 
 
+
+@pytest.mark.parametrize("tables, signed_amounts, expenses, incoming", [
+    pytest.param(
+        [[["Datum", "Opis", "Isplata", "Uplata"],
+          ["01.03.2026", "Lidl", "2.350,00", ""],
+          ["02.03.2026", "Plata", "", "90.000,00"]]],
+        [-2350.0, 90000.0], [("Lidl", 2350.0)], 1, id="serbian-debit-and-credit",
+    ),
+    pytest.param(
+        [[["Date", "Description", "Debit", "Credit"],
+          ["02.03.2026", "Salary", "", "90000.00"]]],
+        [90000.0], [], 1, id="incoming-only",
+    ),
+    pytest.param(
+        [[["Datum", "Opis", "Iznos"],
+          ["01.03.2026", "Lidl", "2.350,00"],
+          ["02.03.2026", "Maxi", "1.500,00"]]],
+        [2350.0, 1500.0], [("Lidl", 2350.0), ("Maxi", 1500.0)], 0,
+        id="unsigned-expenses",
+    ),
+    pytest.param(
+        [[["Datum", "Opis", "Iznos"],
+          ["01.03.2026", "Lidl", "2.350,00"]],
+         [["Date", "Description", "Debit", "Credit"],
+          ["02.03.2026", "Salary", "", "90000.00"]]],
+        [2350.0, 90000.0], [("Lidl", 2350.0)], 1, id="mixed-page-directions",
+    ),
+])
+def test_pdf_import_preview_respects_table_direction(
+        tables, signed_amounts, expenses, incoming):
+    from pdf_import import parse_table_rows
+
+    assert [row["amount"] for table in tables
+            for row in parse_table_rows(table)] == signed_amounts
+    with pymupdf.open() as pdf:
+        for table in tables:
+            page = pdf.new_page()
+            right = 40 + 110 * len(table[0])
+            bottom = 40 + 24 * len(table)
+            for x in range(40, right + 1, 110):
+                page.draw_line((x, 40), (x, bottom))
+            for y in range(40, bottom + 1, 24):
+                page.draw_line((40, y), (right, y))
+            for row_index, row in enumerate(table):
+                for column_index, cell in enumerate(row):
+                    page.insert_text((45 + 110 * column_index, 55 + 24 * row_index), cell)
+        pdf_bytes = pdf.tobytes()
+
+    db.init_db()
+    user_id = _user("pdf_direction")
+    try:
+        with _client(user_id) as client:
+            response = client.post(
+                "/api/web/v1/activity/import/parse",
+                files={"file": ("statement.pdf", pdf_bytes, "application/pdf")},
+                data={"statement_currency": "RSD"},
+            )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["format"] == "pdf"
+        assert [(r["description"], r["amount"]) for r in body["rows"]] == expenses
+        assert body["counts"]["total"] == len(expenses)
+        assert body["counts"]["incoming"] == incoming
+        assert body["incoming_totals"] == (
+            [{"currency": "RSD", "amount": 90000.0}] if incoming else [])
+    finally:
+        db.delete_user_account(user_id)
+
+
 def test_parse_rejects_unsupported_type_and_unparseable_file(keyword_only):
     db.init_db()
     user_id = _user("parse_reject")
@@ -957,5 +1026,92 @@ def test_oversized_pdf_debit_still_distinguishes_an_incoming_payment(keyword_onl
         assert body["counts"]["above_amount_limit"] == 1
         assert body["counts"]["incoming"] == 1
         assert body["incoming_totals"] == [{"currency": "EUR", "amount": 30.0}]
+    finally:
+        db.delete_user_account(user_id)
+
+
+@pytest.mark.parametrize("fallback_layout", ["text", "borderless"])
+def test_oversized_pdf_table_fallback_preserves_credit_columns(
+        keyword_only, monkeypatch, fallback_layout):
+    import pdf_import
+
+    oversized = ["01.12.2026", "BONUS", "1.234.567,89"]
+
+    class FakePage:
+        def extract_tables(self, settings):
+            if settings["vertical_strategy"] == "lines":
+                header = "Credit" if fallback_layout == "text" else "Amount"
+                return [[["Date", "Description", header], oversized]]
+            if fallback_layout == "borderless":
+                return [[["Date", "Description", "Credit"], oversized,
+                         ["02.12.2026", "SALARY", "30,00"]]]
+            return []
+
+        def extract_text(self):
+            return "01.12.2026 BONUS +1.234.567,89\n02.12.2026 SHOP +20,00"
+
+    class FakePDF:
+        pages = [FakePage()]
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_exc):
+            return False
+
+    monkeypatch.setattr(pdf_import.pdfplumber, "open", lambda _: FakePDF())
+    parsed = pdf_import.extract_transactions_from_pdf(b"fake")
+    if fallback_layout == "text":
+        assert parsed["amount"].tolist() == pytest.approx([1234567.89, 20.0])
+        assert parsed.attrs["credit_rows"] == (0,)
+        expected_expenses, expected_incoming = [("SHOP", 20.0)], []
+    else:
+        assert parsed["amount"].tolist() == pytest.approx([1234567.89, 30.0])
+        assert parsed.attrs["credit_rows"] == (0, 1)
+        expected_expenses = []
+        expected_incoming = [{"currency": "EUR", "amount": 30.0}]
+
+    user_id = _user("pdf_oversize_credit_fallback")
+    try:
+        with _client(user_id) as client:
+            response = client.post(
+                "/api/web/v1/activity/import/parse",
+                files={"file": ("statement.pdf", b"%PDF-1.4 fake", "application/pdf")},
+            )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["counts"]["above_amount_limit"] == 1
+        assert body["counts"]["incoming"] == len(expected_incoming)
+        assert [(row["description"], row["amount"]) for row in body["rows"]] == expected_expenses
+        assert body["incoming_totals"] == expected_incoming
+    finally:
+        db.delete_user_account(user_id)
+
+
+@pytest.mark.parametrize("large_row", [
+    ("01.12.2026 FLAT 10,00 EUR -1.234.567,89 97.649,60",),
+    ("01.12.2026 FLAT 0183", "10,00 EUR -1.234.567,89 97.649,60"),
+], ids=["inline", "wrapped"])
+def test_pdf_preview_counts_oversized_local_amount_after_foreign_amount(
+        keyword_only, large_row):
+    user_id = _user("pdf_large_local_amount")
+    try:
+        with pymupdf.open() as document:
+            page = document.new_page()
+            for index, line in enumerate((*large_row, "02.12.2026 SHOP -20,00")):
+                page.insert_text((36, 50 + 20 * index), line)
+            content = document.tobytes()
+
+        with _client(user_id) as client:
+            response = client.post(
+                "/api/web/v1/activity/import/parse",
+                data={"statement_currency": "RSD"},
+                files={"file": ("statement.pdf", content, "application/pdf")},
+            )
+        assert response.status_code == 200, response.text
+        body = response.json()
+        assert body["counts"]["above_amount_limit"] == 1
+        assert body["counts"]["incoming"] == 0
+        assert [(row["description"], row["amount"]) for row in body["rows"]] == [("SHOP", 20.0)]
     finally:
         db.delete_user_account(user_id)
