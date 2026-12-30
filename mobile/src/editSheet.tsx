@@ -264,7 +264,8 @@ export function useEditSheet() {
     if (opened.currency === "EUR") return null;
     const estimated = pending.some((change) => change.id === opened.id && isEstimated(change));
     return estimated ? `Value: about ${value}, estimated by this phone. The PC calculates the final value at the sync.`
-      : `Value on the PC: ${value}. It stays the same when you change only other fields.`;
+      : editDate !== shown?.date ? `Value on the PC: ${value}. The PC can change it at the sync, because the rate of the new day can be different.`
+      : `Value on the PC: ${value}. It stays the same when you change only the category or the text.`;
   };
   const note = valueNote();
   const missingRate = newMoney && conversion.eur === null;

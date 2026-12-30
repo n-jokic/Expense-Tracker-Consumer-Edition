@@ -62,6 +62,7 @@ from domain.dashboard_definition import (
     validate_dashboard_definition,
 )
 from domain.dashboard_identity import canonical_dashboard_id, dashboard_id_matches
+from services.day_rates import rates_of_day, uses_latest_rate
 
 SYNC_MODELS = {"expenses": Expense, "income": Income, "savings": Savings,
                "savings_accounts": SavingsAccount,
@@ -397,24 +398,26 @@ def _recompute_derived_eur(table: str, clean: dict, rates: dict, existing=None) 
                     clean[k] = round(to_display(
                         to_eur(getattr(existing, k), old, rates), new, rates), 4)
         if table == "expenses":
-            # amount -> amount_eur
+            # amount -> amount_eur, with the rate of the expense's own day
+            if not {"amount", "currency", "date", "amount_eur"} & clean.keys():
+                return
             amt = clean.get("amount")
-            if amt is None and existing is not None and "amount_eur" in clean:
-                amt = getattr(existing, "amount", None)
-            cur = clean.get("currency")
-            if cur is None and existing is not None:
-                cur = getattr(existing, "currency", "EUR")
-            elif cur is None:
-                cur = "EUR"
-            # Recompute whenever base or derived or currency is being written
-            if ("amount" in clean or "currency" in clean or "amount_eur" in clean) and amt is not None:
-                clean["amount_eur"] = to_eur(float(amt), cur, rates)
-                # A repeated change must not give the same amount a new value
-                # when the rate changed meanwhile, or conflict with itself.
-                if (existing is not None and "amount" in clean and existing.amount_eur
-                        and float(amt) == existing.amount
-                        and cur == (existing.currency or "EUR")):
-                    clean["amount_eur"] = existing.amount_eur
+            if amt is None and existing is not None:
+                amt = existing.amount
+            if amt is None:
+                return
+            cur = clean.get("currency") or getattr(existing, "currency", None) or "EUR"
+            day = clean.get("date") or getattr(existing, "date", None)
+            # A repeated change must not give the same expense a new value
+            # when the rate changed meanwhile, or conflict with itself.
+            if (existing is not None and existing.amount_eur
+                    and float(amt) == existing.amount
+                    and cur == (existing.currency or "EUR")
+                    and (day == existing.date or cur == "EUR")):
+                clean["amount_eur"] = existing.amount_eur
+                return
+            clean["amount_eur"] = to_eur(
+                float(amt), cur, {**rates, **rates_of_day(day)})
         elif table == "income":
             cur = clean.get("currency")
             if cur is None and existing is not None:
@@ -1057,7 +1060,10 @@ def _apply_update(user_id, table, record_id, clean, since, extra=None):
                          **_serialize(obj)}
 
         def conflict(**result):
-            return {"conflict": json_safe({**clean, **extra}),
+            sent = {**clean, **extra}
+            if table == "expenses" and "amount" not in sent:  # calculated here for a new day or currency
+                sent.pop("amount_eur", None)
+            return {"conflict": json_safe(sent),
                     "server": json_safe(server_record), **result}
 
         # A device retries a change when the response was lost. Its cursor has
@@ -1117,6 +1123,8 @@ def _apply_update(user_id, table, record_id, clean, since, extra=None):
             return conflict()
         if table == "dashboards" and clean.get("is_default") is True:
             _demote_dashboard_defaults(s, user_id, exclude_id=obj.id)
+        if table == "expenses":
+            money_before = (obj.amount, obj.currency, obj.date)
         for k, v in clean.items():
             if k in PROTECTED or not hasattr(obj, k):
                 continue
@@ -1133,7 +1141,11 @@ def _apply_update(user_id, table, record_id, clean, since, extra=None):
             obj.updated_at = _utcnow()
         log_audit(s, user_id, "UPDATE", table, record_id,
                   {**clean, "via": "sync"})
-    return {"updated": True}
+        result = {"updated": True}
+        if (table == "expenses" and money_before != (obj.amount, obj.currency, obj.date)
+                and uses_latest_rate(obj.currency, obj.date)):
+            result["latest_rate"] = True
+    return result
 
 
 def apply_changes(user_id: int, changes: list, since=None) -> dict:
@@ -1210,6 +1222,9 @@ def apply_changes(user_id: int, changes: list, since=None) -> dict:
             entry = {"id": rid, "table": table, "status": "created"}
             if final_id != rid:
                 entry["new_id"] = final_id  # id remapped for this client
+            if table == "expenses" and clean.get("amount") is not None and uses_latest_rate(
+                    clean.get("currency") or "EUR", clean.get("date")):
+                entry["latest_rate"] = True  # no rate of that day
             applied.append(entry)
         elif "conflict" in res:
             if not res.get("recorded"):
@@ -1219,7 +1234,10 @@ def apply_changes(user_id: int, changes: list, since=None) -> dict:
         elif "error" in res:
             failed.append({"id": rid, "table": table, "error": res["error"]})
         else:
-            applied.append({"id": rid, "table": table, "status": "updated"})
+            entry = {"id": rid, "table": table, "status": "updated"}
+            if res.get("latest_rate"):
+                entry["latest_rate"] = True
+            applied.append(entry)
     return {"applied": applied, "conflicts": conflicts, "failed": failed}
 
 

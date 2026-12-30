@@ -48,6 +48,7 @@ from ingestion.receipt.confidence import LOW_CONF
 from ingestion.receipt.line_item_extractor import (
     EUR_TOLERANCE, extract_line_items, reconcile)
 from services import receipt_commands
+from services.day_rates import latest_rate_note, rates_of_day
 from .contracts import ErrorResponse
 
 _ERROR_RESPONSES = _error_responses(
@@ -289,13 +290,14 @@ def _analyze_response(result: dict, default_currency: str
 # (The durable idempotency lifecycle for the items save lives entirely in
 # services/receipt_commands.py — this module holds no sessions and no ORM.)
 
-def _save_response(outcome) -> ReceiptSaveResponse:
+def _save_response(outcome, note: str | None = None) -> ReceiptSaveResponse:
     return ReceiptSaveResponse(
         changed=outcome.changed,
         revision=outcome.revision,
         affected_ids=list(outcome.affected_ids),
-        message=(f"Saved {len(outcome.affected_ids)} items from this "
-                 "receipt."))
+        message=" ".join(filter(None, (
+            f"Saved {len(outcome.affected_ids)} items from this receipt.",
+            note))))
 
 def register_activity_receipt_routes(
         api,
@@ -382,14 +384,16 @@ def register_activity_receipt_routes(
         except receipt_commands.ReceiptSaveRejected as exc:
             raise HTTPException(status_code=exc.status,
                                 detail=exc.detail) from exc
-        if replayed is not None:
-            return _save_response(replayed)
-
-        # Server-side FX truth — never trust a client-computed amount_eur.
-        rates = get_rates(_user_settings(uid))
         batch = body.items[0]
+        entry_date = batch.date or Date.today()
         currency = (batch.currency
                     or _user_default_currency(uid)).strip().upper()
+        note = latest_rate_note(currency, entry_date)
+        if replayed is not None:
+            return _save_response(replayed, note)
+
+        # Server-side FX truth — never trust a client-computed amount_eur.
+        rates = {**get_rates(_user_settings(uid)), **rates_of_day(entry_date)}
         if currency not in SUPPORTED_CURRENCIES:
             raise HTTPException(status_code=422, detail={
                 "code": "UNSUPPORTED_CURRENCY",
@@ -435,7 +439,7 @@ def register_activity_receipt_routes(
             outcome = receipt_commands.save_receipt_items_idempotent(
                 uid, items_payload, idempotency_key,
                 item_rows=item_rows,
-                entry_date=batch.date or Date.today(),
+                entry_date=entry_date,
                 currency=currency,
                 category=batch.category,
                 subcategory=batch.subcategory,
@@ -446,6 +450,6 @@ def register_activity_receipt_routes(
             raise HTTPException(status_code=exc.status,
                                 detail=exc.detail) from exc
 
-        return _save_response(outcome)
+        return _save_response(outcome, note)
 
     api.include_router(router)

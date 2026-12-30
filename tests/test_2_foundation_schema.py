@@ -47,7 +47,8 @@ from auth import hash_password
 # ── Expected shapes (closed sets, observed on a fresh install) ───────────────
 
 EXPECTED_TABLES = [
-    "audit_log", "big_purchases", "budgets", "custom_milestones", "dashboards",
+    "audit_log", "big_purchases", "budgets", "custom_milestones",
+    "daily_rates", "dashboards",
     "devices", "expenses", "holding_lots", "holding_prices", "holdings",
     "households", "income", "income_allocations", "income_templates", "loans", "ml_feedback_events",
     "ml_models", "mutation_idempotency", "portfolio_transactions", "recurring",
@@ -145,7 +146,7 @@ def _index_sql(engine, name):
 class TestFreshInstallShape:
     def test_all_model_tables_exist(self, engine):
         """init_db materializes exactly the declarative model's tables — the
-        closed 28-table set the services/sync layers ride on."""
+        closed table set the services/sync layers ride on."""
         insp = inspect(engine)
         tables = sorted(insp.get_table_names())
         assert tables == EXPECTED_TABLES

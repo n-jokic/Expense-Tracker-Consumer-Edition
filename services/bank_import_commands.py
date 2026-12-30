@@ -29,6 +29,7 @@ import math
 import re
 from collections import Counter
 from datetime import date as _date, datetime as _datetime
+from functools import lru_cache
 
 from services.idempotency import (ClaimMode, ErrorMap, IdempotencyEngine,
                                   ReleasePolicy, canonical_request_hash,
@@ -565,6 +566,17 @@ def _to_eur_amount(amount: float, currency, rates: dict) -> float:
     return float("nan")
 
 
+def _rates_by_day(latest: dict):
+    """The rates of a day over the latest rates. Many rows share a day, so
+    each day is read once."""
+    from services.day_rates import rates_of_day
+
+    @lru_cache(maxsize=None)
+    def rates(day) -> dict:
+        return {**latest, **rates_of_day(day)}
+    return rates
+
+
 # ── Dup keys, row validation, suggestions ─────────────────────────────────────
 
 def _norm_desc(description) -> str:
@@ -650,9 +662,10 @@ def _category_issue(cat: str, sub: str, taxonomy: dict) -> str | None:
     return None
 
 
-def _prepare_row(raw: dict, statement_currency: str | None, rates: dict,
+def _prepare_row(raw: dict, statement_currency: str | None, rates,
                  taxonomy: dict):
     """Validate one reviewed row; returns (prepared_dict, issue_or_None).
+    ``rates`` gives the rates of a day (_rates_by_day).
 
     Mirrors legacy _save_edited_row: first failing
     check wins, amount_eur is always recomputed here (never trusted)."""
@@ -688,7 +701,7 @@ def _prepare_row(raw: dict, statement_currency: str | None, rates: dict,
     if d is None:
         return None, "date is missing or invalid"
 
-    ae = _to_eur_amount(row_amount, row_currency, rates)
+    ae = _to_eur_amount(row_amount, row_currency, rates(d))
     if math.isnan(ae):
         return None, f"no exchange rate for {row_currency}"
     if not (ae > 0):
@@ -884,11 +897,14 @@ def preview_bank_import(user_id: int, filename: str, content_bytes: bytes,
     never writes (legacy preview)."""
     import db as db_module
     from domain.money import get_rates
+    from services.day_rates import uses_latest_rate
 
     parsed = _parse_statement(user_id, filename, content_bytes,
                               statement_currency, invert_sign)
     expenses_only = parsed["frame"]
-    rates = get_rates(parsed["settings"])
+    latest = get_rates(parsed["settings"])
+    rates = _rates_by_day(latest)
+    no_day_rate = lru_cache(maxsize=None)(uses_latest_rate)
 
     user_exp = db_module.get_expenses(int(user_id))
     suggestions = _suggest_rows(list(expenses_only["description"]),
@@ -912,8 +928,9 @@ def preview_bank_import(user_id: int, filename: str, content_bytes: bytes,
         if prepared is not None:
             amount_eur = prepared["amount_eur"]
         elif issue and issue.startswith("amount exceeds"):
-            amount_eur = round(_to_eur_amount(float(df_row["amount"]),
-                                              df_row["currency"], rates), 4)
+            amount_eur = round(_to_eur_amount(
+                float(df_row["amount"]), df_row["currency"],
+                rates(_as_date(df_row["date"]))), 4)
         issues = [issue] if issue else []
         duplicate = amount_eur is not None and _take_tracked(
             tracked, _dup_key(df_row["date"], df_row["description"],
@@ -924,6 +941,8 @@ def preview_bank_import(user_id: int, filename: str, content_bytes: bytes,
             "amount": float(df_row["amount"]),
             "currency": str(df_row["currency"]),
             "amount_eur": amount_eur,
+            "latest_rate": prepared is not None and no_day_rate(
+                prepared["currency"], prepared["date"]),
             "category": suggestion["category"],
             "subcategory": suggestion["subcategory"],
             "suggestion": suggestion,
@@ -938,7 +957,7 @@ def preview_bank_import(user_id: int, filename: str, content_bytes: bytes,
         str(r["currency"]).strip().upper() for r in rows
         if str(r["currency"]).strip()
         and str(r["currency"]).strip().upper() != "EUR"
-        and str(r["currency"]).strip().upper() not in rates})
+        and str(r["currency"]).strip().upper() not in latest})
     return {
         "format": parsed["format"],
         "statement_currency": parsed["statement_currency"],
@@ -1072,6 +1091,7 @@ def apply_bank_import(user_id: int, rows, idempotency_key=None,
     from db import (Expense, _add_expense_in_session, get_engine,
                     get_settings, log_audit)
     from domain.money import get_rates
+    from services.day_rates import uses_latest_rate
     from sqlalchemy.orm import sessionmaker
 
     clean_rows = [_normalize_apply_row(r, statement_currency) for r in (rows or [])]
@@ -1090,7 +1110,8 @@ def apply_bank_import(user_id: int, rows, idempotency_key=None,
             return dict(replay)
 
         import db as db_module
-        rates = get_rates(get_settings(int(user_id)) or {})
+        rates = _rates_by_day(get_rates(get_settings(int(user_id)) or {}))
+        no_day_rate = lru_cache(maxsize=None)(uses_latest_rate)
         stmt_cur = (str(statement_currency).strip().upper() or None) \
             if statement_currency else None
 
@@ -1123,6 +1144,7 @@ def apply_bank_import(user_id: int, rows, idempotency_key=None,
                                             row["amount"], row["currency"]))
 
         imported = 0
+        with_latest_rate = 0
         skipped_duplicate = 0
         skipped_invalid = sum(1 for _, issue in prepared_rows if issue is not None)
         failed = 0
@@ -1147,6 +1169,7 @@ def apply_bank_import(user_id: int, rows, idempotency_key=None,
                 failed += 1
                 continue
             imported += 1
+            with_latest_rate += no_day_rate(prepared["currency"], prepared["date"])
             affected.append(str(obj.id))
             if write_row.get("suggest_source") and write_row.get("suggest_category"):
                 feedback_events.append({
@@ -1168,6 +1191,9 @@ def apply_bank_import(user_id: int, rows, idempotency_key=None,
             "revision": revision,
             "affected_ids": affected[:10],
             "message": (f"Successfully imported {imported} expenses."
+                        + (f" {with_latest_rate} of them use the latest exchange "
+                           "rate, because there is no rate for their day."
+                           if with_latest_rate else "")
                         if imported else
                         f"No expenses could be imported "
                         f"({skipped_duplicate + skipped_invalid} skipped, "

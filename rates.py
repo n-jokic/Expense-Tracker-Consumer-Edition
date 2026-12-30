@@ -5,10 +5,12 @@ Rates are always stored in user_settings.currency_rates together with a
 rates_updated_at timestamp (last known value survives any network failure).
 The daily jobs refresh them when they are older than RATES_MAX_AGE_DAYS (or
 were never fetched); services/settings_commands.py saves the result.
+fetch_history gives the rates of earlier days, for services/day_rates.py.
 """
 
 import json
 import logging
+import math
 import urllib.request
 from datetime import datetime, date
 
@@ -19,6 +21,13 @@ logger = logging.getLogger(__name__)
 RATES_MAX_AGE_DAYS = 3
 FRANKFURTER_URL = "https://api.frankfurter.app/latest?from=EUR"
 OPEN_ER_URL     = "https://open.er-api.com/v6/latest/EUR"
+HISTORY_URL     = "https://api.frankfurter.dev/v2/providers/{}/rates"
+# Official rates by day. The ECB has no RSD and no BAM, the National Bank of
+# Serbia has both.
+HISTORY_PROVIDERS = {
+    "ecb": ("USD", "GBP", "CHF", "HRK", "HUF", "RON", "BGN", "PLN", "CZK"),
+    "nbs": ("RSD", "BAM"),
+}
 
 
 def _open(url: str, timeout: int):
@@ -61,6 +70,20 @@ def fetch_live_rates(timeout: int = 3) -> dict | None:
         if isinstance(v, (int, float)) and v > 0:
             out[code] = float(v)
     return out if len(out) > 1 else None
+
+
+def fetch_history(provider: str, currencies, start: date, end: date,
+                  timeout: int = 30) -> list[dict]:
+    """The rates of every published day from start to end, 1 EUR = rate."""
+    url = (f"{HISTORY_URL.format(provider)}?base=EUR&quotes={','.join(currencies)}"
+           f"&from={start}&to={end}")
+    with _open(url, timeout) as r:
+        data = json.loads(r.read().decode("utf-8"))
+    return [{"day": date.fromisoformat(row["date"]).isoformat(),
+             "currency": row["quote"], "rate": float(row["rate"])}
+            for row in data
+            if row["quote"] in currencies and math.isfinite(row["rate"])
+            and row["rate"] > 0]
 
 
 def rates_are_stale(settings: dict) -> bool:

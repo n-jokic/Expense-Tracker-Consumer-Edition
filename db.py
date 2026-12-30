@@ -804,6 +804,15 @@ class SyncExtraFields(Base):
     fields     = Column(JSON, nullable=False)
 
 
+class DailyRate(Base):
+    """Official exchange rate of one day, 1 EUR = rate. The same for all users
+    (services/day_rates.py)."""
+    __tablename__ = "daily_rates"
+    day      = Column(Date, primary_key=True)
+    currency = Column(String, primary_key=True)
+    rate     = Column(Float, nullable=False)
+
+
 class UserSettings(Base):
     __tablename__ = "user_settings"
     id               = Column(Integer, primary_key=True, autoincrement=True)
@@ -5174,6 +5183,9 @@ def resolve_sync_conflict_atomic(user_id, conflict_id, choice, session=None):
                     sync_core.check_managed_entry(
                         s, existing.table_name, target, clean)
                 try:
+                    if target is not None and existing.table_name == "expenses":
+                        sync_core._recompute_derived_eur(
+                            "expenses", clean, rates, existing=target)
                     applied = _apply_record_fields_in_session(
                         s, user_id, existing.table_name, record_id, clean)
                 except sync_core.ExtraFieldsError:

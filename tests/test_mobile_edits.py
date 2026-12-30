@@ -71,6 +71,9 @@ def test_edit_changes_only_the_edited_fields(phone, case):
     before = _row(uid, table, "edit-1")
     changed = {k: date.fromisoformat(v) if k == "date" else v
                for k, v in case["changed"].items()}
+    if table == "expenses" and "date" in changed and row["currency"] != "EUR":
+        # A new day has another exchange rate, so the PC calculates again (NJO-138).
+        changed["amount_eur"] = round(row["amount"] / 1.25, 4)
     sync()
 
     change = {"table": table, "id": "edit-1", "fields": case["fields"]}

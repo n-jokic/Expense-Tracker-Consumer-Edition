@@ -40,13 +40,13 @@ const preview: ImportParseResponse = {
       date: '2026-09-01', description: 'Coop', amount: -12.4, currency: 'EUR', amount_eur: 12.4,
       category: 'Groceries', subcategory: 'Supermarket',
       suggestion: { ...suggestion, category: 'Groceries', subcategory: 'Supermarket' },
-      duplicate: false, issues: [],
+      duplicate: false, issues: [], latest_rate: false,
     },
     {
       date: '2026-09-02', description: 'Migros', amount: -30, currency: 'XYZ', amount_eur: null,
       category: 'Groceries', subcategory: '',
       suggestion: { ...suggestion, category: 'Groceries', subcategory: '' },
-      duplicate: true, issues: ['Looks like an expense that is already tracked.'],
+      duplicate: true, issues: ['Looks like an expense that is already tracked.'], latest_rate: false,
     },
   ],
   counts: { total: 2, importable: 1, duplicate: 1, invalid: 0, unreadable: 0 },
@@ -90,6 +90,17 @@ describe('ImportPage', () => {
     } as unknown as ApiClient);
     if (message) expect(screen.getByRole('alert', { name: message })).toBeInTheDocument();
     else expect(screen.queryByText(/could not be read/)).not.toBeInTheDocument();
+  });
+
+  it('says which rows use the latest exchange rate, until the row is edited', async () => {
+    await parsePreview({
+      bootstrap: vi.fn().mockResolvedValue(bootstrap),
+      parseImport: vi.fn().mockResolvedValue({ ...preview, rows: [{ ...preview.rows[0], currency: 'USD', latest_rate: true }] }),
+    } as unknown as ApiClient);
+    expect(screen.getByText(/^1 row has no exchange rate for the day/)).toBeInTheDocument();
+    expect(screen.getByText('Latest exchange rate')).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText('Date for row 1'), { target: { value: '2026-08-31' } });
+    expect(screen.queryByText('Latest exchange rate')).not.toBeInTheDocument();
   });
 
   it('imports the edited date, amount and currency', async () => {

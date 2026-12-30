@@ -47,6 +47,8 @@ class ImportPreviewRow(BaseModel):
     amount: float
     currency: str
     amount_eur: float | None = None
+    # No exchange rate for the day of the row: amount_eur uses the latest one.
+    latest_rate: bool = False
     category: str
     subcategory: str
     suggestion: ImportSuggestion

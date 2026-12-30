@@ -91,12 +91,15 @@ Status: **normative** for the phone client and the desktop API.
 15. The phone stores the original amount and currency of an expense since NJO-102. An
    edit of either sends `amount`, `currency` and `amount_eur` together. `amount_eur` is
    the estimate of the phone; the PC calculates it again with its own rate. An edit of
-   another field sends none of the three, so the EUR value stays.
+   another field sends none of the three, so the EUR value stays. Since NJO-138 the PC
+   uses the rate of the day of the expense, and also calculates again when only `date`
+   or `currency` changes. Without a rate for that day it uses its latest rate and adds
+   `"latest_rate": true` to the `applied` entry; an older phone ignores this.
 16. For an expense from before that, not in EUR, the original amount is unknown (`NULL`).
    It is not sent and cannot be edited, and the phone asks for everything as in 13.
 17. If the phone has no rate for the currency, it saves and queues nothing. It never
    guesses a rate.
-18. When a change repeats the amount and the currency that the PC already has, the PC
+18. When a change repeats the amount, the currency and the day that the PC already has, the PC
    keeps the stored `amount_eur`. So a retry after a rate change gives no new value and
    no conflict. A PC version before NJO-102 can record a conflict in this case.
 19. At the end of every sync the phone gets the open conflicts

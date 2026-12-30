@@ -16,7 +16,7 @@ import notifications
 import rates
 from crypto import decrypt_str
 from desktop_client import API, code, signed_in
-from services import daily_jobs
+from services import daily_jobs, day_rates
 
 GITHUB = {"enabled": True, "repo": "me/backup", "retention_days": 7}
 INBOX = {"host": "imap.example.test", "user": "me@example.test"}
@@ -186,6 +186,7 @@ def test_daily_jobs_back_up_without_a_signed_in_user(desktop, monkeypatch):
                         lambda user_id, settings: calls.append(
                             (user_id, settings["gh_repo"])))
     monkeypatch.setattr(rates, "fetch_live_rates", lambda: None)
+    monkeypatch.setattr(day_rates, "update_history", lambda: None)
     save(desktop, "github", GITHUB)
     daily_jobs.run_due_jobs()
     assert calls[0] == "local" and (desktop.user_id, "me/backup") in calls
@@ -194,6 +195,7 @@ def test_daily_jobs_back_up_without_a_signed_in_user(desktop, monkeypatch):
 def test_daily_jobs_refresh_old_exchange_rates(desktop, monkeypatch):
     fetched = []
     monkeypatch.setattr(db, "backup_db", lambda: None)
+    monkeypatch.setattr(day_rates, "update_history", lambda: None)
     monkeypatch.setattr(rates, "fetch_live_rates",
                         lambda: fetched.append(1) or {"EUR": 1.0, "RSD": 118.5})
 
