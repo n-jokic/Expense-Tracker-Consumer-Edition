@@ -61,6 +61,9 @@ class ImportCounts(BaseModel):
     importable: int
     duplicate: int
     invalid: int
+    # Rows of a CSV file that are not in `rows`, because the date or the
+    # amount could not be read.
+    unreadable: int
 
 
 class ImportParseResponse(BaseModel):

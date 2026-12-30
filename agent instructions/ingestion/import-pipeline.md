@@ -43,7 +43,9 @@ savings flows, market-price fetching.
 
 ### Numeric locale (`_to_numeric_locale`)
 
-Handles four notations in one path:
+`_plain_number` first rewrites other notations (NJO-146): spaces for thousands (`1 234,56`, also no-break spaces), the long minus (`−12,50`), brackets (`(12.50)` = -12.50) and a minus at the end (`12,50-`). An amount with a currency sign or code (`€12.50`, `12.50 EUR`) is not read, because the row would silently get the statement currency; it is counted as unreadable.
+
+Then four notations are handled in one path:
 
 1. **Pure dot-thousands** (Serbian `1.234`): pure 3-digit dot groups → dots stripped, unless `dot_decimal` is set. `_dot_is_decimal` sets it per file (NJO-145): `12.345` is 12.345 when another amount can only have a dot for decimals (`12.50`, `1,234.56`, `0.125`), or in a Revolut, N26 or Wise file without a comma for decimals; it is 12,345 when the file has a comma for decimals or no sign of either. A file with signs of both, or with a dot for decimals only in the balance, raises `ImportFileInvalid`. `_read_csv_dataframe` reads every cell as text, so that pandas cannot turn `2.350` into 2.35 first.
 2. **Both separators**: last separator is the decimal (`1.234,56` → EU, `1,234.56` → US) per token.
@@ -58,7 +60,7 @@ Handles four notations in one path:
   * `b > 12 and a <= 12` → `mo=a, d=b` (mm/dd — only when first token could be a month)
   * both ≤ 12 → default **day-first** (`d=a`).
 * **2-digit year pivot**: `y <= 50 → 2000+y` else `1900+y`.
-* Invalid dates → `None`, then `dropna(subset=["date","amount"])` discards the row. Regression tests: `05/02/2025` → Feb 5, not May 2; `13/02/2025` → Feb 13; Wise `05-02-2025` → Feb 5.
+* Invalid dates → `None`, then `dropna(subset=["date","amount"])` discards the row. For CSV files `normalize_bank_csv` puts the number of such rows in `attrs["unreadable"]`, the preview returns it as `counts.unreadable`, and the Import page shows it. Rows with an empty amount (or only a dash) are not counted. Regression tests: `05/02/2025` → Feb 5, not May 2; `13/02/2025` → Feb 13; Wise `05-02-2025` → Feb 5.
 
 ## 4. PDF Pipeline — Tables First, Text Fallback
 

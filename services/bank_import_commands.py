@@ -237,6 +237,34 @@ def _pick(df, names, fallback_idx: int):
     return pd.Series(index=df.index, dtype=object)
 
 
+_DASHES = re.compile("[−–—]")
+_DEBIT_NOTATION = re.compile(  # (12.50) and 12.50-
+    r"\(\s*(\d(?:[\d.,\s]*\d)?)\s*\)|(\d(?:[\d.,\s]*\d)?)\s*-")
+# Three digits after the last sign, as in "1 234,567", stay unread: they can be
+# decimals or thousands.
+_SPACE_THOUSANDS = re.compile(r"[+-]?\s*\d{1,3}(?:\s\d{3})+(?:[.,]\d{1,2})?")
+
+
+def _plain_number(text: str) -> str:
+    """Write "1 234,56", "−12,50", "(12,50)" and "12,50-" with a leading "-"
+    and no spaces (NJO-146). Other text only loses the spaces around it.
+
+    An amount with a currency stays unread: the row would get the currency of
+    the statement, which can be a different one."""
+    text = _DASHES.sub("-", text).strip()
+    debit = _DEBIT_NOTATION.fullmatch(text)
+    if debit:
+        text = "-" + (debit[1] or debit[2])
+    if _SPACE_THOUSANDS.fullmatch(text):
+        text = "".join(text.split())
+    return text
+
+
+def _has_amount_text(series):
+    """True for each cell that is not empty. A dash alone means empty."""
+    return series.notna() & ~series.map(lambda v: _plain_number(str(v))).isin(["", "-"])
+
+
 def _number_pattern(decimal: str, thousands: str):
     """Matches a number that can only be written with this decimal separator."""
     return re.compile(
@@ -255,8 +283,8 @@ def _dot_is_decimal(amounts, balances, bank_format: str) -> bool:
     """Decide from the whole file if "12.345" is 12.345 (True) or 12,345.
 
     Raises ImportFileInvalid when the file gives reasons for both."""
-    texts = [v.strip() for col in amounts for v in col if isinstance(v, str)]
-    balance_texts = [v.strip() for col in balances for v in col if isinstance(v, str)]
+    texts = [_plain_number(v) for col in amounts for v in col if isinstance(v, str)]
+    balance_texts = [_plain_number(v) for col in balances for v in col if isinstance(v, str)]
     dot = any(_DOT_DECIMAL.fullmatch(t) for t in texts)
     comma = any(_COMMA_DECIMAL.fullmatch(t) for t in texts + balance_texts)
     unclear = next((t for t in texts if _UNCLEAR_DOT.fullmatch(t)), None)
@@ -280,6 +308,7 @@ def _dot_is_decimal(amounts, balances, bank_format: str) -> bool:
 def _to_numeric_locale(series, dot_decimal: bool = False):
     """Locale-aware numeric parsing: handles '12,50', '1.234,56', '1,234.56'
     and Serbian dot-thousands '1.234' (= 1234, or 1.234 with dot_decimal).
+    _plain_number lists the other notations that are read.
 
     Per-value heuristic: each token is examined independently so a column
     mixing '1.200' (thousands) with '1.50' (decimal) parses correctly.
@@ -319,7 +348,7 @@ def _to_numeric_locale(series, dot_decimal: bool = False):
     def conv(v):
         if not isinstance(v, str):
             return v
-        s = v.strip()
+        s = _plain_number(v)
         if not s:
             return v
         sign = ""
@@ -366,6 +395,9 @@ def _clean_currency(series):
 def normalize_bank_csv(df, bank_format: str):
     """Return DataFrame with columns: date, description, amount, currency.
 
+    ``attrs["unreadable"]`` is the number of rows that were left out because
+    the date or the amount could not be read, without those with no amount.
+
     Raises ImportFileInvalid for a file that it cannot parse."""
     import pandas as pd
     try:
@@ -376,6 +408,7 @@ def normalize_bank_csv(df, bank_format: str):
             amt = _pick(df, ["Amount"], 5)
             out["amount"]      = _to_numeric_locale(
                 amt, _dot_is_decimal([amt], [], bank_format))
+            has_amount = _has_amount_text(amt)
             out["currency"]    = (_clean_currency(df["Currency"])
                                   if "Currency" in df.columns
                                   else pd.Series([""] * len(df)))
@@ -389,6 +422,7 @@ def normalize_bank_csv(df, bank_format: str):
                 df.iloc[:, -1] if df.shape[1] else pd.Series(dtype=object))
             out["amount"]      = _to_numeric_locale(
                 amt, _dot_is_decimal([amt], [], bank_format))
+            has_amount = _has_amount_text(amt)
             out["currency"]    = "EUR"
 
         elif bank_format == "wise":
@@ -398,6 +432,7 @@ def normalize_bank_csv(df, bank_format: str):
             amt = _pick(df, ["Source amount (after fees)", "Amount"], 3)
             out["amount"]      = _to_numeric_locale(
                 amt, _dot_is_decimal([amt], [], bank_format))
+            has_amount = _has_amount_text(amt)
             out["currency"]    = (_clean_currency(df["Source currency"])
                                   if "Source currency" in df.columns
                                   else pd.Series([""] * len(df)))
@@ -437,11 +472,18 @@ def normalize_bank_csv(df, bank_format: str):
                     debit = -debit
                 # An empty cell counts as 0; two empty cells stay empty.
                 amount = credit.add(debit, fill_value=0)
+                has_debit = _has_amount_text(df[debit_col])
+                has_credit = _has_amount_text(df[credit_col])
+                has_amount = has_debit | has_credit
+                # "€5,00" beside "0,00" is an unread amount and not 0.
+                amount = amount.mask((amount == 0) & (
+                    (has_debit & debit.isna()) | (has_credit & credit.isna())))
             elif single:
                 amount_col = next((c for c in single if numbers[c].notna().any()),
                                   single[0])
                 amount = _to_numeric_locale(df[amount_col], _dot_is_decimal(
                     [df[amount_col]], [df[c] for c in balance], bank_format))
+                has_amount = _has_amount_text(df[amount_col])
             else:
                 raise ImportFileInvalid({
                     "code": "IMPORT_FILE_INVALID",
@@ -469,7 +511,12 @@ def normalize_bank_csv(df, bank_format: str):
             out["currency"] = (_clean_currency(df[cur_col]) if cur_col
                                else pd.Series([""] * len(df)))
 
-        return _sanitize_normalized_frame(out)
+        out["has_amount"] = has_amount
+        clean = _sanitize_normalized_frame(out)
+        unreadable = int(has_amount.sum() - clean["has_amount"].sum())
+        clean = clean.drop(columns="has_amount")
+        clean.attrs["unreadable"] = unreadable
+        return clean
     except ImportCommandError:
         raise
     except Exception as e:
@@ -827,6 +874,7 @@ def _parse_statement(user_id: int, filename: str, content: bytes,
 
     return {"format": bank_fmt, "frame": expenses_only,
             "statement_currency": stmt_cur, "invert_sign": bool(invert_sign),
+            "unreadable": normalised.attrs.get("unreadable", 0),
             "settings": settings}
 
 
@@ -898,7 +946,8 @@ def preview_bank_import(user_id: int, filename: str, content_bytes: bytes,
         "unknown_currencies": unknown_currencies,
         "rows": rows,
         "counts": {"total": total, "importable": total - invalid - duplicate_count,
-                   "duplicate": duplicate_count, "invalid": invalid},
+                   "duplicate": duplicate_count, "invalid": invalid,
+                   "unreadable": parsed["unreadable"]},
     }
 
 

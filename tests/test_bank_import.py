@@ -650,3 +650,54 @@ def test_empty_cells_stay_empty_and_numbers_in_text_stay_as_written():
     assert out["description"].tolist() == ["", "0042"]
     assert out["currency"].tolist() == ["", "USD"]
     assert out["amount"].tolist() == [-1.5, -3.5]
+
+
+# ── NJO-146: other ways to write an amount, and rows that cannot be read ──────
+
+@pytest.mark.parametrize("amount, value", [
+    ("1 234,56", 1234.56), ("1 234.56", 1234.56), ("-1 234 567,5", -1234567.5),
+    ("1\u00a0234,56", 1234.56), ("1\u202f234", 1234.0),
+    ("\u221212,50", -12.5), ("\u2013 1 234,56", -1234.56),
+    ("(12.50)", -12.5), ("(1 234,56)", -1234.56), ("12,50-", -12.5),
+    ("1.234,56 \u2212", -1234.56),
+])
+def test_spaces_long_minus_brackets_and_minus_at_the_end(amount, value):
+    out = _read(f"Date;Description;Amount\n2026-12-01;A;{amount}\n2026-12-02;B;2\n")
+    assert out["amount"].tolist() == [value, 2.0]
+    assert out.attrs["unreadable"] == 0
+
+
+@pytest.mark.parametrize("amount", [
+    "€12.50", "12.50 EUR", "$12.50", "12 34,56", "1 234,567", "(-12.50)", "12,-", "abc", "inf",
+])
+def test_other_amounts_are_counted_and_not_guessed(amount):
+    out = _read(f"Date;Description;Amount\n2026-12-01;A;{amount}\n2026-12-02;B;2,00\n")
+    assert out["amount"].tolist() == [2.0]
+    assert out.attrs["unreadable"] == 1
+
+
+@pytest.mark.parametrize("header, row", [
+    ("Started Date,Description,Amount,Currency", "{},A,{},EUR"),
+    ("Date,Payee,Amount (EUR)", "{},A,{}"),
+    ("Date,Description,Source amount (after fees),Source currency", "{},A,{},EUR"),
+    ("Date,Description,Amount", "{},A,{}"),
+])
+def test_unreadable_dates_and_amounts_are_counted_and_empty_amounts_are_not(header, row):
+    cells = [("2026-12-01", "-2.00"), ("soon", "-3.00"), ("", "-4.00"), ("2026-12-02", "x"),
+             ("soon", "x"), ("2026-12-03", ""), ("soon", ""), ("2026-12-04", "-")]
+    out = _read("\n".join([header, *(row.format(*cell) for cell in cells)]))
+    assert out["amount"].tolist() == [-2.0]
+    assert out.attrs["unreadable"] == 4
+
+
+def test_unreadable_debit_or_credit_is_counted_once():
+    out = _read("Date;Description;Debit;Credit\n2026-12-01;Shop;12,50;0,00\n"
+                "2026-12-02;Sign;€5,00;0,00\n2026-12-03;Both;€5,00;x\n"
+                "2026-12-04;Empty;;\n2026-12-05;Dash;-;900,00\n2026-12-06;Zero;0,00;0,00\n")
+    assert out["amount"].tolist() == [-12.5, 900.0, 0.0]
+    assert out.attrs["unreadable"] == 2
+
+
+def test_an_amount_with_spaces_shows_what_a_dot_means():
+    out = _read("Date;Description;Amount\n2026-12-01;A;-12.345\n2026-12-02;B;-1 234.56\n")
+    assert out["amount"].tolist() == [-12.345, -1234.56]

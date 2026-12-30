@@ -39,7 +39,7 @@ type ImportParseResponse = {
   unknown_currencies: string[];
   rows: Array<{ date: string; description: string; amount: number; currency: string;
     amount_eur: number | null; duplicate: boolean; issues: string[] }>;
-  counts: { total: number; importable: number; duplicate: number; invalid: number };
+  counts: { total: number; importable: number; duplicate: number; invalid: number; unreadable: number };
 };
 type ImportApplyResponse = {
   changed: boolean;
@@ -79,6 +79,7 @@ test('import vertical slice: parse CSV, duplicate flag, apply with idempotency, 
     `${DUPLICATE_ROW.date},${DUPLICATE_ROW.description},${DUPLICATE_ROW.amount},${DUPLICATE_ROW.currency}`,
     `${NEW_ROW.date},${newDescription},${NEW_ROW.amount},${NEW_ROW.currency}`,
     `${UNKNOWN_CURRENCY_ROW.date},${UNKNOWN_CURRENCY_ROW.description},${UNKNOWN_CURRENCY_ROW.amount},${UNKNOWN_CURRENCY_ROW.currency}`,
+    '2026-02-05,E2E import unreadable amount,€7.00,EUR',
   ].join('\n');
 
   // ── Boot the real shell via the startup-secret exchange, then sign in ──────
@@ -106,7 +107,7 @@ test('import vertical slice: parse CSV, duplicate flag, apply with idempotency, 
   const parseResponse = await parseResponsePromise;
   expect(parseResponse.ok(), 'import parse should succeed').toBeTruthy();
   const parsed = await parseResponse.json() as ImportParseResponse;
-  expect(parsed.counts).toEqual({ total: 3, importable: 1, duplicate: 1, invalid: 1 });
+  expect(parsed.counts).toEqual({ total: 3, importable: 1, duplicate: 1, invalid: 1, unreadable: 1 });
   expect(parsed.statement_currency).toBe('EUR');
   expect(parsed.unknown_currencies).toEqual(['XYZ']);
   expect(parsed.rows[0].duplicate, 'row A must be flagged as a duplicate of the seeded expense').toBe(true);
@@ -116,6 +117,7 @@ test('import vertical slice: parse CSV, duplicate flag, apply with idempotency, 
   // ── Review table: duplicate badge, auto-un-included row, currency warning ──
   const review = page.locator('section[aria-label="Statement review"]');
   await expect(review.getByText('1 importable · 1 duplicate · 1 invalid')).toBeVisible();
+  await expect(review.getByText(/^1 row of the file is not in this list/)).toBeVisible();
   await expect(review.getByText(/Unknown currency: XYZ\./)).toBeVisible();
   const duplicateRow = review.locator('tbody tr').nth(0);
   await expect(duplicateRow.locator('.duplicate-badge')).toHaveText('Duplicate');
