@@ -486,6 +486,8 @@ require confirmation dialogs. Every change is written to the **audit log**.
   `Betrag`, `Iznos`, `Bedrag`), and combines separate debit and
   credit columns. It never uses a balance column, and it rejects a file in
   which it finds no amount column.
+- Incoming payments are not imported. The review shows their number and their
+  sum for each currency.
 - **Auto-categorisation**: your learned classifier first (see ML section),
   then a keyword map as fallback.
 - A review editor lets you correct categories and untick rows before import;

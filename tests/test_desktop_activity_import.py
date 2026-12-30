@@ -362,7 +362,7 @@ def test_parse_counts_the_rows_that_could_not_be_read(keyword_only):
         body = response.json()
         assert [row["amount"] for row in body["rows"]] == [1234.56, 2.0]
         assert body["counts"] == {"total": 2, "importable": 2, "duplicate": 0,
-                                  "invalid": 0, "unreadable": 1}
+                                  "invalid": 0, "unreadable": 1, "incoming": 0}
     finally:
         db.delete_user_account(user_id)
 

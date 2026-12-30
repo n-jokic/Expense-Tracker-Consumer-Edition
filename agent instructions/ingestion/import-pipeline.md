@@ -154,7 +154,8 @@ Every path converges to:
 ### 6.1 Debit filtering
 
 * Detect `has_both_signs` (any negative **and** any positive). If true, show checkbox *"My bank exports debits as POSITIVE"* (`key="bank_invert_sign"`) — toggling flips which sign is treated as expenses. Expenses are then `abs()`.
-* Single-sign statements: the present sign is treated as expenses (no toggle).
+* Single-sign statements: the present sign is treated as expenses, unless the direction is known: separate debit and credit columns, only a credit column, the Revolut format (`attrs["sign_known"]`), or Invert amounts is selected. Then a file with only incoming payments gives an empty list (NJO-139).
+* The rows with the other sign are not imported. The preview returns their number as `counts.incoming` and their sum for each currency as `incoming_totals`, and the Import page shows both. Shown rows + incoming rows = readable rows with an amount other than 0.
 
 ### 6.2 Auto-categorisation before review
 

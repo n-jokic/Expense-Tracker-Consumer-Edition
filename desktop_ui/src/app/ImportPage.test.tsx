@@ -49,7 +49,8 @@ const preview: ImportParseResponse = {
       duplicate: true, issues: ['Looks like an expense that is already tracked.'], latest_rate: false,
     },
   ],
-  counts: { total: 2, importable: 1, duplicate: 1, invalid: 0, unreadable: 0 },
+  counts: { total: 2, importable: 1, duplicate: 1, invalid: 0, unreadable: 0, incoming: 0 },
+  incoming_totals: [],
 };
 
 function csvFile(): File {
@@ -90,6 +91,36 @@ describe('ImportPage', () => {
     } as unknown as ApiClient);
     if (message) expect(screen.getByRole('alert', { name: message })).toBeInTheDocument();
     else expect(screen.queryByText(/could not be read/)).not.toBeInTheDocument();
+  });
+
+  it.each([
+    [0, [], null],
+    [1, [{ currency: 'RSD', amount: 90000 }], '1 incoming payment (90,000 RSD) is not imported.'],
+    [3, [{ currency: 'EUR', amount: 12.5 }, { currency: 'RSD', amount: 90000 }],
+      '3 incoming payments (12.50 EUR and 90,000 RSD) are not imported.'],
+  ])('says how many incoming payments are left out (%i)', async (incoming, incoming_totals, message) => {
+    await parsePreview({
+      bootstrap: vi.fn().mockResolvedValue(bootstrap),
+      parseImport: vi.fn().mockResolvedValue({ ...preview, incoming_totals, counts: { ...preview.counts, incoming } }),
+    } as unknown as ApiClient);
+    if (message) expect(screen.getByText(message)).toBeInTheDocument();
+    else expect(screen.queryByText(/incoming payment/)).not.toBeInTheDocument();
+  });
+
+  it('shows no table and no import button for a file with only incoming payments', async () => {
+    renderImportPage({
+      bootstrap: vi.fn().mockResolvedValue(bootstrap),
+      parseImport: vi.fn().mockResolvedValue({
+        ...preview, rows: [], unknown_currencies: [], incoming_totals: [{ currency: 'RSD', amount: 90000 }],
+        counts: { total: 0, importable: 0, duplicate: 0, invalid: 0, unreadable: 0, incoming: 1 },
+      }),
+    } as unknown as ApiClient);
+    fireEvent.change(await screen.findByLabelText(/Statement file/), { target: { files: [csvFile()] } });
+    fireEvent.click(screen.getByRole('button', { name: 'Parse file' }));
+    expect(await screen.findByText('1 incoming payment (90,000 RSD) is not imported.')).toBeInTheDocument();
+    expect(screen.getByText(/^This file has no expenses to import\./)).toBeInTheDocument();
+    expect(screen.queryByRole('table')).not.toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Import/ })).not.toBeInTheDocument();
   });
 
   it('says which rows use the latest exchange rate, until the row is edited', async () => {
@@ -269,7 +300,7 @@ describe('ImportPage', () => {
           issues: ['Amount is not a valid number.'],
         },
       ],
-      counts: { total: 2, importable: 1, duplicate: 0, invalid: 1, unreadable: 0 },
+      counts: { total: 2, importable: 1, duplicate: 0, invalid: 1, unreadable: 0, incoming: 0 },
     };
     const applyImport = vi.fn().mockResolvedValue({
       changed: true, revision: 10, affected_ids: ['expense-10'], message: null,

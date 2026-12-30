@@ -17,6 +17,13 @@ type ImportRowState = {
   include: boolean;
 };
 
+/** For example "90,000 RSD and 12.50 EUR". */
+function totalsText(totals: ImportParseResponse['incoming_totals']): string {
+  return totals.map(({ currency, amount }) => `${amount.toLocaleString('en-US', {
+    minimumFractionDigits: Number.isInteger(amount) ? 0 : 2, maximumFractionDigits: 2,
+  })} ${currency}`).join(' and ');
+}
+
 const CONFLICT_HINT = 'The operation may have already succeeded — check the Activity list before retrying.';
 
 function errorMessage(reason: unknown, fallback: string): string {
@@ -197,6 +204,9 @@ export function ImportPage({ client, live, csrfToken }: {
           <p className="muted">
             {preview.counts.importable} importable · {preview.counts.duplicate} duplicate · {preview.counts.invalid} invalid
           </p>
+          {preview.counts.incoming > 0 && (
+            <p>{preview.counts.incoming === 1 ? '1 incoming payment' : `${preview.counts.incoming} incoming payments`} ({totalsText(preview.incoming_totals)}) {preview.counts.incoming === 1 ? 'is' : 'are'} not imported.</p>
+          )}
           {latestRateRows > 0 && (
             <p className="muted">{latestRateRows === 1 ? '1 row has' : `${latestRateRows} rows have`} no exchange rate for the day of the expense. The latest rate is used.</p>
           )}
@@ -209,6 +219,9 @@ export function ImportPage({ client, live, csrfToken }: {
           {preview.unknown_currencies.length > 0 && (
             <ErrorState message={`Unknown currency: ${preview.unknown_currencies.join(', ')}. Those rows have no euro value yet — check them before importing.`} />
           )}
+          {rows.length === 0 ? (
+            <EmptyState message="This file has no expenses to import. If these payments are expenses, change Invert amounts and parse the file again." />
+          ) : (<>
           <div className="table-scroll">
             <table aria-label="Import preview" className="import-table">
               <thead>
@@ -300,6 +313,7 @@ export function ImportPage({ client, live, csrfToken }: {
             </button>
             {incomplete && <p className="muted">Every selected row needs a date (1900 or later) and an amount.</p>}
           </form>
+          </>)}
         </section>
       )}
     </main>

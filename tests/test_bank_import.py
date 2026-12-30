@@ -701,3 +701,45 @@ def test_unreadable_debit_or_credit_is_counted_once():
 def test_an_amount_with_spaces_shows_what_a_dot_means():
     out = _read("Date;Description;Amount\n2026-12-01;A;-12.345\n2026-12-02;B;-1 234.56\n")
     assert out["amount"].tolist() == [-12.345, -1234.56]
+
+
+# ── NJO-139: incoming payments are counted and never shown as expenses ────────
+
+SIGNED = "Date;Description;Amount;Currency\n"
+COLUMNS = "Datum;Opis;Isplata;Uplata\n"
+
+
+@pytest.mark.parametrize("text, invert, shown, incoming", [
+    (SIGNED + "2026-12-01;Shop;-5,00;EUR\n2026-12-02;Salary;90.000,00;RSD\n"
+     "2026-12-03;Refund;1,25;EUR\n2026-12-04;Refund;1,25;\n", False,
+     [5.0], {"EUR": 2.5, "RSD": 90000.0}),
+    (SIGNED + "2026-12-01;Shop;5,00;EUR\n2026-12-02;Salary;-90,00;EUR\n", True,
+     [5.0], {"EUR": 90.0}),
+    # Only one sign and no known direction: a list of expenses.
+    (SIGNED + "2026-12-01;Shop;5,00;EUR\n", False, [5.0], {}),
+    (SIGNED + "2026-12-01;Shop;-5,00;EUR\n", False, [5.0], {}),
+    # "Invert amounts" says that a minus is an incoming payment.
+    (SIGNED + "2026-12-01;Shop;5,00;EUR\n", True, [5.0], {}),
+    (SIGNED + "2026-12-01;Salary;-5,00;RSD\n", True, [], {"RSD": 5.0}),
+    # The columns or the bank format tell the direction.
+    (COLUMNS + "01.12.2026;Plata;;90.000,00\n", False, [], {"EUR": 90000.0}),
+    (COLUMNS + "01.12.2026;Plata;-;90.000,00\n", False, [], {"EUR": 90000.0}),
+    (COLUMNS + "01.12.2026;Plata;;90.000,00\n", True, [90000.0], {}),
+    (COLUMNS + "01.12.2026;Shop;5,00;\n", False, [5.0], {}),
+    ("Datum;Opis;Uplata\n01.12.2026;Plata;90.000,00\n", False, [], {"EUR": 90000.0}),
+    ("Started Date,Description,Amount,Currency\n2026-12-01,Top-up,50.00,EUR\n",
+     False, [], {"EUR": 50.0}),
+])
+def test_incoming_payments_are_counted(test_user, text, invert, shown, incoming):
+    preview = bank_import_commands.preview_bank_import(
+        test_user, "statement.csv", text.encode(), invert_sign=invert)
+    assert [row["amount"] for row in preview["rows"]] == shown
+    assert {t["currency"]: t["amount"] for t in preview["incoming_totals"]} == incoming
+    counts = preview["counts"]
+    assert counts["total"] + counts["incoming"] == len(text.splitlines()) - 1
+
+
+def test_file_with_only_zero_amounts_is_rejected(test_user):
+    with pytest.raises(ImportFileInvalid, match="No importable rows"):
+        bank_import_commands.preview_bank_import(
+            test_user, "statement.csv", (COLUMNS + "01.12.2026;Plata;0,00;0,00\n").encode())
