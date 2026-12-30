@@ -116,6 +116,15 @@ def build_document() -> dict:
         sync("tombstone reaches phone B", "B")
         sync("nothing left for phone A", "A")
         sync("nothing left for phone B", "B")
+        # The PC gives the entry the value that phone B is typing, and deletes it (NJO-156).
+        sync("second entry", "A", CREATE, rid="m-2")
+        sync("second entry reaches phone B", "B")
+        db.update_expense(uid, "m-2", {"notes": "Same"})
+        db.soft_delete_expense(uid, "m-2")
+        base = cursors["B"]
+        sync("PC deletion reaches phone B during an edit", "B")
+        sync("waiting edit of a deleted entry", "B", {"notes": "Same"}, rid="m-2", base=base)
+        sync("PC deletion reaches phone A", "A")
     db.delete_user_account(uid)
     for conflict in conflicts:
         conflict["id"] = "<id>"
