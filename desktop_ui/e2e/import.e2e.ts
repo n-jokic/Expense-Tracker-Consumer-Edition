@@ -39,7 +39,8 @@ type ImportParseResponse = {
   unknown_currencies: string[];
   rows: Array<{ date: string; description: string; amount: number; currency: string;
     amount_eur: number | null; duplicate: boolean; issues: string[] }>;
-  counts: { total: number; importable: number; duplicate: number; invalid: number; unreadable: number };
+  counts: { total: number; importable: number; duplicate: number; invalid: number; unreadable: number; incoming: number };
+  incoming_totals: Array<{ currency: string; amount: number }>;
 };
 type ImportApplyResponse = {
   changed: boolean;
@@ -76,10 +77,11 @@ test('import vertical slice: parse CSV, duplicate flag, apply with idempotency, 
   const newDescription = `E2E import hardware store ${Date.now()}`;
   const csv = [
     'Date,Description,Amount,Currency',
-    `${DUPLICATE_ROW.date},${DUPLICATE_ROW.description},${DUPLICATE_ROW.amount},${DUPLICATE_ROW.currency}`,
-    `${NEW_ROW.date},${newDescription},${NEW_ROW.amount},${NEW_ROW.currency}`,
-    `${UNKNOWN_CURRENCY_ROW.date},${UNKNOWN_CURRENCY_ROW.description},${UNKNOWN_CURRENCY_ROW.amount},${UNKNOWN_CURRENCY_ROW.currency}`,
+    `${DUPLICATE_ROW.date},${DUPLICATE_ROW.description},-${DUPLICATE_ROW.amount},${DUPLICATE_ROW.currency}`,
+    `${NEW_ROW.date},${newDescription},-${NEW_ROW.amount},${NEW_ROW.currency}`,
+    `${UNKNOWN_CURRENCY_ROW.date},${UNKNOWN_CURRENCY_ROW.description},-${UNKNOWN_CURRENCY_ROW.amount},${UNKNOWN_CURRENCY_ROW.currency}`,
     '2026-02-05,E2E import unreadable amount,€7.00,EUR',
+    '2026-02-06,E2E import salary,90000,RSD',
   ].join('\n');
 
   // ── Boot the real shell via the startup-secret exchange, then sign in ──────
@@ -107,7 +109,8 @@ test('import vertical slice: parse CSV, duplicate flag, apply with idempotency, 
   const parseResponse = await parseResponsePromise;
   expect(parseResponse.ok(), 'import parse should succeed').toBeTruthy();
   const parsed = await parseResponse.json() as ImportParseResponse;
-  expect(parsed.counts).toEqual({ total: 3, importable: 1, duplicate: 1, invalid: 1, unreadable: 1 });
+  expect(parsed.counts).toEqual({ total: 3, importable: 1, duplicate: 1, invalid: 1, unreadable: 1, incoming: 1 });
+  expect(parsed.incoming_totals).toEqual([{ currency: 'RSD', amount: 90000 }]);
   expect(parsed.statement_currency).toBe('EUR');
   expect(parsed.unknown_currencies).toEqual(['XYZ']);
   expect(parsed.rows[0].duplicate, 'row A must be flagged as a duplicate of the seeded expense').toBe(true);
@@ -118,6 +121,7 @@ test('import vertical slice: parse CSV, duplicate flag, apply with idempotency, 
   const review = page.locator('section[aria-label="Statement review"]');
   await expect(review.getByText('1 importable · 1 duplicate · 1 invalid')).toBeVisible();
   await expect(review.getByText(/^1 row of the file is not in this list/)).toBeVisible();
+  await expect(review.getByText('1 incoming payment (90,000 RSD) is not imported.')).toBeVisible();
   await expect(review.getByText(/Unknown currency: XYZ\./)).toBeVisible();
   const duplicateRow = review.locator('tbody tr').nth(0);
   await expect(duplicateRow.locator('.duplicate-badge')).toHaveText('Duplicate');

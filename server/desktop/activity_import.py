@@ -66,6 +66,15 @@ class ImportCounts(BaseModel):
     # Rows of a CSV file that are not in `rows`, because the date or the
     # amount could not be read.
     unreadable: int
+    # Incoming payments. They are not in `rows` and are not imported.
+    incoming: int
+
+
+class ImportIncomingTotal(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    currency: str
+    amount: float
 
 
 class ImportParseResponse(BaseModel):
@@ -76,6 +85,7 @@ class ImportParseResponse(BaseModel):
     invert_sign: bool
     unknown_currencies: list[str] = Field(default_factory=list)
     rows: list[ImportPreviewRow] = Field(default_factory=list)
+    incoming_totals: list[ImportIncomingTotal] = Field(default_factory=list)
     counts: ImportCounts
 
 

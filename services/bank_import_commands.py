@@ -398,9 +398,12 @@ def normalize_bank_csv(df, bank_format: str):
 
     ``attrs["unreadable"]`` is the number of rows that were left out because
     the date or the amount could not be read, without those with no amount.
+    ``attrs["sign_known"]`` is True when a credit column, or the Revolut format,
+    shows which rows are incoming payments (NJO-139).
 
     Raises ImportFileInvalid for a file that it cannot parse."""
     import pandas as pd
+    sign_known = bank_format == "revolut"
     try:
         if bank_format == "revolut":
             out = pd.DataFrame()
@@ -479,12 +482,14 @@ def normalize_bank_csv(df, bank_format: str):
                 # "€5,00" beside "0,00" is an unread amount and not 0.
                 amount = amount.mask((amount == 0) & (
                     (has_debit & debit.isna()) | (has_credit & credit.isna())))
+                sign_known = True
             elif single:
                 amount_col = next((c for c in single if numbers[c].notna().any()),
                                   single[0])
                 amount = _to_numeric_locale(df[amount_col], _dot_is_decimal(
                     [df[amount_col]], [df[c] for c in balance], bank_format))
                 has_amount = _has_amount_text(df[amount_col])
+                sign_known = amount_col in credits and amount_col not in debits
             else:
                 raise ImportFileInvalid({
                     "code": "IMPORT_FILE_INVALID",
@@ -517,6 +522,7 @@ def normalize_bank_csv(df, bank_format: str):
         unreadable = int(has_amount.sum() - clean["has_amount"].sum())
         clean = clean.drop(columns="has_amount")
         clean.attrs["unreadable"] = unreadable
+        clean.attrs["sign_known"] = sign_known
         return clean
     except ImportCommandError:
         raise
@@ -846,16 +852,18 @@ def _parse_statement(user_id: int, filename: str, content: bytes,
             "message": "Unsupported statement type — upload a CSV or PDF export.",
             "details": None})
 
-    # Debit selection with the legacy invert toggle.
-    has_both_signs = bool((normalised["amount"] < 0).any()
-                          and (normalised["amount"] > 0).any())
-    expenses_only = normalised[
-        normalised["amount"] > 0 if invert_sign else normalised["amount"] < 0].copy()
-    expenses_only["amount"] = expenses_only["amount"].abs()
-    if expenses_only.empty:
-        expenses_only = normalised[
-            normalised["amount"] < 0 if invert_sign else normalised["amount"] > 0].copy()
-    if expenses_only.empty:
+    # Debit selection with the legacy invert toggle. The other rows are
+    # incoming payments, which are only counted.
+    sign_known = invert_sign or normalised.attrs.get("sign_known", False)
+    negative = normalised[normalised["amount"] < 0]
+    positive = normalised[normalised["amount"] > 0]
+    expenses_only, incoming = (positive, negative) if invert_sign else (negative, positive)
+    if expenses_only.empty and not sign_known:
+        # A list of expenses without a minus.
+        expenses_only, incoming = incoming, expenses_only
+    expenses_only = expenses_only.assign(amount=expenses_only["amount"].abs())
+    incoming = incoming.assign(amount=incoming["amount"].abs())
+    if expenses_only.empty and incoming.empty:
         raise ImportFileInvalid({
             "code": "IMPORT_FILE_INVALID",
             "message": "No importable rows found.", "details": None})
@@ -873,19 +881,21 @@ def _parse_statement(user_id: int, filename: str, content: bytes,
         if bank_fmt == "pdf":
             inferred = "EUR"
         else:
-            codes = [str(c).strip().upper() for c in expenses_only["currency"].dropna()
+            source = incoming if expenses_only.empty else expenses_only
+            codes = [str(c).strip().upper() for c in source["currency"].dropna()
                      if str(c).strip()]
             inferred = codes[0] if len(set(codes)) == 1 else default_cur
             if inferred not in SUPPORTED_CURRENCIES:
                 inferred = default_cur
         stmt_cur = inferred
-    if bank_fmt == "pdf":
-        expenses_only["currency"] = stmt_cur
-    else:
-        expenses_only["currency"] = (expenses_only["currency"]
-                                     .fillna(stmt_cur).replace("", stmt_cur))
+    for frame in (expenses_only, incoming):
+        if bank_fmt == "pdf":
+            frame["currency"] = stmt_cur
+        else:
+            frame["currency"] = (frame["currency"]
+                                 .fillna(stmt_cur).replace("", stmt_cur))
 
-    return {"format": bank_fmt, "frame": expenses_only,
+    return {"format": bank_fmt, "frame": expenses_only, "incoming": incoming,
             "statement_currency": stmt_cur, "invert_sign": bool(invert_sign),
             "unreadable": normalised.attrs.get("unreadable", 0),
             "settings": settings}
@@ -958,15 +968,19 @@ def preview_bank_import(user_id: int, filename: str, content_bytes: bytes,
         if str(r["currency"]).strip()
         and str(r["currency"]).strip().upper() != "EUR"
         and str(r["currency"]).strip().upper() not in latest})
+    incoming = parsed["incoming"]
     return {
         "format": parsed["format"],
         "statement_currency": parsed["statement_currency"],
         "invert_sign": parsed["invert_sign"],
         "unknown_currencies": unknown_currencies,
         "rows": rows,
+        "incoming_totals": [
+            {"currency": str(currency), "amount": round(float(amount), 2)}
+            for currency, amount in incoming.groupby("currency")["amount"].sum().items()],
         "counts": {"total": total, "importable": total - invalid - duplicate_count,
                    "duplicate": duplicate_count, "invalid": invalid,
-                   "unreadable": parsed["unreadable"]},
+                   "unreadable": parsed["unreadable"], "incoming": len(incoming)},
     }
 
 

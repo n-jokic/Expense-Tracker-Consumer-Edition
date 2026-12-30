@@ -543,7 +543,8 @@ describe('desktop API client', () => {
     const fetchMock = vi.fn().mockResolvedValue(
       new Response(JSON.stringify({
         format: 'csv', statement_currency: 'USD', invert_sign: true, unknown_currencies: [],
-        rows: [], counts: { total: 0, importable: 0, duplicate: 0, invalid: 0, unreadable: 0 },
+        rows: [], incoming_totals: [],
+        counts: { total: 0, importable: 0, duplicate: 0, invalid: 0, unreadable: 0, incoming: 0 },
       }), { status: 200 }),
     );
     vi.stubGlobal('fetch', fetchMock);
