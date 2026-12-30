@@ -4,7 +4,7 @@ import { Modal, ScrollView, StyleSheet, Text, TextInput, View } from "react-nati
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useApp } from "../../src/AppProvider";
-import { formatConflictFields } from "../../src/conflictPresentation";
+import { describeConflict } from "../../src/conflictPresentation";
 import { useDisplayMoney } from "../../src/CurrencyWarning";
 import { useEditSheet } from "../../src/editSheet";
 import { parsePairingPayload } from "../../src/pairing";
@@ -96,15 +96,13 @@ export default function SyncSecurityScreen() {
         )}
 
         {conflicts.map((conflict) => {
-          const fields = formatConflictFields(conflict.device_value, conflict.server_value);
+          const { text, note, fields, more } = describeConflict(conflict, ledger, shown);
           return (
           <View key={String(conflict.id)} style={[styles.conflict, { borderColor: colors.warning }]}>
-            <Text style={{ color: colors.text }}>
-              {describeChange({ table: conflict.table_name, id: conflict.record_id, fields: conflict.device_value ?? {} }, ledger, shown).text} was changed on the phone and on the PC. Choose the version to keep.
-            </Text>
+            <Text style={{ color: colors.text }}>{text}</Text>
             {fields.map((field, index) => (
-              <View key={`${field.key}-${index}`} style={[styles.conflictField, { borderColor: colors.border }]}>
-                <Text style={[styles.conflictFieldName, { color: colors.text }]}>{field.key}</Text>
+              <View key={`${field.name}-${index}`} style={[styles.conflictField, { borderColor: colors.border }]}>
+                <Text style={[styles.conflictFieldName, { color: colors.text }]}>{field.name}</Text>
                 <Text style={[styles.conflictValue, { color: colors.text }]}>
                   <Text style={{ color: colors.muted }}>Device: </Text>{field.device}
                 </Text>
@@ -113,9 +111,8 @@ export default function SyncSecurityScreen() {
                 </Text>
               </View>
             ))}
-            {fields.length === 0 && (
-              <Text style={{ color: colors.muted }}>No field values available to compare.</Text>
-            )}
+            {more > 0 && <Text style={{ color: colors.muted }}>and {more} more {more === 1 ? "field" : "fields"}</Text>}
+            {note && <Text style={{ color: colors.muted }}>{note}</Text>}
             <View style={styles.actions}>
               <Button
                 title="Keep mine"
