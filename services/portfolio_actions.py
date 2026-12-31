@@ -13,7 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timezone
 
 from domain.money import find_rate
-from services.day_rates import latest_rate_note
+from services.day_rates import latest_rate_note, rates_of_day
 from services.idempotency import canonical_request_hash
 from services.plan_commands import (PlanCommandError, PlanOutcome,
                                     check_revision, rejected, run_plan_command,
@@ -169,7 +169,8 @@ def buy(user_id: int, fields: dict, *,
         idempotency_key: str | None = None) -> PlanOutcome:
     """Record a buy. ``total`` is the full amount paid, fees included."""
     def execute(session, rates):
-        rate = find_rate(fields["currency"], rates)
+        rate = find_rate(fields["currency"],
+                         {**rates, **rates_of_day(fields["trade_date"])})
         if rate is None:
             raise rejected(f"Currency {fields['currency']!r} is not supported.")
         result = record_portfolio_buy(
@@ -179,8 +180,9 @@ def buy(user_id: int, fields: dict, *,
             currency=fields["currency"],
             fx_rate=rate,
             trade_date=fields["trade_date"], session=session)
+        note = latest_rate_note(fields["currency"], fields["trade_date"])
         return (True, result.affected_ids,
-                f"{fields['symbol'].strip().upper()} buy recorded.")
+                f"{fields['symbol'].strip().upper()} buy recorded.{f' {note}' if note else ''}")
 
     return run_plan_command(
         user_id, "portfolio.buy", fields, idempotency_key,

@@ -158,6 +158,27 @@ def test_a_sale_uses_the_exchange_rate_of_its_day(portfolio, day, eur, note):
             s.query(db.DailyRate).delete()
 
 
+def test_a_buy_uses_the_exchange_rate_of_its_day(portfolio):
+    """Otherwise a sale on the same day shows a profit that nobody made (NJO-183)."""
+    day = (TODAY - timedelta(20)).isoformat()
+    db.save_settings(portfolio.user_id, {"currency_rates": {"USD": 1.25}})
+    with db.get_session() as s:
+        s.query(db.DailyRate).delete()
+        s.add(db.DailyRate(day=TODAY - timedelta(20), currency="USD", rate=1.0))
+    try:
+        buy = portfolio.buy("AAPL", 10, 1000, currency="USD", trade_date=day)
+        assert buy.json()["message"] == "AAPL buy recorded."
+        assert portfolio.sell(portfolio.holding("AAPL"), 10, 100, sell_date=day).status_code == 200
+        assert portfolio.cash() == 5000
+        early = (TODAY - timedelta(21)).isoformat()
+        buy = portfolio.buy("AAPL", 10, 1000, currency="USD", trade_date=early)
+        assert buy.json()["message"].endswith("so the EUR value uses the latest rate.")
+        assert portfolio.holding("AAPL")["cost_eur"] == 800
+    finally:
+        with db.get_session() as s:
+            s.query(db.DailyRate).delete()
+
+
 def test_a_rounding_rest_of_a_sold_lot_gives_no_exchange_rate(portfolio):
     db.save_settings(portfolio.user_id, {"currency_rates": {"USD": 1.25}})
     db.add_holding(portfolio.user_id, {
