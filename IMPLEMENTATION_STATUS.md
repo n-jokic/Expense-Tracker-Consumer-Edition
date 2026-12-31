@@ -631,6 +631,9 @@ currency of the payments. A bill that varies counts only when it changes by more
 5 times its usual step (`forecasting._price_changes`, `tests/test_forecasting.py`).
 Since NJO-166 the subscription list shows the price now, and "Add" makes a recurring bill
 of it in the currency of the payments. Without a change it is the median of the last 15.
+Since NJO-169 the list names the active recurring bills of the same merchant. With another
+price, the user can update that bill or add another one, only for a monthly payment; with
+the same price, neither.
 
 ### NJO-14: action coverage of the savings page
 
