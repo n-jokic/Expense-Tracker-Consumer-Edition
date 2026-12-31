@@ -174,8 +174,8 @@ def commit_portfolio_import(user_id: int, preview: PreviewResult, session=None):
     from contextlib import nullcontext
     from datetime import time, timezone
 
-    from db import (_utcnow, Holding, HoldingLot, Income, PortfolioTransaction,
-                    User, get_session, log_audit)
+    from db import (_utcnow, ensure_holding_lots_backfilled, Holding, HoldingLot, Income,
+                    PortfolioTransaction, User, get_session, log_audit)
     from services.commands import CommandError, CommandResult
     from services.portfolio_commands import LOT_EPS, _transaction_key
 
@@ -274,23 +274,12 @@ def commit_portfolio_import(user_id: int, preview: PreviewResult, session=None):
                 if quantity > held + LOT_EPS:
                     raise CommandError(
                         f"Row {row.row_number}: cannot sell {quantity}; only {held} is open.")
+                ensure_holding_lots_backfilled(user_id, session, holding.id)
                 lots = session.query(HoldingLot).filter(
                     HoldingLot.holding_id == holding.id,
                     HoldingLot.quantity > LOT_EPS).order_by(
                         HoldingLot.lot_date.asc().nullslast(),
                         HoldingLot.created_at.asc()).all()
-                if not lots and held > LOT_EPS:
-                    lot_id = str(uuid.uuid4())
-                    legacy = HoldingLot(
-                        id=lot_id, user_id=user_id, holding_id=holding.id,
-                        lot_date=(holding.created_at.date() if holding.created_at
-                                  else data["trade_date"]), quantity=held,
-                        cost_total=float(holding.cost_total or 0),
-                        cost_eur=float(holding.cost_eur or 0),
-                        rate_at_buy=(float(holding.cost_total or 0)
-                                     / float(holding.cost_eur or 1)))
-                    session.add(legacy)
-                    lots = [legacy]
                 remaining, basis_eur, basis_original, allocations = quantity, 0.0, 0.0, []
                 for lot in lots:
                     if remaining <= LOT_EPS:
