@@ -84,7 +84,7 @@ def test_buy_in_another_currency_uses_the_rate_of_the_user(portfolio):
     db.save_settings(portfolio.user_id, {"currency_rates": {"USD": 1.25}})
     assert portfolio.buy("AAPL", 4, 500, currency="USD").status_code == 200
     holding = portfolio.holding("AAPL")
-    assert (holding["cost_eur"], holding["value_eur"], holding["basis_rate"]) == (
+    assert (holding["cost_eur"], holding["value_eur"], holding["latest_rate"]) == (
         400, 400, 1.25)
     assert code(portfolio.buy("AAPL", 1, 100)) == (422, "MUTATION_REJECTED")
     assert code(portfolio.buy("X", 1, 1, currency="JPY")) == (
@@ -114,7 +114,7 @@ def test_free_shares_are_sold_with_the_latest_rate(portfolio):
     db.add_holding(portfolio.user_id, {"symbol": "GIFT", "quantity": 4.0,
                                        "currency": "USD", "last_price": 50.0})
     holding = portfolio.holding("GIFT")
-    assert (holding["cost_eur"], holding["value_eur"], holding["basis_rate"]) == (0, 160, 1.25)
+    assert (holding["cost_eur"], holding["value_eur"], holding["latest_rate"]) == (0, 160, 1.25)
     assert portfolio.sell(holding, 1, 50).status_code == 200
     db.save_settings(portfolio.user_id, {"currency_rates": {"USD": 2}})
     assert portfolio.sell(portfolio.holding("GIFT"), 3, 50, withheld_tax_eur=5).status_code == 200
@@ -125,12 +125,67 @@ def test_free_shares_are_sold_with_the_latest_rate(portfolio):
     assert sorted(sales["actual_eur"]) == [40, 70]
 
 
+@pytest.mark.parametrize("day,eur,note", [
+    (TODAY, 400, ""),                      # the latest rate, as the page shows it
+    (TODAY - timedelta(20), 250, ""),      # the rate of that day
+    (TODAY - timedelta(18), 250, ""),      # a weekend: the last earlier day
+    (TODAY - timedelta(21), 400, f" There is no USD exchange rate for {TODAY - timedelta(21)}, "
+                                 "so the EUR value uses the latest rate."),
+], ids=["today", "earlier day", "weekend", "no rate"])
+def test_a_sale_uses_the_exchange_rate_of_its_day(portfolio, day, eur, note):
+    """NJO-183: before, the average rate of the buys (1.0) gave 500 EUR on every day."""
+    db.save_settings(portfolio.user_id, {"currency_rates": {"USD": 1.0}})
+    portfolio.buy("AAPL", 10, 1000, currency="USD")
+    db.save_settings(portfolio.user_id, {"currency_rates": {"USD": 1.25}})
+    with db.get_session() as s:
+        s.query(db.DailyRate).delete()
+        s.add(db.DailyRate(day=TODAY - timedelta(20), currency="USD", rate=2.0))
+    try:
+        holding = portfolio.holding("AAPL")
+        assert (holding["cost_eur"], holding["value_eur"]) == (1000, 800)
+        sale = portfolio.sell(holding, 5, 100, sell_date=day.isoformat())
+        assert sale.json()["message"] == (
+            "Sold 5 AAPL. The net proceeds are now unallocated cash." + note)
+        # The cost of the sold units stays the euros of their buys.
+        trade = next(t for t in portfolio.read()["trades"] if t["side"] == "sell")
+        assert (trade["net_cash_eur"], trade["basis_eur"]) == (eur, 500)
+        [profit] = db.get_income(portfolio.user_id).query("source == 'Investment sale'")["actual_eur"]
+        assert profit == eur - 500
+        assert portfolio.holding("AAPL")["cost_eur"] == 500
+        assert portfolio.cash() == 5000 - 1000 + eur
+    finally:
+        with db.get_session() as s:
+            s.query(db.DailyRate).delete()
+
+
+def test_a_buy_uses_the_exchange_rate_of_its_day(portfolio):
+    """Otherwise a sale on the same day shows a profit that nobody made (NJO-183)."""
+    day = (TODAY - timedelta(20)).isoformat()
+    db.save_settings(portfolio.user_id, {"currency_rates": {"USD": 1.25}})
+    with db.get_session() as s:
+        s.query(db.DailyRate).delete()
+        s.add(db.DailyRate(day=TODAY - timedelta(20), currency="USD", rate=1.0))
+    try:
+        buy = portfolio.buy("AAPL", 10, 1000, currency="USD", trade_date=day)
+        assert buy.json()["message"] == "AAPL buy recorded."
+        assert portfolio.sell(portfolio.holding("AAPL"), 10, 100, sell_date=day).status_code == 200
+        assert portfolio.cash() == 5000
+        early = (TODAY - timedelta(21)).isoformat()
+        buy = portfolio.buy("AAPL", 10, 1000, currency="USD", trade_date=early)
+        assert buy.json()["message"].endswith("so the EUR value uses the latest rate.")
+        assert portfolio.holding("AAPL")["cost_eur"] == 800
+    finally:
+        with db.get_session() as s:
+            s.query(db.DailyRate).delete()
+
+
 def test_a_rounding_rest_of_a_sold_lot_gives_no_exchange_rate(portfolio):
     db.save_settings(portfolio.user_id, {"currency_rates": {"USD": 1.25}})
     db.add_holding(portfolio.user_id, {
         "symbol": "GIFT", "quantity": 4.0, "currency": "USD", "last_price": 50.0,
         "cost_total": 0.000001, "cost_eur": 0.01})
-    assert portfolio.holding("GIFT")["basis_rate"] == 1.25
+    assert portfolio.sell(portfolio.holding("GIFT"), 1, 50).status_code == 200
+    assert portfolio.cash() == 5000 - 0.01 + 40
 
 
 def test_two_equal_sales_on_one_day_both_count(portfolio):

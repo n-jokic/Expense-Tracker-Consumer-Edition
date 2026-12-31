@@ -491,7 +491,7 @@ export type WealthResponse = {
 export type PortfolioHolding = {
   id: string; symbol: string; name: string; quantity: number; currency: string;
   cost_eur: number; last_price: number; last_price_date: string | null; value_eur: number; no_rate: boolean;
-  basis_rate: number; revision: string;
+  latest_rate: number | null; revision: string;
   lots: Array<{ date: string | null; quantity: number; cost_eur: number; rate: number }>;
 };
 export type PortfolioResponse = {
