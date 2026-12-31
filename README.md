@@ -1060,8 +1060,9 @@ are local to your data, degrade gracefully, and never block the UI.
   gives the same suggestions until you activate another version. After an app
   start it is trained again from them, by the background job or by the first
   suggestion, whichever comes first. Account deletion
-  clears the cache. A version activated before this was added can need one more
-  activation of the newest candidate.
+  clears the cache. A version activated before this was added has no such
+  expenses: after a change it can stop answering. The keyword rules then choose,
+  and the ML tab says so and names the version to activate.
 - **Precedence:** classifier → keyword map → manual review. You always see and
   can change the suggestion before anything is saved.
 - **Telemetry (measurement-first):** every suggestion records its source

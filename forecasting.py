@@ -874,6 +874,12 @@ def _active_categorizer(expenses_df: pd.DataFrame, user_id):
         return None, CATEGORY_CONFIDENCE
 
 
+def is_categorizer_ready(user_id: int, fingerprint: str) -> bool:
+    """Whether the version for these expenses is trained and in memory."""
+    return get_categorizer(user_id, CATEGORIZER_MODEL_VERSION,
+                           fingerprint).trained_fingerprint == fingerprint
+
+
 def train_candidate(user_id: int) -> None:
     """Get the active version ready, then train and register a candidate if
     the labelled expenses changed. A version that the user discarded does not
@@ -1046,16 +1052,31 @@ def pick_manual_suggestion(expenses_df: pd.DataFrame, text: str,
 def ml_status_line(active_version: int | None, labelled_count: int,
                    min_labelled: int = MIN_LABELLED_FOR_TRAINING,
                    doubt: str | None = None, has_candidate: bool = True,
-                   discarded: bool = False) -> str:
+                   discarded: bool = False, lost: bool = False,
+                   replacement: int | None = None) -> str:
     """#23: one-line state of the expense categorizer for the ML tab.
 
     Tells the user plainly whether suggestions are ML-backed right now and,
     when not, exactly what is missing before a candidate can train. `doubt`
     is the categorizer_doubt of the active version, or of the candidate when
-    none is active. `discarded`: no version is left, and the user discarded the
-    one for the current expenses."""
+    none is active. `discarded`: the user discarded the version for the current
+    expenses. `lost`: the active version cannot be trained again (NJO-167), and
+    `replacement` can replace it."""
     v = active_version if active_version else None
     n = max(int(labelled_count or 0), 0)
+    if v and lost:
+        missing = max(min_labelled - n, 0)
+        if replacement:
+            advice = f"Activate v{replacement} to replace it."
+        elif missing:
+            advice = f"A new version needs {missing} more labelled expense{'s' if missing != 1 else ''}."
+        elif discarded:
+            advice = ("You discarded the newer version. Another one comes after you add "
+                      "or delete an expense or change a description or category.")
+        else:
+            advice = "The app trains a new version in the background. Activate it when it appears."
+        return (f"Keyword rules choose the category — the active ML model v{v} cannot be used any "
+                f"more, because its training data was not kept and your expenses changed. {advice}")
     if v and doubt:
         return (f"Keyword rules choose the category — the active ML model "
                 f"v{v} is {doubt}.")
@@ -1068,7 +1089,7 @@ def ml_status_line(active_version: int | None, labelled_count: int,
                 "(then activate it above).")
     if doubt:
         return f"Keyword rules only — the newest candidate is {doubt}."
-    if discarded:
+    if discarded and not has_candidate:
         return ("Keyword rules only — you discarded the model for your current "
                 "expenses. The app trains a new one after you add or delete an "
                 "expense or change a description or category.")

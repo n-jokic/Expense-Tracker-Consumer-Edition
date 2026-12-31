@@ -394,9 +394,10 @@ def ml_view(user_id: int) -> dict:
     (oldest→newest), the ACTIVE row, the CANDIDATE (the newest version when
     it differs from the active one), the tab's verbatim candidate-status
     strings, the stale-badge condition (active fingerprint ≠ fingerprint of
-    the expenses now, because the newest version can be discarded, NJO-162) and the labelled-expense count (#23) feeding
-    forecasting.ml_status_line for the expense_categorizer — the same pure
-    composition the tab renders."""
+    the expenses now, because the newest version can be discarded, NJO-162),
+    the labelled-expense count (#23) and whether the active version can still
+    answer (NJO-167), feeding forecasting.ml_status_line for the
+    expense_categorizer — the same pure composition the tab renders."""
     import db as db_module
     with db_module.get_session() as session:
         rows = (session.query(db_module.MlModel)
@@ -404,6 +405,9 @@ def ml_view(user_id: int) -> dict:
                 .order_by(db_module.MlModel.name, db_module.MlModel.version)
                 .all())
         items = [_version_item(row) for row in rows]
+        with_rows = {model_id for (model_id,) in session.query(db_module.MlModel.id).filter(
+            db_module.MlModel.user_id == int(user_id),
+            db_module.MlModel.training_rows.isnot(None))}
 
     expenses_df = db_module.get_expenses(int(user_id))
     labelled = (0 if expenses_df is None or expenses_df.empty
@@ -414,7 +418,8 @@ def ml_view(user_id: int) -> dict:
         by_name.setdefault(item["name"], []).append(item)
 
     from forecasting import (CATEGORIZER_NAME, _dataset_fingerprint,
-                             categorizer_doubt, ml_status_line)
+                             categorizer_doubt, is_categorizer_ready,
+                             ml_status_line)
     fingerprint = _dataset_fingerprint(expenses_df)
     groups: list[dict] = []
     active_model_id: int | None = None
@@ -454,11 +459,18 @@ def ml_view(user_id: int) -> dict:
             "versions": versions,
         })
 
-    has_candidate = CATEGORIZER_NAME in by_name
+    # The versions that can be trained again, now or after the next app start.
+    usable = [item["version"] for item in by_name.get(CATEGORIZER_NAME, [])
+              if item["id"] in with_rows or item["dataset_fingerprint"] == fingerprint]
+    lost = categorizer_active_version is not None and categorizer_active_version not in usable
+    if lost:            # it still answers until the app stops when it is in memory
+        lost = not is_categorizer_ready(int(user_id), next(
+            item["dataset_fingerprint"] for item in by_name[CATEGORIZER_NAME] if item["is_active"]))
     status_line = ml_status_line(
         categorizer_active_version, labelled, doubt=categorizer_doubt_text,
-        has_candidate=has_candidate,
-        discarded=not has_candidate and db_module.is_ml_dataset_discarded(
-            int(user_id), CATEGORIZER_NAME, fingerprint))
+        has_candidate=CATEGORIZER_NAME in by_name,
+        discarded=db_module.is_ml_dataset_discarded(
+            int(user_id), CATEGORIZER_NAME, fingerprint),
+        lost=lost, replacement=max(usable, default=None))
     return {"models": groups, "active_model_id": active_model_id,
             "status_line": status_line, "labelled_count": labelled}
