@@ -1,6 +1,6 @@
 # Dependency Map — Import Graph & Knowledge-File Dependencies
 
-> Source: imports of the root `*.py`, `domain/`, `services/`, `ui/`, `infra/`, `ingestion/`, `ml/`, `ai/` and `server/`; validates the `agent instructions/` doc graph.
+> Source: imports of the root `*.py`, `domain/`, `services/`, `ui/`, `ingestion/`, `ml/`, `ai/` and `server/`; validates the `agent instructions/` doc graph.
 
 ---
 
@@ -163,7 +163,7 @@ To re-derive this map from source:
 
 ```powershell
 # dump every import/from line with file context
-Get-ChildItem *.py, domain, services, ui, infra, ingestion, ml, ai, server -Recurse -Filter *.py | Select-String -Pattern "^\s*(import|from)\s" | Sort-Object Path
+Get-ChildItem *.py, domain, services, ui, ingestion, ml, ai, server -Recurse -Filter *.py | Select-String -Pattern "^\s*(import|from)\s" | Sort-Object Path
 # or per file
 Get-Content db.py | Select-String "import"
 ```

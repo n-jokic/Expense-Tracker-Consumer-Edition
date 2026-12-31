@@ -25,8 +25,7 @@ datas += [("server", "server"), ("desktop_ui/dist", "desktop_ui/dist")]
 # Many first-party imports happen inside functions. Ship every internal package
 # as loose files too (PKG-01): without these the packaged exe crashes with
 # ModuleNotFoundError on e.g. "from services.commands import ...".
-for package_dir in ("services", "ai", "ingestion", "ml", "domain",
-                    "ui", "infra"):
+for package_dir in ("services", "ai", "ingestion", "ml", "domain", "ui"):
     datas += [(package_dir, package_dir)]
 
 a = Analysis(["launcher.py"], pathex=[], binaries=binaries, datas=datas,
