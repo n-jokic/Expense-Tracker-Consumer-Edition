@@ -1143,8 +1143,9 @@ earlier). The app loads these rates in the background from 2015 on: the official
 rates of the ECB and, for RSD and BAM, of the National Bank of Serbia, both
 through frankfurter.dev. Only dates and currency codes are sent. Without a rate
 for the day, the app uses the latest rate and says so. The EUR value of a stored
-expense changes only when you change its date, amount or currency. Income,
-savings, loans and trades still use the latest rate.
+expense changes only when you change its date, amount or currency. The sale
+of a holding uses the rate of its day in the same way. Income, savings, loans
+and buys still use the latest rate.
 
 **Rate validation:** zero, negative, and non-finite rates are rejected at
 entry and ignored if found in stored settings — a zero rate can never be

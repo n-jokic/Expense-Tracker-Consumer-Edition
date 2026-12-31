@@ -261,7 +261,8 @@ def build_document() -> dict:
                 "sale_income_rows": incomes}
 
     pf_uid = db.create_user("golden_pf", "goldenpf@example.com", "x", "PF")
-    db.save_settings(pf_uid, {"tax_model": {"country": "DE"}})
+    fx = 1.04  # of the sale day; the buys had 1.1111
+    db.save_settings(pf_uid, {"tax_model": {"country": "DE"}, "currency_rates": {"USD": fx}})
     hid = db.add_holding(pf_uid, {
         "symbol": "msft", "name": "Microsoft", "quantity": 10.0,
         "currency": "USD", "cost_total": 2000.0, "cost_eur": 1800.0,
@@ -290,7 +291,7 @@ def build_document() -> dict:
                 {"quantity": 4.0, "cost_total": 800.0, "cost_eur": 720.0},
                 {"quantity": 3.0, "cost_total": 600.0, "cost_eur": 540.0},
             ],
-            "qty": 4.5, "price": 250.0,
+            "qty": 4.5, "price": 250.0, "fx": fx,
             # NOTE: pinned ACTUAL behaviour — saving {"country":"DE"} alone
             # does not materialise the DE preset rate (get_tax_model merges
             # only stored keys over the 'none' preset), so the effective
@@ -301,7 +302,7 @@ def build_document() -> dict:
     })
 
     # Sale 2: explicit tax rate -> real tax leg (exercises _q2 ROUND_HALF_UP:
-    # 108 * 0.26375 = 28.485 -> 28.49).
+    # (520 / 1.04 - 360) * 0.26375 = 36.925 -> 36.93).
     ref2 = "sell:" + str(hid) + ":2026-01-20:2.0:260.0"
     sell_holding_units(pf_uid, hid, 2.0, 260.0, sell_date=date(2026, 1, 20),
                        tax_rate=0.26375)
@@ -315,7 +316,7 @@ def build_document() -> dict:
                 {"quantity": 2.5, "cost_total": 500.0, "cost_eur": 450.0},
                 {"quantity": 3.0, "cost_total": 600.0, "cost_eur": 540.0},
             ],
-            "qty": 2.0, "price": 260.0, "tax_rate": 0.26375,
+            "qty": 2.0, "price": 260.0, "fx": fx, "tax_rate": 0.26375,
         },
         "expect": snap2,
     })
@@ -331,7 +332,7 @@ def build_document() -> dict:
         "kind": "oversell_error",
         "input": {"holding": {"quantity": 5.5, "cost_total": 1100.0,
                               "cost_eur": 990.0},
-                  "lots": [], "qty": 999.0, "price": 250.0,
+                  "lots": [], "qty": 999.0, "price": 250.0, "fx": fx,
                   "tax_rate": 0.26375},
         "expect_error_prefix": oversell_prefix,
     })

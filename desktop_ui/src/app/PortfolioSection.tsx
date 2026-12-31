@@ -216,8 +216,9 @@ export function PortfolioSection({ client, csrfToken, onChanged }: {
                                          onChange={(event) => setSale({ ...sale, tax: event.target.value })} />
                                 </label>
                                 <p className="muted">
-                                  Proceeds before tax: about {fromEur((Number(sale.quantity) * Number(sale.price)) / holding.basis_rate)}.
-                                  {holding.currency !== 'EUR' && ' This uses the average exchange rate of your buys, or the latest rate if there is no cost.'}
+                                  Proceeds before tax: about {fromEur((Number(sale.quantity) * Number(sale.price)) / (holding.latest_rate ?? 1))}.
+                                  {holding.currency !== 'EUR' && ' This uses the latest exchange rate.'}
+                                  {holding.currency !== 'EUR' && sale.date < todayIso() && ' The sale is booked with the rate of the sale date.'}
                                   {' '}The oldest units are sold first.
                                 </p>
                                 <button type="submit" disabled={!csrfToken || busy}>Confirm sale</button>

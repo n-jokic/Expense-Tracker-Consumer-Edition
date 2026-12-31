@@ -253,7 +253,8 @@ def sell_holding_units(user_id: int, holding_id: str, qty: float,
     Legs (one txn): consume lots, shrink/delete the holding, book ONE income
     row for (net proceeds - consumed EUR basis). Raises CommandError on
     oversell or non-positive price. A price more than 10% off the stored last
-    price (when one exists) needs ``confirmed``.
+    price (when one exists) needs ``confirmed``. The proceeds use the exchange
+    rate of the sale day, or the latest one if that day has none.
 
     Without ``reference``, a second sale of the same holding, day, quantity
     and price is a retry and changes nothing. A caller that detects retries
@@ -262,7 +263,8 @@ def sell_holding_units(user_id: int, holding_id: str, qty: float,
     import db as _db
     from db import (Holding, HoldingLot, Income, PortfolioTransaction,
                     log_audit)
-    from domain.money import SUPPORTED_CURRENCIES, get_rates
+    from domain.money import SUPPORTED_CURRENCIES, find_rate, get_rates
+    from services.day_rates import rates_of_day
 
     qty = round(_finite_amount(qty, "Quantity"), 8)
     price = _finite_amount(price_per_unit, "Price")
@@ -312,7 +314,11 @@ def sell_holding_units(user_id: int, holding_id: str, qty: float,
 
         if (h.currency or "EUR") not in SUPPORTED_CURRENCIES:
             raise CommandError(f"unsupported currency {h.currency!r}")
-        fx_sell = _holding_fx(h, get_rates(_db.get_settings(user_id, session=s)))
+        # The lots keep the EUR cost of their own days, so the gain holds the currency gain.
+        fx_sell = find_rate(h.currency, {
+            **get_rates(_db.get_settings(user_id, session=s)), **rates_of_day(day)})
+        if fx_sell is None:
+            raise CommandError(f"there is no exchange rate for {h.currency}")
         remaining = qty
         c_eur = c_orig = 0.0
         allocations = []

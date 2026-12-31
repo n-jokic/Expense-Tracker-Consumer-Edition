@@ -13,12 +13,12 @@ from concurrent.futures import ThreadPoolExecutor
 from datetime import date, datetime, timezone
 
 from domain.money import find_rate
+from services.day_rates import latest_rate_note
 from services.idempotency import canonical_request_hash
 from services.plan_commands import (PlanCommandError, PlanOutcome,
                                     check_revision, rejected, run_plan_command,
                                     user_rates)
-from services.portfolio_commands import (LOT_EPS, _holding_fx,
-                                         record_portfolio_buy,
+from services.portfolio_commands import (LOT_EPS, record_portfolio_buy,
                                          sell_holding_units)
 from services.portfolio_import import (PreviewResult, commit_portfolio_import,
                                        preview_portfolio_csv)
@@ -71,7 +71,7 @@ def portfolio(user_id: int) -> dict:
                 "value_eur": (quantity * price / rate if price > 0 and rate
                               else float(row.cost_eur or 0.0)),
                 "no_rate": rate is None,
-                "basis_rate": _holding_fx(row, rates) or 1.0, "lots": [],
+                "latest_rate": rate, "lots": [],
                 "revision": _holding_revision(row)}
         lots = (session.query(HoldingLot)
                 .filter(HoldingLot.user_id == int(user_id),
@@ -191,15 +191,16 @@ def sell(user_id: int, holding_id: str, fields: dict, *, if_match: str | None,
          confirmed: bool = False,
          idempotency_key: str | None = None) -> PlanOutcome:
     def execute(session, _prepared):
-        symbol = _live_holding(session, user_id, holding_id, if_match).symbol
+        holding = _live_holding(session, user_id, holding_id, if_match)
+        note = latest_rate_note(holding.currency or "EUR", fields["sell_date"])
         result = sell_holding_units(
             int(user_id), holding_id, fields["quantity"], fields["price"],
             sell_date=fields["sell_date"],
             withheld_tax_eur=fields["withheld_tax_eur"],
             reference=str(uuid.uuid4()), confirmed=confirmed, session=session)
         return True, result.affected_ids, (
-            f"Sold {fields['quantity']:g} {symbol}. The net proceeds are now "
-            "unallocated cash.")
+            f"Sold {fields['quantity']:g} {holding.symbol}. The net proceeds are now "
+            f"unallocated cash.{f' {note}' if note else ''}")
 
     return run_plan_command(
         user_id, "portfolio.sell",
