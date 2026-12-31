@@ -70,6 +70,31 @@ def test_a_subscription_from_insights_is_added_with_its_price_now(plan, last, cu
     assert plan.send("POST", "", body).json()["changed"] is False
 
 
+def test_insights_name_the_bills_of_a_subscription(plan):
+    for month in range(1, 7):
+        db.add_expense(plan.user_id, {
+            "date": date(2026, month, 5), "category": "Groceries", "description": "NETFLIX #12",
+            "amount": 10.0 if month < 6 else 13.0, "currency": "EUR",
+            "amount_eur": 10.0 if month < 6 else 13.0})
+
+    def bills():
+        row, = finance_queries.subscriptions(plan.user_id)
+        return [(bill["description"], bill["amount"], bill["same_price"]) for bill in row["bills"]]
+
+    assert bills() == []
+    old = plan.add(description="Netflix", amount=10.0)
+    plan.add(description="Netflix kids", amount=5.0)     # another subscription
+    removed = plan.add(description="netflix", amount=8.0)
+    plan.send("DELETE", f"/{removed['id']}", rev=removed["revision"])
+    assert bills() == [("Netflix", 10.0, False)]
+    changed = plan.send("PATCH", f"/{old['id']}", _body(old, amount=13.0), rev=old["revision"])
+    assert changed.status_code == 200, changed.text
+    assert bills() == [("Netflix", 13.0, True)]
+    with signed_in("plan_recurring_other", URL, Plan) as other:
+        other.add(description="Netflix", amount=9.0)
+        assert bills() == [("Netflix", 13.0, True)]
+
+
 @pytest.mark.parametrize("fields, expected", [
     ({"category": "Nope"}, "MUTATION_REJECTED"),
     ({"subcategory": "Nope"}, "MUTATION_REJECTED"),
