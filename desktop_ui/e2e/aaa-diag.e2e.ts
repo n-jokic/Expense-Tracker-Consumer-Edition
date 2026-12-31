@@ -12,9 +12,9 @@ async function signIn(page: Page) {
   await page.getByRole('heading', { name: 'Home', level: 1 }).waitFor();
 }
 
-for (const mode of ['route', 'plain']) {
+for (const mode of ['before', 'after']) {
   test(`diagnosis ${mode}`, async ({ page }) => {
-    test.setTimeout(420_000);
+    test.setTimeout(330_000);
     const log: string[] = [];
     const start = Date.now();
     const note = (text: string) => { log.push(`${Date.now() - start} ${text}`); };
@@ -29,7 +29,7 @@ for (const mode of ['route', 'plain']) {
     cdp.on('Network.loadingFinished', (e) => note(`cdp finished ${e.requestId}`));
     cdp.on('Network.loadingFailed', (e) => note(`cdp failed ${e.requestId} ${e.errorText} canceled=${e.canceled}`));
     await signIn(page);
-    if (mode === 'route') {
+    {
       for (const part of ['goals', 'terms']) {
         await page.route(`**/api/web/v1/plan/savings/${part}`, async (route) => {
           await new Promise((done) => { setTimeout(done, 100); });
@@ -39,18 +39,18 @@ for (const mode of ['route', 'plain']) {
     }
     let hangs = 0;
     let runs = 0;
-    while (Date.now() - start < 400_000 && hangs < 4) {
+    while (Date.now() - start < 270_000 && hangs < 8) {
       runs += 1;
       log.length = 0;
       open.clear();
-      await page.goto('/');
+      await page.goto(mode === 'before' ? '/' : 'about:blank');
+      await page.waitForTimeout(runs % 7 * 5);
       await page.goto(runs % 2 ? '/plan#progress' : '/settings#ai');
       try {
         await page.waitForLoadState('networkidle', { timeout: 12_000 });
       } catch {
         hangs += 1;
         console.log(`DIAG ${mode} HANG in run ${runs}; open: ${JSON.stringify([...open.values()])}`);
-        for (const line of log) console.log(`DIAG   ${line}`);
       }
     }
     console.log(`DIAG ${mode} total: ${runs} runs, ${hangs} hangs`);
