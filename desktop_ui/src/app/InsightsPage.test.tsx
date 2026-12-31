@@ -260,13 +260,13 @@ describe('InsightsPage', () => {
     expect(screen.queryByRole('button', { name: /Apple|Spotify/ })).not.toBeInTheDocument();
   });
 
-  it('does not update a bill that was changed after the page was loaded', async () => {
+  it.each([{ amount: 11 }, { description: 'Gym' }, { due_day: 20 }])('does not update a bill that has %o now', async (change) => {
     const [spotify] = data.subscriptions;
     const bill = { id: 'b1', description: 'Spotify', category: 'Fun', due_day: null, start_month: null, amount: 10, currency: 'EUR', amount_eur: 10, same_price: false };
     const updateRecurring = vi.fn();
     const client = {
       ...rest, updateRecurring, insights: vi.fn().mockResolvedValue({ ...data, subscriptions: [{ ...spotify, bills: [bill] }] }),
-      recurring: () => Promise.resolve({ items: [{ ...bill, amount: 11, active: true, revision: 'r2' }] }),
+      recurring: () => Promise.resolve({ items: [{ ...bill, ...change, active: true, revision: 'r2' }] }),
     } as unknown as ApiClient;
     render(<InsightsPage client={client} live csrfToken="csrf" />);
     fireEvent.click(await screen.findByRole('button', { name: /^Update bill Spotify/ }));

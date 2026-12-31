@@ -40,7 +40,8 @@ export function InsightsPage({ client, live, csrfToken }: { client: ApiClient; l
   async function updateBill(item: Subscription, bill: Subscription['bills'][number], key: string) {
     const { items } = await client.recurring();
     const now = items.find((template) => template.id === bill.id && template.active);
-    if (!now || now.amount !== bill.amount || now.currency !== bill.currency) {
+    const shown = ['description', 'category', 'due_day', 'start_month', 'amount', 'currency'] as const;
+    if (!now || shown.some((field) => now[field] !== bill[field])) {
       throw new Error('This bill was changed or removed elsewhere. Look at it again.');
     }
     return client.updateRecurring(now.id, {
