@@ -1208,7 +1208,7 @@ api.py, sync_core.py    # phone sync API (port 8502) and sync protocol v4
 protocol/               # API contracts and golden files shared by PC and phone
 services/               # all writes and shared reads (atomic, audited)
 domain/                 # money, periods, categories, validation, API errors
-infra/, ui/             # export helpers; money and date formatting
+ui/                     # money and date formatting
 db.py                   # models, migrations, backups
 crypto.py               # master key: SQLCipher key + Fernet field encryption
 finance.py              # loan amortization + portfolio math
