@@ -1,0 +1,56 @@
+name: Windows package
+
+# Builds the program with build_exe.bat, as on a PC, and works with it. The other checks run the
+# source code only. It publishes and uploads nothing, so it also saves no cache.
+on:
+  pull_request:
+    paths:
+      - .github/workflows/package.yml
+      - build_exe.bat
+      - ExpenseTracker.spec
+      - installer.iss
+      - launcher.py
+      - requirements*.txt
+      - tools/package_check.py
+      - tests/test_launcher_smoke.py
+      - ingestion/**
+      - pdf_import.py
+      - ocr.py
+      - utils.py
+
+permissions:
+  contents: read
+
+env:
+  PYTHONUTF8: "1"
+
+jobs:
+  package:
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "26.7.0"
+      - run: npm ci
+        working-directory: desktop_ui
+      - run: python -m venv .venv
+      # Also runs the finished program with --smoke and --ocr-smoke.
+      # A failure there can show a window that waits, so the time is limited.
+      - name: Build the program and its installer
+        timeout-minutes: 25
+        run: cmd /c build_exe.bat
+        env:
+          CI: "1"
+      - name: Files and their hashes
+        run: |
+          Get-FileHash dist\ExpenseTracker\ExpenseTracker.exe, dist\installer\ExpenseTracker-Setup.exe -ErrorAction Stop | Format-List
+          "{0:N0} MB" -f ((Get-ChildItem dist\ExpenseTracker -Recurse | Measure-Object Length -Sum).Sum / 1MB)
+      - run: .venv\Scripts\python.exe -m pip install -r requirements-dev.txt
+      - run: .venv\Scripts\python.exe -m pytest tests/test_launcher_smoke.py -v -rs
+      - name: Read a statement and a receipt and export a workbook with the program
+        run: .venv\Scripts\python.exe tools\package_check.py
