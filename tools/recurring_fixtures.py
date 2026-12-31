@@ -65,7 +65,17 @@ BOARD_BILLS = [
     ("b-later", "Gym", 30.0, "EUR", 30.0, 29, "2028-02", True, False),
     ("b-removed", "Old phone", 25.0, "EUR", 25.0, 10, None, False, False),
     ("b-deleted", "Magazine", 5.0, "EUR", 5.0, 10, None, True, True),
+    ("b-year", "Domain", 10.0, "EUR", 10.0, 5, None, True, False),
+    ("b-quarter", "Paper", 5.5, "USD", 4.4, None, "2026-12", True, False),
+    ("b-notes", "Power", 80.0, "EUR", 80.0, 20, None, True, False),
 ]
+
+# A bill with an average has nothing to log (domain.periods.AVERAGE_NOTE).
+BOARD_NOTES = {
+    "b-year": "Average of 120.00 EUR each year.",
+    "b-quarter": "mine Average of 16.50 USD every 3 months. More",
+    "b-notes": "Average of the last year, about 80.00 EUR each month.",
+}
 
 # id, date, description, amount_eur, rec_template_id, recurring, is_deleted
 BOARD_EXPENSES = [
@@ -77,6 +87,7 @@ BOARD_EXPENSES = [
     ("x-6", "2028-02-29", "Insurance", 60.0, "b-end", True, False),
     ("x-7", "2028-02-01", "Gym", 30.0, "b-later", True, False),
     ("x-8", "2026-06-05", "Magazine", 5.0, "b-deleted", True, False),
+    ("x-9", "2026-12-05", "Domain", 10.0, "b-year", True, False),    # an average, logged
 ]
 
 BOARD_DAYS = ["2026-06-15", "2026-06-16", "2026-06-30", "2026-12-31", "2027-02-28",
@@ -96,7 +107,7 @@ def build_board() -> dict:
             s.add(db.Recurring(id=rid, user_id=uid, category="Housing & Utilities",
                                description=text, amount=amount, currency=currency,
                                amount_eur=eur, due_day=due_day, start_month=start,
-                               active=active, is_deleted=deleted))
+                               notes=BOARD_NOTES.get(rid, ""), active=active, is_deleted=deleted))
         for eid, day, text, eur, link, flagged, deleted in BOARD_EXPENSES:
             s.add(db.Expense(id=eid, user_id=uid, date=date.fromisoformat(day),
                              category="Housing & Utilities", subcategory="",

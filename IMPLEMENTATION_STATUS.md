@@ -606,6 +606,10 @@ rules of the PC, checked against states recorded from the PC code
 (`protocol/golden/recurring.json`, `mobile/core/test/recurringBills.test.ts`). A bill
 that was removed on the PC is left out. Logging and changing a bill stay on the PC.
 Checked in a browser simulation with a real PC sync API, not on a phone (NJO-18).
+Since NJO-181 the phone also stores the notes of a bill, so a bill with the average of
+another payment shows "Monthly average, nothing to log", as on the PC. After the app
+update the next sync brings the notes, because every sync has all bills. The sync
+contract did not change. Not checked on a phone (NJO-18).
 Since NJO-108 Plan on the phone shows the trips of the PC, read-only and offline: the
 envelope, what is spent and left, the dates and the pace, with the participants and the
 packing checklist in the details. All travel spending of the year is a separate panel.
@@ -642,7 +646,8 @@ bill is not a payment of the subscription (`forecasting._own_payments`).
 Since NJO-178 the notes of such a bill have the sentence "Average of 120.00 EUR each year."
 By this sentence (`domain/periods.AVERAGE_NOTE`) Plan shows the bill as "Monthly average,
 nothing to log", and Home and the bill emails leave it out of what is still to pay. It still
-counts in the monthly total. Without the sentence it is a normal bill. The phone shows it as due.
+counts in the monthly total. Without the sentence it is a normal bill. The phone uses the
+same sentence since NJO-181.
 
 ### NJO-14: action coverage of the savings page
 
