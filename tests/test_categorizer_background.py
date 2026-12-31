@@ -8,6 +8,7 @@ from sqlalchemy import event
 
 import db
 import forecasting
+from ml.registry import make_model_info, register_model
 from services import account_commands, bank_import_commands, daily_jobs
 
 NAME = "expense_categorizer"
@@ -275,3 +276,48 @@ def test_a_discard_counts_only_for_its_own_user(desktop):
         for user_id in (desktop.user_id, other.user_id):
             forecasting.train_candidate(user_id)
         assert versions(desktop.user_id) == [] and versions(other.user_id) == [1]
+
+
+def test_settings_say_when_an_old_active_version_cannot_answer(desktop):
+    def status():
+        return desktop.get("/ml/models")["status_line"]
+
+    user_id = desktop.user_id
+    add_expenses(user_id)
+    forecasting.train_candidate(user_id)
+    db.activate_ml_model(user_id, NAME, 1)
+    with db.get_session() as session:                    # made before the rows were stored
+        session.query(db.MlModel).filter_by(user_id=user_id).update({"training_rows": None})
+    in_use = "ML model v1 active — suggestions come from your own history."
+    assert status() == in_use
+    assert preview_sources(user_id) == ["classifier", "classifier"]
+    add_expenses(user_id, 1)
+    assert status() == in_use                            # it is still trained in memory
+    assert preview_sources(user_id) == ["classifier", "classifier"]
+
+    forecasting.clear_categorizers()                     # the app was started again
+    lost = "Keyword rules choose the category — the active ML model v1 cannot be used any more"
+    assert preview_sources(user_id) == ["keywords", "keywords"]
+    assert status().startswith(lost) and "The app trains a new version" in status()
+
+    forecasting.train_candidate(user_id)
+    assert status().startswith(lost) and status().endswith("Activate v2 to replace it.")
+    # A newer version that may not choose either is not the advice.
+    now = forecasting._dataset_fingerprint(db.get_expenses(user_id))
+    for fingerprint in (now, "earlier expenses"):
+        weak = make_model_info(NAME, 0, 12, fingerprint, {"accuracy": 0.2, "test_rows": 2})
+        register_model(weak, user_id=user_id, training_rows=[["a", "b", ""]])
+    assert status().endswith("Activate v2 to replace it.")
+    db.discard_ml_model_version(user_id, NAME, 2)
+    assert status().startswith(lost) and "v3 is not good enough yet" in status()
+    db.discard_ml_model_version(user_id, NAME, 3)        # v4 says nothing about now
+    assert status().startswith(lost) and "You discarded the newer version" in status()
+    db.discard_ml_model_version(user_id, NAME, 4)
+    assert versions(user_id) == [1]
+    assert db.get_active_ml_model(user_id, NAME).version == 1
+
+    add_expenses(user_id, 2)
+    forecasting.train_candidate(user_id)
+    db.activate_ml_model(user_id, NAME, 2)
+    assert status() == in_use.replace("v1", "v2")
+    assert preview_sources(user_id) == ["classifier", "classifier"]
