@@ -239,6 +239,7 @@
       "response": {
         "applied": [
           {
+            "base": "<ts>",
             "id": "m-1",
             "status": "updated",
             "table": "expenses"
@@ -401,6 +402,7 @@
       "response": {
         "applied": [
           {
+            "base": "<ts>",
             "id": "m-1",
             "status": "updated",
             "table": "expenses"
@@ -1078,6 +1080,7 @@
       "response": {
         "applied": [
           {
+            "base": "<ts>",
             "id": "m-1",
             "status": "updated",
             "table": "expenses"
@@ -1161,6 +1164,7 @@
       "response": {
         "applied": [
           {
+            "base": null,
             "id": "m-1",
             "status": "updated",
             "table": "expenses"
@@ -1618,6 +1622,7 @@
       "response": {
         "applied": [
           {
+            "base": null,
             "id": "m-2",
             "status": "updated",
             "table": "expenses"
@@ -1716,6 +1721,460 @@
               "loan_payment_type": "regular",
               "loan_surcharge_eur": 0.0,
               "notes": "Same",
+              "rec_template_id": null,
+              "recurring": false,
+              "subcategory": "",
+              "suggest_accepted": null,
+              "suggest_category": null,
+              "suggest_confidence": null,
+              "suggest_merchant": null,
+              "suggest_model_version": null,
+              "suggest_source": null,
+              "suggest_subcategory": null,
+              "suggest_subcategory_accepted": null,
+              "suggest_subcategory_confidence": null,
+              "suggest_subcategory_source": null,
+              "trip_id": null,
+              "updated_at": "<ts>",
+              "user_id": "<uid>",
+              "x_tag": {
+                "label": "later version",
+                "weights": [
+                  1,
+                  2.5,
+                  null
+                ]
+              }
+            }
+          ],
+          "holdings": [],
+          "income": [],
+          "loans": [],
+          "recurring": [],
+          "savings": [],
+          "savings_accounts": [],
+          "trips": []
+        },
+        "snapshot_page": 0,
+        "truncated": false
+      },
+      "status": 200
+    },
+    {
+      "lost": false,
+      "name": "third entry",
+      "phone": "A",
+      "request": {
+        "changes": [
+          {
+            "base": "<cursor 23>",
+            "fields": {
+              "amount": 12.5,
+              "amount_eur": 12.5,
+              "category": "Groceries",
+              "currency": "EUR",
+              "date": "2026-01-10",
+              "description": "Shop",
+              "is_deleted": false,
+              "subcategory": "",
+              "x_tag": {
+                "label": "later version",
+                "weights": [
+                  1,
+                  2.5,
+                  null
+                ]
+              }
+            },
+            "id": "m-3",
+            "table": "expenses"
+          }
+        ],
+        "schema_version": 4,
+        "since": "<cursor 23>",
+        "snapshot_page": 0
+      },
+      "response": {
+        "applied": [
+          {
+            "id": "m-3",
+            "status": "created",
+            "table": "expenses"
+          }
+        ],
+        "conflicts": [],
+        "cursor": "<cursor 24>",
+        "failed": [],
+        "snapshot": {
+          "dashboards": [],
+          "expenses": [
+            {
+              "amount": 12.5,
+              "amount_eur": 12.5,
+              "category": "Groceries",
+              "created_at": "<ts>",
+              "currency": "EUR",
+              "date": "2026-01-10",
+              "deleted_at": null,
+              "description": "Shop",
+              "id": "m-3",
+              "is_deleted": false,
+              "loan_id": null,
+              "loan_payment_type": "regular",
+              "loan_surcharge_eur": 0.0,
+              "notes": "",
+              "rec_template_id": null,
+              "recurring": false,
+              "subcategory": "",
+              "suggest_accepted": null,
+              "suggest_category": null,
+              "suggest_confidence": null,
+              "suggest_merchant": null,
+              "suggest_model_version": null,
+              "suggest_source": null,
+              "suggest_subcategory": null,
+              "suggest_subcategory_accepted": null,
+              "suggest_subcategory_confidence": null,
+              "suggest_subcategory_source": null,
+              "trip_id": null,
+              "updated_at": "<ts>",
+              "user_id": "<uid>",
+              "x_tag": {
+                "label": "later version",
+                "weights": [
+                  1,
+                  2.5,
+                  null
+                ]
+              }
+            }
+          ],
+          "holdings": [],
+          "income": [],
+          "loans": [],
+          "recurring": [],
+          "savings": [],
+          "savings_accounts": [],
+          "trips": []
+        },
+        "snapshot_page": 0,
+        "truncated": false
+      },
+      "status": 200
+    },
+    {
+      "lost": true,
+      "name": "third entry edited, response lost",
+      "phone": "A",
+      "request": {
+        "changes": [
+          {
+            "base": "<cursor 24>",
+            "fields": {
+              "notes": "A note"
+            },
+            "id": "m-3",
+            "table": "expenses"
+          }
+        ],
+        "schema_version": 4,
+        "since": "<cursor 24>",
+        "snapshot_page": 0
+      },
+      "response": {
+        "applied": [
+          {
+            "base": "<ts>",
+            "id": "m-3",
+            "status": "updated",
+            "table": "expenses"
+          }
+        ],
+        "conflicts": [],
+        "cursor": "<cursor 25>",
+        "failed": [],
+        "snapshot": {
+          "dashboards": [],
+          "expenses": [
+            {
+              "amount": 12.5,
+              "amount_eur": 12.5,
+              "category": "Groceries",
+              "created_at": "<ts>",
+              "currency": "EUR",
+              "date": "2026-01-10",
+              "deleted_at": null,
+              "description": "Shop",
+              "id": "m-3",
+              "is_deleted": false,
+              "loan_id": null,
+              "loan_payment_type": "regular",
+              "loan_surcharge_eur": 0.0,
+              "notes": "A note",
+              "rec_template_id": null,
+              "recurring": false,
+              "subcategory": "",
+              "suggest_accepted": null,
+              "suggest_category": null,
+              "suggest_confidence": null,
+              "suggest_merchant": null,
+              "suggest_model_version": null,
+              "suggest_source": null,
+              "suggest_subcategory": null,
+              "suggest_subcategory_accepted": null,
+              "suggest_subcategory_confidence": null,
+              "suggest_subcategory_source": null,
+              "trip_id": null,
+              "updated_at": "<ts>",
+              "user_id": "<uid>",
+              "x_tag": {
+                "label": "later version",
+                "weights": [
+                  1,
+                  2.5,
+                  null
+                ]
+              }
+            }
+          ],
+          "holdings": [],
+          "income": [],
+          "loans": [],
+          "recurring": [],
+          "savings": [],
+          "savings_accounts": [],
+          "trips": []
+        },
+        "snapshot_page": 0,
+        "truncated": false
+      },
+      "status": 200
+    },
+    {
+      "lost": false,
+      "name": "retry during another edit",
+      "phone": "A",
+      "request": {
+        "changes": [
+          {
+            "base": "<cursor 24>",
+            "fields": {
+              "notes": "A note"
+            },
+            "id": "m-3",
+            "table": "expenses"
+          }
+        ],
+        "schema_version": 4,
+        "since": "<cursor 24>",
+        "snapshot_page": 0
+      },
+      "response": {
+        "applied": [
+          {
+            "base": null,
+            "id": "m-3",
+            "status": "updated",
+            "table": "expenses"
+          }
+        ],
+        "conflicts": [],
+        "cursor": "<cursor 26>",
+        "failed": [],
+        "snapshot": {
+          "dashboards": [],
+          "expenses": [
+            {
+              "amount": 12.5,
+              "amount_eur": 12.5,
+              "category": "Groceries",
+              "created_at": "<ts>",
+              "currency": "EUR",
+              "date": "2026-01-10",
+              "deleted_at": null,
+              "description": "From the PC",
+              "id": "m-3",
+              "is_deleted": false,
+              "loan_id": null,
+              "loan_payment_type": "regular",
+              "loan_surcharge_eur": 0.0,
+              "notes": "A note",
+              "rec_template_id": null,
+              "recurring": false,
+              "subcategory": "",
+              "suggest_accepted": null,
+              "suggest_category": null,
+              "suggest_confidence": null,
+              "suggest_merchant": null,
+              "suggest_model_version": null,
+              "suggest_source": null,
+              "suggest_subcategory": null,
+              "suggest_subcategory_accepted": null,
+              "suggest_subcategory_confidence": null,
+              "suggest_subcategory_source": null,
+              "trip_id": null,
+              "updated_at": "<ts>",
+              "user_id": "<uid>",
+              "x_tag": {
+                "label": "later version",
+                "weights": [
+                  1,
+                  2.5,
+                  null
+                ]
+              }
+            }
+          ],
+          "holdings": [],
+          "income": [],
+          "loans": [],
+          "recurring": [],
+          "savings": [],
+          "savings_accounts": [],
+          "trips": []
+        },
+        "snapshot_page": 0,
+        "truncated": false
+      },
+      "status": 200
+    },
+    {
+      "lost": false,
+      "name": "the other edit conflicts",
+      "phone": "A",
+      "request": {
+        "changes": [
+          {
+            "base": "<cursor 24>",
+            "fields": {
+              "description": "From A",
+              "notes": "A note"
+            },
+            "id": "m-3",
+            "table": "expenses"
+          }
+        ],
+        "schema_version": 4,
+        "since": "<cursor 26>",
+        "snapshot_page": 0
+      },
+      "response": {
+        "applied": [],
+        "conflicts": [
+          {
+            "id": "m-3",
+            "table": "expenses"
+          }
+        ],
+        "cursor": "<cursor 27>",
+        "failed": [],
+        "snapshot": {
+          "dashboards": [],
+          "expenses": [
+            {
+              "amount": 12.5,
+              "amount_eur": 12.5,
+              "category": "Groceries",
+              "created_at": "<ts>",
+              "currency": "EUR",
+              "date": "2026-01-10",
+              "deleted_at": null,
+              "description": "From the PC",
+              "id": "m-3",
+              "is_deleted": false,
+              "loan_id": null,
+              "loan_payment_type": "regular",
+              "loan_surcharge_eur": 0.0,
+              "notes": "A note",
+              "rec_template_id": null,
+              "recurring": false,
+              "subcategory": "",
+              "suggest_accepted": null,
+              "suggest_category": null,
+              "suggest_confidence": null,
+              "suggest_merchant": null,
+              "suggest_model_version": null,
+              "suggest_source": null,
+              "suggest_subcategory": null,
+              "suggest_subcategory_accepted": null,
+              "suggest_subcategory_confidence": null,
+              "suggest_subcategory_source": null,
+              "trip_id": null,
+              "updated_at": "<ts>",
+              "user_id": "<uid>",
+              "x_tag": {
+                "label": "later version",
+                "weights": [
+                  1,
+                  2.5,
+                  null
+                ]
+              }
+            }
+          ],
+          "holdings": [],
+          "income": [],
+          "loans": [],
+          "recurring": [],
+          "savings": [],
+          "savings_accounts": [],
+          "trips": []
+        },
+        "snapshot_page": 0,
+        "truncated": false
+      },
+      "status": 200
+    },
+    {
+      "lost": false,
+      "name": "last deletion",
+      "phone": "A",
+      "request": {
+        "changes": [
+          {
+            "base": "<cursor 27>",
+            "fields": {
+              "deleted_at": "2026-02-01T10:00:00.000Z",
+              "is_deleted": true
+            },
+            "id": "m-3",
+            "table": "expenses"
+          }
+        ],
+        "schema_version": 4,
+        "since": "<cursor 27>",
+        "snapshot_page": 0
+      },
+      "response": {
+        "applied": [
+          {
+            "base": "<ts>",
+            "id": "m-3",
+            "status": "updated",
+            "table": "expenses"
+          }
+        ],
+        "conflicts": [],
+        "cursor": "<cursor 28>",
+        "failed": [],
+        "snapshot": {
+          "dashboards": [],
+          "expenses": [
+            {
+              "amount": 12.5,
+              "amount_eur": 12.5,
+              "category": "Groceries",
+              "created_at": "<ts>",
+              "currency": "EUR",
+              "date": "2026-01-10",
+              "deleted_at": "2026-02-01T10:00:00",
+              "description": "From the PC",
+              "id": "m-3",
+              "is_deleted": true,
+              "loan_id": null,
+              "loan_payment_type": "regular",
+              "loan_surcharge_eur": 0.0,
+              "notes": "A note",
               "rec_template_id": null,
               "recurring": false,
               "subcategory": "",

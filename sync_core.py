@@ -397,19 +397,25 @@ def _recompute_derived_eur(table: str, clean: dict, rates: dict, existing=None) 
     falls back to existing record's values for isolated *_eur updates.
     """
     try:
+        currency = "envelope_currency" if table == "trips" else "currency"
+        old = getattr(existing, currency, None) or "EUR"
+        new = clean.get(currency) or "EUR"
+        new_currency = existing is not None and currency in clean and new != old
         if existing is None:
             _reject_isolated_derived_eur(table, clean)
-        elif table in ("income", "loans") and clean.get("currency"):
-            # Amounts that share the row's currency but were not sent must keep
-            # their value when the currency changes, not just their number.
-            old, new = existing.currency or "EUR", clean["currency"]
-            shared = ("budgeted", "rate")
+        elif table in ("income", "loans") and new_currency:
+            # Amounts that share the row's currency but were not sent with another one
+            # must keep their value, not just their number. A new currency without any
+            # amount corrects the currency: then all of them keep their number.
+            shared = ("budgeted", "actual", "rate")
             if table == "loans":
                 fee_type = clean.get("early_repayment_surcharge_type",
                                      existing.early_repayment_surcharge_type)
-                shared = () if fee_type == "percent" else ("early_repayment_surcharge_value",)
+                shared = ("principal",) if fee_type == "percent" else (
+                    "principal", "early_repayment_surcharge_value")
+            some_sent = bool(clean.keys() & set(shared))
             for k in shared:
-                if old != new and k not in clean and getattr(existing, k):
+                if some_sent and k not in clean and getattr(existing, k):
                     clean[k] = round(to_display(
                         to_eur(getattr(existing, k), old, rates), new, rates), 4)
         if table == "expenses":
@@ -441,7 +447,7 @@ def _recompute_derived_eur(table: str, clean: dict, rates: dict, existing=None) 
                 cur = "EUR"
             for base, eur in (("budgeted", "budgeted_eur"), ("actual", "actual_eur")):
                 bval = clean.get(base)
-                if bval is None and existing is not None and eur in clean:
+                if bval is None and existing is not None and (eur in clean or new_currency):
                     bval = getattr(existing, base, None)
                 if (base in clean or "currency" in clean or eur in clean) and bval is not None:
                     clean[eur] = to_eur(float(bval), cur, rates)
@@ -454,7 +460,7 @@ def _recompute_derived_eur(table: str, clean: dict, rates: dict, existing=None) 
             elif cur is None:
                 cur = "EUR"
             dep = clean.get("deposited")
-            if dep is None and existing is not None and "deposited_eur" in clean:
+            if dep is None and existing is not None and ("deposited_eur" in clean or new_currency):
                 dep = getattr(existing, "deposited", None)
             if ("deposited" in clean or "currency" in clean or "deposited_eur" in clean) and dep is not None:
                 clean["deposited_eur"] = to_eur(float(dep), cur, rates)
@@ -467,7 +473,7 @@ def _recompute_derived_eur(table: str, clean: dict, rates: dict, existing=None) 
             elif cur is None:
                 cur = "EUR"
             amt = clean.get("amount")
-            if amt is None and existing is not None and "amount_eur" in clean:
+            if amt is None and existing is not None and ("amount_eur" in clean or new_currency):
                 amt = getattr(existing, "amount", None)
             if ("amount" in clean or "currency" in clean or "amount_eur" in clean) and amt is not None:
                 clean["amount_eur"] = to_eur(float(amt), cur, rates)
@@ -478,7 +484,7 @@ def _recompute_derived_eur(table: str, clean: dict, rates: dict, existing=None) 
             elif cur is None:
                 cur = "EUR"
             p = clean.get("principal")
-            if p is None and existing is not None and "principal_eur" in clean:
+            if p is None and existing is not None and ("principal_eur" in clean or new_currency):
                 p = getattr(existing, "principal", None)
             if ("principal" in clean or "currency" in clean or "principal_eur" in clean) and p is not None:
                 clean["principal_eur"] = to_eur(float(p), cur, rates)
@@ -489,7 +495,7 @@ def _recompute_derived_eur(table: str, clean: dict, rates: dict, existing=None) 
             elif cur is None:
                 cur = "EUR"
             ct = clean.get("cost_total")
-            if ct is None and existing is not None and "cost_eur" in clean:
+            if ct is None and existing is not None and ("cost_eur" in clean or new_currency):
                 ct = getattr(existing, "cost_total", None)
             if ("cost_total" in clean or "currency" in clean or "cost_eur" in clean) and ct is not None:
                 clean["cost_eur"] = to_eur(float(ct), cur, rates)
@@ -502,7 +508,7 @@ def _recompute_derived_eur(table: str, clean: dict, rates: dict, existing=None) 
             elif cur is None:
                 cur = "EUR"
             amt = clean.get("amount")
-            if amt is None and existing is not None and "amount_eur" in clean:
+            if amt is None and existing is not None and ("amount_eur" in clean or new_currency):
                 amt = getattr(existing, "amount", None)
             if ("amount" in clean or "currency" in clean or "amount_eur" in clean) and amt is not None:
                 clean["amount_eur"] = to_eur(float(amt), cur, rates)
@@ -518,7 +524,7 @@ def _recompute_derived_eur(table: str, clean: dict, rates: dict, existing=None) 
                             getattr(existing, "envelope_currency", None)) or "EUR"
             amt = clean.get("envelope_amount")
             if ("envelope_amount" not in clean and existing is not None
-                    and "envelope_eur" in clean):
+                    and ("envelope_eur" in clean or new_currency)):
                 amt = getattr(existing, "envelope_amount", None)
             if ("envelope_amount" in clean or "envelope_currency" in clean
                     or "envelope_eur" in clean) and amt is not None:
@@ -1078,8 +1084,9 @@ def _apply_update(user_id, table, record_id, clean, since, extra=None, had_curso
 
         def conflict(**result):
             sent = {**clean, **extra}
-            if table == "expenses" and "amount" not in sent:  # calculated here for a new day or currency
-                sent.pop("amount_eur", None)
+            for base, eur in _DERIVED_PAIRS.get(table, ()):
+                if base not in sent:  # calculated here for a new day or currency
+                    sent.pop(eur, None)
             return {"conflict": json_safe(sent),
                     "server": json_safe(server_record), **result}
 
@@ -1138,11 +1145,15 @@ def _apply_update(user_id, table, record_id, clean, since, extra=None, had_curso
             if obj.deleted_at is not None or clean.get("deleted_at") is not None:
                 clean["is_default"] = False
         server_updated = _norm_dt(getattr(obj, "updated_at", None))
-        if not had_cursor:
-            # The device has the row, so it saw it at its creation or later. A new row
-            # gets both times one after the other.
-            created = (_norm_dt(getattr(obj, "created_at", None)) or datetime.min) + timedelta(seconds=1)
-            since = min(since or created, created)
+        # The device has the row, so it saw it at its creation or later. A new row
+        # gets both times one after the other.
+        created = _norm_dt(getattr(obj, "created_at", None)) or datetime.min
+        after_creation = created + timedelta(seconds=1)
+        if not had_cursor and since != server_updated:  # equal: the edit of this phone (base)
+            since = min(since or after_creation, after_creation)
+            # The entry was created on another PC whose clock is ahead (NJO-171).
+            if server_updated is not None and server_updated < created - timedelta(seconds=1):
+                since = datetime.min
         changed_on_server = server_updated is not None and server_updated > since
         if changed_on_server and fields_differ(server_record, {**clean, **extra}):
             return conflict()
@@ -1167,6 +1178,16 @@ def _apply_update(user_id, table, record_id, clean, since, extra=None, had_curso
         log_audit(s, user_id, "UPDATE", table, record_id,
                   {**clean, "via": "sync"})
         result = {"updated": True, "deleted": deleted}
+        if server_updated is not None:
+            # The base for an edit that the user makes during this sync. If the row had
+            # changed before, with the same values, the device still shows the old version:
+            # its own new row, or the one of the base that it already has (None). An edit
+            # without a new value does not change updated_at.
+            s.flush()
+            base = (max(_norm_dt(obj.updated_at), since if had_cursor else datetime.min)
+                    if not changed_on_server
+                    else after_creation if created > since else None)
+            result["base"] = base and base.isoformat()
         if (table == "expenses" and money_before != (obj.amount, obj.currency, obj.date)
                 and uses_latest_rate(obj.currency, obj.date)):
             result["latest_rate"] = True
@@ -1264,6 +1285,8 @@ def apply_changes(user_id: int, changes: list, since=None) -> dict:
             failed.append({"id": rid, "table": table, "error": res["error"]})
         else:
             entry = {"id": rid, "table": table, "status": "updated"}
+            if "base" in res:
+                entry["base"] = res["base"]
             if res.get("latest_rate"):
                 entry["latest_rate"] = True
             applied.append(entry)

@@ -528,6 +528,16 @@ entry, gives a second phone no conflict any more. Checked in the same way.
 Since NJO-160 "Keep mine" with an amount that came without a currency keeps the currency
 of the entry, and the EUR value is the one of the same edit without a conflict. Checked
 with the real sync API for expenses, income, savings, savings accounts, loans, holdings and trips.
+Since NJO-168 an edit that the user makes during a sync no longer replaces a PC change without
+a conflict, if the answer of the sync before was lost. It needs the new phone app and the new
+PC app. Checked with the phone's sync code and the real sync API, not on a phone (NJO-18).
+Since NJO-171 the PC knows which sync times it gave to a phone. So an edit of a phone that
+moves between two PCs with a copy of the same data does not replace a PC change without a
+conflict, and the phone gets every row again. The installed phone app gets this with the PC
+update. A PC whose clock is ahead can still hide a change (rule 27). Checked with the
+real sync API, not on a phone (NJO-18).
+Since NJO-165 a sync change of only the currency also gives the entry a new EUR value, for
+every synced kind with an amount. The phone app never sends such a change.
 Since NJO-118 the conflict card on the phone lists only the fields that the phone sent
 and that are different on the PC, with readable names. Before, it listed up to 20
 database columns, and the two buttons came after them. An amount is shown with its

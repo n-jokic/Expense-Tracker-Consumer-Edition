@@ -493,3 +493,178 @@ def test_a_phone_app_without_cursors_syncs_as_before(user, phone):
     assert sync(edit)["conflicts"] == []
     db.update_expense(user, rid, {"description": "PC again"})
     assert sync(edit)["conflicts"] == [{"id": rid, "table": "expenses"}]
+
+
+# ── NJO-168: an edit made during the sync that accepted the first part ───────
+
+def _edit_during(phone, rid, sent, **typed):
+    """The phone sends ``sent``, and the user edits the entry again during that sync.
+    Returns the queued rest, as Outbox.ack leaves it."""
+    base = phone.cursor
+    body = phone.sync(phone.edit(rid, **sent))
+    [applied] = body["applied"]
+    # An app from before NJO-168 uses the new cursor. None means: keep the old base.
+    new_base = applied.get("base", body["cursor"]) or base
+    return phone.edit(rid, base=new_base, **sent, **typed)
+
+
+@pytest.mark.parametrize("on_pc", [{"description": "PC"}, {"notes": "x"}, {}],
+                         ids=["another field", "the same value", "nothing"])
+def test_an_edit_during_the_retry_does_not_replace_a_pc_change(user, phone, on_pc):
+    rid = _old_expense(user, changed=False)
+    phone.sync()
+    sleep(0.05)  # the clock of Windows can stand still for 16 ms
+    phone.sync(phone.edit(rid, notes="x"), lost=True)
+    if on_pc:
+        db.update_expense(user, rid, on_pc)
+    rest = _edit_during(phone, rid, {"notes": "x"}, description="phone")
+    # The PC cannot tell the first edit of the phone from an edit of the PC, so this is a
+    # conflict also if the PC changed nothing (rule 8).
+    assert phone.sync(rest)["conflicts"] == [{"id": rid, "table": "expenses"}]
+    assert phone.rows[rid]["description"] == on_pc.get("description", "original")
+
+
+@pytest.mark.parametrize("notes", ["x", ""], ids=["new value", "same value"])
+def test_an_edit_during_a_normal_sync_is_no_conflict(user, phone, notes):
+    rid = _old_expense(user)
+    _pc_set(db.Expense, rid, notes="", updated_at=EARLIER + timedelta(days=1))
+    phone.sync()
+    rest = _edit_during(phone, rid, {"notes": notes}, description="phone")
+    assert phone.sync(rest)["conflicts"] == []
+    assert phone.rows[rid]["description"] == "phone"
+
+
+def test_a_pc_change_after_the_first_part_of_a_long_sync_is_a_conflict(user, phone, monkeypatch):
+    """The PC changes the entry after it accepted the first part, but before the cursor."""
+    rid = _old_expense(user, changed=False)
+    phone.sync()
+    real = api.new_sync_cursor
+
+    def later(device):
+        sleep(0.05)
+        db.update_expense(user, rid, {"description": "PC"})
+        return real(device)
+    monkeypatch.setattr(api, "new_sync_cursor", later)
+    rest = _edit_during(phone, rid, {"notes": "x"}, description="phone")
+    monkeypatch.setattr(api, "new_sync_cursor", real)
+    assert phone.sync(rest)["conflicts"] == [{"id": rid, "table": "expenses"}]
+
+
+@pytest.mark.parametrize("paired_before", [True, False])
+@pytest.mark.parametrize("changed", [True, False])
+def test_a_new_entry_edited_during_the_retry(user, phone, paired_before, changed):
+    if paired_before:
+        phone.sync()
+    phone.sync(phone.edit("new", **_fields()), lost=True)
+    if changed:
+        later = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(seconds=2)
+        _pc_set(db.Expense, "new", notes="PC", updated_at=later)
+    rest = _edit_during(phone, "new", _fields(), notes="phone")
+    assert phone.sync(rest)["conflicts"] == (
+        [{"id": "new", "table": "expenses"}] if changed else [])
+    assert len(db.get_expenses(user)) == 1
+
+
+# ── NJO-171: a phone that moves between two PCs with a copy of the same data ─
+
+def _moved_phone(user, client, way):
+    """This PC has a copy of the data. The phone synced with the old PC until ``base``, and
+    made an edit there. Returns the phone and that ``base``."""
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    moved = Phone(client, user)
+    if way == "copied pairing":  # the copy has the device too, so no new code is needed
+        moved.sync()
+    with db.get_session() as s:  # the code, and the copied sync, are older than the last edit
+        [device] = s.query(db.Device).filter_by(user_id=user)
+        device.created_at = now - timedelta(hours=3)
+        if way == "copied pairing":
+            device.last_sync_at = now - timedelta(hours=2)
+    ahead = way == "clock ahead"
+    return moved, (now + timedelta(minutes=5 if ahead else -5)).isoformat()
+
+
+@pytest.mark.parametrize("way", ["early code", "copied pairing", "clock ahead"])
+@pytest.mark.parametrize("synced", [False, True], ids=["first sync", "later sync"])
+def test_an_edit_from_another_pc_does_not_replace_a_pc_change(user, phone, way, synced):
+    """``synced``: the edit waited during the first sync with this PC, for example because
+    the user made it during that sync."""
+    db.revoke_device(user, db.get_devices(user)[0]["id"])
+    rid = _old_expense(user, changed=False)
+    moved, base = _moved_phone(user, phone.client, way)
+    an_hour_ago = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=1)
+    _pc_set(db.Expense, rid, description="PC", updated_at=an_hour_ago)
+    waiting = moved.edit(rid, base=base, description="phone")
+    moved.cursor = base
+    if synced:
+        moved.sync()
+    assert moved.sync(waiting)["conflicts"] == [{"id": rid, "table": "expenses"}]
+    assert moved.rows[rid]["description"] == "PC"
+
+
+def test_a_change_older_than_the_creation_on_a_pc_with_a_clock_ahead_is_seen(user, phone):
+    """The old PC created the entry, its clock is ahead, and this PC changed the copy."""
+    rid = _pc_expense(user, description="PC")
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    _pc_set(db.Expense, rid, created_at=now + timedelta(minutes=5), updated_at=now)
+    base = (now + timedelta(minutes=6)).isoformat()
+    result = phone.sync(phone.edit(rid, base=base, description="phone"))
+    assert result["conflicts"] == [{"id": rid, "table": "expenses"}]
+
+
+def test_an_edit_during_the_first_sync_of_an_entry_from_a_pc_with_a_clock_ahead(user, phone):
+    """This PC changed nothing, so the second edit is no conflict."""
+    rid = _pc_expense(user)
+    later = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=5)
+    _pc_set(db.Expense, rid, created_at=later, updated_at=later)
+    phone.cursor = (later + timedelta(minutes=1)).isoformat()
+    rest = _edit_during(phone, rid, {"notes": "x"}, description="phone")
+    assert phone.sync(rest)["conflicts"] == []
+
+
+def test_a_phone_that_comes_back_from_another_pc_gets_every_row_again(user, phone, monkeypatch):
+    """It shows the rows of the other PC, although this PC did not change its own."""
+    monkeypatch.setattr(api.sync_core, "SNAPSHOT_OVERLAP", timedelta(0))
+    rid = _old_expense(user)
+    phone.sync()
+    phone.rows[rid] = {**phone.rows[rid], "description": "other PC"}
+    phone.cursor = (datetime.now(timezone.utc).replace(tzinfo=None)).isoformat()
+    phone.sync()
+    assert phone.rows[rid]["description"] == "PC"
+
+
+@pytest.mark.parametrize("issued", [None, "2026-01-01T00:00:00"], ids=["update", "update again"])
+def test_the_last_cursor_from_before_the_update_still_counts(user, phone, issued):
+    """The column is new, or an older PC version, which does not write it, ran in between."""
+    rid = _old_expense(user)
+    phone.sync()
+    [device] = db.get_devices(user)
+    _pc_set(db.Device, device["id"], issued_cursors=issued)
+    waiting = phone.edit(rid, description="phone")
+    phone.sync()
+    assert phone.sync(waiting)["conflicts"] == []
+
+
+def test_an_edit_that_waited_over_very_many_syncs_is_a_conflict(user, phone, monkeypatch):
+    """The PC keeps a limited number of cursors. Both versions stay."""
+    monkeypatch.setattr(db, "CURSORS_KEPT", 3)
+    rid = _old_expense(user)
+    phone.sync()
+    waiting = phone.edit(rid, description="phone")
+    for _sync in range(3):
+        phone.sync()
+    assert phone.sync(waiting)["conflicts"] == [{"id": rid, "table": "expenses"}]
+    [device] = db.get_devices(user)
+    with db.get_session() as s:
+        assert len(s.get(db.Device, device["id"]).issued_cursors.split()) == 3
+
+
+def test_an_edit_during_the_last_sync_before_a_new_pairing(user, phone):
+    """Its base is the time of the accepted first part, not a cursor (NJO-168)."""
+    rid = _old_expense(user)
+    phone.sync()
+    rest = _edit_during(phone, rid, {"notes": "x"}, description="phone")
+    again = Phone(phone.client, user)
+    assert again.sync(rest)["conflicts"] == []
+    db.update_expense(user, rid, {"description": "PC"})
+    assert again.sync({**rest, "fields": {"description": "phone 2"}})["conflicts"] == [
+        {"id": rid, "table": "expenses"}]

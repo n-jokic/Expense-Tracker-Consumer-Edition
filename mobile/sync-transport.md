@@ -162,11 +162,16 @@ Status: **normative** for the phone client and the desktop API.
 27. A phone that is paired again already has entries. Since NJO-157 it keeps its last cursor as
    the `base` of new edits, and its first sync sends `since: 1970-01-01T00:00:00` with the mark
    from 21, to get everything. A `base` from before the pairing can be from another PC with a
-   copy of the data. So the PC takes it only if it is exactly the last cursor that this PC gave
-   to a phone of the user that is still paired. Every other one counts as missing. One gap
-   remains: if the phone synced with the old PC after the pairing code was made on the new one
-   (or uses a copied pairing without a new code), or if the clock of the old PC is ahead, an
-   edit sent after the first sync with the new PC can replace a change of that PC.
+   copy of the data. So the PC takes a `base` only if it gave exactly this cursor to a phone of
+   the user that is still paired. Since NJO-171 it keeps the last 200 cursors of each phone for
+   that; before, it compared times, which can be wrong for a phone that moves between two PCs.
+   Every other `base` counts as missing, except one equal to the entry's `updated_at` (29). A
+   `since` that this PC did not give means that the phone can show the rows of another PC, so
+   the PC sends every row again (one with a time in the future when that time is over). After the restore of a backup the PC does not know the cursors
+   that it gave after that backup, and after the update to NJO-171 it knows only the last one of
+   each phone. An edit that waits then can give a conflict that is not needed. One gap remains:
+   if the clock of the old PC was ahead when the data was copied, its cursors in the copy are
+   later than a change that the new PC makes soon after, and an edit can replace that change.
    A phone app before NJO-157 forgets the cursor at the pairing, and an edit before its first
    sync has no `base`. A request with `since` but a change without `base` means that the phone
    had no cursor, so the PC does not know which version was edited. It then records a conflict
@@ -175,6 +180,25 @@ Status: **normative** for the phone client and the desktop API.
    already had the last change; both versions are kept. Before, the PC took the edit without a
    word. For an app without cursors (7) this holds for its first sync; later the PC uses the
    cursor it issued, as before.
+
+28. Since NJO-165 a change of only the currency keeps the amounts of an entry, and the PC
+   calculates their EUR values again: 100 USD becomes 100 RSD. If one amount comes with the
+   new currency, the other amounts of an income entry or a loan keep their value instead,
+   with the rate of today. The same currency again changes nothing. The phone app never sends a
+   currency without its amount.
+
+29. An entry that the user edits again during the sync that sends its first part stays queued.
+   Since NJO-168 each `applied` entry with status `updated` holds the `base` for that rest: the
+   time of the accepted change (or its own `base`, if that is later), so that a later change of
+   the PC is a conflict. `null` means that the entry had changed before, with the same values as
+   the first part. This happens after a lost response, and the phone still shows the version of
+   its old `base`, so it keeps that one. The rest is then a conflict, also if only the lost edit
+   of the phone changed the entry (8). For an entry that the phone created with the lost request,
+   `base` is one second after the creation, and there is no conflict if the PC did not change it.
+   An older phone ignores `base` and uses the new cursor; an older PC sends none, and the phone
+   does the same. Two limits stay. An entry with status `created` has no `base`, so a PC change
+   of it before the end of the same sync is not seen. After a new pairing, the rest can give a
+   conflict although the PC changed nothing, if the old pairing was removed.
 
 ## Unknown fields
 
@@ -220,7 +244,7 @@ the API by `tools/sync_matrix_fixtures.py` and replayed by the phone code in
 | Offline | An offline create and its edits stay in one queued entry and survive a restart. Edits from before the first sync do not replace a PC change (27). | C, recording, `edits.test.ts` |
 | Conflict | A stale edit is stored once, with both versions. Either choice reaches both phones, also for an edit that waited during a sync (23). "Keep mine" does not replace a PC change that the card did not show (26). | U, C, recording, `tests/test_sync_open_conflict.py` |
 | Tombstone | The deletion reaches the other phone and keeps the unknown fields. It also reaches a phone with a waiting edit of the entry (25). | U, C, recording |
-| Retry | A lost response is sent again. The repeated change is applied once. | C, recording |
+| Retry | A lost response is sent again. The repeated change is applied once. An edit made during the retry does not replace a PC change (29). | C, recording, `outbox.test.ts` |
 | Duplicate | A repeated create makes no second row; a repeated conflict makes no second conflict. | U, C, recording |
 | Convergence | Both phones hold the same rows, and the next sync is empty, apart from the 10 s overlap in 5. | recording |
 
