@@ -720,12 +720,13 @@
           ],
           "sale_income_rows": [
             {
-              "actual_eur": 202.5,
-              "budgeted_eur": 202.5
+              "actual_eur": 271.73,
+              "budgeted_eur": 271.73
             }
           ]
         },
         "input": {
+          "fx": 1.04,
           "holding": {
             "cost_eur": 1800.0,
             "cost_total": 2000.0,
@@ -775,12 +776,13 @@
           ],
           "sale_income_rows": [
             {
-              "actual_eur": 79.51,
-              "budgeted_eur": 79.51
+              "actual_eur": 103.07,
+              "budgeted_eur": 103.07
             }
           ]
         },
         "input": {
+          "fx": 1.04,
           "holding": {
             "cost_eur": 990.0,
             "cost_total": 1100.0,
@@ -807,6 +809,7 @@
       {
         "expect_error_prefix": "cannot sell 999.0",
         "input": {
+          "fx": 1.04,
           "holding": {
             "cost_eur": 990.0,
             "cost_total": 1100.0,
