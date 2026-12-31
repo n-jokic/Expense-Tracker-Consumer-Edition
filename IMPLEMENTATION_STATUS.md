@@ -520,6 +520,9 @@ Since NJO-159 the conflict card on the phone shows the entry as the PC has it no
 "Keep mine" is refused if the PC changed the entry after the card. An installed phone app
 from before that is protected too, by the time of its last sync. Checked with the phone's
 sync code and the real sync API, not on a phone (NJO-18).
+Since NJO-157 an edit that the phone made after a new pairing, but before the first sync, no
+longer replaces a PC change without a conflict. It happened with one edit, not only with
+more than 500. Checked in the same way.
 Since NJO-160 "Keep mine" with an amount that came without a currency keeps the currency
 of the entry, and the EUR value is the one of the same edit without a conflict. Checked
 with the real sync API for expenses, income, savings, savings accounts, loans, holdings and trips.

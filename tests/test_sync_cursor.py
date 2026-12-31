@@ -381,3 +381,72 @@ def test_an_edit_of_a_deleted_entry_is_a_conflict_also_after_the_cursor(user, ph
     assert row["id"] == rid and row["is_deleted"] is True and row[field] == "same"
     [conflict] = db.get_sync_conflicts(user)
     assert conflict["server_value"]["is_deleted"] is True
+
+
+# ── NJO-157: an edit from before the phone had a cursor of this PC ───────────
+
+EARLIER = datetime(2026, 1, 1)
+
+
+def _old_expense(uid, changed=True):
+    """An expense from January. ``changed``: the PC edited it after the creation."""
+    rid = _pc_expense(uid)
+    if changed:
+        db.update_expense(uid, rid, {"description": "PC"})
+    with db.get_session() as s:
+        s.query(db.Expense).filter_by(id=rid).update(
+            {"created_at": EARLIER, **({} if changed else {"updated_at": EARLIER})})
+    return rid
+
+
+@pytest.mark.parametrize("before", [0, 500], ids=["first request", "after the first 500"])
+def test_an_edit_without_a_cursor_does_not_replace_a_pc_change(user, phone, before):
+    """A phone that was paired again has its old entries, but no cursor."""
+    rid = _old_expense(user)
+    queue = [phone.edit(f"new-{i}", **_fields()) for i in range(before)]
+    queue.append(phone.edit(rid, description="phone"))
+    assert all(change["base"] is None for change in queue)
+    results = [phone.sync(*queue[i:i + 500]) for i in range(0, len(queue), 500)]
+    assert results[-1]["conflicts"] == [{"id": rid, "table": "expenses"}]
+    assert phone.rows[rid]["description"] == "PC"
+    with db.get_session() as s:
+        assert s.get(db.Expense, rid).description == "PC"
+        assert s.query(db.Expense).filter_by(user_id=user).count() == before + 1
+
+
+@pytest.mark.parametrize("before", [0, 500], ids=["first request", "after the first 500"])
+def test_an_edit_without_a_cursor_of_an_unchanged_entry_is_no_conflict(user, phone, before):
+    """The PC never changed the entry, so the phone edited the version of the PC."""
+    rid = _old_expense(user, changed=False)
+    queue = [phone.edit(f"new-{i}", **_fields()) for i in range(before)]
+    queue.append(phone.edit(rid, description="phone"))
+    for _retry in range(2):
+        for i in range(0, len(queue), 500):
+            assert phone.sync(*queue[i:i + 500], lost=_retry == 0)["conflicts"] == []
+    assert phone.rows[rid]["description"] == "phone"
+
+
+def test_the_queue_of_a_phone_that_was_paired_again_keeps_its_base(user, phone):
+    """The edit has the cursor of the old pairing. The new device has none on the PC."""
+    changed, unchanged = _pc_expense(user), _pc_expense(user)
+    phone.sync()
+    queue = [phone.edit(rid, description="phone") for rid in (changed, unchanged)]
+    db.update_expense(user, changed, {"description": "PC"})
+    again = Phone(phone.client, user)
+    assert again.sync(*queue)["conflicts"] == [{"id": changed, "table": "expenses"}]
+    assert again.rows[unchanged]["description"] == "phone"
+
+
+def test_a_phone_app_without_cursors_syncs_as_before(user, phone):
+    """It sends no cursor at all, so the PC uses the time of its last sync."""
+    rid = _old_expense(user)
+    headers = phone.headers
+
+    def sync(*changes):
+        return phone.client.post("/api/v2/sync", headers=headers, json={
+            "since": None, "changes": list(changes)}).json()
+    sync()
+    edit = {"table": "expenses", "id": rid, "fields": {"description": "phone"}}
+    assert sync(edit)["conflicts"] == []
+    db.update_expense(user, rid, {"description": "PC again"})
+    assert sync(edit)["conflicts"] == [{"id": rid, "table": "expenses"}]

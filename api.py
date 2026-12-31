@@ -194,8 +194,9 @@ class Change(BaseModel):
     table: str
     id: Optional[str] = None
     fields: dict
-    # Cursor the device had stored when the user made this edit. Absent for
-    # older clients: the server's own cursor is used.
+    # Cursor the device had stored when the user made this edit. Absent if it
+    # had none, and for older clients: these send no `since` either, and the
+    # server's own cursor is used.
     base: Optional[str] = None
 
 
@@ -331,7 +332,9 @@ def sync_v2(request: Request, req: SyncRequest, authorization: Optional[str] = H
     since = state["since"]
     result = sync_core.apply_changes(dev["user_id"],
                                      [c.model_dump() for c in req.changes],
-                                     dev.get("last_sync_at"))
+                                     dev.get("last_sync_at"),
+                                     # An app that sends `since` also sends `base`.
+                                     sends_base=req.since is not None)
     _bump_after_sync(dev["user_id"], result)
     if req.snapshot_page == 0:
         started_at = new_sync_cursor(dev["id"])

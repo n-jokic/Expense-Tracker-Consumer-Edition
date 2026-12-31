@@ -37,12 +37,17 @@ test("last successful sync time survives restart and clears with pairing", async
   assert.equal((await store.load()).lastSuccessAt, null);
 });
 
-test("the sync cursor survives a restart and a new pairing clears it", async () => {
+test("the sync cursor survives a restart and a new pairing, whose first sync is complete", async () => {
   const kv = new MemoryKV();
   await makeSyncStateStore(kv).saveCursor("2026-01-01T00:00:00");
   assert.equal((await makeSyncStateStore(kv).load()).cursor, "2026-01-01T00:00:00");
+  assert.equal(await makeSyncStateStore(kv).needsCompleteSync(), false);
   await makeSyncStateStore(kv).saveToken("http://pc:8502", "token");
-  assert.equal((await makeSyncStateStore(kv).load()).cursor, null);
+  // The phone still has the entries of this cursor, so it is the base of their edits (NJO-157).
+  assert.equal((await makeSyncStateStore(kv).load()).cursor, "2026-01-01T00:00:00");
+  assert.equal(await makeSyncStateStore(kv).needsCompleteSync(), true);
+  await makeSyncStateStore(kv).saveCursor("2026-02-01T00:00:00");
+  assert.equal(await makeSyncStateStore(kv).needsCompleteSync(), false);
 });
 
 test("open conflicts survive a restart and a new pairing clears them", async () => {

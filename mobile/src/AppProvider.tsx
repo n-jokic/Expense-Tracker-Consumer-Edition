@@ -265,7 +265,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
     if (unlockStateRef.current !== "unlocked" || !syncUrl.trim() || !syncCode.trim() || syncBusyRef.current) return;
     syncBusyRef.current = true;
     setSyncBusy(true);
-    try { setSyncProblem(NO_PROBLEM); setPullInfo(null); const result = await pair(syncUrl, syncCode); const b = await getBootstrap(syncUrl, result.token); await rememberBootstrap(b); await syncStoreRef.current?.saveToken(syncUrl.trim(), result.token); cursorRef.current = null; if (unlockStateRef.current !== "unlocked") return; setSyncToken(result.token); setSyncCode(""); setSyncInfo("Paired with the PC. Tap Sync now to copy your entries."); }
+    try { setSyncProblem(NO_PROBLEM); setPullInfo(null); const result = await pair(syncUrl, syncCode); const b = await getBootstrap(syncUrl, result.token); await rememberBootstrap(b); await syncStoreRef.current?.saveToken(syncUrl.trim(), result.token); if (unlockStateRef.current !== "unlocked") return; setSyncToken(result.token); setSyncCode(""); setSyncInfo("Paired with the PC. Tap Sync now to copy your entries."); }
     catch (e) { setSyncProblem(afterFailure(NO_PROBLEM, e, false)); }
     finally { syncBusyRef.current = false; setSyncBusy(false); }
   }, [rememberBootstrap, syncCode, syncUrl]);
@@ -280,8 +280,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
     await refreshLedger();
   }, [refreshLedger, store]);
 
-  /** The cursor to sync from. null asks for everything: at the first sync, and
-   *  once after an app update that added a table, or fields the stored expenses do not have. The
+  /** The cursor to sync from. null asks for everything: at the first sync of a pairing,
+   *  and once after an app update that added a table, or fields the stored expenses do not have. The
    *  original amount is unknown only for an expense that is not in EUR. */
   const syncFrom = useCallback(async () => {
     if (await syncStoreRef.current?.needsCompleteSync()) return null;
