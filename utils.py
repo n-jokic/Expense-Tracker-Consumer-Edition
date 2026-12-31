@@ -10,7 +10,7 @@ The canonical homes are now:
 - domain.periods   → filter_started_templates, compute_salary_cycle
 - domain.validation/merchant → validation + merchant normalization
 - ui.formatting    → fmt, fmt_row, fmt_dual
-- infra.exporting  → to_excel
+- here             → to_excel
 
 This file re-exports from those modules so existing imports keep working
 without a 30-file PR. New code should import from the canonical locations.

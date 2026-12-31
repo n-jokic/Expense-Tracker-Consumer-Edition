@@ -55,7 +55,7 @@ def test_bundled_first_party_packages_present():
     if not os.path.isdir(internal):
         pytest.skip("no PyInstaller build present (run ExpenseTracker.spec)")
     for entry in ("api.py", "server", "desktop_ui/dist", "services", "ai", "ingestion", "ml",
-                  "domain", "ui", "infra"):
+                  "domain", "ui"):
         assert os.path.exists(os.path.join(internal, entry)), \
             f"packaged bundle is missing {entry}"
     # spot-check modules landed by this contract
