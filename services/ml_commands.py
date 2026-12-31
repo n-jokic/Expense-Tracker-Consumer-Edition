@@ -459,11 +459,12 @@ def ml_view(user_id: int) -> dict:
             "versions": versions,
         })
 
-    # The versions that can be trained again, now or after the next app start.
-    usable = [item["version"] for item in by_name.get(CATEGORIZER_NAME, [])
-              if item["id"] in with_rows or item["dataset_fingerprint"] == fingerprint]
+    # The versions that can be trained again: number -> why it may not choose.
+    usable = {item["version"]: categorizer_doubt(item["metrics"])
+              for item in by_name.get(CATEGORIZER_NAME, [])
+              if item["id"] in with_rows or item["dataset_fingerprint"] == fingerprint}
     lost = categorizer_active_version is not None and categorizer_active_version not in usable
-    if lost:            # it still answers until the app stops when it is in memory
+    if lost:            # while it is in memory, it still answers
         lost = not is_categorizer_ready(int(user_id), next(
             item["dataset_fingerprint"] for item in by_name[CATEGORIZER_NAME] if item["is_active"]))
     status_line = ml_status_line(
@@ -471,6 +472,7 @@ def ml_view(user_id: int) -> dict:
         has_candidate=CATEGORIZER_NAME in by_name,
         discarded=db_module.is_ml_dataset_discarded(
             int(user_id), CATEGORIZER_NAME, fingerprint),
-        lost=lost, replacement=max(usable, default=None))
+        lost=lost, newer=max(   # the newest without a doubt, else the newest
+            usable.items(), key=lambda item: (item[1] is None, item[0]), default=None))
     return {"models": groups, "active_model_id": active_model_id,
             "status_line": status_line, "labelled_count": labelled}

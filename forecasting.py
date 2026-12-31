@@ -1053,7 +1053,7 @@ def ml_status_line(active_version: int | None, labelled_count: int,
                    min_labelled: int = MIN_LABELLED_FOR_TRAINING,
                    doubt: str | None = None, has_candidate: bool = True,
                    discarded: bool = False, lost: bool = False,
-                   replacement: int | None = None) -> str:
+                   newer: tuple[int, str | None] | None = None) -> str:
     """#23: one-line state of the expense categorizer for the ML tab.
 
     Tells the user plainly whether suggestions are ML-backed right now and,
@@ -1061,20 +1061,23 @@ def ml_status_line(active_version: int | None, labelled_count: int,
     is the categorizer_doubt of the active version, or of the candidate when
     none is active. `discarded`: the user discarded the version for the current
     expenses. `lost`: the active version cannot be trained again (NJO-167), and
-    `replacement` can replace it."""
+    `newer` is the version that can replace it, with its categorizer_doubt."""
     v = active_version if active_version else None
     n = max(int(labelled_count or 0), 0)
     if v and lost:
         missing = max(min_labelled - n, 0)
-        if replacement:
-            advice = f"Activate v{replacement} to replace it."
+        if newer:
+            version, newer_doubt = newer
+            advice = (f"v{version} is {newer_doubt}." if newer_doubt else
+                      f"Activate v{version} to replace it.")
         elif missing:
             advice = f"A new version needs {missing} more labelled expense{'s' if missing != 1 else ''}."
         elif discarded:
             advice = ("You discarded the newer version. Another one comes after you add "
                       "or delete an expense or change a description or category.")
         else:
-            advice = "The app trains a new version in the background. Activate it when it appears."
+            advice = ("The app trains a new version in the background when your expenses "
+                      "have at least 2 categories. Activate it when it appears.")
         return (f"Keyword rules choose the category — the active ML model v{v} cannot be used any "
                 f"more, because its training data was not kept and your expenses changed. {advice}")
     if v and doubt:
