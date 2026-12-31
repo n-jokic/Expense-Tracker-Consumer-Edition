@@ -112,7 +112,8 @@ Status: **normative** for the phone client and the desktop API.
    never sends one. The PC sends all of them in every sync, with a delete marker for a
    deleted one. The phone also stores `rec_template_id` and `recurring` of an expense, to
    know which bills are logged, and never sends them. For an expense from before that the
-   link is unknown (`NULL`), and the phone asks for everything once, as in 13.
+   link is unknown (`NULL`), and the phone asks for everything once, as in 13. Since
+   NJO-181 it also stores the `notes` of a bill, to know which one is only an average.
 21. The phone stores the trips of the PC since NJO-108, only for reading: it never sends
    one, so all fields of a trip stay as they are on the PC. A trip has only `deleted_at`.
    When it arrives, the phone removes the trip and clears `trip_id` of its expenses, as the

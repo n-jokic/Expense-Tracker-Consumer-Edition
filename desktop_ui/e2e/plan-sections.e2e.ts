@@ -85,7 +85,7 @@ test('an address opens its section at the top while the savings data loads late'
     });
   }
   for (const [hash, name] of [['progress', 'Savings progress'], ['loans', 'Loans']]) {
-    await page.goto('/'); // so that the next address loads the page again
+    await page.goto('about:blank'); // see settings-sections.e2e.ts (NJO-182)
     await page.goto(`/plan#${hash}`);
     await expect(section(page, name)).toBeFocused();
     await expect(page.getByText('Saved this year')).toBeAttached();
