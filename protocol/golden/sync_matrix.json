@@ -10,6 +10,7 @@
       },
       "id": "<id>",
       "record_id": "m-1",
+      "revision": "<revision>",
       "server_value": {
         "amount": 12.5,
         "amount_eur": 12.5,

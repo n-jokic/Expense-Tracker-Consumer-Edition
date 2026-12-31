@@ -366,6 +366,17 @@ _DERIVED_PAIRS = {
 }
 
 
+def with_currency(table: str, device: dict, server: dict) -> dict:
+    """The device's side of a conflict. An amount that it sent without a currency is in
+    the currency that the server row had at that time (``server``; empty means EUR), also
+    if the row gets another one while the conflict is open."""
+    currency = "envelope_currency" if table == "trips" else "currency"
+    if (currency not in device and currency in server
+            and any(device.get(base) is not None for base, _eur in _DERIVED_PAIRS.get(table, ()))):
+        return {**device, currency: server[currency] or "EUR"}
+    return device
+
+
 def _reject_isolated_derived_eur(table: str, clean: dict) -> None:
     """Reject CREATE payloads carrying derived *_eur values without their
     base amount/currency (QA-01). The server computes *_eur itself; an
