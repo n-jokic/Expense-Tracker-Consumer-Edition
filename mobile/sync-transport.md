@@ -176,6 +176,12 @@ Status: **normative** for the phone client and the desktop API.
    word. For an app without cursors (7) this holds for its first sync; later the PC uses the
    cursor it issued, as before.
 
+28. Since NJO-165 a change of only the currency keeps the amounts of an entry, and the PC
+   calculates their EUR values again: 100 USD becomes 100 RSD. If one amount comes with the
+   new currency, the other amounts of an income entry or a loan keep their value instead,
+   with the rate of today. The same currency again changes nothing. The phone app never sends a
+   currency without its amount.
+
 ## Unknown fields
 
 The PC database is the hub. An unknown field is one that this PC version has
