@@ -1075,7 +1075,7 @@ are local to your data, degrade gracefully, and never block the UI.
 The categorizer follows a **candidate → review → active** lifecycle, and the
 ML tab shows exactly one of these states:
 
-- **Empty**: no model yet — the tab explains that training starts
+- **Empty**: no usable model yet — the tab explains that training starts
   automatically once enough labelled expenses exist and that keyword rules
   handle suggestions until then.
 - **Candidate awaiting review**: an evaluated version exists but is not live.
