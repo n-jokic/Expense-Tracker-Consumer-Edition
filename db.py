@@ -4814,6 +4814,7 @@ def device_by_token(token):
             return None  # token expired — re-pair the device
         return {"id": dev.id, "user_id": dev.user_id, "name": dev.name,
                 "last_sync_at": _naive_utc(dev.last_sync_at),
+                "created_at": _naive_utc(dev.created_at),
                 "paired_over_https": bool(dev.paired_over_https)}
 
 

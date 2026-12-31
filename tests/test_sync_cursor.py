@@ -4,7 +4,7 @@ A lost response must be sent again, and an edit must be compared with the
 version the phone had when the user made it, not with the newest cursor.
 """
 
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from threading import Event, Thread
 from time import sleep
 
@@ -437,17 +437,31 @@ def test_the_queue_of_a_phone_that_was_paired_again_keeps_its_base(user, phone):
     assert again.rows[unchanged]["description"] == "phone"
 
 
-def test_a_base_of_another_pc_does_not_hide_a_pc_change(user, phone):
-    """The phone synced with the old PC after this PC got a copy of its data."""
-    phone.sync()  # with a phone that this PC knows
-    rid = _pc_expense(user)
-    db.update_expense(user, rid, {"description": "PC"})
-    with db.get_session() as s:
-        s.query(db.Expense).filter_by(id=rid).update({"created_at": EARLIER})
+@pytest.mark.parametrize("other_phone", [False, True])
+@pytest.mark.parametrize("synced", ["never", "once", "lost once"])
+def test_a_base_of_another_pc_does_not_hide_a_pc_change(user, phone, synced, other_phone):
+    """This PC got a copy of the data of an old PC and changed the entry. The phone synced
+    with the old PC after that, and was then paired with this PC. ``synced``: the edit
+    waited during a first sync, for example because it was after the first 500."""
+    rid = _old_expense(user)
+    if other_phone:
+        phone.sync()  # after the change of the PC
+    old_pc = datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
     moved = Phone(phone.client, user)
-    later = (datetime.fromisoformat(phone.cursor) + timedelta(hours=1)).isoformat()
-    assert moved.sync(moved.edit(rid, base=later, description="phone"))["conflicts"] == [
-        {"id": rid, "table": "expenses"}]
+    waiting = moved.edit(rid, base=old_pc, description="phone")
+    if synced != "never":
+        moved.sync(lost=synced == "lost once")
+    assert moved.sync(waiting)["conflicts"] == [{"id": rid, "table": "expenses"}]
+
+
+def test_the_last_cursor_of_the_old_pairing_still_counts(user, phone):
+    """The phone knows the change of the PC, so its edit is no conflict."""
+    rid = _old_expense(user)
+    phone.sync()
+    waiting = phone.edit(rid, description="phone")
+    again = Phone(phone.client, user)
+    again.sync()
+    assert again.sync(waiting)["conflicts"] == []
 
 
 @pytest.mark.parametrize("changed", [True, False])
