@@ -387,6 +387,41 @@ def _version_item(row) -> dict:
     }
 
 
+def categorizer_state(user_id: int, expenses_df) -> dict:
+    """Which category model versions can answer now, for Settings and Home.
+
+    `active` is the active version, `doubt` its categorizer_doubt, and `lost`
+    says that it cannot be trained again (NJO-167). `newer` is the version to
+    activate with its doubt: the newest one that may choose, or else the one
+    for the expenses of now. `unusable` are the versions that cannot be
+    trained: their rows were not kept and the expenses changed."""
+    import db as db_module
+    from forecasting import (CATEGORIZER_NAME, _dataset_fingerprint,
+                             categorizer_doubt, is_categorizer_ready)
+    fingerprint = _dataset_fingerprint(expenses_df)
+    model = db_module.MlModel
+    with db_module.get_session() as session:
+        rows = (session.query(model.version, model.active, model.metrics,
+                              model.dataset_fingerprint, model.training_rows.isnot(None))
+                .filter(model.user_id == int(user_id), model.name == CATEGORIZER_NAME)
+                .order_by(model.version).all())
+    state = {"active": None, "doubt": None, "lost": False, "newer": None,
+             "unusable": set(), "fingerprint": fingerprint}
+    for version, active, metrics, trained_on, has_rows in rows:      # the oldest first
+        doubt = categorizer_doubt(metrics or {})
+        usable = has_rows or trained_on == fingerprint
+        if not usable:
+            state["unusable"].add(version)
+        if active:      # while it is in memory, it still answers
+            state.update(active=version, doubt=doubt, lost=not usable and not
+                         is_categorizer_ready(int(user_id), trained_on))
+        elif usable and doubt is None:
+            state["newer"] = (version, None)
+        elif trained_on == fingerprint and state["newer"] is None:
+            state["newer"] = (version, doubt)
+    return state
+
+
 def ml_view(user_id: int) -> dict:
     """Read model for GET /ml/models — the legacy tab's data assembly.
 
@@ -405,9 +440,6 @@ def ml_view(user_id: int) -> dict:
                 .order_by(db_module.MlModel.name, db_module.MlModel.version)
                 .all())
         items = [_version_item(row) for row in rows]
-        with_rows = {model_id for (model_id,) in session.query(db_module.MlModel.id).filter(
-            db_module.MlModel.user_id == int(user_id),
-            db_module.MlModel.training_rows.isnot(None))}
 
     expenses_df = db_module.get_expenses(int(user_id))
     labelled = (0 if expenses_df is None or expenses_df.empty
@@ -417,17 +449,12 @@ def ml_view(user_id: int) -> dict:
     for item in items:
         by_name.setdefault(item["name"], []).append(item)
 
-    from forecasting import (CATEGORIZER_NAME, _dataset_fingerprint,
-                             categorizer_doubt, is_categorizer_ready,
-                             ml_status_line)
-    fingerprint = _dataset_fingerprint(expenses_df)
-
-    def can_train(item):
-        return item["id"] in with_rows or item["dataset_fingerprint"] == fingerprint
+    from forecasting import CATEGORIZER_NAME, ml_status_line
+    state = categorizer_state(user_id, expenses_df)
+    fingerprint = state["fingerprint"]
 
     groups: list[dict] = []
     active_model_id: int | None = None
-    categorizer_active_version: int | None = None
     for name in sorted(by_name):
         versions = sorted(by_name[name], key=lambda item: item["version"])
         active = next((v for v in versions if v["is_active"]), None)
@@ -436,7 +463,7 @@ def ml_view(user_id: int) -> dict:
         candidate = newest if has_candidate else None
         if candidate is None:
             candidate_status = None
-        elif name == CATEGORIZER_NAME and not can_train(candidate):
+        elif name == CATEGORIZER_NAME and candidate["version"] in state["unusable"]:
             candidate_status = ("Cannot be used any more: its training data was "
                                 "not kept and your expenses changed")
         elif active is None:
@@ -448,8 +475,6 @@ def ml_view(user_id: int) -> dict:
         if active is not None:
             if active_model_id is None:
                 active_model_id = active["id"]
-            if name == "expense_categorizer":
-                categorizer_active_version = active["version"]
         groups.append({
             "name": name,
             "active": active,
@@ -463,24 +488,11 @@ def ml_view(user_id: int) -> dict:
             "versions": versions,
         })
 
-    # `newer` is the version to activate: the newest one that may choose, or
-    # else the one for the expenses of now with its doubt.
-    lost, doubt, newer = False, None, None
-    for item in by_name.get(CATEGORIZER_NAME, []):      # the oldest first
-        item_doubt = categorizer_doubt(item["metrics"])
-        if item["is_active"]:       # while it is in memory, it still answers
-            doubt = item_doubt
-            lost = not can_train(item) and not is_categorizer_ready(
-                int(user_id), item["dataset_fingerprint"])
-        elif can_train(item) and item_doubt is None:
-            newer = (item["version"], None)
-        elif item["dataset_fingerprint"] == fingerprint and newer is None:
-            newer = (item["version"], item_doubt)
     status_line = ml_status_line(
-        categorizer_active_version, labelled, doubt=doubt,
-        has_candidate=newer is not None,
+        state["active"], labelled, doubt=state["doubt"],
+        has_candidate=state["newer"] is not None,
         discarded=db_module.is_ml_dataset_discarded(
             int(user_id), CATEGORIZER_NAME, fingerprint),
-        lost=lost, newer=newer)
+        lost=state["lost"], newer=state["newer"])
     return {"models": groups, "active_model_id": active_model_id,
             "status_line": status_line, "labelled_count": labelled}
