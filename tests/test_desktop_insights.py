@@ -709,7 +709,7 @@ _DEPTH_KEYS = {"cycle_start", "cycle_end", "cycle_anchored", "days_in_period",
 
 _SUB_KEYS = {"description", "category", "amount_eur", "months_seen",
              "avg_gap_days", "cadence", "amount_change_pct",
-             "price_change_narrative", "last_date", "price", "price_currency"}
+             "price_change_narrative", "last_date", "price", "price_currency", "bills"}
 
 
 def test_insights_forecast_depth_mirrors_the_salary_cycle_engine(users):
@@ -859,6 +859,7 @@ def test_insights_subscriptions_detected_with_cadence_and_amount_stats(users):
         "amount_eur": 20.0,                       # the price now (NJO-166)
         "price": 20.0,
         "price_currency": "EUR",
+        "bills": [],
         "months_seen": 4,
         "avg_gap_days": 30.0,                     # (31 + 28 + 31) / 3
         "cadence": "monthly",
