@@ -337,6 +337,20 @@ def test_ask_data_tool(test_user, monkeypatch):
     assert res == {"ok": False, "error": "No route"}
 
 
+def test_ask_data_error_shows_no_path_and_no_key(test_user, monkeypatch):
+    from types import SimpleNamespace
+    import ai.orchestrator as advisor
+    monkeypatch.setattr(mcp, "_USER_ID", test_user)
+    monkeypatch.setattr(advisor, "_get_provider", lambda _settings: SimpleNamespace(
+        generate=lambda _req: SimpleNamespace(
+            text=None, too_long=False, load_failed=False,
+            diagnostic="Local model generation failed: C:\\Users\\Someone\\model.gguf "
+                       "api_key=sk-test-key-1234567890")))
+    res = run(mcp._ask_data_impl("What mindset should I have about money?"))
+    assert res["ok"] is False and res["error"].startswith("Local model generation failed")
+    assert "Someone" not in res["error"] and "sk-test" not in res["error"]
+
+
 def test_ask_data_cannot_write(test_user, monkeypatch):
     import ai.orchestrator as advisor
     from ai.providers.base import GenerationResult
