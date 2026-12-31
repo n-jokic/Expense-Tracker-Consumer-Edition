@@ -217,7 +217,7 @@ proven: a real API key and a real local model.
 | Model file and GPU layers, or address, model and key | yes. The key is write-only |
 | Test summary, with a notice of what is sent | yes |
 | See the model versions with their metrics | yes |
-| Activate, deactivate, discard a version | yes, revision-checked @NJO-9. An activated version keeps serving after new expenses @NJO-62. A version is tested on the newest 20 % of the expenses; when it is untested or never reaches 95 % correct, the keywords choose and the page says so @NJO-141. New versions are trained by the daily jobs, no longer by a bank import preview or a suggestion @NJO-142. A discarded version does not come back until the expenses change @NJO-162. When an active version from before NJO-62 cannot answer any more, the page says so and what the user can do @NJO-167 |
+| Activate, deactivate, discard a version | yes, revision-checked @NJO-9. An activated version keeps serving after new expenses @NJO-62. A version is tested on the newest 20 % of the expenses; when it is untested or never reaches 95 % correct, the keywords choose and the page says so @NJO-141. New versions are trained by the daily jobs, no longer by a bank import preview or a suggestion @NJO-142. A discarded version does not come back until the expenses change @NJO-162. When an active version from before NJO-62 cannot answer any more, the page says so and what the user can do @NJO-167. The page suggests only a version that can answer @NJO-170 |
 
 ### Household, bank import and audit log pages
 
