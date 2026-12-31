@@ -163,6 +163,22 @@ def test_an_amount_without_a_currency_keeps_the_currency_of_the_conflict(user, p
         assert (row.actual, row.currency, row.actual_eur) == (20.0, "USD", 16.0)
 
 
+def test_an_amount_without_a_currency_stays_in_euros_if_the_entry_had_none(user, phone):
+    db.save_settings(user, {"currency_rates": {"RSD": 100}})
+    with db.get_session() as s:
+        s.add(db.Trip(id="trip", user_id=user, name="Rome", envelope_amount=100.0, envelope_eur=100.0))
+    phone.sync()
+    edit = {**phone.edit("trip", envelope_amount=20.0), "table": "trips"}
+    _pc_set(db.Trip, "trip", destination="PC")
+    phone.sync(edit)
+    _pc_set(db.Trip, "trip", envelope_currency="RSD", envelope_amount=8000.0, envelope_eur=80.0)
+    phone.sync()
+    assert _choose(phone, _card(phone), "device", True).status_code == 200
+    with db.get_session() as s:
+        row = s.get(db.Trip, "trip")
+        assert (row.envelope_amount, row.envelope_currency, row.envelope_eur) == (20.0, "EUR", 20.0)
+
+
 def test_resolved_conflicts_keep_the_values_of_their_time(user, phone):
     rid = _open_conflict(user, phone)
     _choose(phone, _card(phone), "server", True)
