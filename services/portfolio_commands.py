@@ -76,7 +76,7 @@ def save_tax_model(user_id: int, patch: dict) -> CommandResult:
 def _holding_fx(h, rates: dict) -> float | None:
     """1 EUR = X holding-currency, derived from the stored basis. A holding
     without a cost, for example free shares, uses the latest rate, or None if
-    there is none. Less than a cent is what rounding leaves of a sold lot."""
+    there is none. Rounding can leave a cost below one cent of sold lots."""
     from domain.money import find_rate
     try:
         ce, ct = float(h.cost_eur or 0.0), float(h.cost_total or 0.0)
@@ -312,7 +312,7 @@ def sell_holding_units(user_id: int, holding_id: str, qty: float,
 
         if (h.currency or "EUR") not in SUPPORTED_CURRENCIES:
             raise CommandError(f"unsupported currency {h.currency!r}")
-        fx_sell = _holding_fx(h, get_rates(_db.get_settings(user_id)))
+        fx_sell = _holding_fx(h, get_rates(_db.get_settings(user_id, session=s)))
         remaining = qty
         c_eur = c_orig = 0.0
         allocations = []
