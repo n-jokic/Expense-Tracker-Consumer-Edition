@@ -137,6 +137,8 @@ class SubscriptionWatchResponse(BaseModel):
     description: str = Field(max_length=240)
     category: str = Field(default="", max_length=80)
     amount_eur: float
+    price: float
+    price_currency: str
     months_seen: int = Field(ge=0)
     avg_gap_days: float
     cadence: str = Field(max_length=16)
@@ -310,6 +312,8 @@ def _subscriptions(user_id: int, limit: int) -> list[SubscriptionWatchResponse]:
             description=str(row.get("description") or ""),
             category=str(row.get("category") or ""),
             amount_eur=_number(row.get("amount_eur")),
+            price=_number(row.get("price")),
+            price_currency=str(row.get("price_currency") or "EUR"),
             months_seen=max(int(row.get("months_seen") or 0), 0),
             avg_gap_days=_number(row.get("avg_gap_days")),
             cadence=str(row.get("cadence") or ""),

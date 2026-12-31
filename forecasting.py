@@ -1159,10 +1159,11 @@ def detect_subscriptions(expenses_df: pd.DataFrame, min_months: int = 3) -> pd.D
     compared in the currency of these payments, or in euros when they have more
     than one.
 
-    Returns DataFrame with description, amount_eur (median), months_seen,
-    avg_gap_days, cadence, amount_change_pct, last_date, sorted by most recent.
-    old_median and new_median are in price_currency; without a change they are
-    equal and price_changed_on is missing.
+    Returns DataFrame with description, months_seen, avg_gap_days, cadence,
+    amount_change_pct, last_date, sorted by most recent. old_median and
+    new_median are in price_currency; without a change they are equal (the
+    median of the last payments) and price_changed_on is missing. new_median is
+    the price now, and amount_eur is the same in euros.
     """
     if expenses_df is None or expenses_df.empty:
         return pd.DataFrame()
@@ -1247,6 +1248,10 @@ def detect_subscriptions(expenses_df: pd.DataFrame, min_months: int = 3) -> pd.D
             first, old_median, new_median = changes[0]
             price_changed_on = paid["date"].iloc[first]
             amount_change_pct = round((new_median - old_median) / old_median * 100, 1)
+        # The price now in euros, at the rate of the last payment (NJO-166)
+        amount_eur = new_median
+        if price_currency != "EUR":
+            amount_eur *= float(paid["amount_eur"].iloc[-1]) / prices[-1]
         # Pick representative description: most frequent original description for this merchant
         try:
             rep_desc = grp["description"].mode().iloc[0] if not grp["description"].mode().empty else grp.iloc[0]["description"]
@@ -1272,7 +1277,7 @@ def detect_subscriptions(expenses_df: pd.DataFrame, min_months: int = 3) -> pd.D
             "description": rep_desc,
             "merchant_key": merchant_key,
             "category": rep_cat,
-            "amount_eur": median_amt,
+            "amount_eur": amount_eur,
             "old_median": old_median,
             "new_median": new_median,
             "price_currency": price_currency,

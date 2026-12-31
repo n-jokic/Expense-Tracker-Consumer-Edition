@@ -6,6 +6,7 @@ import pytest
 
 import db
 from plan_client import PlanClient, code, new_user, signed_in
+from services import finance_queries
 
 URL = "/api/web/v1/plan/recurring"
 TODAY = date.today()
@@ -42,6 +43,31 @@ def test_create_converts_with_the_user_rate_and_prevents_a_duplicate(plan):
     again = plan.send("POST", "", _body(item))
     assert again.json()["changed"] is False
     assert len(plan.items()) == 1
+
+
+@pytest.mark.parametrize("last, currency, bill", [
+    (13.0, "EUR", (13.0, "EUR")),
+    (12.0, "USD", (12.0, "USD")),
+    (12.0, "XXX", (9.6, "EUR")),                         # an old row without a rate
+    (12.0, "USD ", (12.0, "USD")),
+])
+def test_a_subscription_from_insights_is_added_with_its_price_now(plan, last, currency, bill):
+    db.save_settings(plan.user_id, {"currency_rates": {"USD": 1.25}})
+    rate = 1.0 if currency == "EUR" else 0.8
+    for month in range(1, 7):
+        amount = 10.0 if month < 6 else last
+        db.add_expense(plan.user_id, {
+            "date": date(2026, month, 5), "category": "Groceries", "description": "Netflix",
+            "amount": amount, "currency": currency, "amount_eur": amount * rate})
+    row, = finance_queries.subscriptions(plan.user_id)
+    body = {"description": row["description"], "category": row["category"],
+            "amount": row["price"], "currency": row["price_currency"]}
+    item = plan.add(**body)
+    assert (item["amount"], item["currency"]) == bill
+    assert row["amount_eur"] == item["amount_eur"]       # the list shows the same value
+    # A new exchange rate does not make a second bill of the same price.
+    db.save_settings(plan.user_id, {"currency_rates": {"USD": 1.3}})
+    assert plan.send("POST", "", body).json()["changed"] is False
 
 
 @pytest.mark.parametrize("fields, expected", [

@@ -93,8 +93,8 @@ export function InsightsPage({ client, live, csrfToken }: { client: ApiClient; l
               <strong>{fromEur(item.amount_eur)}</strong>
               <button type="button" aria-label={`Add ${item.description} to recurring bills`} disabled={!csrfToken || adding.busy}
                 onClick={() => void adding.run(item.description, (key) => client.createRecurring({
-                  description: item.description, category: item.category, subcategory: '', amount: item.amount_eur,
-                  currency: 'EUR', due_day: null, start_month: null, notes: 'Detected from your spending', active: true,
+                  description: item.description, category: item.category, subcategory: '', amount: item.price,
+                  currency: item.price_currency, due_day: null, start_month: null, notes: 'Detected from your spending', active: true,
                 }, csrfToken!, key))}>Add</button>
             </p>
           ))}

@@ -620,6 +620,8 @@ Since NJO-128 a price change of a regular payment is found from the first paymen
 new price, in Ask and in the subscription list on Insights, with its date and in the
 currency of the payments. A bill that varies counts only when it changes by more than
 5 times its usual step (`forecasting._price_changes`, `tests/test_forecasting.py`).
+Since NJO-166 the subscription list shows the price now, and "Add" makes a recurring bill
+of it in the currency of the payments. Without a change it is the median of the last 15.
 
 ### NJO-14: action coverage of the savings page
 
