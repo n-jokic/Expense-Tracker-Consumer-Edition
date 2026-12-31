@@ -12,13 +12,13 @@ const key = expect.any(String);
 function holding(overrides: Partial<PortfolioHolding> = {}): PortfolioHolding {
   return {
     id: 'h1', symbol: 'VWCE', name: 'All-World', quantity: 10, currency: 'EUR', cost_eur: 1200,
-    last_price: 130, last_price_date: '2026-09-04', value_eur: 1300, no_rate: false, basis_rate: 1, revision: 'rev-1',
+    last_price: 130, last_price_date: '2026-09-04', value_eur: 1300, no_rate: false, latest_rate: 1, revision: 'rev-1',
     lots: [{ date: '2026-01-02', quantity: 10, cost_eur: 1200, rate: 1 }], ...overrides,
   };
 }
 const apple = holding({
   id: 'h2', symbol: 'AAPL', name: 'Apple', quantity: 4, currency: 'USD', cost_eur: 400, last_price: 150,
-  last_price_date: null, value_eur: 360, basis_rate: 1.2, revision: 'rev-2', lots: [],
+  last_price_date: null, value_eur: 360, latest_rate: 1.2, revision: 'rev-2', lots: [],
 });
 
 async function open(overrides: Partial<PortfolioResponse> = {}, calls: Partial<Record<keyof ApiClient, unknown>> = {}) {
@@ -105,7 +105,11 @@ describe('PortfolioSection', () => {
     expect(screen.getByLabelText('Price per unit (USD)')).toHaveValue(150);
     fill(/Quantity to sell/, '2');
     fill('Tax withheld by the broker (€)', '5');
-    expect(screen.getByText(/about €250.00/)).toHaveTextContent('average exchange rate of your buys, or the latest rate if there is no cost.');
+    const proceeds = screen.getByText(/about €250.00/);
+    expect(proceeds).toHaveTextContent('This uses the latest exchange rate. The oldest');
+    fill('Sale date', '2026-01-05');
+    expect(proceeds).toHaveTextContent('The sale is booked with the rate of the sale date, if the app has one.');
+    fill('Sale date', todayIso());
     click('Confirm sale');
     await waitFor(() => expect(client.sellHolding).toHaveBeenCalledWith('h2', {
       quantity: 2, price: 150, sell_date: todayIso(), withheld_tax_eur: 5,
