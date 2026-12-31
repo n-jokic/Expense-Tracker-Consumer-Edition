@@ -601,6 +601,33 @@ def test_an_edit_from_another_pc_does_not_replace_a_pc_change(user, phone, way, 
     assert moved.rows[rid]["description"] == "PC"
 
 
+@pytest.mark.parametrize("synced", ["before that time", "after that time"])
+def test_a_phone_moved_with_the_data_of_a_pc_whose_clock_ran_ahead(
+        user, phone, synced, monkeypatch):
+    """The copied cursor is later than the change that this PC makes, so it proves nothing
+    (NJO-177). The app can also be synced only when the clock has passed the cursor."""
+    rid = _old_expense(user)
+    other = _old_expense(user)
+    phone.sync()
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    ahead = now + timedelta(minutes=5)
+    [device] = db.get_devices(user)
+    _pc_set(db.Device, device["id"], last_sync_at=ahead, issued_cursors=ahead.isoformat())
+    phone.cursor = ahead.isoformat()
+    waiting = phone.edit(rid, description="phone")
+
+    monkeypatch.setattr(db, "_MIGRATED", False)  # the app starts on the new PC
+    db.init_db()
+    db.update_expense(user, rid, {"description": "PC"})
+    db.update_expense(user, other, {"description": "PC"})
+    if synced == "after that time":
+        monkeypatch.setattr(db, "_utcnow", lambda: datetime.now(timezone.utc) + timedelta(minutes=9))
+    assert phone.sync(waiting)["conflicts"] == [{"id": rid, "table": "expenses"}]
+    assert phone.rows[rid]["description"] == phone.rows[other]["description"] == "PC"
+    # From now on the phone has a cursor of this PC, and its edits are accepted.
+    assert phone.sync(phone.edit(other, description="phone"))["conflicts"] == []
+
+
 def test_a_change_older_than_the_creation_on_a_pc_with_a_clock_ahead_is_seen(user, phone):
     """The old PC created the entry, its clock is ahead, and this PC changed the copy."""
     rid = _pc_expense(user, description="PC")

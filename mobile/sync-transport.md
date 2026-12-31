@@ -169,9 +169,12 @@ Status: **normative** for the phone client and the desktop API.
    `since` that this PC did not give means that the phone can show the rows of another PC, so
    the PC sends every row again (one with a time in the future when that time is over). After the restore of a backup the PC does not know the cursors
    that it gave after that backup, and after the update to NJO-171 it knows only the last one of
-   each phone. An edit that waits then can give a conflict that is not needed. One gap remains:
-   if the clock of the old PC was ahead when the data was copied, its cursors in the copy are
-   later than a change that the new PC makes soon after, and an edit can replace that change.
+   each phone. An edit that waits then can give a conflict that is not needed.
+   Since NJO-177 the PC removes the cursors that are later than its own time, at the start of
+   the app and at each sync. They come from a clock that ran ahead, on the old PC or here before
+   it was corrected, and could hide a change that this PC makes now. One gap remains: if the
+   clock of this PC is set back while the app runs, a change from before the next sync is hidden
+   if that sync comes only after the old, wrong time.
    A phone app before NJO-157 forgets the cursor at the pairing, and an edit before its first
    sync has no `base`. A request with `since` but a change without `base` means that the phone
    had no cursor, so the PC does not know which version was edited. It then records a conflict

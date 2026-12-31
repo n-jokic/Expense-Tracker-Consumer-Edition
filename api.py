@@ -32,8 +32,8 @@ from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from db import (init_db, complete_pairing, device_by_token, issued_cursors, touch_device_sync,
-                new_sync_cursor, bump_data_revision, get_settings, get_budgets, effective_taxonomy,
-                get_data_revision, get_household_by_member, get_session,
+                new_sync_cursor, forget_future_cursors, bump_data_revision, get_settings,
+                get_budgets, effective_taxonomy, get_data_revision, get_household_by_member, get_session,
                 get_sync_conflicts, resolve_sync_conflict_atomic)
 from utils import get_rates
 from ai.orchestrator import try_deterministic
@@ -301,6 +301,7 @@ def _bump_after_sync(user_id: int, result: dict) -> None:
 def sync_v2(request: Request, req: SyncRequest, authorization: Optional[str] = Header(default=None)):
     init_db()
     _check_schema_version(req.schema_version, req.client_name)
+    forget_future_cursors()
     dev = _auth(request, authorization)
     if req.snapshot_page > 0 and req.changes:
         raise HTTPException(status_code=400, detail={
