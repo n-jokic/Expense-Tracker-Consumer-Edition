@@ -1123,6 +1123,9 @@ _CADENCE_MAX_GAP: dict[str, int] = {
 }
 
 
+PAYMENTS_A_YEAR: dict[str, int] = {"weekly": 52, "monthly": 12, "quarterly": 4, "annual": 1}
+
+
 def _classify_gap(days: float) -> str | None:
     for name, (lo, hi) in _CADENCE_RANGES.items():
         if lo <= days <= hi:

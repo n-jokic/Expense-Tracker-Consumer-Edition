@@ -1,6 +1,6 @@
 """NJO-13 — recurring templates on the desktop Plan page."""
 
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
@@ -68,6 +68,29 @@ def test_a_subscription_from_insights_is_added_with_its_price_now(plan, last, cu
     # A new exchange rate does not make a second bill of the same price.
     db.save_settings(plan.user_id, {"currency_rates": {"USD": 1.3}})
     assert plan.send("POST", "", body).json()["changed"] is False
+
+
+@pytest.mark.parametrize("days, cadence, price, a_year", [
+    (7, "weekly", 10.0, 520.0), (91, "quarterly", 30.0, 120.0), (365, "annual", 120.0, 120.0),
+])
+def test_a_bill_of_another_cadence_counts_the_right_amount_over_a_year(plan, days, cadence, price, a_year):
+    db.save_settings(plan.user_id, {"currency_rates": {"USD": 1.25}})
+    for index in range(4):
+        db.add_expense(plan.user_id, {
+            "date": date(2026, 6, 5) - timedelta(days=days * index), "category": "Groceries",
+            "description": "Netflix", "amount": price, "currency": "USD", "amount_eur": price * 0.8})
+    row, = finance_queries.subscriptions(plan.user_id)
+    assert (row["cadence"], row["price"], row["amount_eur"]) == (cadence, price, price * 0.8)
+    wrong = plan.add(description="Netflix", amount=price, currency="USD")      # saved before NJO-172
+    row, = finance_queries.subscriptions(plan.user_id)
+    assert [bill["same_price"] for bill in row["bills"]] == [False]
+    changed = plan.send("PATCH", f"/{wrong['id']}", _body(
+        wrong, amount=row["monthly_price"], currency=row["price_currency"]), rev=wrong["revision"])
+    assert changed.status_code == 200, changed.text
+    row, = finance_queries.subscriptions(plan.user_id)
+    assert [bill["same_price"] for bill in row["bills"]] == [True]
+    assert round(finance_queries.get_recurring_monthly_total(plan.user_id), 2) == row["monthly_eur"]
+    assert row["monthly_price"] * 12 == pytest.approx(a_year, abs=0.06)         # rounded to cents
 
 
 def test_insights_name_the_bills_of_a_subscription(plan):

@@ -888,8 +888,9 @@ def subscriptions(user_id: int, limit: int = 6) -> list[dict]:
     the fields the legacy watch renders (description, months_seen,
     avg_gap_days, amount, price-change narrative) plus category, cadence, the
     amount-change stat, the price now in the currency of the payments (in
-    euros when the app has no rate for it) and the active recurring bills of
-    the same merchant (NJO-169). The legacy "Add"-to-recurring
+    euros when the app has no rate for it), its average per month, because a
+    recurring bill counts every month (NJO-172), and the active recurring bills
+    of the same merchant (NJO-169). The legacy "Add"-to-recurring
     ACTION (insights.py:539-558) is a recurring-template mutation and is
     deliberately NOT part of this read-only surface. Rows arrive sorted by most recent
     charge (the detector's order) and are capped by ``limit``.
@@ -918,6 +919,9 @@ def subscriptions(user_id: int, limit: int = 6) -> list[dict]:
             price, currency = row["amount_eur"], "EUR"
         price = round(float(price or 0.0), 2)
         amount_eur = round(float(row.get("amount_eur") or 0.0), 2)
+        monthly_price = round(price * fc.PAYMENTS_A_YEAR[row["cadence"]] / 12, 2)
+        # At the same rate, as the bill gets its euros from the rounded price
+        monthly_eur = round(amount_eur * monthly_price / price, 2) if price else 0.0
         rows.append({
             "description": str(row.get("description") or "")[:240],
             "category": str(row.get("category") or "")[:80],
@@ -929,12 +933,14 @@ def subscriptions(user_id: int, limit: int = 6) -> list[dict]:
                 "amount": bill["amount"], "currency": bill["currency"] or "EUR",
                 "amount_eur": bill["amount_eur"],
                 # In two currencies, the value in euros is all there is to compare.
-                "same_price": bill["amount"] == price
+                "same_price": bill["amount"] == monthly_price
                 if (bill["currency"] or "EUR") == currency
-                else round(float(bill["amount_eur"] or 0.0), 2) == amount_eur,
+                else round(float(bill["amount_eur"] or 0.0), 2) == monthly_eur,
             } for bill in bills.get(row["merchant_key"], [])],
             "price": price,
             "price_currency": currency,
+            "monthly_price": monthly_price,
+            "monthly_eur": monthly_eur,
             "months_seen": max(int(row.get("months_seen") or 0), 0),
             "avg_gap_days": round(float(row.get("avg_gap_days") or 0.0), 1),
             "cadence": str(row.get("cadence") or ""),

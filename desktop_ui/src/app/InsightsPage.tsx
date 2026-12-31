@@ -20,6 +20,14 @@ function billText(bill: Subscription['bills'][number]): string {
     bill.due_day ? `due on day ${bill.due_day}` : '', bill.start_month ? `from ${bill.start_month}` : ''].filter(Boolean).join(', ');
 }
 
+/** How often a payment comes that is not monthly. A recurring bill counts every
+ * month, so it gets the average per month of such a payment (NJO-172). */
+const EVERY: Record<string, string | undefined> = { weekly: 'each week', quarterly: 'every 3 months', annual: 'each year' };
+
+function monthlyText(item: Subscription): string {
+  return fromRecord(item.monthly_eur, item.monthly_price, item.price_currency) + (EVERY[item.cadence] ? ' a month' : '');
+}
+
 // "/insights#forecast" opens the section with the heading id "forecast-heading".
 // "Spending pace" is always first. "In short" is not always on the page.
 const SECTIONS = [
@@ -46,7 +54,7 @@ export function InsightsPage({ client, live, csrfToken }: { client: ApiClient; l
     }
     return client.updateRecurring(now.id, {
       description: now.description, category: now.category, subcategory: now.subcategory,
-      amount: item.price, currency: item.price_currency, due_day: now.due_day,
+      amount: item.monthly_price, currency: item.price_currency, due_day: now.due_day,
       start_month: now.start_month, notes: now.notes, active: true,
     }, csrfToken!, now.revision, key);
   }
@@ -112,26 +120,30 @@ export function InsightsPage({ client, live, csrfToken }: { client: ApiClient; l
                 {item.description}
                 <small className="muted">{` · ${item.cadence} · ${item.months_seen} months · every ~${Math.round(item.avg_gap_days)} days`}</small>
                 {item.price_change_narrative ? <small className="muted">{item.price_change_narrative}</small> : null}
+                {EVERY[item.cadence] ? <small className="muted">
+                  {`Paid ${EVERY[item.cadence]}. A recurring bill counts every month, so it gets the average: ${monthlyText(item)}.`}
+                </small> : null}
                 {item.bills.length > 0 ? <small className="muted">
                   {`In your recurring bills: ${item.bills.map(billText).join(' · ')}.${item.bills.length > 1 ? ' Each one counts.' : ''}`}
                 </small> : null}
               </span>
               <strong>{fromEur(item.amount_eur)}</strong>
-              {/* A second bill of the same subscription would count twice (NJO-169).
-                  A bill counts every month, so the price of another cadence is not its amount. */}
-              {item.bills.some((bill) => bill.same_price || item.cadence !== 'monthly') ? null : <>
+              {/* A second bill of the same subscription would count twice (NJO-169). */}
+              {item.bills.some((bill) => bill.same_price) ? null : <>
                 {item.bills.map((bill) => (
                   <button type="button" key={bill.id} disabled={!csrfToken || bills.busy}
-                    aria-label={`Update ${item.bills.length > 1 ? '' : 'bill '}${billText(bill)} to ${fromRecord(item.amount_eur, item.price, item.price_currency)}`}
+                    aria-label={`Update ${item.bills.length > 1 ? '' : 'bill '}${billText(bill)} to ${monthlyText(item)}`}
                     onClick={() => void bills.run(bill.id, (key) => updateBill(item, bill, key))}>
                     {item.bills.length > 1 ? `Update ${billText(bill)}` : 'Update bill'}
                   </button>
                 ))}
                 <button type="button" disabled={!csrfToken || bills.busy}
-                  aria-label={item.bills.length > 0 ? `Add another recurring bill for ${item.description}` : `Add ${item.description} to recurring bills`}
+                  aria-label={(item.bills.length > 0 ? `Add another recurring bill for ${item.description}` : `Add ${item.description} to recurring bills`)
+                    + (EVERY[item.cadence] ? ` as ${monthlyText(item)}` : '')}
                   onClick={() => void bills.run(item.description, (key) => client.createRecurring({
-                    description: item.description, category: item.category, subcategory: '', amount: item.price,
-                    currency: item.price_currency, due_day: null, start_month: null, notes: 'Detected from your spending', active: true,
+                    description: item.description, category: item.category, subcategory: '', amount: item.monthly_price,
+                    currency: item.price_currency, due_day: null, start_month: null, active: true,
+                    notes: 'Detected from your spending' + (EVERY[item.cadence] ? `. Average of ${item.price.toFixed(2)} ${item.price_currency} ${EVERY[item.cadence]}.` : ''),
                   }, csrfToken!, key))}>{item.bills.length > 0 ? 'Add another' : 'Add'}</button>
               </>}
             </p>
