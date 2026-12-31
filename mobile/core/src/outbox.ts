@@ -9,7 +9,7 @@
 import type { ChangeInput } from "./sync.ts";
 
 export type DrainedChange = ChangeInput & { generation: number };
-type AppliedEntry = { table?: unknown; id?: unknown };
+type AppliedEntry = { table?: unknown; id?: unknown; base?: string | null };
 type IdRemap = { table: string; from: string; to: string };
 
 export class Outbox {
@@ -44,8 +44,9 @@ export class Outbox {
    *  entries stay queued. Re-sending a conflicted edit after the conflict is
    *  resolved would overwrite the newer server version. An entry edited during
    *  the sync stays queued. If the server applied its first part, its base
-   *  becomes the new `cursor`. After a conflict it keeps its base, so that the
-   *  rest conflicts too. */
+   *  becomes the `base` that the server gave, or the new `cursor` from an older server. It keeps
+   *  its base if the server gave null (the row had changed before, with the same values), and
+   *  after a conflict, so that the rest conflicts too. */
   ack(applied: AppliedEntry[], drained: DrainedChange[] = [], remaps: IdRemap[] = [], cursor?: string | null, conflicts: AppliedEntry[] = []): void {
     const keys = (entries: AppliedEntry[]) => new Set(
       entries
@@ -53,6 +54,7 @@ export class Outbox {
         .map((a) => `${(a.table as string)}:${(a.id as string)}`),
     );
     const accepted = keys(applied);
+    const bases = new Map(applied.map((a) => [`${String(a?.table)}:${String(a?.id)}`, a?.base]));
     const conflicted = keys(conflicts);
     const drainedGeneration = new Map(drained.map((e) => [`${e.table}:${e.id}`, e.generation]));
     const remap = new Map(remaps.map((m) => [`${m.table}:${m.from}`, m.to]));
@@ -62,7 +64,9 @@ export class Outbox {
       const generation = drainedGeneration.get(key);
       if (generation === undefined || generation === e.generation) return [];
       const nextId = remap.get(key);
-      return [{ ...e, ...(nextId ? { id: nextId } : {}), ...(cursor && !conflicted.has(key) ? { base: cursor } : {}) }];
+      const given = bases.get(key);
+      const base = conflicted.has(key) ? null : given === undefined ? cursor : given;
+      return [{ ...e, ...(nextId ? { id: nextId } : {}), ...(base ? { base } : {}) }];
     });
   }
 

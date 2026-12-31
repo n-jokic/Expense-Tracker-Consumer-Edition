@@ -2,6 +2,7 @@
 
 import calendar
 from datetime import date, timedelta
+from unittest.mock import ANY
 
 import pytest
 from fastapi import Depends, FastAPI, HTTPException, Request
@@ -549,7 +550,7 @@ def test_phone_edit_keeps_card_and_reaches_the_desktop(client, user):
     result = phone.sync({"id": income_id, "fields": {
         "actual": 400.0, "actual_eur": 400.0, "currency": "EUR"}})
     assert (result["applied"], result["failed"]) == (
-        [{"id": income_id, "table": "income", "status": "updated"}], [])
+        [{"id": income_id, "table": "income", "status": "updated", "base": ANY}], [])
     entry = client.get(BASE).json()["entries"][0]
     assert (entry["actual"], entry["income_type"], entry["source"]) \
         == (400.0, "Rental", "Flat rent")

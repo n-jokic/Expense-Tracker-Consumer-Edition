@@ -3,6 +3,8 @@
 from datetime import date, timedelta
 from uuid import uuid4
 
+from unittest.mock import ANY
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect, text
@@ -428,7 +430,7 @@ def test_v4_dashboard_ids_are_canonical_across_direct_and_sync_lifecycle(users):
         "fields": {"name": "Renamed"},
     }])
     assert updated["applied"] == [{
-        "id": dashboard_id, "table": "dashboards", "status": "updated",
+        "id": dashboard_id, "table": "dashboards", "status": "updated", "base": ANY,
     }]
 
     deleted = apply_changes(owner, [{
@@ -436,7 +438,7 @@ def test_v4_dashboard_ids_are_canonical_across_direct_and_sync_lifecycle(users):
         "fields": {"deleted_at": "2026-09-04T00:00:00"},
     }])
     assert deleted["applied"] == [{
-        "id": dashboard_id, "table": "dashboards", "status": "updated",
+        "id": dashboard_id, "table": "dashboards", "status": "updated", "base": ANY,
     }]
     rows, _ = snapshot(owner)
     assert len(rows["dashboards"]) == 1
@@ -457,7 +459,7 @@ def test_v4_existing_dashboard_alias_is_updated_without_legacy_rewrite(users):
         "fields": {"name": "Updated legacy"},
     }])
     assert result["applied"] == [{
-        "id": dashboard_id, "table": "dashboards", "status": "updated",
+        "id": dashboard_id, "table": "dashboards", "status": "updated", "base": ANY,
     }]
     with get_session() as session:
         assert session.get(Dashboard, legacy_id).name == "Updated legacy"

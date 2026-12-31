@@ -64,6 +64,17 @@ test("an entry edited during its sync continues from the new cursor", () => {
   assert.equal(outbox.drain()[0].base, "T2");
 });
 
+test("an entry edited during its sync takes the base that the PC gave, or keeps its own", () => {
+  for (const [given, expected] of [["T1.5", "T1.5"], [null, "T1"]] as const) {
+    const outbox = new Outbox();
+    outbox.push("expenses", "e1", { notes: "x" }, "T1");
+    const drained = outbox.drain();
+    outbox.push("expenses", "e1", { description: "y" }, "T1");
+    outbox.ack([{ table: "expenses", id: "e1", base: given }], drained, [], "T2");
+    assert.equal(outbox.drain()[0].base, expected);
+  }
+});
+
 test("an entry edited during a sync that conflicted keeps its old base", () => {
   const outbox = new Outbox();
   outbox.push("expenses", "e1", { description: "x" }, "T1");

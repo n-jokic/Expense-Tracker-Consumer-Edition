@@ -182,6 +182,19 @@ Status: **normative** for the phone client and the desktop API.
    with the rate of today. The same currency again changes nothing. The phone app never sends a
    currency without its amount.
 
+29. An entry that the user edits again during the sync that sends its first part stays queued.
+   Since NJO-168 each `applied` entry with status `updated` holds the `base` for that rest: the
+   time of the accepted change (or its own `base`, if that is later), so that a later change of
+   the PC is a conflict. `null` means that the entry had changed before, with the same values as
+   the first part. This happens after a lost response, and the phone still shows the version of
+   its old `base`, so it keeps that one. The rest is then a conflict, also if only the lost edit
+   of the phone changed the entry (8). For an entry that the phone created with the lost request,
+   `base` is one second after the creation, and there is no conflict if the PC did not change it.
+   An older phone ignores `base` and uses the new cursor; an older PC sends none, and the phone
+   does the same. Two limits stay. An entry with status `created` has no `base`, so a PC change
+   of it before the end of the same sync is not seen. After a new pairing, the rest can give a
+   conflict although the PC changed nothing.
+
 ## Unknown fields
 
 The PC database is the hub. An unknown field is one that this PC version has
@@ -226,7 +239,7 @@ the API by `tools/sync_matrix_fixtures.py` and replayed by the phone code in
 | Offline | An offline create and its edits stay in one queued entry and survive a restart. Edits from before the first sync do not replace a PC change (27). | C, recording, `edits.test.ts` |
 | Conflict | A stale edit is stored once, with both versions. Either choice reaches both phones, also for an edit that waited during a sync (23). "Keep mine" does not replace a PC change that the card did not show (26). | U, C, recording, `tests/test_sync_open_conflict.py` |
 | Tombstone | The deletion reaches the other phone and keeps the unknown fields. It also reaches a phone with a waiting edit of the entry (25). | U, C, recording |
-| Retry | A lost response is sent again. The repeated change is applied once. | C, recording |
+| Retry | A lost response is sent again. The repeated change is applied once. An edit made during the retry does not replace a PC change (29). | C, recording, `outbox.test.ts` |
 | Duplicate | A repeated create makes no second row; a repeated conflict makes no second conflict. | U, C, recording |
 | Convergence | Both phones hold the same rows, and the next sync is empty, apart from the 10 s overlap in 5. | recording |
 

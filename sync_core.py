@@ -1145,11 +1145,12 @@ def _apply_update(user_id, table, record_id, clean, since, extra=None, had_curso
             if obj.deleted_at is not None or clean.get("deleted_at") is not None:
                 clean["is_default"] = False
         server_updated = _norm_dt(getattr(obj, "updated_at", None))
+        # The device has the row, so it saw it at its creation or later. A new row
+        # gets both times one after the other.
+        created = _norm_dt(getattr(obj, "created_at", None)) or datetime.min
+        after_creation = created + timedelta(seconds=1)
         if not had_cursor:
-            # The device has the row, so it saw it at its creation or later. A new row
-            # gets both times one after the other.
-            created = (_norm_dt(getattr(obj, "created_at", None)) or datetime.min) + timedelta(seconds=1)
-            since = min(since or created, created)
+            since = min(since or after_creation, after_creation)
         changed_on_server = server_updated is not None and server_updated > since
         if changed_on_server and fields_differ(server_record, {**clean, **extra}):
             return conflict()
@@ -1174,6 +1175,15 @@ def _apply_update(user_id, table, record_id, clean, since, extra=None, had_curso
         log_audit(s, user_id, "UPDATE", table, record_id,
                   {**clean, "via": "sync"})
         result = {"updated": True, "deleted": deleted}
+        if server_updated is not None:
+            # The base for an edit that the user makes during this sync. If the row had
+            # changed before, with the same values, the device still shows the old version:
+            # its own new row, or the one of the base that it already has (None). An edit
+            # without a new value does not change updated_at.
+            s.flush()
+            base = (max(_norm_dt(obj.updated_at), since) if not changed_on_server
+                    else after_creation if created > since else None)
+            result["base"] = base and base.isoformat()
         if (table == "expenses" and money_before != (obj.amount, obj.currency, obj.date)
                 and uses_latest_rate(obj.currency, obj.date)):
             result["latest_rate"] = True
@@ -1271,6 +1281,8 @@ def apply_changes(user_id: int, changes: list, since=None) -> dict:
             failed.append({"id": rid, "table": table, "error": res["error"]})
         else:
             entry = {"id": rid, "table": table, "status": "updated"}
+            if "base" in res:
+                entry["base"] = res["base"]
             if res.get("latest_rate"):
                 entry["latest_rate"] = True
             applied.append(entry)

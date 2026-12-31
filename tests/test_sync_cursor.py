@@ -493,3 +493,73 @@ def test_a_phone_app_without_cursors_syncs_as_before(user, phone):
     assert sync(edit)["conflicts"] == []
     db.update_expense(user, rid, {"description": "PC again"})
     assert sync(edit)["conflicts"] == [{"id": rid, "table": "expenses"}]
+
+
+# ── NJO-168: an edit made during the sync that accepted the first part ───────
+
+def _edit_during(phone, rid, sent, **typed):
+    """The phone sends ``sent``, and the user edits the entry again during that sync.
+    Returns the queued rest, as Outbox.ack leaves it."""
+    base = phone.cursor
+    body = phone.sync(phone.edit(rid, **sent))
+    [applied] = body["applied"]
+    # An app from before NJO-168 uses the new cursor. None means: keep the old base.
+    new_base = applied.get("base", body["cursor"]) or base
+    return phone.edit(rid, base=new_base, **sent, **typed)
+
+
+@pytest.mark.parametrize("on_pc", [{"description": "PC"}, {"notes": "x"}, {}],
+                         ids=["another field", "the same value", "nothing"])
+def test_an_edit_during_the_retry_does_not_replace_a_pc_change(user, phone, on_pc):
+    rid = _old_expense(user, changed=False)
+    phone.sync()
+    sleep(0.05)  # the clock of Windows can stand still for 16 ms
+    phone.sync(phone.edit(rid, notes="x"), lost=True)
+    if on_pc:
+        db.update_expense(user, rid, on_pc)
+    rest = _edit_during(phone, rid, {"notes": "x"}, description="phone")
+    # The PC cannot tell the first edit of the phone from an edit of the PC, so this is a
+    # conflict also if the PC changed nothing (rule 8).
+    assert phone.sync(rest)["conflicts"] == [{"id": rid, "table": "expenses"}]
+    assert phone.rows[rid]["description"] == on_pc.get("description", "original")
+
+
+@pytest.mark.parametrize("notes", ["x", ""], ids=["new value", "same value"])
+def test_an_edit_during_a_normal_sync_is_no_conflict(user, phone, notes):
+    rid = _old_expense(user)
+    _pc_set(db.Expense, rid, notes="", updated_at=EARLIER + timedelta(days=1))
+    phone.sync()
+    rest = _edit_during(phone, rid, {"notes": notes}, description="phone")
+    assert phone.sync(rest)["conflicts"] == []
+    assert phone.rows[rid]["description"] == "phone"
+
+
+def test_a_pc_change_after_the_first_part_of_a_long_sync_is_a_conflict(user, phone, monkeypatch):
+    """The PC changes the entry after it accepted the first part, but before the cursor."""
+    rid = _old_expense(user, changed=False)
+    phone.sync()
+    real = api.new_sync_cursor
+
+    def later(device):
+        sleep(0.05)
+        db.update_expense(user, rid, {"description": "PC"})
+        return real(device)
+    monkeypatch.setattr(api, "new_sync_cursor", later)
+    rest = _edit_during(phone, rid, {"notes": "x"}, description="phone")
+    monkeypatch.setattr(api, "new_sync_cursor", real)
+    assert phone.sync(rest)["conflicts"] == [{"id": rid, "table": "expenses"}]
+
+
+@pytest.mark.parametrize("paired_before", [True, False])
+@pytest.mark.parametrize("changed", [True, False])
+def test_a_new_entry_edited_during_the_retry(user, phone, paired_before, changed):
+    if paired_before:
+        phone.sync()
+    phone.sync(phone.edit("new", **_fields()), lost=True)
+    if changed:
+        later = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(seconds=2)
+        _pc_set(db.Expense, "new", notes="PC", updated_at=later)
+    rest = _edit_during(phone, "new", _fields(), notes="phone")
+    assert phone.sync(rest)["conflicts"] == (
+        [{"id": "new", "table": "expenses"}] if changed else [])
+    assert len(db.get_expenses(user)) == 1
