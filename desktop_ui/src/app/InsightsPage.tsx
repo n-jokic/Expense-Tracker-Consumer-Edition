@@ -8,9 +8,11 @@ import { SpendingPace } from './SpendingPace';
 import { InsightsForecast } from './InsightsForecast';
 import { InsightsOverview } from './InsightsOverview';
 import { usePlanActions } from './planActions';
-import { fromEur } from './money';
+import { fromEur, fromRecord } from './money';
 import { coveredDates } from './period';
 import { useSectionLinks } from './sectionLinks';
+
+type Subscription = InsightsResponse['subscriptions'][number];
 
 // "/insights#forecast" opens the section with the heading id "forecast-heading".
 // "Spending pace" is always first. "In short" is not always on the page.
@@ -25,8 +27,22 @@ export function InsightsPage({ client, live, csrfToken }: { client: ApiClient; l
   const [insights, setInsights] = useState<InsightsResponse | null>(null);
   const [error, setError] = useState<string | null>(null);
 
-  // Adding a bill changes nothing in the subscription list, so nothing reloads.
-  const adding = usePlanActions('insights-subscription', async () => {});
+  // A failed reload keeps the list that is shown.
+  const bills = usePlanActions('insights-subscription', () => client.insights().then(setInsights, () => {}));
+
+  // Changes only the price of the bill, and only when it is still as shown.
+  async function updateBill(item: Subscription, bill: Subscription['bills'][number], key: string) {
+    const { items } = await client.recurring();
+    const now = items.find((template) => template.id === bill.id && template.active);
+    if (!now || now.amount !== bill.amount || now.currency !== bill.currency) {
+      throw new Error('This bill was changed or removed elsewhere. Look at it again.');
+    }
+    return client.updateRecurring(now.id, {
+      description: now.description, category: now.category, subcategory: now.subcategory,
+      amount: item.price, currency: item.price_currency, due_day: now.due_day,
+      start_month: now.start_month, notes: now.notes, active: true,
+    }, csrfToken!, now.revision, key);
+  }
 
   useSectionLinks(insights !== null && error === null);
 
@@ -81,21 +97,34 @@ export function InsightsPage({ client, live, csrfToken }: { client: ApiClient; l
         <section className="panel">
           <h2 id="subscriptions-heading">Subscriptions</h2>
           <p className="muted">Regular charges found in your expenses. Add one to your <Link to="/plan#recurring">recurring bills</Link> to track its due date in Plan.</p>
-          {adding.error ? <ErrorState message={adding.error} /> : null}
-          {adding.message ? <p role="status">{adding.message}</p> : null}
+          {bills.error ? <ErrorState message={bills.error} /> : null}
+          {bills.message ? <p role="status">{bills.message}</p> : null}
           {insights.subscriptions.length === 0 ? <EmptyState message="No recurring subscriptions detected." /> : insights.subscriptions.map((item) => (
             <p className="activity-row" key={item.description + '-' + item.last_date}>
               <span>
                 {item.description}
                 <small className="muted">{` · ${item.cadence} · ${item.months_seen} months · every ~${Math.round(item.avg_gap_days)} days`}</small>
                 {item.price_change_narrative ? <small className="muted">{item.price_change_narrative}</small> : null}
+                {item.bills.length > 0 ? <small className="muted">{`In your recurring bills: ${item.bills.map(
+                  (bill) => `${bill.description}, ${fromRecord(bill.amount_eur, bill.amount, bill.currency)}`).join(' · ')}`}</small> : null}
               </span>
               <strong>{fromEur(item.amount_eur)}</strong>
-              <button type="button" aria-label={`Add ${item.description} to recurring bills`} disabled={!csrfToken || adding.busy}
-                onClick={() => void adding.run(item.description, (key) => client.createRecurring({
-                  description: item.description, category: item.category, subcategory: '', amount: item.price,
-                  currency: item.price_currency, due_day: null, start_month: null, notes: 'Detected from your spending', active: true,
-                }, csrfToken!, key))}>Add</button>
+              {/* A second bill of the same subscription would count twice (NJO-169). */}
+              {item.bills.some((bill) => bill.same_price) ? null : <>
+                {item.bills.map((bill) => (
+                  <button type="button" key={bill.id} disabled={!csrfToken || bills.busy}
+                    aria-label={`Update the recurring bill ${bill.description} from ${fromRecord(bill.amount_eur, bill.amount, bill.currency)} to ${fromRecord(item.amount_eur, item.price, item.price_currency)}`}
+                    onClick={() => void bills.run(bill.id, (key) => updateBill(item, bill, key))}>
+                    {item.bills.length > 1 ? `Update ${bill.description}, ${fromRecord(bill.amount_eur, bill.amount, bill.currency)}` : 'Update bill'}
+                  </button>
+                ))}
+                <button type="button" disabled={!csrfToken || bills.busy}
+                  aria-label={item.bills.length > 0 ? `Add ${item.description} as another recurring bill` : `Add ${item.description} to recurring bills`}
+                  onClick={() => void bills.run(item.description, (key) => client.createRecurring({
+                    description: item.description, category: item.category, subcategory: '', amount: item.price,
+                    currency: item.price_currency, due_day: null, start_month: null, notes: 'Detected from your spending', active: true,
+                  }, csrfToken!, key))}>{item.bills.length > 0 ? 'Add another' : 'Add'}</button>
+              </>}
             </p>
           ))}
         </section>

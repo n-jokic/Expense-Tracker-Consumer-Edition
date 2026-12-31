@@ -465,6 +465,11 @@ export type InsightsResponse = {
   subscriptions: Array<{
     description: string; category: string; amount_eur: number;
     price: number; price_currency: string;
+    // Active recurring bills of the same merchant (NJO-169).
+    bills: Array<{
+      id: string; description: string; amount: number; currency: string;
+      amount_eur: number; same_price: boolean;
+    }>;
     months_seen: number; avg_gap_days: number; cadence: string;
     amount_change_pct: number; price_change_narrative: string | null;
     last_date: string;

@@ -31,6 +31,7 @@ import pandas as pd
 
 import db
 import finance as fin
+from domain.merchant import normalize_merchant
 from domain.money import (
     NEAR_LIMIT_THRESHOLD,
     SAVINGS_GOAL_PCT,
@@ -886,8 +887,9 @@ def subscriptions(user_id: int, limit: int = 6) -> list[dict]:
     Serializes forecasting.detect_subscriptions (cadence-aware M6 detection):
     the fields the legacy watch renders (description, months_seen,
     avg_gap_days, amount, price-change narrative) plus category, cadence, the
-    amount-change stat and the price now in the currency of the payments (in
-    euros when the app has no rate for it). The legacy "Add"-to-recurring
+    amount-change stat, the price now in the currency of the payments (in
+    euros when the app has no rate for it) and the active recurring bills of
+    the same merchant (NJO-169). The legacy "Add"-to-recurring
     ACTION (insights.py:539-558) is a recurring-template mutation and is
     deliberately NOT part of this read-only surface. Rows arrive sorted by most recent
     charge (the detector's order) and are capped by ``limit``.
@@ -896,6 +898,12 @@ def subscriptions(user_id: int, limit: int = 6) -> list[dict]:
     frame = fc.detect_subscriptions(db.get_expenses(user_id))
     if frame is None or frame.empty:
         return []
+    # The active recurring bills of each merchant, by the key of the detector.
+    bills: dict[str, list[dict]] = {}
+    for bill in db.get_recurring(user_id).to_dict("records"):
+        if pd.notna(bill["active"]) and bill["active"]:
+            name = str(bill["description"] or "")
+            bills.setdefault(normalize_merchant(name) or name.strip().lower(), []).append(bill)
     rows = []
     for _, row in frame.head(max(1, min(int(limit), 100))).iterrows():
         narrative = row.get("price_change_narrative")
@@ -907,11 +915,20 @@ def subscriptions(user_id: int, limit: int = 6) -> list[dict]:
         if currency not in SUPPORTED_CURRENCIES:
             # A recurring bill needs a rate, and an old row can have none.
             price, currency = row["amount_eur"], "EUR"
+        price = round(float(price or 0.0), 2)
+        amount_eur = round(float(row.get("amount_eur") or 0.0), 2)
         rows.append({
             "description": str(row.get("description") or "")[:240],
             "category": str(row.get("category") or "")[:80],
-            "amount_eur": round(float(row.get("amount_eur") or 0.0), 2),
-            "price": round(float(price or 0.0), 2),
+            "amount_eur": amount_eur,
+            "bills": [{
+                "id": str(bill["id"]), "description": str(bill["description"] or ""),
+                "amount": bill["amount"], "currency": str(bill["currency"] or "EUR"),
+                "amount_eur": bill["amount_eur"],
+                "same_price": (bill["amount"], bill["currency"]) == (price, currency)
+                or round(float(bill["amount_eur"] or 0.0), 2) == amount_eur,
+            } for bill in bills.get(row["merchant_key"], [])],
+            "price": price,
             "price_currency": currency,
             "months_seen": max(int(row.get("months_seen") or 0), 0),
             "avg_gap_days": round(float(row.get("avg_gap_days") or 0.0), 1),
