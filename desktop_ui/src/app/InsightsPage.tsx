@@ -61,7 +61,7 @@ export function InsightsPage({ client, live, csrfToken }: { client: ApiClient; l
       throw new Error('This bill was changed or removed elsewhere. Look at it again.');
     }
     const notes = billNotes(now.notes, item);
-    if (notes.length > 500) throw new Error('The notes of this bill are too long. Shorten them in Plan, then update it again.');
+    if ([...notes].length > 500) throw new Error('The notes of this bill are too long. Shorten them in Plan, then update it again.');
     return client.updateRecurring(now.id, {
       description: now.description, category: now.category, subcategory: now.subcategory,
       amount: item.monthly_price, currency: item.price_currency, due_day: now.due_day,
@@ -131,7 +131,7 @@ export function InsightsPage({ client, live, csrfToken }: { client: ApiClient; l
                 <small className="muted">{` · ${item.cadence} · ${item.months_seen} months · every ~${Math.round(item.avg_gap_days)} days`}</small>
                 {item.price_change_narrative ? <small className="muted">{item.price_change_narrative}</small> : null}
                 {EVERY[item.cadence] && item.monthly_price > 0 ? <small className="muted">
-                  {`Paid ${EVERY[item.cadence]}. A recurring bill counts every month, so it gets the average: ${monthlyText(item)}. Plan does not ask you to log it.`}
+                  {`Paid ${EVERY[item.cadence]}. A recurring bill counts every month, so it gets the average: ${monthlyText(item)}.${item.bills.length > 0 ? '' : ' Plan does not ask you to log it.'}`}
                 </small> : null}
                 {item.bills.length > 0 ? <small className="muted">
                   {`In your recurring bills: ${item.bills.map(billText).join(' · ')}.${item.bills.length > 1 ? ' Each one counts.' : ''}`}
