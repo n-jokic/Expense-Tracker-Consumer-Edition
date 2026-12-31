@@ -50,8 +50,8 @@ Status: **normative** for the phone client and the desktop API.
 5. The last page of each sync response carries a `cursor`. The phone stores it
    only after it has stored the snapshot, and sends it as `since` in the next
    request. After a lost response the phone still sends the older cursor, so
-   the PC sends the same rows again. A phone without a stored cursor (new
-   pairing) sends `1970-01-01T00:00:00` and receives everything.
+   the PC sends the same rows again. A phone without a stored cursor, and
+   the first sync of a new pairing (27), sends `1970-01-01T00:00:00` and receives everything.
    The PC sets the cursor only when no other write is open, so an edit that is
    being saved during the sync is part of the response. An edit can also wait
    for the database lock after it got its timestamp, so rows changed up to 10 s
