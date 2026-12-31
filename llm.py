@@ -59,6 +59,7 @@ class LocalResult:
     text: str | None
     diagnostic: str = ""
     too_long: bool = False  # the prompt does not fit into the local context
+    load_failed: bool = False  # the local model could not be loaded
 
 
 # Context sizes (tokens) that the settings offer for the local model. A step
@@ -234,7 +235,7 @@ def _local_chat(settings: dict, system: str, user: str, max_tokens: int,
     with _local_lock:
         model = _get_local_model(settings)
         if model is None:
-            return LocalResult(None, local_diagnostic())
+            return LocalResult(None, local_diagnostic(), load_failed=True)
         try:
             # llama.cpp cuts the answer short when prompt and answer together
             # do not fit, so check it before.

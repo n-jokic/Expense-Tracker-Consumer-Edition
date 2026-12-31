@@ -26,4 +26,5 @@ class LlamaCppProvider:
 
         res = _local_chat(self.settings, request.system, request.user, request.max_tokens,
                           wants_json=request.wants_json, json_grammar=request.json_grammar)
-        return GenerationResult(text=res.text, diagnostic=res.diagnostic, too_long=res.too_long)
+        return GenerationResult(text=res.text, diagnostic=res.diagnostic, too_long=res.too_long,
+                                load_failed=res.load_failed)

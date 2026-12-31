@@ -33,11 +33,16 @@ from ai.router import (
     repair_missing_dates,
 )
 from ai.schemas import AdvisorToolCall, AdvisorResponse
-from ai.safety import (is_allowed_tool, sanitize_tool_result,
+from ai.safety import (is_allowed_tool, sanitize_outbound_text, sanitize_tool_result,
                        sanitize_untrusted_text)
 from ai import changes, prompts as P
 
 log = logging.getLogger("ai.orchestrator")
+
+_MODEL_NOT_LOADED = (
+    "The local AI model could not be loaded, so it cannot answer this question. "
+    "In Settings → AI assistant, check the model file or choose a smaller "
+    "context size, then test it there. Common questions still work without it.")
 
 
 def _get_provider(settings: dict):
@@ -612,10 +617,14 @@ def orchestrate(
             if res.too_long and hist_block:
                 req.user = P.planner_user_prompt(q, today, "", prior_results, offer_changes)
                 res = provider.generate(req)
-            if res.too_long and not tool_calls:
-                return {"answer": None, "error": res.diagnostic, "tool_calls": []}
             text = (res.text or "").strip()
             if not text:
+                if res.diagnostic and not tool_calls:
+                    # Another wording of the question cannot help. The reason of a
+                    # failed load holds the path of the file, so it stays in Settings.
+                    return {"answer": None, "tool_calls": [],
+                            "error": (_MODEL_NOT_LOADED if res.load_failed
+                                      else sanitize_outbound_text(res.diagnostic))}
                 break
 
             # Allow planner to signal it is ready to answer

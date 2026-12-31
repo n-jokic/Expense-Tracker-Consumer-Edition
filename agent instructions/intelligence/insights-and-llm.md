@@ -174,6 +174,7 @@ _last_result: LocalResult | None = None # backing store for local_diagnostic()
 - Thread-safe via `with _local_lock:` in `_local_chat`.
 - **JSON calls** (`GenerationRequest.wants_json`): temperature 0 and the grammar of `ai.prompts.planner_grammar` (tool names, argument names and value types; any order, nothing required, so that the model does not have to invent a value). An answer that reaches `max_tokens` can still be cut off. Prose keeps temperature 0.7.
 - **Too long:** when prompt + answer do not fit, nothing is sent and the result has `too_long=True` and a message. Ask first leaves out the chat history, then answers from the results that it has, then shows the message. `python -m qa.eval_local_model model.gguf` asks a real model the 100 evaluation questions.
+- **No model answer in Ask:** if the first planner call gives no text, Ask shows the reason (`GenerationResult.diagnostic`) as its error. With `load_failed` it shows a fixed text without the file path; the full reason is in the summary test of Settings.
 
 ### 3.4 Diagnostics
 

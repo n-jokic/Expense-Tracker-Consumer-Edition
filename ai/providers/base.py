@@ -65,6 +65,7 @@ class GenerationResult:
     text: str | None
     diagnostic: str = ""
     too_long: bool = False  # the prompt does not fit into max_context
+    load_failed: bool = False  # the local model could not be loaded
 
 
 @runtime_checkable
