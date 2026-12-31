@@ -163,6 +163,42 @@ def test_a_deletion_on_the_pc_while_the_card_is_open(user, phone, new_app):
         assert s.get(db.Expense, rid).is_deleted is True
 
 
+@both_apps
+@pytest.mark.parametrize("table", KINDS)
+def test_keep_mine_does_not_say_saved_when_the_entry_is_gone(user, phone, table, new_app):
+    model, _values, field = KINDS[table]
+    rid = _open_conflict(user, phone, table)
+    with db.get_session() as s:
+        s.delete(s.get(model, rid))
+    card = _card(phone)
+    assert card["server_value"]["is_deleted"] is True
+    refused = _choose(phone, card, "device", new_app)
+    assert refused.status_code == 422, refused.text
+    assert "deleted there, so nothing was saved" in refused.json()["error"]["message"]
+    assert _card(phone)["device_value"][field] == "phone"  # still there to read
+    assert _choose(phone, card, "server", new_app).json() == {
+        "resolved": True, "applied": False, "choice": "server"}
+    assert db.get_sync_conflicts(user) == []
+
+
+def test_keep_mine_does_not_say_saved_when_it_cannot_restore_a_deleted_entry(user, phone):
+    """The phone sends a new entry again after a lost response, and the PC deleted it."""
+    db.soft_delete_expense(user, rid := _pc_expense(user))
+    sent = {"description": "phone", "is_deleted": False}
+    phone.sync({**phone.edit(rid, **sent), "table": "expenses"})
+    card = _card(phone)
+    assert _choose(phone, card, "device", True).status_code == 422
+    assert _card(phone)["device_value"] == sent
+    assert _choose(phone, card, "server", True).status_code == 200
+
+
+def test_keep_mine_shows_on_the_pc_at_once(user, phone):
+    _open_conflict(user, phone)
+    before = db.get_data_revision(user)
+    assert _choose(phone, _card(phone), "device", True).status_code == 200
+    assert db.get_data_revision(user) == before + 1
+
+
 def test_a_second_phone_with_an_old_card_is_refused(user, phone):
     """Every phone of the user shows the conflict. The first choice changes the entry."""
     rid = _open_conflict(user, phone)

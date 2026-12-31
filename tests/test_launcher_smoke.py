@@ -9,6 +9,7 @@ built bundle's contents when a build exists.
 
 import importlib.util
 import os
+import sys
 
 import pytest
 
@@ -39,6 +40,12 @@ def test_smoke_requires_the_desktop_pages(launcher, monkeypatch, tmp_path):
     monkeypatch.setattr(launcher, "_project_dir", lambda: str(tmp_path))
     with pytest.raises(RuntimeError, match="desktop_ui"):
         launcher._smoke_check()
+
+
+def test_work_smoke_reads_a_statement_and_a_receipt_and_exports_a_workbook():
+    """The Windows package check runs the same with the built program."""
+    from tools import package_check
+    package_check.check([sys.executable, os.path.join(REPO, "launcher.py")])
 
 
 def test_bundled_first_party_packages_present():

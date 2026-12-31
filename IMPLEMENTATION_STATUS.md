@@ -540,6 +540,9 @@ Since NJO-165 a sync change of only the currency also gives the entry a new EUR 
 every synced kind with an amount. The phone app never sends such a change.
 Since NJO-174 "Keep mine" on an income entry or a loan no longer brings back an old budget,
 hourly rate or early repayment fee that the phone did not send. Checked with the real sync API.
+Since NJO-175 an automatic price refresh no longer refuses "Keep mine" of a holding, and since
+NJO-176 "Keep mine" says that nothing was saved if the PC no longer has the entry. Both work
+with an installed phone app. Checked with the real sync API, not on a phone (NJO-18).
 Since NJO-118 the conflict card on the phone lists only the fields that the phone sent
 and that are different on the PC, with readable names. Before, it listed up to 20
 database columns, and the two buttons came after them. An amount is shown with its
