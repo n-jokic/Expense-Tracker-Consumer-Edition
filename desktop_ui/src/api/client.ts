@@ -465,6 +465,8 @@ export type InsightsResponse = {
   subscriptions: Array<{
     description: string; category: string; amount_eur: number;
     price: number; price_currency: string;
+    // The average per month, for a recurring bill (NJO-172).
+    monthly_price: number; monthly_eur: number;
     // Active recurring bills of the same merchant (NJO-169).
     bills: Array<{
       id: string; description: string; category: string; due_day: number | null; start_month: string | null;
