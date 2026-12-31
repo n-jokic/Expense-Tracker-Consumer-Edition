@@ -14,6 +14,12 @@ import { useSectionLinks } from './sectionLinks';
 
 type Subscription = InsightsResponse['subscriptions'][number];
 
+/** Name, price and what tells two bills of one payee apart. */
+function billText(bill: Subscription['bills'][number]): string {
+  return [bill.description, fromRecord(bill.amount_eur, bill.amount, bill.currency), bill.category,
+    bill.due_day ? `due on day ${bill.due_day}` : '', bill.start_month ? `from ${bill.start_month}` : ''].filter(Boolean).join(', ');
+}
+
 // "/insights#forecast" opens the section with the heading id "forecast-heading".
 // "Spending pace" is always first. "In short" is not always on the page.
 const SECTIONS = [
@@ -105,21 +111,23 @@ export function InsightsPage({ client, live, csrfToken }: { client: ApiClient; l
                 {item.description}
                 <small className="muted">{` · ${item.cadence} · ${item.months_seen} months · every ~${Math.round(item.avg_gap_days)} days`}</small>
                 {item.price_change_narrative ? <small className="muted">{item.price_change_narrative}</small> : null}
-                {item.bills.length > 0 ? <small className="muted">{`In your recurring bills: ${item.bills.map(
-                  (bill) => `${bill.description}, ${fromRecord(bill.amount_eur, bill.amount, bill.currency)}`).join(' · ')}`}</small> : null}
+                {item.bills.length > 0 ? <small className="muted">
+                  {`In your recurring bills: ${item.bills.map(billText).join(' · ')}.${item.bills.length > 1 ? ' Each one counts.' : ''}`}
+                </small> : null}
               </span>
               <strong>{fromEur(item.amount_eur)}</strong>
-              {/* A second bill of the same subscription would count twice (NJO-169). */}
-              {item.bills.some((bill) => bill.same_price) ? null : <>
+              {/* A second bill of the same subscription would count twice (NJO-169).
+                  A bill counts every month, so the price of another cadence is not its amount. */}
+              {item.bills.some((bill) => bill.same_price || item.cadence !== 'monthly') ? null : <>
                 {item.bills.map((bill) => (
                   <button type="button" key={bill.id} disabled={!csrfToken || bills.busy}
-                    aria-label={`Update the recurring bill ${bill.description} from ${fromRecord(bill.amount_eur, bill.amount, bill.currency)} to ${fromRecord(item.amount_eur, item.price, item.price_currency)}`}
+                    aria-label={`Update ${item.bills.length > 1 ? '' : 'bill '}${billText(bill)} to ${fromRecord(item.amount_eur, item.price, item.price_currency)}`}
                     onClick={() => void bills.run(bill.id, (key) => updateBill(item, bill, key))}>
-                    {item.bills.length > 1 ? `Update ${bill.description}, ${fromRecord(bill.amount_eur, bill.amount, bill.currency)}` : 'Update bill'}
+                    {item.bills.length > 1 ? `Update ${billText(bill)}` : 'Update bill'}
                   </button>
                 ))}
                 <button type="button" disabled={!csrfToken || bills.busy}
-                  aria-label={item.bills.length > 0 ? `Add ${item.description} as another recurring bill` : `Add ${item.description} to recurring bills`}
+                  aria-label={item.bills.length > 0 ? `Add another recurring bill for ${item.description}` : `Add ${item.description} to recurring bills`}
                   onClick={() => void bills.run(item.description, (key) => client.createRecurring({
                     description: item.description, category: item.category, subcategory: '', amount: item.price,
                     currency: item.price_currency, due_day: null, start_month: null, notes: 'Detected from your spending', active: true,

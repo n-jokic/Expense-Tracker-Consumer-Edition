@@ -135,6 +135,9 @@ class SubscriptionBill(BaseModel):
 
     id: str
     description: str
+    category: str
+    due_day: int | None
+    start_month: str | None
     amount: float
     currency: str
     amount_eur: float

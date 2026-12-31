@@ -900,8 +900,9 @@ def subscriptions(user_id: int, limit: int = 6) -> list[dict]:
         return []
     # The active recurring bills of each merchant, by the key of the detector.
     bills: dict[str, list[dict]] = {}
-    for bill in db.get_recurring(user_id).to_dict("records"):
-        if pd.notna(bill["active"]) and bill["active"]:
+    templates = db.get_recurring(user_id)
+    for bill in templates.astype(object).where(templates.notna(), None).to_dict("records"):
+        if bill["active"]:
             name = str(bill["description"] or "")
             bills.setdefault(normalize_merchant(name) or name.strip().lower(), []).append(bill)
     rows = []
@@ -922,11 +923,15 @@ def subscriptions(user_id: int, limit: int = 6) -> list[dict]:
             "category": str(row.get("category") or "")[:80],
             "amount_eur": amount_eur,
             "bills": [{
-                "id": str(bill["id"]), "description": str(bill["description"] or ""),
-                "amount": bill["amount"], "currency": str(bill["currency"] or "EUR"),
+                "id": str(bill["id"]), "description": bill["description"] or "",
+                "category": bill["category"] or "", "due_day": bill["due_day"],
+                "start_month": bill["start_month"],
+                "amount": bill["amount"], "currency": bill["currency"] or "EUR",
                 "amount_eur": bill["amount_eur"],
-                "same_price": (bill["amount"], bill["currency"]) == (price, currency)
-                or round(float(bill["amount_eur"] or 0.0), 2) == amount_eur,
+                # In two currencies, the value in euros is all there is to compare.
+                "same_price": bill["amount"] == price
+                if (bill["currency"] or "EUR") == currency
+                else round(float(bill["amount_eur"] or 0.0), 2) == amount_eur,
             } for bill in bills.get(row["merchant_key"], [])],
             "price": price,
             "price_currency": currency,
