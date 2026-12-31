@@ -68,7 +68,7 @@ test('the forecast opens from its card and its address, also when the observatio
     await new Promise((done) => { setTimeout(done, 700); });
     await route.continue();
   });
-  await page.goto('/'); // so that the next address loads the page again
+  await page.goto('about:blank'); // see settings-sections.e2e.ts (NJO-182)
   await page.goto('/insights#forecast');
   await expect(section(page, 'Salary-cycle forecast')).toBeFocused();
   await expect(page.getByText(/Your biggest spend this month is/)).toBeAttached();
