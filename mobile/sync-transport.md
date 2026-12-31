@@ -201,6 +201,13 @@ Status: **normative** for the phone client and the desktop API.
    of it before the end of the same sync is not seen. After a new pairing, the rest can give a
    conflict although the PC changed nothing, if the old pairing was removed.
 
+30. Since NJO-174 a conflict holds only the fields that the phone sent, with their EUR values.
+   When the phone sends an amount of an income entry or a loan in another currency, the PC
+   converts the other amounts (28) at "Keep mine", from the newest version of the entry and
+   with the latest rates. Before, it converted them at the conflict, so "Keep mine" could
+   bring back an old budget, and the same edit sent again after a rate change made a second
+   conflict. A conflict that an older PC version recorded still holds the converted amounts.
+
 ## Unknown fields
 
 The PC database is the hub. An unknown field is one that this PC version has

@@ -1072,6 +1072,7 @@ def _apply_update(user_id, table, record_id, clean, since, extra=None, had_curso
         if obj is None:
             return None
         # Server-side EUR recompute using user's rates and existing values
+        sent_names = list(clean)
         try:
             rates = _get_user_rates(user_id)
             # Ensure clean is not mutated unexpectedly for caller; work on copy then assign back
@@ -1082,13 +1083,12 @@ def _apply_update(user_id, table, record_id, clean, since, extra=None, had_curso
         server_record = {**_extra_fields(s, table, [obj.id]).get(obj.id, {}),
                          **_serialize(obj)}
 
-        def conflict(**result):
-            sent = {**clean, **extra}
-            for base, eur in _DERIVED_PAIRS.get(table, ()):
-                if base not in sent:  # calculated here for a new day or currency
-                    sent.pop(eur, None)
+        def conflict():
+            # Without what was calculated here from this version of the row, for example
+            # its budget in a new currency: "Keep mine" calculates it from the newest one.
+            sent = {**{k: clean[k] for k in sent_names if k in clean}, **extra}
             return {"conflict": json_safe(sent),
-                    "server": json_safe(server_record), **result}
+                    "server": json_safe(server_record)}
 
         # A device retries a change when the response was lost. Its cursor has
         # already advanced, so the timestamp check below would let it through.
@@ -1105,7 +1105,9 @@ def _apply_update(user_id, table, record_id, clean, since, extra=None, had_curso
         sent = base_fields(json_safe({**clean, **extra}))
         known = [base_fields(c.device_value) for c in open_conflicts]
         if any(k and k.items() <= sent.items() for k in known):
-            return conflict(recorded=sent in known)
+            result = conflict()  # a PC from before NJO-174 recorded the calculated fields too
+            result["recorded"] = sent in known or base_fields(result["conflict"]) in known
+            return result
         if table in ("loans", "holdings") and obj.deleted_at is not None:
             if clean.get("deleted_at") is not None:
                 store_extra_fields(s, table, obj, extra)

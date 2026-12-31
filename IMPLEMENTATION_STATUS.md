@@ -538,6 +538,8 @@ update. A PC whose clock is ahead can still hide a change (rule 27). Checked wit
 real sync API, not on a phone (NJO-18).
 Since NJO-165 a sync change of only the currency also gives the entry a new EUR value, for
 every synced kind with an amount. The phone app never sends such a change.
+Since NJO-174 "Keep mine" on an income entry or a loan no longer brings back an old budget,
+hourly rate or early repayment fee that the phone did not send. Checked with the real sync API.
 Since NJO-118 the conflict card on the phone lists only the fields that the phone sent
 and that are different on the PC, with readable names. Before, it listed up to 20
 database columns, and the two buttons came after them. An amount is shown with its
