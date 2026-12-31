@@ -42,6 +42,7 @@ and NEVER loads a model.
 """
 
 import json
+import sys
 import uuid
 from datetime import date, datetime
 
@@ -221,6 +222,47 @@ def test_local_provider_with_missing_runtime_reports_requires_local_model(
     assert body["requires_local_model"] is True
     assert body["answer"] is None and body["tool_calls"] == []
     assert body["message"], "the runtime diagnostic reaches the message"
+
+
+def test_ask_says_that_the_local_model_cannot_be_loaded(tmp_path, monkeypatch) -> None:
+    from types import SimpleNamespace
+    client, csrf, uid = _web_session_user(tmp_path, "loadfail")
+    _seed_expense(uid, 25.0, "Cafe", "Dining Out")
+    path = tmp_path / "private-folder" / "model.gguf"
+    path.parent.mkdir()
+    path.write_bytes(b"GGUF")
+    save_settings(uid, {"ai_provider": "local", "ai_local_model": str(path)})
+
+    def refuse(**kwargs):
+        raise ValueError(f"Failed to load model from file: {kwargs['model_path']}")
+
+    monkeypatch.setitem(sys.modules, "llama_cpp", SimpleNamespace(Llama=refuse))
+    monkeypatch.setattr(llm, "_local_cache", ())
+    response = _ask(client, "What mindset should I have about money?", csrf)
+    body = response.json()
+    assert "could not be loaded" in body["error"] and "context size" in body["error"]
+    assert "ephras" not in body["error"]
+    assert (body["answer"], body["tool_calls"]) == (None, [])
+    assert "private-folder" not in response.text and "model.gguf" not in response.text
+    # A question that needs no model still gets its answer.
+    assert "25.00" in _ask(client, "How much did I spend this month?", csrf).json()["answer"]
+
+
+def test_ask_says_why_the_ai_provider_did_not_answer(tmp_path, monkeypatch) -> None:
+    from types import SimpleNamespace
+    from crypto import encrypt_str
+    client, csrf, uid = _web_session_user(tmp_path, "badkey")
+    save_settings(uid, {"ai_provider": "api", "ai_api_kind": "openai_compatible",
+                        "ai_api_base": "https://stub.invalid/v1",
+                        "ai_api_model": "stub-model",
+                        "ai_api_key_enc": encrypt_str("sk-test-key-1234567890")})
+
+    def refused(*_args, **_kwargs):
+        raise llm.requests.exceptions.HTTPError(response=SimpleNamespace(status_code=401))
+
+    monkeypatch.setattr(llm.requests, "post", refused)
+    body = _ask(client, "What mindset should I have about money?", csrf).json()
+    assert body["error"].startswith("The API key was rejected")
 
 
 def test_planner_question_with_api_provider_answers_off_the_stubbed_llm(
