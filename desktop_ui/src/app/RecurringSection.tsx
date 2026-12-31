@@ -2,7 +2,7 @@ import { useEffect, useState, type FormEvent } from 'react';
 import type { ApiClient, Bootstrap, RecurringResponse, RecurringTemplate } from '../api/client';
 import { CategoryRows, type CategoryLayout } from './CategoryRows';
 import { EmptyState, ErrorState } from '../components/States';
-import { todayIso, usePlanActions, withCurrent } from './planActions';
+import { AVERAGE_NOTE, todayIso, usePlanActions, withCurrent } from './planActions';
 import { fromRecord } from './money';
 
 const STATE_LABELS: Record<RecurringTemplate['state'], string> = {
@@ -177,7 +177,14 @@ export function RecurringSection({ client, csrfToken, bootstrap, onChanged }: {
           </div>
           <label htmlFor="recurring-notes">Notes</label>
           <input id="recurring-notes" value={form.notes} maxLength={500}
+                 aria-describedby={AVERAGE_NOTE.test(form.notes) ? 'recurring-average' : undefined}
                  onChange={(event) => setForm({ ...form, notes: event.target.value })} />
+          {AVERAGE_NOTE.test(form.notes) && (
+            <p className="muted" id="recurring-average">
+              The sentence “Average of …” marks the amount as an average, so there is nothing to log.
+              Remove it for a normal monthly bill.
+            </p>
+          )}
           {editing && (
             <label>
               <input type="checkbox" checked={form.active}
