@@ -528,6 +528,8 @@ entry, gives a second phone no conflict any more. Checked in the same way.
 Since NJO-160 "Keep mine" with an amount that came without a currency keeps the currency
 of the entry, and the EUR value is the one of the same edit without a conflict. Checked
 with the real sync API for expenses, income, savings, savings accounts, loans, holdings and trips.
+Since NJO-165 a sync change of only the currency also gives the entry a new EUR value, for
+every synced kind with an amount. The phone app never sends such a change.
 Since NJO-118 the conflict card on the phone lists only the fields that the phone sent
 and that are different on the PC, with readable names. Before, it listed up to 20
 database columns, and the two buttons came after them. An amount is shown with its

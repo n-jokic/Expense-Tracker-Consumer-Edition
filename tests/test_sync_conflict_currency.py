@@ -156,3 +156,60 @@ def test_a_removed_envelope_has_no_value(phone, conflict):
     row = _after(phone, "trips", {"envelope_amount": None, "envelope_currency": None,
                                   "envelope_eur": 0}, conflict)
     assert (row["envelope_amount"], row["envelope_currency"], row["envelope_eur"]) == (None, None, 0)
+
+
+# ── NJO-165: a change of only the currency ───────────────────────────────────
+
+@every_kind
+@pytest.mark.parametrize("conflict", [True, False])
+def test_only_a_new_currency_keeps_the_amount_and_gives_it_a_new_value(phone, table, conflict):
+    """As on the desktop pages: 100 USD becomes 100 RSD, which is 1 EUR."""
+    _values, amount, eur, currency, _pc = KINDS[table]
+    row = _after(phone, table, {currency: "RSD"}, conflict)
+    assert (row[amount], row[currency], row[eur]) == (100, "RSD", 1)
+    if table == "income":
+        assert (row["budgeted"], row["budgeted_eur"], row["rate"]) == (50, 0.5, 5)
+    if table == "loans":
+        assert row["early_repayment_surcharge_value"] == 5
+
+
+def test_only_a_new_currency_of_a_recurring_template(phone):
+    uid, sync, _keep_mine = phone
+    with db.get_session() as s:
+        s.add(db.Recurring(id="rec", user_id=uid, category="Groceries", description="Tea",
+                           amount=100.0, amount_eur=80.0, currency="USD"))
+    sync(None, {"table": "recurring", "id": "rec", "fields": {"currency": "RSD"}})
+    row = _row("recurring", "rec")
+    assert (row["amount"], row["currency"], row["amount_eur"]) == (100, "RSD", 1)
+
+
+def test_an_envelope_that_gets_no_currency_is_in_euros(phone):
+    row = _after(phone, "trips", {"envelope_currency": None}, conflict=False)
+    assert (row["envelope_amount"], row["envelope_currency"], row["envelope_eur"]) == (100, None, 100)
+
+
+@every_kind
+def test_the_same_currency_again_keeps_the_stored_value(phone, table):
+    """The rate changed since the entry was saved, but the entry did not."""
+    _values, _amount, eur, currency, _pc = KINDS[table]
+    db.save_settings(phone[0], {"currency_rates": {"USD": 2}})
+    row = _after(phone, table, {currency: "USD"}, conflict=False)
+    assert (row[currency], row[eur]) == ("USD", 80)
+
+
+@pytest.mark.parametrize("table, fields, kept, eur", [
+    ("income", {"budgeted": 4000}, {"actual": 8000, "rate": 400}, "actual_eur"),
+    ("loans", {"early_repayment_surcharge_value": 400}, {"principal": 8000}, "principal_eur")])
+def test_an_amount_that_was_not_sent_keeps_its_value_in_the_new_currency(phone, table, fields, kept, eur):
+    row = _after(phone, table, {**fields, "currency": "RSD"}, conflict=False)
+    assert row.items() >= {**fields, **kept, "currency": "RSD", eur: 80}.items()
+
+
+def test_a_conflict_of_only_a_new_currency_holds_no_calculated_value(phone):
+    """The card on the phone lists what the phone sent."""
+    uid, sync, _keep_mine = phone
+    _add(uid, "savings", "s-1")
+    sync(None, {"table": "savings", "id": "s-1", "base": "2020-01-01T00:00:00",
+                "fields": {"currency": "RSD"}})
+    [conflict] = db.get_sync_conflicts(uid)
+    assert conflict["device_value"] == {"currency": "RSD"}
