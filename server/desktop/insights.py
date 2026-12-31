@@ -155,6 +155,8 @@ class SubscriptionWatchResponse(BaseModel):
     amount_eur: float
     price: float
     price_currency: str
+    monthly_price: float
+    monthly_eur: float
     bills: list[SubscriptionBill]
     months_seen: int = Field(ge=0)
     avg_gap_days: float
@@ -331,6 +333,8 @@ def _subscriptions(user_id: int, limit: int) -> list[SubscriptionWatchResponse]:
             amount_eur=_number(row.get("amount_eur")),
             price=_number(row.get("price")),
             price_currency=str(row.get("price_currency") or "EUR"),
+            monthly_price=_number(row.get("monthly_price")),
+            monthly_eur=_number(row.get("monthly_eur")),
             bills=[SubscriptionBill(**{**bill, "amount": _number(bill["amount"]),
                                        "amount_eur": _number(bill["amount_eur"])})
                    for bill in row.get("bills") or []],
