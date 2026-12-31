@@ -129,7 +129,7 @@ export function InsightsPage({ client, live, csrfToken }: { client: ApiClient; l
               </span>
               <strong>{fromEur(item.amount_eur)}</strong>
               {/* A second bill of the same subscription would count twice (NJO-169). */}
-              {item.bills.some((bill) => bill.same_price) ? null : <>
+              {item.monthly_price <= 0 || item.bills.some((bill) => bill.same_price) ? null : <>
                 {item.bills.map((bill) => (
                   <button type="button" key={bill.id} disabled={!csrfToken || bills.busy}
                     aria-label={`Update ${item.bills.length > 1 ? '' : 'bill '}${billText(bill)} to ${monthlyText(item)}`}

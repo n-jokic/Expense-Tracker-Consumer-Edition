@@ -625,7 +625,8 @@ price, the user can update that bill or add another one; with the same price, ne
 Since NJO-172 a weekly, quarterly or yearly payment gives a recurring bill of its average per
 month (52, 4 or 1 payments a year / 12), because a bill counts every month. The page shows
 that amount before the user adds the bill. A bill with the full price of such a payment is
-not changed by the app; the list offers to update it.
+not changed by the app; the list offers to update it. An average that the user logs from the
+bill is not a payment of the subscription (`forecasting._own_payments`).
 
 ### NJO-14: action coverage of the savings page
 

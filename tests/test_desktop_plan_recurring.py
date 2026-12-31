@@ -93,6 +93,47 @@ def test_a_bill_of_another_cadence_counts_the_right_amount_over_a_year(plan, day
     assert row["monthly_price"] * 12 == pytest.approx(a_year, abs=0.06)         # rounded to cents
 
 
+def test_the_euros_of_an_average_are_those_of_the_bill(plan):
+    rate = 117.19
+    db.save_settings(plan.user_id, {"currency_rates": {"RSD": rate}})
+    for index in range(4):
+        db.add_expense(plan.user_id, {
+            "date": date(2026, 6, 5) - timedelta(days=7 * index), "category": "Groceries",
+            "description": "Netflix", "amount": 100.0, "currency": "RSD", "amount_eur": 100 / rate})
+    row, = finance_queries.subscriptions(plan.user_id)
+    bill = plan.add(description="Netflix", amount=row["monthly_price"], currency="RSD")
+    assert (row["monthly_price"], row["monthly_eur"]) == (433.33, 3.7)
+    assert round(bill["amount_eur"], 2) == 3.7
+
+
+@pytest.mark.parametrize("days, price, average", [(7, 10.0, 43.33), (91, 30.0, 10.0), (365, 120.0, 10.0)])
+def test_a_logged_average_is_not_a_payment_of_the_subscription(plan, days, price, average):
+    for index in range(4):
+        db.add_expense(plan.user_id, {
+            "date": TODAY - timedelta(days=5 + days * index), "category": "Groceries",
+            "description": "Netflix", "amount": price, "currency": "EUR", "amount_eur": price})
+    before, = finance_queries.subscriptions(plan.user_id)
+    bill = plan.add(description="Netflix", amount=before["monthly_price"])
+    logged = plan.send("POST", f"/{bill['id']}/log", {"amount": average, "date": TODAY.isoformat()},
+                       rev=bill["revision"])
+    assert logged.status_code == 200, logged.text
+    after, = finance_queries.subscriptions(plan.user_id)
+    named, = after.pop("bills")
+    assert named["same_price"] is True
+    assert after == {key: value for key, value in before.items() if key != "bills"}
+
+
+def test_a_logged_monthly_payment_is_a_payment_of_the_subscription(plan):
+    bill = plan.add(description="Netflix", amount=10.0)
+    for index in range(1, 5):
+        db.add_expense(plan.user_id, {
+            "date": TODAY - timedelta(days=30 * index), "category": "Groceries",
+            "description": "Netflix", "amount": 10.0, "currency": "EUR", "amount_eur": 10.0})
+    plan.send("POST", f"/{bill['id']}/log", {"amount": 13.0, "date": TODAY.isoformat()}, rev=bill["revision"])
+    row, = finance_queries.subscriptions(plan.user_id)
+    assert (row["months_seen"], row["price"], row["last_date"]) == (5, 13.0, TODAY)
+
+
 def test_insights_name_the_bills_of_a_subscription(plan):
     for month in range(1, 7):
         db.add_expense(plan.user_id, {

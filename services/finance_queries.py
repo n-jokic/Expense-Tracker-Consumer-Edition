@@ -920,8 +920,8 @@ def subscriptions(user_id: int, limit: int = 6) -> list[dict]:
         price = round(float(price or 0.0), 2)
         amount_eur = round(float(row.get("amount_eur") or 0.0), 2)
         monthly_price = round(price * fc.PAYMENTS_A_YEAR[row["cadence"]] / 12, 2)
-        # At the same rate, as the bill gets its euros from the rounded price
-        monthly_eur = round(amount_eur * monthly_price / price, 2) if price else 0.0
+        # From the rounded price, as in the bill
+        monthly_eur = round(float(row.get("amount_eur") or 0.0) * monthly_price / price, 2) if price else 0.0
         rows.append({
             "description": str(row.get("description") or "")[:240],
             "category": str(row.get("category") or "")[:80],
