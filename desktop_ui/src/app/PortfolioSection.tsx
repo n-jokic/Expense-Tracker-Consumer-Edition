@@ -218,7 +218,7 @@ export function PortfolioSection({ client, csrfToken, onChanged }: {
                                 <p className="muted">
                                   Proceeds before tax: about {fromEur((Number(sale.quantity) * Number(sale.price)) / (holding.latest_rate ?? 1))}.
                                   {holding.currency !== 'EUR' && ' This uses the latest exchange rate.'}
-                                  {holding.currency !== 'EUR' && sale.date < todayIso() && ' The sale is booked with the rate of the sale date.'}
+                                  {holding.currency !== 'EUR' && sale.date < todayIso() && ' The sale is booked with the rate of the sale date, if the app has one.'}
                                   {' '}The oldest units are sold first.
                                 </p>
                                 <button type="submit" disabled={!csrfToken || busy}>Confirm sale</button>

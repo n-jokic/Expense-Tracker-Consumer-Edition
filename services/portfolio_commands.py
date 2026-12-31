@@ -314,7 +314,7 @@ def sell_holding_units(user_id: int, holding_id: str, qty: float,
 
         if (h.currency or "EUR") not in SUPPORTED_CURRENCIES:
             raise CommandError(f"unsupported currency {h.currency!r}")
-        # The lots keep the EUR cost of their own days, so the gain holds the currency gain.
+        # The lots keep the EUR cost that their buys had, so the gain holds the currency gain.
         fx_sell = find_rate(h.currency, {
             **get_rates(_db.get_settings(user_id, session=s)), **rates_of_day(day)})
         if fx_sell is None:

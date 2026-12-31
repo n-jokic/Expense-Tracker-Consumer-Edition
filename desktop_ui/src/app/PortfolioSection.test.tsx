@@ -108,7 +108,7 @@ describe('PortfolioSection', () => {
     const proceeds = screen.getByText(/about €250.00/);
     expect(proceeds).toHaveTextContent('This uses the latest exchange rate. The oldest');
     fill('Sale date', '2026-01-05');
-    expect(proceeds).toHaveTextContent('The sale is booked with the rate of the sale date.');
+    expect(proceeds).toHaveTextContent('The sale is booked with the rate of the sale date, if the app has one.');
     fill('Sale date', todayIso());
     click('Confirm sale');
     await waitFor(() => expect(client.sellHolding).toHaveBeenCalledWith('h2', {
