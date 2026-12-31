@@ -1,6 +1,6 @@
 name: Windows package
 
-# Builds the program as build_exe.bat does on a PC, and works with it. The other checks run the
+# Builds the program with build_exe.bat, as on a PC, and works with it. The other checks run the
 # source code only. It publishes and uploads nothing: the files are gone with the runner.
 on:
   pull_request:
@@ -12,7 +12,6 @@ on:
       - launcher.py
       - requirements*.txt
       - tools/package_check.py
-      - desktop_ui/e2e/package-check.mjs
       - tests/test_launcher_smoke.py
       - ingestion/**
       - infra/**
