@@ -106,32 +106,40 @@ def test_the_euros_of_an_average_are_those_of_the_bill(plan):
     assert round(bill["amount_eur"], 2) == 3.7
 
 
+@pytest.mark.parametrize("from_the_bill", [0, 1, 3, 4])      # payments logged from a bill with the full price
 @pytest.mark.parametrize("days, price, average", [(7, 10.0, 43.33), (91, 30.0, 10.0), (365, 120.0, 10.0)])
-def test_a_logged_average_is_not_a_payment_of_the_subscription(plan, days, price, average):
-    for index in range(4):
+def test_a_logged_average_is_not_a_payment_of_the_subscription(plan, days, price, average, from_the_bill):
+    bill = plan.add(description="Netflix", amount=price)
+
+    def expense(ago, amount, template):
         db.add_expense(plan.user_id, {
-            "date": TODAY - timedelta(days=5 + days * index), "category": "Groceries",
-            "description": "Netflix", "amount": price, "currency": "EUR", "amount_eur": price})
+            "date": TODAY - timedelta(days=ago), "category": "Groceries", "description": "Netflix",
+            "amount": amount, "currency": "EUR", "amount_eur": amount, "rec_template_id": template})
+
+    for index in range(4):
+        expense(5 + days * index, price, bill["id"] if index < from_the_bill else None)
     before, = finance_queries.subscriptions(plan.user_id)
-    bill = plan.add(description="Netflix", amount=before["monthly_price"])
-    logged = plan.send("POST", f"/{bill['id']}/log", {"amount": average, "date": TODAY.isoformat()},
-                       rev=bill["revision"])
-    assert logged.status_code == 200, logged.text
-    after, = finance_queries.subscriptions(plan.user_id)
-    named, = after.pop("bills")
-    assert named["same_price"] is True
-    assert after == {key: value for key, value in before.items() if key != "bills"}
+    assert (before["price"], before["monthly_price"]) == (price, average)
+    changed = plan.send("PATCH", f"/{bill['id']}", _body(bill, amount=average), rev=bill["revision"])
+    assert changed.status_code == 200, changed.text
+    for ago in (0, 3, 33):
+        expense(ago, average, bill["id"])
+        after, = finance_queries.subscriptions(plan.user_id)
+        named, = after.pop("bills")
+        assert named["same_price"] is True
+        assert after == {key: value for key, value in before.items() if key != "bills"}
 
 
 def test_a_logged_monthly_payment_is_a_payment_of_the_subscription(plan):
     bill = plan.add(description="Netflix", amount=10.0)
-    for index in range(1, 5):
+    for index in range(1, 7):
+        amount, template = (10.0, None) if index < 5 else (5.0, bill["id"])
         db.add_expense(plan.user_id, {
-            "date": TODAY - timedelta(days=30 * index), "category": "Groceries",
-            "description": "Netflix", "amount": 10.0, "currency": "EUR", "amount_eur": 10.0})
+            "date": TODAY - timedelta(days=30 * index), "category": "Groceries", "description": "Netflix",
+            "amount": amount, "currency": "EUR", "amount_eur": amount, "rec_template_id": template})
     plan.send("POST", f"/{bill['id']}/log", {"amount": 13.0, "date": TODAY.isoformat()}, rev=bill["revision"])
     row, = finance_queries.subscriptions(plan.user_id)
-    assert (row["months_seen"], row["price"], row["last_date"]) == (5, 13.0, TODAY)
+    assert (row["months_seen"], row["price"], row["last_date"]) == (7, 13.0, TODAY)
 
 
 def test_insights_name_the_bills_of_a_subscription(plan):

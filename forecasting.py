@@ -1208,25 +1208,32 @@ def _own_payments(grp: pd.DataFrame, min_count: int) -> pd.DataFrame:
     """The payments without the monthly averages that the user logged (NJO-172).
 
     A recurring bill of a weekly, quarterly or yearly payment has the average
-    per month. Logged from that bill, it is an expense beside the payments:
-    not a payment, and not a new price. With r = median of the logged amounts
-    / median of the others, and a = payments a year / 12, the logged ones are
-    averages when r is nearer to a than to 1: |ln(r/a)| < |ln r|. Logged
-    amounts near the price are the payments."""
+    per month, a times the price p, with a = payments a year / 12. Logged from
+    that bill, it is an expense beside the payments: not a payment, and not a
+    new price. A logged amount is an average when it is nearer to a p than to
+    p (beyond sqrt(a) p), and the other payments have this cadence. p is the
+    median of the payments that were not logged from a bill. When all were, it
+    is the end of their range that is farthest from the averages."""
     if "rec_template_id" not in grp.columns:
         return grp
-    logged = grp["rec_template_id"].fillna("") != ""
-    own = grp[~logged]
-    dates = own["date"].dropna().sort_values()
-    if not logged.any() or len(dates) < min_count:
+    amounts = grp["amount_eur"]
+    logged = (grp["rec_template_id"].fillna("") != "") & (amounts > 0)
+    if not logged.any():
         return grp
-    cadence, _ = _cadence(dates)
-    price, amount = own["amount_eur"].median(), grp.loc[logged, "amount_eur"].median()
-    if not cadence or not price > 0 or not amount > 0:
-        return grp
-    average = PAYMENTS_A_YEAR[cadence] / 12
-    ratio = amount / price
-    return own if abs(math.log(ratio / average)) < abs(math.log(ratio)) else grp
+    others = amounts[~logged & (amounts > 0)]
+    for cadence, count in PAYMENTS_A_YEAR.items():
+        middle = math.sqrt(count / 12)
+        if cadence == "monthly":        # its average is the payment
+            continue
+        if middle > 1:
+            averages = logged & (amounts > middle * (others.median() if len(others) else amounts[logged].min()))
+        else:
+            averages = logged & (amounts < middle * (others.median() if len(others) else amounts[logged].max()))
+        own = grp[~averages]
+        dates = own["date"].dropna().sort_values()
+        if averages.any() and len(dates) >= min_count and _cadence(dates)[0] == cadence:
+            return own
+    return grp
 
 
 def detect_subscriptions(expenses_df: pd.DataFrame, min_months: int = 3) -> pd.DataFrame:

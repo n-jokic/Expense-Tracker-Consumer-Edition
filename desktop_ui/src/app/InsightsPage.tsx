@@ -120,7 +120,7 @@ export function InsightsPage({ client, live, csrfToken }: { client: ApiClient; l
                 {item.description}
                 <small className="muted">{` · ${item.cadence} · ${item.months_seen} months · every ~${Math.round(item.avg_gap_days)} days`}</small>
                 {item.price_change_narrative ? <small className="muted">{item.price_change_narrative}</small> : null}
-                {EVERY[item.cadence] ? <small className="muted">
+                {EVERY[item.cadence] && item.monthly_price > 0 ? <small className="muted">
                   {`Paid ${EVERY[item.cadence]}. A recurring bill counts every month, so it gets the average: ${monthlyText(item)}.`}
                 </small> : null}
                 {item.bills.length > 0 ? <small className="muted">
