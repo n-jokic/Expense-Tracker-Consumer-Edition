@@ -513,6 +513,7 @@ def _edit_during(phone, rid, sent, **typed):
 def test_an_edit_during_the_retry_does_not_replace_a_pc_change(user, phone, on_pc):
     rid = _old_expense(user, changed=False)
     phone.sync()
+    sleep(0.05)  # the clock of Windows can stand still for 16 ms
     phone.sync(phone.edit(rid, notes="x"), lost=True)
     db.update_expense(user, rid, on_pc)
     rest = _edit_during(phone, rid, {"notes": "x"}, description="phone")
@@ -522,10 +523,12 @@ def test_an_edit_during_the_retry_does_not_replace_a_pc_change(user, phone, on_p
     assert phone.rows[rid]["description"] == on_pc.get("description", "original")
 
 
-def test_an_edit_during_a_normal_sync_is_no_conflict(user, phone):
-    rid = _old_expense(user, changed=False)
+@pytest.mark.parametrize("notes", ["x", ""], ids=["new value", "same value"])
+def test_an_edit_during_a_normal_sync_is_no_conflict(user, phone, notes):
+    rid = _old_expense(user)
+    _pc_set(db.Expense, rid, notes="", updated_at=EARLIER + timedelta(days=1))
     phone.sync()
-    rest = _edit_during(phone, rid, {"notes": "x"}, description="phone")
+    rest = _edit_during(phone, rid, {"notes": notes}, description="phone")
     assert phone.sync(rest)["conflicts"] == []
     assert phone.rows[rid]["description"] == "phone"
 
@@ -537,6 +540,7 @@ def test_a_pc_change_after_the_first_part_of_a_long_sync_is_a_conflict(user, pho
     real = api.new_sync_cursor
 
     def later(device):
+        sleep(0.05)
         db.update_expense(user, rid, {"description": "PC"})
         return real(device)
     monkeypatch.setattr(api, "new_sync_cursor", later)

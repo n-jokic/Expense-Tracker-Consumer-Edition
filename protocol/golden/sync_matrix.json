@@ -239,14 +239,14 @@
       "response": {
         "applied": [
           {
-            "base": "<cursor 2>",
+            "base": "<ts>",
             "id": "m-1",
             "status": "updated",
             "table": "expenses"
           }
         ],
         "conflicts": [],
-        "cursor": "<cursor 3>",
+        "cursor": "<cursor 2>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -318,7 +318,7 @@
       "response": {
         "applied": [],
         "conflicts": [],
-        "cursor": "<cursor 4>",
+        "cursor": "<cursor 3>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -384,7 +384,7 @@
       "request": {
         "changes": [
           {
-            "base": "<cursor 3>",
+            "base": "<cursor 2>",
             "fields": {
               "description": "From A",
               "x_tag": {
@@ -396,20 +396,20 @@
           }
         ],
         "schema_version": 4,
-        "since": "<cursor 3>",
+        "since": "<cursor 2>",
         "snapshot_page": 0
       },
       "response": {
         "applied": [
           {
-            "base": "<cursor 5>",
+            "base": "<ts>",
             "id": "m-1",
             "status": "updated",
             "table": "expenses"
           }
         ],
         "conflicts": [],
-        "cursor": "<cursor 6>",
+        "cursor": "<cursor 4>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -470,7 +470,7 @@
       "request": {
         "changes": [
           {
-            "base": "<cursor 4>",
+            "base": "<cursor 3>",
             "fields": {
               "description": "From B",
               "x_tag": {
@@ -482,7 +482,7 @@
           }
         ],
         "schema_version": 4,
-        "since": "<cursor 4>",
+        "since": "<cursor 3>",
         "snapshot_page": 0
       },
       "response": {
@@ -493,7 +493,7 @@
             "table": "expenses"
           }
         ],
-        "cursor": "<cursor 7>",
+        "cursor": "<cursor 5>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -554,7 +554,7 @@
       "request": {
         "changes": [
           {
-            "base": "<cursor 4>",
+            "base": "<cursor 3>",
             "fields": {
               "description": "From B",
               "x_tag": {
@@ -566,7 +566,7 @@
           }
         ],
         "schema_version": 4,
-        "since": "<cursor 7>",
+        "since": "<cursor 5>",
         "snapshot_page": 0
       },
       "response": {
@@ -577,7 +577,7 @@
             "table": "expenses"
           }
         ],
-        "cursor": "<cursor 8>",
+        "cursor": "<cursor 6>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -638,13 +638,13 @@
       "request": {
         "changes": [],
         "schema_version": 4,
-        "since": "<cursor 8>",
+        "since": "<cursor 6>",
         "snapshot_page": 0
       },
       "response": {
         "applied": [],
         "conflicts": [],
-        "cursor": "<cursor 9>",
+        "cursor": "<cursor 7>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -705,13 +705,13 @@
       "request": {
         "changes": [],
         "schema_version": 4,
-        "since": "<cursor 6>",
+        "since": "<cursor 4>",
         "snapshot_page": 0
       },
       "response": {
         "applied": [],
         "conflicts": [],
-        "cursor": "<cursor 10>",
+        "cursor": "<cursor 8>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -772,7 +772,7 @@
       "request": {
         "changes": [
           {
-            "base": "<cursor 10>",
+            "base": "<cursor 8>",
             "fields": {
               "revision": 1
             },
@@ -781,13 +781,13 @@
           }
         ],
         "schema_version": 4,
-        "since": "<cursor 10>",
+        "since": "<cursor 8>",
         "snapshot_page": 0
       },
       "response": {
         "applied": [],
         "conflicts": [],
-        "cursor": "<cursor 11>",
+        "cursor": "<cursor 9>",
         "failed": [
           {
             "error": "revision is server-managed",
@@ -818,13 +818,13 @@
       "request": {
         "changes": [],
         "schema_version": 4,
-        "since": "<cursor 11>",
+        "since": "<cursor 9>",
         "snapshot_page": 0
       },
       "response": {
         "applied": [],
         "conflicts": [],
-        "cursor": "<cursor 12>",
+        "cursor": "<cursor 10>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -885,13 +885,13 @@
       "request": {
         "changes": [],
         "schema_version": 4,
-        "since": "<cursor 9>",
+        "since": "<cursor 7>",
         "snapshot_page": 0
       },
       "response": {
         "applied": [],
         "conflicts": [],
-        "cursor": "<cursor 13>",
+        "cursor": "<cursor 11>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -952,7 +952,7 @@
       "request": {
         "changes": [
           {
-            "base": "<cursor 9>",
+            "base": "<cursor 7>",
             "fields": {
               "notes": "B note"
             },
@@ -961,7 +961,7 @@
           }
         ],
         "schema_version": 4,
-        "since": "<cursor 13>",
+        "since": "<cursor 11>",
         "snapshot_page": 0
       },
       "response": {
@@ -972,7 +972,7 @@
             "table": "expenses"
           }
         ],
-        "cursor": "<cursor 14>",
+        "cursor": "<cursor 12>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -1033,13 +1033,13 @@
       "request": {
         "changes": [],
         "schema_version": 4,
-        "since": "<cursor 14>",
+        "since": "<cursor 12>",
         "snapshot_page": 0
       },
       "response": {
         "applied": [],
         "conflicts": [],
-        "cursor": "<cursor 15>",
+        "cursor": "<cursor 13>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -1064,7 +1064,7 @@
       "request": {
         "changes": [
           {
-            "base": "<cursor 12>",
+            "base": "<cursor 10>",
             "fields": {
               "deleted_at": "2026-02-01T10:00:00.000Z",
               "is_deleted": true
@@ -1074,20 +1074,20 @@
           }
         ],
         "schema_version": 4,
-        "since": "<cursor 12>",
+        "since": "<cursor 10>",
         "snapshot_page": 0
       },
       "response": {
         "applied": [
           {
-            "base": "<cursor 16>",
+            "base": "<ts>",
             "id": "m-1",
             "status": "updated",
             "table": "expenses"
           }
         ],
         "conflicts": [],
-        "cursor": "<cursor 17>",
+        "cursor": "<cursor 14>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -1148,7 +1148,7 @@
       "request": {
         "changes": [
           {
-            "base": "<cursor 12>",
+            "base": "<cursor 10>",
             "fields": {
               "deleted_at": "2026-02-01T10:00:00.000Z",
               "is_deleted": true
@@ -1158,7 +1158,7 @@
           }
         ],
         "schema_version": 4,
-        "since": "<cursor 12>",
+        "since": "<cursor 10>",
         "snapshot_page": 0
       },
       "response": {
@@ -1171,7 +1171,7 @@
           }
         ],
         "conflicts": [],
-        "cursor": "<cursor 18>",
+        "cursor": "<cursor 15>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -1232,13 +1232,13 @@
       "request": {
         "changes": [],
         "schema_version": 4,
-        "since": "<cursor 15>",
+        "since": "<cursor 13>",
         "snapshot_page": 0
       },
       "response": {
         "applied": [],
         "conflicts": [],
-        "cursor": "<cursor 19>",
+        "cursor": "<cursor 16>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -1299,13 +1299,13 @@
       "request": {
         "changes": [],
         "schema_version": 4,
-        "since": "<cursor 18>",
+        "since": "<cursor 15>",
         "snapshot_page": 0
       },
       "response": {
         "applied": [],
         "conflicts": [],
-        "cursor": "<cursor 20>",
+        "cursor": "<cursor 17>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -1330,13 +1330,13 @@
       "request": {
         "changes": [],
         "schema_version": 4,
-        "since": "<cursor 19>",
+        "since": "<cursor 16>",
         "snapshot_page": 0
       },
       "response": {
         "applied": [],
         "conflicts": [],
-        "cursor": "<cursor 21>",
+        "cursor": "<cursor 18>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -1361,7 +1361,7 @@
       "request": {
         "changes": [
           {
-            "base": "<cursor 20>",
+            "base": "<cursor 17>",
             "fields": {
               "amount": 12.5,
               "amount_eur": 12.5,
@@ -1385,7 +1385,7 @@
           }
         ],
         "schema_version": 4,
-        "since": "<cursor 20>",
+        "since": "<cursor 17>",
         "snapshot_page": 0
       },
       "response": {
@@ -1397,7 +1397,7 @@
           }
         ],
         "conflicts": [],
-        "cursor": "<cursor 22>",
+        "cursor": "<cursor 19>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -1463,13 +1463,13 @@
       "request": {
         "changes": [],
         "schema_version": 4,
-        "since": "<cursor 21>",
+        "since": "<cursor 18>",
         "snapshot_page": 0
       },
       "response": {
         "applied": [],
         "conflicts": [],
-        "cursor": "<cursor 23>",
+        "cursor": "<cursor 20>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -1535,13 +1535,13 @@
       "request": {
         "changes": [],
         "schema_version": 4,
-        "since": "<cursor 23>",
+        "since": "<cursor 20>",
         "snapshot_page": 0
       },
       "response": {
         "applied": [],
         "conflicts": [],
-        "cursor": "<cursor 24>",
+        "cursor": "<cursor 21>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -1607,7 +1607,7 @@
       "request": {
         "changes": [
           {
-            "base": "<cursor 23>",
+            "base": "<cursor 20>",
             "fields": {
               "notes": "Same"
             },
@@ -1616,7 +1616,7 @@
           }
         ],
         "schema_version": 4,
-        "since": "<cursor 24>",
+        "since": "<cursor 21>",
         "snapshot_page": 0
       },
       "response": {
@@ -1629,7 +1629,7 @@
           }
         ],
         "conflicts": [],
-        "cursor": "<cursor 25>",
+        "cursor": "<cursor 22>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -1695,13 +1695,13 @@
       "request": {
         "changes": [],
         "schema_version": 4,
-        "since": "<cursor 22>",
+        "since": "<cursor 19>",
         "snapshot_page": 0
       },
       "response": {
         "applied": [],
         "conflicts": [],
-        "cursor": "<cursor 26>",
+        "cursor": "<cursor 23>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -1767,7 +1767,7 @@
       "request": {
         "changes": [
           {
-            "base": "<cursor 26>",
+            "base": "<cursor 23>",
             "fields": {
               "amount": 12.5,
               "amount_eur": 12.5,
@@ -1791,7 +1791,7 @@
           }
         ],
         "schema_version": 4,
-        "since": "<cursor 26>",
+        "since": "<cursor 23>",
         "snapshot_page": 0
       },
       "response": {
@@ -1803,7 +1803,7 @@
           }
         ],
         "conflicts": [],
-        "cursor": "<cursor 27>",
+        "cursor": "<cursor 24>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -1869,7 +1869,7 @@
       "request": {
         "changes": [
           {
-            "base": "<cursor 27>",
+            "base": "<cursor 24>",
             "fields": {
               "notes": "A note"
             },
@@ -1878,20 +1878,20 @@
           }
         ],
         "schema_version": 4,
-        "since": "<cursor 27>",
+        "since": "<cursor 24>",
         "snapshot_page": 0
       },
       "response": {
         "applied": [
           {
-            "base": "<cursor 28>",
+            "base": "<ts>",
             "id": "m-3",
             "status": "updated",
             "table": "expenses"
           }
         ],
         "conflicts": [],
-        "cursor": "<cursor 29>",
+        "cursor": "<cursor 25>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -1957,7 +1957,7 @@
       "request": {
         "changes": [
           {
-            "base": "<cursor 27>",
+            "base": "<cursor 24>",
             "fields": {
               "notes": "A note"
             },
@@ -1966,7 +1966,7 @@
           }
         ],
         "schema_version": 4,
-        "since": "<cursor 27>",
+        "since": "<cursor 24>",
         "snapshot_page": 0
       },
       "response": {
@@ -1979,7 +1979,7 @@
           }
         ],
         "conflicts": [],
-        "cursor": "<cursor 30>",
+        "cursor": "<cursor 26>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -2045,7 +2045,7 @@
       "request": {
         "changes": [
           {
-            "base": "<cursor 27>",
+            "base": "<cursor 24>",
             "fields": {
               "description": "From A",
               "notes": "A note"
@@ -2055,7 +2055,7 @@
           }
         ],
         "schema_version": 4,
-        "since": "<cursor 30>",
+        "since": "<cursor 26>",
         "snapshot_page": 0
       },
       "response": {
@@ -2066,7 +2066,7 @@
             "table": "expenses"
           }
         ],
-        "cursor": "<cursor 31>",
+        "cursor": "<cursor 27>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -2132,7 +2132,7 @@
       "request": {
         "changes": [
           {
-            "base": "<cursor 31>",
+            "base": "<cursor 27>",
             "fields": {
               "deleted_at": "2026-02-01T10:00:00.000Z",
               "is_deleted": true
@@ -2142,20 +2142,20 @@
           }
         ],
         "schema_version": 4,
-        "since": "<cursor 31>",
+        "since": "<cursor 27>",
         "snapshot_page": 0
       },
       "response": {
         "applied": [
           {
-            "base": "<cursor 32>",
+            "base": "<ts>",
             "id": "m-3",
             "status": "updated",
             "table": "expenses"
           }
         ],
         "conflicts": [],
-        "cursor": "<cursor 33>",
+        "cursor": "<cursor 28>",
         "failed": [],
         "snapshot": {
           "dashboards": [],

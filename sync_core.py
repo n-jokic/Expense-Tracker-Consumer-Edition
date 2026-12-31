@@ -1178,11 +1178,12 @@ def _apply_update(user_id, table, record_id, clean, since, extra=None, had_curso
         if server_updated is not None:
             # The base for an edit that the user makes during this sync. If the row had
             # changed before, with the same values, the device still shows the old version:
-            # its own new row, or the one of the base that it already has (None).
+            # its own new row, or the one of the base that it already has (None). An edit
+            # without a new value does not change updated_at.
             s.flush()
-            base = (obj.updated_at if not changed_on_server
+            base = (max(_norm_dt(obj.updated_at), since) if not changed_on_server
                     else after_creation if created > since else None)
-            result["base"] = base and _norm_dt(base).isoformat()
+            result["base"] = base and base.isoformat()
         if (table == "expenses" and money_before != (obj.amount, obj.currency, obj.date)
                 and uses_latest_rate(obj.currency, obj.date)):
             result["latest_rate"] = True
