@@ -36,7 +36,7 @@ def due_emails(user_id: int, settings: dict, today: date) -> list[AlertEmail]:
     import db
     import notifications as mail
     from domain.money import get_rates
-    from domain.periods import unlogged_templates
+    from domain.periods import unlogged_templates, without_averages
     from finance import annuity_payment
     from utils import NEAR_LIMIT_THRESHOLD, effective_category_budgets
 
@@ -80,6 +80,7 @@ def due_emails(user_id: int, settings: dict, today: date) -> list[AlertEmail]:
     month_name = calendar.month_name[today.month]
 
     recurring = db.get_recurring(user_id)
+    recurring = without_averages(recurring)
     bills = [] if recurring.empty else unlogged_templates(recurring, expenses, today)
     for bill in bills:
         if pd.notna(bill["due_day"]):
