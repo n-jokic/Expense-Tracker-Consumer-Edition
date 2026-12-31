@@ -317,3 +317,67 @@ def test_one_complete_sync_after_an_app_update_keeps_the_conflict_check(user, ph
                     edited: ("phone", "Groceries", "", "PC only"),
                     stale: ("PC", "Groceries", "", "PC only")}
     assert phone.sync()["snapshot"]["expenses"] == []
+
+
+# ── NJO-156: an entry that was deleted on the PC ─────────────────────────────
+
+ROWS = {
+    "expenses": (db.Expense, {"date": date(2026, 1, 10), "category": "Groceries",
+                              "amount": 5.0, "amount_eur": 5.0}, "description"),
+    "income": (db.Income, {"date": date(2026, 1, 10), "actual": 5.0, "actual_eur": 5.0}, "source"),
+    "savings": (db.Savings, {"date": date(2026, 1, 10), "deposited": 5.0,
+                             "deposited_eur": 5.0}, "goal_name"),
+    "savings_accounts": (db.SavingsAccount, {"amount": 5.0, "amount_eur": 5.0}, "goal_name"),
+}
+
+
+def _pc_set(model, rid, **values):
+    with db.get_session() as s:
+        row = s.get(model, rid)
+        for name, value in values.items():
+            setattr(row, name, value)
+
+
+@pytest.mark.parametrize("table", ROWS)
+def test_a_waiting_edit_does_not_keep_an_entry_that_the_pc_deleted(user, phone, monkeypatch, table):
+    """The PC set the same value before the deletion, so there is no conflict. The
+    cursor passed the deletion while the edit waited."""
+    monkeypatch.setattr(api.sync_core, "SNAPSHOT_OVERLAP", timedelta(0))
+    model, values, field = ROWS[table]
+    rid = f"deleted-{table}"
+    with db.get_session() as s:
+        s.add(model(id=rid, user_id=user, currency="EUR", is_deleted=False,
+                    **values, **{field: "original"}))
+    phone.sync()
+    waiting = {**phone.edit(rid, **{field: "same"}), "table": table}
+    _pc_set(model, rid, **{field: "same"})
+    _pc_set(model, rid, is_deleted=True, deleted_at=datetime(2026, 2, 1))
+    phone.sync()  # the phone keeps the entry, with the waiting edit on top
+
+    for _retry in range(2):
+        body = phone.sync(waiting, lost=True)
+        assert body["conflicts"] == []
+        [row] = body["snapshot"][table]
+        assert row["id"] == rid and row["is_deleted"] is True
+    phone.sync(waiting)
+    assert phone.sync()["snapshot"][table] == []  # nothing changed for other phones
+
+
+@pytest.mark.parametrize("table", ROWS)
+def test_an_edit_of_a_deleted_entry_is_a_conflict_also_after_the_cursor(user, phone, monkeypatch, table):
+    """The user edits the entry again during the sync that accepted the first edit.
+    The base of the second edit is then newer than the deletion."""
+    monkeypatch.setattr(api.sync_core, "SNAPSHOT_OVERLAP", timedelta(0))
+    model, values, field = ROWS[table]
+    rid = f"deleted-{table}"
+    with db.get_session() as s:
+        s.add(model(id=rid, user_id=user, currency="EUR", is_deleted=True,
+                    deleted_at=datetime(2026, 2, 1), **values, **{field: "same"}))
+    phone.sync()
+    phone.sync()
+    body = phone.sync({**phone.edit(rid, **{field: "newer"}), "table": table})
+    assert body["conflicts"] == [{"id": rid, "table": table}]
+    [row] = body["snapshot"][table]
+    assert row["id"] == rid and row["is_deleted"] is True and row[field] == "same"
+    [conflict] = db.get_sync_conflicts(user)
+    assert conflict["server_value"]["is_deleted"] is True

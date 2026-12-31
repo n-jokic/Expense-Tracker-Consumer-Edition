@@ -58,6 +58,8 @@ def build_document() -> dict:
             return tokens.setdefault(value, f"<cursor {len(tokens) + 1}>")
         if key in ("created_at", "updated_at"):
             return "<ts>"
+        if key == "deleted_at" and value and not value.startswith("2026-02-01"):
+            return "<ts>"  # a deletion on the PC, at the current time
         if key == "user_id":
             return "<uid>"
         return value
@@ -116,6 +118,15 @@ def build_document() -> dict:
         sync("tombstone reaches phone B", "B")
         sync("nothing left for phone A", "A")
         sync("nothing left for phone B", "B")
+        # The PC gives the entry the value that phone B is typing, and deletes it (NJO-156).
+        sync("second entry", "A", CREATE, rid="m-2")
+        sync("second entry reaches phone B", "B")
+        db.update_expense(uid, "m-2", {"notes": "Same"})
+        db.soft_delete_expense(uid, "m-2")
+        base = cursors["B"]
+        sync("PC deletion reaches phone B during an edit", "B")
+        sync("waiting edit of a deleted entry", "B", {"notes": "Same"}, rid="m-2", base=base)
+        sync("PC deletion reaches phone A", "A")
     db.delete_user_account(uid)
     for conflict in conflicts:
         conflict["id"] = "<id>"
