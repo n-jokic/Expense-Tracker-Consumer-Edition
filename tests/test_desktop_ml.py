@@ -42,7 +42,7 @@ NAME = "expense_categorizer"
 STATUS_EMPTY = ("Keyword rules only — 10 more labelled expenses until a "
                 "candidate can train (then activate it above).")
 STATUS_READY = ("Keyword rules only — enough labelled expenses exist for a "
-                "candidate; activate it above to enable ML.")
+                "candidate; activate v1 to enable ML.")
 STATUS_ACTIVE_V1 = ("ML model v1 active — suggestions come from your own "
                     "history.")
 
@@ -227,7 +227,7 @@ def test_activate_upgrades_suggest_from_keywords_to_model(tmp_path):
         assert before["source"] == "keywords"
         assert before["model_version"] is None
         body = _models(client)                        # a suggestion never trains
-        assert body["models"] == [] and "no model yet" in body["status_line"]
+        assert body["models"] == [] and "no usable model yet" in body["status_line"]
 
         _train_candidate(uid)
         model_id = _models(client)["models"][0]["candidate"]["id"]

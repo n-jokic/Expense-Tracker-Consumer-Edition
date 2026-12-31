@@ -421,10 +421,13 @@ def ml_view(user_id: int) -> dict:
                              categorizer_doubt, is_categorizer_ready,
                              ml_status_line)
     fingerprint = _dataset_fingerprint(expenses_df)
+
+    def can_train(item):
+        return item["id"] in with_rows or item["dataset_fingerprint"] == fingerprint
+
     groups: list[dict] = []
     active_model_id: int | None = None
     categorizer_active_version: int | None = None
-    categorizer_doubt_text: str | None = None
     for name in sorted(by_name):
         versions = sorted(by_name[name], key=lambda item: item["version"])
         active = next((v for v in versions if v["is_active"]), None)
@@ -433,14 +436,15 @@ def ml_view(user_id: int) -> dict:
         candidate = newest if has_candidate else None
         if candidate is None:
             candidate_status = None
+        elif name == CATEGORIZER_NAME and not can_train(candidate):
+            candidate_status = ("Cannot be used any more: its training data was "
+                                "not kept and your expenses changed")
         elif active is None:
             # tab_ml CANDIDATE-state wording (verbatim)
             candidate_status = "New candidate awaiting your review"
         else:
             candidate_status = (f"Candidate v{newest['version']} — newer "
                                 f"than the active v{active['version']}")
-        if name == "expense_categorizer":
-            categorizer_doubt_text = categorizer_doubt((active or newest)["metrics"])
         if active is not None:
             if active_model_id is None:
                 active_model_id = active["id"]
@@ -459,23 +463,24 @@ def ml_view(user_id: int) -> dict:
             "versions": versions,
         })
 
-    # `newer` can replace an active version that cannot answer: the newest one
-    # that may choose, or else the one for the expenses of now with its doubt.
-    lost, newer = False, None
+    # `newer` is the version to activate: the newest one that may choose, or
+    # else the one for the expenses of now with its doubt.
+    lost, doubt, newer = False, None, None
     for item in by_name.get(CATEGORIZER_NAME, []):      # the oldest first
-        current = item["dataset_fingerprint"] == fingerprint
-        can_train = current or item["id"] in with_rows
-        doubt = categorizer_doubt(item["metrics"])
+        item_doubt = categorizer_doubt(item["metrics"])
         if item["is_active"]:       # while it is in memory, it still answers
-            lost = not can_train and not is_categorizer_ready(
+            doubt = item_doubt
+            lost = not can_train(item) and not is_categorizer_ready(
                 int(user_id), item["dataset_fingerprint"])
-        elif can_train and doubt is None:
+        elif can_train(item) and item_doubt is None:
             newer = (item["version"], None)
-        elif current and newer is None:
-            newer = (item["version"], doubt)
+        elif item["dataset_fingerprint"] == fingerprint and newer is None:
+            newer = (item["version"], item_doubt)
+    if categorizer_active_version is None and newer:
+        doubt = newer[1]
     status_line = ml_status_line(
-        categorizer_active_version, labelled, doubt=categorizer_doubt_text,
-        has_candidate=CATEGORIZER_NAME in by_name,
+        categorizer_active_version, labelled, doubt=doubt,
+        has_candidate=newer is not None,
         discarded=db_module.is_ml_dataset_discarded(
             int(user_id), CATEGORIZER_NAME, fingerprint),
         lost=lost, newer=newer)

@@ -1060,8 +1060,8 @@ def ml_status_line(active_version: int | None, labelled_count: int,
     when not, exactly what is missing before a candidate can train. `doubt`
     is the categorizer_doubt of the active version, or of the candidate when
     none is active. `discarded`: the user discarded the version for the current
-    expenses. `lost`: the active version cannot be trained again (NJO-167), and
-    `newer` is the version that can replace it, with its categorizer_doubt."""
+    expenses. `lost`: the active version cannot be trained again (NJO-167).
+    `newer` is the version to activate, with its categorizer_doubt."""
     v = active_version if active_version else None
     n = max(int(labelled_count or 0), 0)
     if v and lost:
@@ -1097,11 +1097,11 @@ def ml_status_line(active_version: int | None, labelled_count: int,
                 "expenses. The app trains a new one after you add or delete an "
                 "expense or change a description or category.")
     if not has_candidate:
-        return ("Keyword rules only — no model yet. The app trains one in the "
+        return ("Keyword rules only — no usable model yet. The app trains one in the "
                 "background, soon after it starts and then every hour, when "
                 "your expenses have at least 2 categories.")
     return ("Keyword rules only — enough labelled expenses exist for a "
-            "candidate; activate it above to enable ML.")
+            f"candidate; activate {f'v{newer[0]}' if newer else 'it'} to enable ML.")
 
 
 # ── 4. Subscription / recurring detection (M6 cadence-aware) ─────────────────
