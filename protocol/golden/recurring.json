@@ -14,6 +14,14 @@
           "upcoming",
           "2026-06-29"
         ],
+        "b-notes": [
+          "due",
+          "2026-06-20"
+        ],
+        "b-quarter": [
+          "upcoming",
+          null
+        ],
         "b-removed": [
           "inactive",
           "2026-06-10"
@@ -25,6 +33,10 @@
         "b-usd": [
           "due",
           "2026-06-15"
+        ],
+        "b-year": [
+          "average",
+          "2026-06-05"
         ]
       },
       "2026-06-16": {
@@ -40,6 +52,14 @@
           "upcoming",
           "2026-06-29"
         ],
+        "b-notes": [
+          "due",
+          "2026-06-20"
+        ],
+        "b-quarter": [
+          "upcoming",
+          null
+        ],
         "b-removed": [
           "inactive",
           "2026-06-10"
@@ -51,6 +71,10 @@
         "b-usd": [
           "overdue",
           "2026-06-15"
+        ],
+        "b-year": [
+          "average",
+          "2026-06-05"
         ]
       },
       "2026-06-30": {
@@ -66,6 +90,14 @@
           "upcoming",
           "2026-06-29"
         ],
+        "b-notes": [
+          "overdue",
+          "2026-06-20"
+        ],
+        "b-quarter": [
+          "upcoming",
+          null
+        ],
         "b-removed": [
           "inactive",
           "2026-06-10"
@@ -77,6 +109,10 @@
         "b-usd": [
           "overdue",
           "2026-06-15"
+        ],
+        "b-year": [
+          "average",
+          "2026-06-05"
         ]
       },
       "2026-12-31": {
@@ -92,6 +128,14 @@
           "upcoming",
           "2026-12-29"
         ],
+        "b-notes": [
+          "overdue",
+          "2026-12-20"
+        ],
+        "b-quarter": [
+          "average",
+          null
+        ],
         "b-removed": [
           "inactive",
           "2026-12-10"
@@ -103,6 +147,10 @@
         "b-usd": [
           "overdue",
           "2026-12-15"
+        ],
+        "b-year": [
+          "logged",
+          "2026-12-05"
         ]
       },
       "2027-02-28": {
@@ -118,6 +166,14 @@
           "upcoming",
           "2027-02-28"
         ],
+        "b-notes": [
+          "overdue",
+          "2027-02-20"
+        ],
+        "b-quarter": [
+          "average",
+          null
+        ],
         "b-removed": [
           "inactive",
           "2027-02-10"
@@ -129,6 +185,10 @@
         "b-usd": [
           "overdue",
           "2027-02-15"
+        ],
+        "b-year": [
+          "average",
+          "2027-02-05"
         ]
       },
       "2028-01-31": {
@@ -144,6 +204,14 @@
           "upcoming",
           "2028-01-29"
         ],
+        "b-notes": [
+          "overdue",
+          "2028-01-20"
+        ],
+        "b-quarter": [
+          "average",
+          null
+        ],
         "b-removed": [
           "inactive",
           "2028-01-10"
@@ -155,6 +223,10 @@
         "b-usd": [
           "overdue",
           "2028-01-15"
+        ],
+        "b-year": [
+          "average",
+          "2028-01-05"
         ]
       },
       "2028-02-28": {
@@ -170,6 +242,14 @@
           "logged",
           "2028-02-29"
         ],
+        "b-notes": [
+          "overdue",
+          "2028-02-20"
+        ],
+        "b-quarter": [
+          "average",
+          null
+        ],
         "b-removed": [
           "inactive",
           "2028-02-10"
@@ -181,6 +261,10 @@
         "b-usd": [
           "overdue",
           "2028-02-15"
+        ],
+        "b-year": [
+          "average",
+          "2028-02-05"
         ]
       },
       "2028-02-29": {
@@ -196,6 +280,14 @@
           "logged",
           "2028-02-29"
         ],
+        "b-notes": [
+          "overdue",
+          "2028-02-20"
+        ],
+        "b-quarter": [
+          "average",
+          null
+        ],
         "b-removed": [
           "inactive",
           "2028-02-10"
@@ -207,6 +299,10 @@
         "b-usd": [
           "overdue",
           "2028-02-15"
+        ],
+        "b-year": [
+          "average",
+          "2028-02-05"
         ]
       },
       "2028-03-01": {
@@ -222,6 +318,14 @@
           "due",
           "2028-03-29"
         ],
+        "b-notes": [
+          "due",
+          "2028-03-20"
+        ],
+        "b-quarter": [
+          "average",
+          null
+        ],
         "b-removed": [
           "inactive",
           "2028-03-10"
@@ -233,6 +337,10 @@
         "b-usd": [
           "due",
           "2028-03-15"
+        ],
+        "b-year": [
+          "average",
+          "2028-03-05"
         ]
       }
     },
@@ -469,6 +577,35 @@
           "suggest_subcategory_confidence": null,
           "suggest_subcategory_source": null,
           "trip_id": null
+        },
+        {
+          "amount": 10.0,
+          "amount_eur": 10.0,
+          "category": "Housing & Utilities",
+          "currency": "EUR",
+          "date": "2026-12-05",
+          "deleted_at": null,
+          "description": "Domain",
+          "id": "x-9",
+          "is_deleted": false,
+          "loan_id": null,
+          "loan_payment_type": "regular",
+          "loan_surcharge_eur": 0.0,
+          "notes": "",
+          "rec_template_id": "b-year",
+          "recurring": true,
+          "subcategory": "",
+          "suggest_accepted": null,
+          "suggest_category": null,
+          "suggest_confidence": null,
+          "suggest_merchant": null,
+          "suggest_model_version": null,
+          "suggest_source": null,
+          "suggest_subcategory": null,
+          "suggest_subcategory_accepted": null,
+          "suggest_subcategory_confidence": null,
+          "suggest_subcategory_source": null,
+          "trip_id": null
         }
       ],
       "recurring": [
@@ -537,6 +674,38 @@
           "subcategory": ""
         },
         {
+          "active": true,
+          "amount": 80.0,
+          "amount_eur": 80.0,
+          "category": "Housing & Utilities",
+          "currency": "EUR",
+          "deleted_at": null,
+          "description": "Power",
+          "due_day": 20,
+          "id": "b-notes",
+          "is_deleted": false,
+          "notes": "Average of the last year, about 80.00 EUR each month.",
+          "sort_order": 0,
+          "start_month": null,
+          "subcategory": ""
+        },
+        {
+          "active": true,
+          "amount": 5.5,
+          "amount_eur": 4.4,
+          "category": "Housing & Utilities",
+          "currency": "USD",
+          "deleted_at": null,
+          "description": "Paper",
+          "due_day": null,
+          "id": "b-quarter",
+          "is_deleted": false,
+          "notes": "mine Average of 16.50 USD every 3 months. More",
+          "sort_order": 0,
+          "start_month": "2026-12",
+          "subcategory": ""
+        },
+        {
           "active": false,
           "amount": 25.0,
           "amount_eur": 25.0,
@@ -582,6 +751,22 @@
           "notes": "",
           "sort_order": 0,
           "start_month": "",
+          "subcategory": ""
+        },
+        {
+          "active": true,
+          "amount": 10.0,
+          "amount_eur": 10.0,
+          "category": "Housing & Utilities",
+          "currency": "EUR",
+          "deleted_at": null,
+          "description": "Domain",
+          "due_day": 5,
+          "id": "b-year",
+          "is_deleted": false,
+          "notes": "Average of 120.00 EUR each year.",
+          "sort_order": 0,
+          "start_month": null,
           "subcategory": ""
         }
       ]

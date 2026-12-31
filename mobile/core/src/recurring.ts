@@ -12,6 +12,7 @@ export type RecurringTemplate = {
   active?: boolean | null;
   start_month?: string | null;
   due_day?: number | null;
+  notes?: string | null;
 };
 
 export type ExpenseRowRec = {
@@ -70,7 +71,11 @@ export function unloggedRecurringTemplates(
   return out;
 }
 
-export type BillState = "overdue" | "due" | "logged" | "upcoming";
+/** domain/periods.AVERAGE_NOTE: the PC writes this sentence into the notes of a bill with the
+ *  average per month of another payment. There is nothing to pay or to log for such a bill. */
+const AVERAGE_NOTE = /Average of \d+\.\d\d [A-Z]{3} (?:each week|every 3 months|each year)\./;
+
+export type BillState = "overdue" | "due" | "logged" | "average" | "upcoming";
 export type Bill<T> = T & { state: BillState; /** YYYY-MM-DD, null without a due day. */ dueDate: string | null };
 
 /** The bills of the month of `todayISO`, the most urgent first. The states are those of the PC
@@ -79,11 +84,12 @@ export function recurringBills<T extends RecurringTemplate>(templates: T[], expe
   const month = todayISO.slice(0, 7);
   const [year, monthNo] = month.split("-").map(Number);
   const unlogged = new Set(unloggedRecurringTemplates(templates, expenses, year, monthNo));
-  const order: BillState[] = ["overdue", "due", "logged", "upcoming"];
+  const order: BillState[] = ["overdue", "due", "logged", "average", "upcoming"];
   return templates.filter((t) => t.active === true).map((t) => {
     const dueDate = t.due_day ? `${month}-${String(dueDateFor(t.due_day, year, monthNo).getDate()).padStart(2, "0")}` : null;
     const state: BillState = String(t.start_month ?? "").trim() > month ? "upcoming"
       : !unlogged.has(String(t.id)) ? "logged"
+        : AVERAGE_NOTE.test(t.notes ?? "") ? "average"
         : dueDate !== null && dueDate < todayISO ? "overdue" : "due";
     return { ...t, state, dueDate };
   }).sort((a, b) => order.indexOf(a.state) - order.indexOf(b.state)

@@ -405,7 +405,7 @@ class HoldingLot(Base):                  # open FIFO lots: lot_date, quantity, c
 class PortfolioTransaction(Base):        # one row per buy or sell, with fees, tax, basis and dedupe_key
 ```
 - **avg_cost** is not stored as a column — derived as `cost_total / quantity` (or `cost_eur / quantity`).
-- Write: `services/portfolio_commands.py`. `record_portfolio_buy` adds the transaction and a lot, `sell_holding_units` sells the oldest lots first (FIFO). A sale in another currency uses the average exchange rate of the buys, or the latest rate if the holding has no cost. Quantity and cost follow from these; the page has no direct edit. `services/portfolio_import.py` previews a broker CSV (generic or IBKR) and imports all accepted trades in one transaction.
+- Write: `services/portfolio_commands.py`. `record_portfolio_buy` adds the transaction and a lot, `sell_holding_units` sells the oldest lots first (FIFO). Units that no lot covers (a holding from an older version) get one lot with the rest of the cost at the first sale. A sale in another currency uses the average exchange rate of the buys, or the latest rate if the holding has no cost. Quantity and cost follow from these; the page has no direct edit. `services/portfolio_import.py` previews a broker CSV (generic or IBKR) and imports all accepted trades in one transaction.
 - `delete_holding` is a soft delete.
 - **Desktop app:** `PortfolioSection`, routes `/portfolio*` in `server/desktop/portfolio.py`, service `services/portfolio_actions.py`.
 

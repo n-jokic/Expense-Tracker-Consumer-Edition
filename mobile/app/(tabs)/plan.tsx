@@ -47,6 +47,7 @@ export default function PlanScreen() {
   const billNote = ({ state, dueDate, start_month }: typeof bills[number]) =>
     state === "upcoming" ? `Starts in ${monthLabel(start_month!)}`
       : state === "logged" ? "Logged this month"
+        : state === "average" ? "Monthly average, nothing to log"
         : dueDate === null ? "Due this month, without a due day"
           : dueDate === today ? "Due today"
             : `${state === "overdue" ? "Overdue since" : "Due"} ${dayLabel(dueDate)}`;
