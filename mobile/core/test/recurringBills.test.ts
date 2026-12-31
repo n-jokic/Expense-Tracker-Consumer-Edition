@@ -9,6 +9,7 @@ import { expenseToFields } from "../src/pushmap.ts";
 import { recurringBills } from "../src/recurring.ts";
 import type { ChangeInput, SyncSnapshot } from "../src/sync.ts";
 import { initializeEncryptedDatabase, SQLiteStore, type SQLiteDatabase } from "../../src/sqliteStore.ts";
+import { COMPLETE_SYNC_KEY } from "../../src/persist.ts";
 import { MemoryStore, type LocalStore } from "../../src/store.ts";
 
 /** Rows and states recorded from the PC code by tools/recurring_fixtures.py. */
@@ -57,13 +58,17 @@ test("the recorded days contain the special cases", () => {
   assert.deepEqual(board.days["2028-01-31"]!["b-later"]![0], "upcoming");
   assert.deepEqual(board.days["2026-06-16"]!["b-usd"]![0], "overdue"); // its expense was deleted
   assert.ok(!("b-deleted" in board.days["2026-06-16"]!));
+  // An average has nothing to log (NJO-181). Other notes change nothing.
+  assert.deepEqual(["b-year", "b-quarter", "b-notes"].map((id) => board.days["2026-12-31"]![id]![0]), ["logged", "average", "overdue"]);
+  assert.deepEqual(board.days["2027-02-28"]!["b-year"], ["average", "2027-02-05"]);
 });
 
 test("the most urgent bill comes first", async () => {
   const store = await openPhone();
   await applySnapshotRows(store, board.snapshot);
   assert.deepEqual((await bills(store, "2026-06-16")).map((bill) => [bill.state, bill.id]), [
-    ["overdue", "b-usd"], ["due", "b-any"], ["logged", "b-rent"], ["logged", "b-end"], ["upcoming", "b-later"],
+    ["overdue", "b-usd"], ["due", "b-notes"], ["due", "b-any"], ["logged", "b-rent"], ["logged", "b-end"],
+    ["average", "b-year"], ["upcoming", "b-later"], ["upcoming", "b-quarter"],
   ]);
 });
 
@@ -76,7 +81,7 @@ test("a bill and an expense that the PC deletes later disappear, and stay away",
     const now = await states(store, "2026-06-16");
     assert.ok(!("b-any" in now));
     assert.deepEqual(now["b-rent"], ["overdue", "2026-06-01"]);
-    assert.equal(Object.keys(now).length, 4);
+    assert.equal(Object.keys(now).length, 7);
   }
 });
 
@@ -122,4 +127,30 @@ test("after the app update the links are unknown until a complete sync", async (
   await store.settleExpenseDetails();
   assert.deepEqual(await links(), ["b-rent", ""]);
   assert.deepEqual(await states(store, "2026-06-16"), onPc("2026-06-16"));
+});
+
+test("after the app update a stored average is due until the next sync brings its notes", async () => {
+  const file = new DatabaseSync(":memory:");
+  file.exec(`
+    CREATE TABLE recurring (id TEXT PRIMARY KEY, description TEXT NOT NULL, category TEXT NOT NULL, amount REAL, currency TEXT NOT NULL, amount_eur REAL NOT NULL, due_day INTEGER, start_month TEXT, active INTEGER NOT NULL);
+    CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+    INSERT INTO recurring VALUES ('b-year', 'Domain', 'Housing & Utilities', 10, 'EUR', 10, 5, NULL, 1);
+    INSERT INTO kv VALUES ('sync.v3.url', 'https://pc:8502');
+    PRAGMA user_version = 9;`);
+  await openPhone(file);
+  const store = await openPhone(file); // the next start changes nothing
+  assert.deepEqual(await states(store, "2026-06-16"), { "b-year": ["overdue", "2026-06-05"] });
+  // Every sync has all bills, so the phone does not ask for everything again.
+  assert.equal(file.prepare("SELECT value FROM kv WHERE key = ?").get(COMPLETE_SYNC_KEY), undefined);
+  await applySnapshotRows(store, board.snapshot);
+  assert.deepEqual((await states(store, "2026-06-16"))["b-year"], ["average", "2026-06-05"]);
+});
+
+test("the user can remove the sentence from the notes for a normal bill", async () => {
+  const store = await openPhone();
+  await applySnapshotRows(store, board.snapshot);
+  const [year] = board.snapshot.recurring!.filter((row) => row.id === "b-year");
+  assert.deepEqual((await states(store, "2026-06-16"))["b-year"], ["average", "2026-06-05"]);
+  await applySnapshotRows(store, { recurring: [{ ...year!, notes: "" }] });
+  assert.deepEqual((await states(store, "2026-06-16"))["b-year"], ["overdue", "2026-06-05"]);
 });

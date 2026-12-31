@@ -112,7 +112,8 @@ Status: **normative** for the phone client and the desktop API.
    never sends one. The PC sends all of them in every sync, with a delete marker for a
    deleted one. The phone also stores `rec_template_id` and `recurring` of an expense, to
    know which bills are logged, and never sends them. For an expense from before that the
-   link is unknown (`NULL`), and the phone asks for everything once, as in 13.
+   link is unknown (`NULL`), and the phone asks for everything once, as in 13. Since
+   NJO-181 it also stores the `notes` of a bill, to know which one is only an average.
 21. The phone stores the trips of the PC since NJO-108, only for reading: it never sends
    one, so all fields of a trip stay as they are on the PC. A trip has only `deleted_at`.
    When it arrives, the phone removes the trip and clears `trip_id` of its expenses, as the
@@ -206,6 +207,11 @@ Status: **normative** for the phone client and the desktop API.
    with the latest rates. Before, it converted them at the conflict, so "Keep mine" could
    bring back an old budget, and the same edit sent again after a rate change made a second
    conflict. A conflict that an older PC version recorded still holds the converted amounts.
+
+31. Since NJO-175 a refresh of the market price of a holding does not change the `revision` (26)
+   of its conflict, so "Keep mine" is not refused after it, and the new price stays. Any other
+   change of the holding still refuses it, and so does a new price if the device sent a price
+   itself (the phone app does not).
 
 ## Unknown fields
 

@@ -168,6 +168,7 @@ export function rowToRecurring(row: Record<string, unknown>): RecurringRow {
     active: row.active === true,
     start_month: nullableStr(row.start_month),
     due_day: nullableNum(row.due_day),
+    notes: nullableStr(row.notes),
   };
 }
 
