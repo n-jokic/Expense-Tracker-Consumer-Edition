@@ -205,11 +205,12 @@ def test_an_amount_that_was_not_sent_keeps_its_value_in_the_new_currency(phone, 
     assert row.items() >= {**fields, **kept, "currency": "RSD", eur: 80}.items()
 
 
-def test_a_conflict_of_only_a_new_currency_holds_no_calculated_value(phone):
+@pytest.mark.parametrize("table", ["income", "savings"])
+def test_a_conflict_of_only_a_new_currency_holds_no_calculated_value(phone, table):
     """The card on the phone lists what the phone sent."""
     uid, sync, _keep_mine = phone
-    _add(uid, "savings", "s-1")
-    sync(None, {"table": "savings", "id": "s-1", "base": "2020-01-01T00:00:00",
+    _add(uid, table, "s-1")
+    sync(None, {"table": table, "id": "s-1", "base": "2020-01-01T00:00:00",
                 "fields": {"currency": "RSD"}})
     [conflict] = db.get_sync_conflicts(uid)
     assert conflict["device_value"] == {"currency": "RSD"}

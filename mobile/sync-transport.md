@@ -174,9 +174,9 @@ Status: **normative** for the phone client and the desktop API.
    cursor it issued, as before.
 
 28. Since NJO-165 a change of only the currency keeps the amounts of an entry, and the PC
-   calculates their EUR values again, as on its own pages: 100 USD becomes 100 RSD. If one
-   amount comes with the new currency, the other amounts of an income entry or a loan keep
-   their value instead. The same currency again changes nothing. The phone app never sends a
+   calculates their EUR values again: 100 USD becomes 100 RSD. If one amount comes with the
+   new currency, the other amounts of an income entry or a loan keep their value instead,
+   with the rate of today. The same currency again changes nothing. The phone app never sends a
    currency without its amount.
 
 ## Unknown fields

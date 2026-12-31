@@ -1072,7 +1072,6 @@ def _apply_update(user_id, table, record_id, clean, since, extra=None, had_curso
         if obj is None:
             return None
         # Server-side EUR recompute using user's rates and existing values
-        received = set(clean)
         try:
             rates = _get_user_rates(user_id)
             # Ensure clean is not mutated unexpectedly for caller; work on copy then assign back
@@ -1086,8 +1085,7 @@ def _apply_update(user_id, table, record_id, clean, since, extra=None, had_curso
         def conflict(**result):
             sent = {**clean, **extra}
             for base, eur in _DERIVED_PAIRS.get(table, ()):
-                # calculated here for a new day or currency
-                if base not in sent and (table == "expenses" or eur not in received):
+                if base not in sent:  # calculated here for a new day or currency
                     sent.pop(eur, None)
             return {"conflict": json_safe(sent),
                     "server": json_safe(server_record), **result}
