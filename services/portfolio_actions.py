@@ -71,7 +71,7 @@ def portfolio(user_id: int) -> dict:
                 "value_eur": (quantity * price / rate if price > 0 and rate
                               else float(row.cost_eur or 0.0)),
                 "no_rate": rate is None,
-                "basis_rate": _holding_fx(row), "lots": [],
+                "basis_rate": _holding_fx(row, rates) or 1.0, "lots": [],
                 "revision": _holding_revision(row)}
         lots = (session.query(HoldingLot)
                 .filter(HoldingLot.user_id == int(user_id),

@@ -217,7 +217,7 @@ export function PortfolioSection({ client, csrfToken, onChanged }: {
                                 </label>
                                 <p className="muted">
                                   Proceeds before tax: about {fromEur((Number(sale.quantity) * Number(sale.price)) / holding.basis_rate)}.
-                                  {holding.currency !== 'EUR' && ' This uses the average exchange rate of your buys.'}
+                                  {holding.currency !== 'EUR' && ' This uses the average exchange rate of your buys, or the latest rate if there is no cost.'}
                                   {' '}The oldest units are sold first.
                                 </p>
                                 <button type="submit" disabled={!csrfToken || busy}>Confirm sale</button>

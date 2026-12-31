@@ -105,7 +105,7 @@ describe('PortfolioSection', () => {
     expect(screen.getByLabelText('Price per unit (USD)')).toHaveValue(150);
     fill(/Quantity to sell/, '2');
     fill('Tax withheld by the broker (€)', '5');
-    expect(screen.getByText(/about €250.00/)).toBeInTheDocument();
+    expect(screen.getByText(/about €250.00/)).toHaveTextContent('average exchange rate of your buys, or the latest rate if there is no cost.');
     click('Confirm sale');
     await waitFor(() => expect(client.sellHolding).toHaveBeenCalledWith('h2', {
       quantity: 2, price: 150, sell_date: todayIso(), withheld_tax_eur: 5,
