@@ -52,6 +52,7 @@ test("the phone builds the recorded requests and both phones converge", async ()
     "phone A edits": { description: "From A", x_tag: { label: "A" } },
     "stale edit conflicts": { description: "From B", x_tag: { label: "B" } },
     "deletion, response lost": deletionFields("2026-02-01T10:00:00.000Z"),
+    "second entry": { ...expenseToFields(created), x_tag: { label: "later version", weights: [1, 2.5, null] } },
   };
   const separate = ["v3 phone is rejected", "repeated stale edit adds no second conflict", "a protected name is rejected"];
   for (const s of steps) {
@@ -60,10 +61,13 @@ test("the phone builds the recorded requests and both phones converge", async ()
       if (s.status === 200) phone.cursor = s.response.cursor; // covered by the tests below
       continue;
     }
-    if (edits[s.name]) phone.outbox.push("expenses", "m-1", edits[s.name], phone.cursor);
-    if (s.name === "PC edit reaches phone B during an edit") {
-      await replay(phone, s, () => phone.outbox.push("expenses", "m-1", { notes: "B note" }, phone.cursor));
-      assert.equal((await phone.store.listExpenses())[0].notes, "B note", "the waiting edit stays on top");
+    if (edits[s.name]) phone.outbox.push("expenses", s.name === "second entry" ? "m-2" : "m-1", edits[s.name], phone.cursor);
+    const typed = { "PC edit reaches phone B during an edit": ["m-1", "B note"],
+      "PC deletion reaches phone B during an edit": ["m-2", "Same"] }[s.name as string];
+    if (typed) {
+      const [id, notes] = typed;
+      await replay(phone, s, () => phone.outbox.push("expenses", id, { notes }, phone.cursor));
+      assert.equal((await phone.store.listExpenses())[0].notes, notes, "the waiting edit stays on top");
       continue;
     }
     if (s.lost) {
@@ -78,6 +82,9 @@ test("the phone builds the recorded requests and both phones converge", async ()
       const [other] = await phones.B.store.listExpenses(); // it did not sync after the PC edit
       assert.deepEqual(rows, [{ ...other, notes: "PC note" }]);
       assert.equal(rows[0].description, "From B");
+    }
+    if (s.name === "waiting edit of a deleted entry") {
+      assert.deepEqual(await phone.store.listExpenses(), [], "the phone has no entry that the PC deleted");
     }
     if (s.name === "waiting edit conflicts" || s.name === "phone B after Keep PC") {
       assert.deepEqual(await phones.B.store.listExpenses(), await phones.A.store.listExpenses());

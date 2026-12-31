@@ -206,7 +206,7 @@ def test_snapshot_pages_hold_cursor_until_final_page(client, auth_token,
     cursors = []
     touched = []
 
-    def fake_snapshot_page(user_id, since=None, limit=5000, after=None, until=None, conflicts=()):
+    def fake_snapshot_page(user_id, since=None, limit=5000, after=None, until=None, resend=()):
         cursors.append(dict(after or {}))
         if not after:
             return {"expenses": [{"id": "row-1"}]}, True, {"expenses": "row-1"}

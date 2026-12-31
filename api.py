@@ -315,7 +315,7 @@ def sync_v2(request: Request, req: SyncRequest, authorization: Optional[str] = H
                           if dev.get("last_sync_at") else None),
                 "started_at": None,
                 "after": {},
-                "conflicts": [],
+                "resend": [],
             }
             _snapshot_sessions[dev["id"]] = state
         else:
@@ -341,11 +341,11 @@ def sync_v2(request: Request, req: SyncRequest, authorization: Optional[str] = H
                     "code": "SNAPSHOT_SESSION_REPLACED",
                     "message": "snapshot session was replaced; restart at page 0"})
             current["started_at"] = started_at
-            current["conflicts"] = result["conflicts"]
+            current["resend"] = result["resend"]
             state = deepcopy(current)
     snap, truncated, next_after = sync_core.snapshot_page(
         dev["user_id"], since, after=state["after"],
-        until=state["started_at"], conflicts=state["conflicts"])
+        until=state["started_at"], resend=state["resend"])
     with _snapshot_lock:
         current = _snapshot_sessions.get(dev["id"])
         if current is None or current["page"] != req.snapshot_page:
