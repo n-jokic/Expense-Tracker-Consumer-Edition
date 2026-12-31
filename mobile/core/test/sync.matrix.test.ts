@@ -53,6 +53,9 @@ test("the phone builds the recorded requests and both phones converge", async ()
     "stale edit conflicts": { description: "From B", x_tag: { label: "B" } },
     "deletion, response lost": deletionFields("2026-02-01T10:00:00.000Z"),
     "second entry": { ...expenseToFields(created), x_tag: { label: "later version", weights: [1, 2.5, null] } },
+    "third entry": { ...expenseToFields(created), x_tag: { label: "later version", weights: [1, 2.5, null] } },
+    "third entry edited, response lost": { notes: "A note" },
+    "last deletion": deletionFields("2026-02-01T10:00:00.000Z"),
   };
   const separate = ["v3 phone is rejected", "repeated stale edit adds no second conflict", "a protected name is rejected"];
   for (const s of steps) {
@@ -61,7 +64,18 @@ test("the phone builds the recorded requests and both phones converge", async ()
       if (s.status === 200) phone.cursor = s.response.cursor; // covered by the tests below
       continue;
     }
-    if (edits[s.name]) phone.outbox.push("expenses", s.name === "second entry" ? "m-2" : "m-1", edits[s.name], phone.cursor);
+    if (edits[s.name]) phone.outbox.push("expenses", s.request.changes[0].id, edits[s.name], phone.cursor);
+    if (s.name === "retry during another edit") {
+      await replay(phone, s, () => phone.outbox.push("expenses", "m-3", { description: "From A" }, phone.cursor));
+      assert.equal(phone.outbox.size, 1);
+      continue;
+    }
+    if (s.name === "the other edit conflicts") {
+      await replay(phone, s);
+      const [row] = await phone.store.listExpenses();
+      assert.deepEqual([row.description, row.notes], ["From the PC", "A note"], "the PC change is not lost");
+      continue;
+    }
     const typed = { "PC edit reaches phone B during an edit": ["m-1", "B note"],
       "PC deletion reaches phone B during an edit": ["m-2", "Same"] }[s.name as string];
     if (typed) {

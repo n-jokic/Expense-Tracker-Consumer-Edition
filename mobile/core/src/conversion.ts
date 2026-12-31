@@ -27,8 +27,9 @@ export function estimateEur(
 export const isEstimated = ({ table, fields }: ChangeInput) =>
   table === "expenses" && "amount" in fields && fields.currency !== "EUR";
 
-/** `latestRate`: the PC has no rate for the day of this expense. An older PC does not say it. */
-export type AppliedEntry = { table: string; id: string; latestRate?: boolean };
+/** `latestRate`: the PC has no rate for the day of this expense. `base`: for an edit made during this
+ *  sync, see Outbox.ack. An older PC does not say either. */
+export type AppliedEntry = { table: string; id: string; latestRate?: boolean; base?: string | null };
 
 /** Says which estimates of this phone the PC replaced with another value, and which values do not
  *  use the rate of their day. */
