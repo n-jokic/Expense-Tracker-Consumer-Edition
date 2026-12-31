@@ -2263,6 +2263,17 @@ def add_missing_ml_training_rows(user_id, name, version, training_rows):
             row.training_rows = training_rows
 
 
+def is_ml_dataset_discarded(user_id, name, dataset_fingerprint):
+    """Whether the user discarded a version trained on this data (NJO-162).
+    The audit entry of the discard is the only record of it."""
+    with get_session() as s:
+        entries = s.query(AuditLog.details).filter_by(
+            user_id=user_id, table_name="ml_models", action="DELETE").filter(
+            AuditLog.record_id.startswith(f"{name}:v", autoescape=True)).all()
+    return any(json.loads(details).get("dataset_fingerprint") == dataset_fingerprint
+               for (details,) in entries)
+
+
 def list_ml_models(user_id, name=None):
     from ml.registry import ModelInfo
     from ml.artifacts import validate_ml_identity
@@ -2402,6 +2413,7 @@ def discard_ml_model_version(user_id, name, version, expected_revision=None):
         log_audit(s, user_id, "DELETE", "ml_models", f"{name}:v{version}",
                   {"action": "discard_candidate", "version": version,
                    "revision": row.revision,
+                   "dataset_fingerprint": row.dataset_fingerprint,
                    "metrics": dict(row.metrics or {})})
     if removed_artifact:
         try:
