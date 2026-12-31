@@ -454,6 +454,15 @@ def test_a_base_of_another_pc_does_not_hide_a_pc_change(user, phone, synced, oth
     assert moved.sync(waiting)["conflicts"] == [{"id": rid, "table": "expenses"}]
 
 
+def test_an_edit_that_waited_over_a_sync_keeps_its_base(user, phone):
+    """An earlier cursor of the same pairing counts too: the PC changed nothing since."""
+    rid = _old_expense(user)
+    phone.sync()
+    waiting = phone.edit(rid, description="phone")
+    phone.sync()
+    assert phone.sync(waiting)["conflicts"] == []
+
+
 def test_the_last_cursor_of_the_old_pairing_still_counts(user, phone):
     """The phone knows the change of the PC, so its edit is no conflict."""
     rid = _old_expense(user)
