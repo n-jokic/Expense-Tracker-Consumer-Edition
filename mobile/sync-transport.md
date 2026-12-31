@@ -140,6 +140,13 @@ Status: **normative** for the phone client and the desktop API.
    Before, such an amount counted as euros, except for expenses. An edit on the phone
    always sends an amount with its currency.
 
+25. Since NJO-156 an entry that was deleted on the PC also leaves the phone when an edit of
+   it waited on the phone and has the same values as the PC. The PC accepts that edit without
+   a conflict, and the response holds the deleted row again, as in 23. An edit that gives
+   another value to a field of a deleted entry is a conflict, also if its `base` is newer
+   than the deletion (not for dashboards). An entry that stayed on a phone before that leaves it with the next edit, or
+   with a new pairing.
+
 ## Unknown fields
 
 The PC database is the hub. An unknown field is one that this PC version has
@@ -183,7 +190,7 @@ the API by `tools/sync_matrix_fixtures.py` and replayed by the phone code in
 | Request without a version | Accepted as v4 (older clients). | `tests/test_schema_negotiation.py` |
 | Offline | An offline create and its edits stay in one queued entry and survive a restart. | recording, `edits.test.ts` |
 | Conflict | A stale edit is stored once, with both versions. Either choice reaches both phones, also for an edit that waited during a sync (23). | U, C, recording |
-| Tombstone | The deletion reaches the other phone and keeps the unknown fields. | U, C, recording |
+| Tombstone | The deletion reaches the other phone and keeps the unknown fields. It also reaches a phone with a waiting edit of the entry (25). | U, C, recording |
 | Retry | A lost response is sent again. The repeated change is applied once. | C, recording |
 | Duplicate | A repeated create makes no second row; a repeated conflict makes no second conflict. | U, C, recording |
 | Convergence | Both phones hold the same rows, and the next sync is empty, apart from the 10 s overlap in 5. | recording |

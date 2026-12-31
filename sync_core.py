@@ -27,8 +27,11 @@ the change is NOT applied — it is recorded in sync_conflicts for manual
 resolution in Settings → Sync. Re-sending a change whose conflict is still
 unresolved returns the same conflict, also after the device cursor advanced.
 
-Loans and holdings: deletion wins. An edit of a deleted row is a conflict,
-and deleting a deleted row succeeds without changing it.
+Deletion wins. An edit of a deleted row is a conflict, also if the device edited
+after the deletion: it can still show the row. If the row has the same values, the
+device gets the deleted row again instead. For loans and holdings each edit of a
+deleted row is a conflict, and deleting it again succeeds without changing it.
+Dashboards keep an edit of a deleted row.
 
 Savings and income entries that another money flow wrote (for example interest
 or a term deposit): a change that the PC pages refuse is always a conflict, and
@@ -1103,6 +1106,12 @@ def _apply_update(user_id, table, record_id, clean, since, extra=None):
                 and clean.get("deleted_at") is None
                 and "deleted_at" in clean):
             return conflict()
+        # Dashboards are always sent in full, and a deleted one can take an edit.
+        deleted = table != "dashboards" and bool(
+            getattr(obj, "is_deleted", False) or getattr(obj, "deleted_at", None))
+        if (deleted and not clean.get("is_deleted") and clean.get("deleted_at") is None
+                and fields_differ(server_record, {**clean, **extra})):
+            return conflict()
         refused = conflict()  # before the check removes fields from clean
         try:
             check_managed_entry(s, table, obj, clean)
@@ -1142,7 +1151,7 @@ def _apply_update(user_id, table, record_id, clean, since, extra=None):
             obj.updated_at = _utcnow()
         log_audit(s, user_id, "UPDATE", table, record_id,
                   {**clean, "via": "sync"})
-        result = {"updated": True}
+        result = {"updated": True, "deleted": deleted}
         if (table == "expenses" and money_before != (obj.amount, obj.currency, obj.date)
                 and uses_latest_rate(obj.currency, obj.date)):
             result["latest_rate"] = True
@@ -1154,10 +1163,11 @@ def apply_changes(user_id: int, changes: list, since=None) -> dict:
 
     since = the device's server-recorded last_sync_at (datetime or ISO). A
     change can carry an earlier ``base`` cursor.
-    Returns {"applied": [...], "conflicts": [...], "failed": [...]}.
+    Returns {"applied": [...], "conflicts": [...], "failed": [...]} and "resend",
+    the rows that the device must get again (see snapshot_page).
     """
     since = parse_since(since)
-    applied, conflicts, failed = [], [], []
+    applied, conflicts, failed, resend = [], [], [], []
     # Fetch rates once for this user's sync batch (PATTERN-01)
     try:
         rates = _get_user_rates(user_id)
@@ -1232,6 +1242,7 @@ def apply_changes(user_id: int, changes: list, since=None) -> dict:
                 add_sync_conflict(user_id, table, rid,
                                   res["conflict"], res["server"])
             conflicts.append({"id": rid, "table": table})
+            resend.append({"id": rid, "table": table})
         elif "error" in res:
             failed.append({"id": rid, "table": table, "error": res["error"]})
         else:
@@ -1239,11 +1250,13 @@ def apply_changes(user_id: int, changes: list, since=None) -> dict:
             if res.get("latest_rate"):
                 entry["latest_rate"] = True
             applied.append(entry)
-    return {"applied": applied, "conflicts": conflicts, "failed": failed}
+            if res.get("deleted"):
+                resend.append({"id": rid, "table": table})
+    return {"applied": applied, "conflicts": conflicts, "failed": failed, "resend": resend}
 
 
 def snapshot_page(user_id: int, since=None, limit: int = SNAPSHOT_LIMIT,
-                  after=None, until=None, conflicts=()):
+                  after=None, until=None, resend=()):
     """One stable keyset page plus the next per-table cursor.
 
     ``until`` freezes timestamped membership. Rows changed after that instant
@@ -1252,10 +1265,10 @@ def snapshot_page(user_id: int, since=None, limit: int = SNAPSHOT_LIMIT,
 
     Rows from just before ``since`` are sent again (SNAPSHOT_OVERLAP).
 
-    The rows of ``conflicts`` (from apply_changes) are sent even if they did not
-    change after ``since``: the device can show its own version, because its cursor
-    passed the server's change while the edit waited (NJO-123). ``updated_at`` stays,
-    so the edits of other devices do not conflict.
+    The rows of ``resend`` (from apply_changes: conflicts, and accepted edits of deleted
+    rows) are sent even if they did not change after ``since``: the device can show its
+    own version, because its cursor passed the server's change while the edit waited
+    (NJO-123, NJO-156). ``updated_at`` stays, so the edits of other devices do not conflict.
 
     Loans, holdings and dashboards are always sent in full, so a device that
     lost a response still receives every row and deletion.
@@ -1287,7 +1300,7 @@ def snapshot_page(user_id: int, since=None, limit: int = SNAPSHOT_LIMIT,
             if since is not None and has_stamp:
                 qq = qq.filter(or_(
                     stamp_col > since - SNAPSHOT_OVERLAP,
-                    id_col.in_([c["id"] for c in conflicts if c["table"] == table])))
+                    id_col.in_([r["id"] for r in resend if r["table"] == table])))
             if until is not None and has_stamp:
                 qq = qq.filter(stamp_col <= until)
             if after.get(table) is not None:
