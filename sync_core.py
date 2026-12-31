@@ -1149,7 +1149,7 @@ def _apply_update(user_id, table, record_id, clean, since, extra=None, had_curso
         # gets both times one after the other.
         created = _norm_dt(getattr(obj, "created_at", None)) or datetime.min
         after_creation = created + timedelta(seconds=1)
-        if not had_cursor:
+        if not had_cursor and since != server_updated:  # equal: the edit of this phone (base)
             since = min(since or after_creation, after_creation)
         changed_on_server = server_updated is not None and server_updated > since
         if changed_on_server and fields_differ(server_record, {**clean, **extra}):

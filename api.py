@@ -31,7 +31,7 @@ from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from db import (init_db, complete_pairing, device_by_token, get_devices, touch_device_sync,
+from db import (init_db, complete_pairing, device_by_token, issued_cursors, touch_device_sync,
                 new_sync_cursor, bump_data_revision, get_settings, get_budgets, effective_taxonomy,
                 get_data_revision, get_household_by_member,
                 get_sync_conflicts, resolve_sync_conflict_atomic)
@@ -330,16 +330,14 @@ def sync_v2(request: Request, req: SyncRequest, authorization: Optional[str] = H
                                        "out of order; restart at page 0"})
         state = deepcopy(state)
     since = state["since"]
-    last_cursors = {d["last_sync_at"] for d in get_devices(dev["user_id"])} - {None}
+    cursors = issued_cursors(dev["user_id"])
 
     def had_cursor(base):
-        """Whether ``base`` is a cursor of this PC. One from before this pairing counts only
-        if it is the last one of a phone of the user: another PC can have a copy of the data."""
+        """Whether this PC gave ``base`` to a phone of the user. It can also be from another
+        PC with a copy of the data, and the times of the two PCs say nothing about that."""
         if not base:  # an app that sends `since` also sends `base`
             return req.since is None and dev["last_sync_at"] is not None
-        base = sync_core.parse_since(base)
-        return base in last_cursors or bool(
-            base and dev["last_sync_at"] and base >= dev["created_at"])
+        return sync_core.parse_since(base) in cursors
     result = sync_core.apply_changes(
         dev["user_id"],
         [{**c.model_dump(), "had_cursor": had_cursor(c.base)} for c in req.changes],

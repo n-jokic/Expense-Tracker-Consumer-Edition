@@ -162,11 +162,12 @@ Status: **normative** for the phone client and the desktop API.
 27. A phone that is paired again already has entries. Since NJO-157 it keeps its last cursor as
    the `base` of new edits, and its first sync sends `since: 1970-01-01T00:00:00` with the mark
    from 21, to get everything. A `base` from before the pairing can be from another PC with a
-   copy of the data. So the PC takes it only if it is exactly the last cursor that this PC gave
-   to a phone of the user that is still paired. Every other one counts as missing. One gap
-   remains: if the phone synced with the old PC after the pairing code was made on the new one
-   (or uses a copied pairing without a new code), or if the clock of the old PC is ahead, an
-   edit sent after the first sync with the new PC can replace a change of that PC.
+   copy of the data. So the PC takes a `base` only if it gave exactly this cursor to a phone of
+   the user that is still paired. Since NJO-171 it keeps the last 200 cursors of each phone for
+   that; before, it compared times, which can be wrong for a phone that moves between two PCs.
+   Every other `base` counts as missing, except one equal to the entry's `updated_at` (29). After
+   the restore of a backup the PC does not know the cursors that it gave after that backup, so an
+   edit that waits then can give a conflict that is not needed.
    A phone app before NJO-157 forgets the cursor at the pairing, and an edit before its first
    sync has no `base`. A request with `since` but a change without `base` means that the phone
    had no cursor, so the PC does not know which version was edited. It then records a conflict
