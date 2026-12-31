@@ -11,7 +11,9 @@ from db import (add_holding, add_holding_lot, create_user,
                 init_db, username_exists)
 from services.commands import CommandError
 from services.finance_queries import unallocated_funds_eur
+from services.portfolio_import import commit_portfolio_import, preview_portfolio_csv
 from services.portfolio_commands import (TAX_PRESETS, book_unrealized_tax_accrual,
+                                         record_portfolio_buy,
                                          get_tax_model, save_tax_model,
                                          sell_holding_units,
                                          unrealized_accrual_eur)
@@ -76,6 +78,54 @@ def test_fifo_consumes_oldest_lot_first(user):
     h = get_holdings(user).iloc[0]
     assert float(h["quantity"]) == pytest.approx(8.0)
     assert float(h["cost_eur"]) == pytest.approx(700.0)
+
+
+def _buy_more(uid, how):
+    """10 more units for 1,100 EUR, today."""
+    if how == "in the app":
+        record_portfolio_buy(uid, symbol="VOO", quantity=10.0, price=110.0,
+                             trade_date=date.today())
+    else:
+        _import(uid, f"{date.today()},buy,VOO,10,110,EUR")
+
+
+def _import(uid, row):
+    result = commit_portfolio_import(uid, preview_portfolio_csv(
+        f"trade_date,side,symbol,quantity,price,currency\n{row}\n"))
+    assert result.changed
+
+
+@pytest.mark.parametrize("how", ["in the app", "import"])
+def test_a_buy_of_a_holding_without_lots_keeps_the_cost_of_all_units(user, how):
+    """The holding is from an older version: 10 units for 1,000 EUR, and no lot (NJO-179)."""
+    hid = _holding(user)
+    before = unallocated_funds_eur(user)
+    _buy_more(user, how)
+    assert unallocated_funds_eur(user) - before == pytest.approx(-1100.0)
+
+    def sell(quantity):
+        if how == "in the app":
+            sell_holding_units(user, hid, quantity, 115.0, tax_rate=0.0)
+        else:
+            _import(user, f"{date.today()},sell,VOO,{quantity:g},115,EUR")
+        trade = db.get_portfolio_transactions(user).query("side == 'sell'").iloc[-1]
+        assert sum(a["quantity"] for a in trade["lot_allocations"]) == pytest.approx(quantity)
+        return trade["basis_eur"]
+
+    assert sell(5.0) == pytest.approx(500.0)  # the old units come first
+    assert get_holdings(user).iloc[0]["cost_eur"] == pytest.approx(1600.0)
+    assert sell(15.0) == pytest.approx(1600.0)  # 500 of the old units and 1,100
+    assert unallocated_funds_eur(user) - before == pytest.approx(20 * 115 - 1100.0)
+
+
+def test_the_units_left_after_a_sale_from_before_the_fix_have_the_rest_of_the_cost(user):
+    """That sale took the cost of the later buy, 550 EUR, and left 15 units for 1,550 EUR."""
+    hid = _holding(user, qty=15.0, cost=1550.0)
+    add_holding_lot(user, hid, {"quantity": 5.0, "cost_total": 550.0, "cost_eur": 550.0})
+    ensure_holding_lots_backfilled(user)
+    ensure_holding_lots_backfilled(user)
+    lots = get_holding_lots(user, hid)
+    assert sorted(zip(lots["quantity"], lots["cost_eur"])) == [(5.0, 550.0), (10.0, 1000.0)]
 
 
 def test_sell_gain_leg_and_invariant(user):
