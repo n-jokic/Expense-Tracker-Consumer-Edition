@@ -1209,7 +1209,7 @@ api.py, sync_core.py    # phone sync API (port 8502) and sync protocol v4
 protocol/               # API contracts and golden files shared by PC and phone
 services/               # all writes and shared reads (atomic, audited)
 domain/                 # money, periods, categories, validation, API errors
-infra/, ui/             # export helpers; money and date formatting
+ui/                     # money and date formatting
 db.py                   # models, migrations, backups
 crypto.py               # master key: SQLCipher key + Fernet field encryption
 finance.py              # loan amortization + portfolio math
@@ -1253,6 +1253,12 @@ The browser tests use the Python in `.venv`; set `E2E_PYTHON` to use another
 one. Use Node 26.7.0 as CI does: with Node 22 one phone test differs in the last
 digit. The latest results are in
 [IMPLEMENTATION_STATUS.md](./IMPLEMENTATION_STATUS.md).
+
+A pull request that changes the packaging, the launcher, the reading of documents or the
+Excel export also builds the Windows package on GitHub (the list is in
+`.github/workflows/package.yml`): `build_exe.bat`, then
+`tools\package_check.py` reads a statement and a receipt and exports a workbook with
+the built program. After a build you can run that script on your PC too.
 
 Run pytest scoped to the `tests` directory — a bare `pytest` from the repo
 root fails on sandbox/temp directories.

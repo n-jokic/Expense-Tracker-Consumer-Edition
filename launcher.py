@@ -12,6 +12,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import traceback
 import urllib.request
 import urllib.parse
 import threading
@@ -572,6 +573,33 @@ def _ocr_smoke_check() -> None:
     if _get_rapid_engine() is None: raise RuntimeError("RapidOCR engine failed to initialize")
 
 
+def _work_smoke_check(folder: str) -> None:
+    """Work with the code of this copy, for tools/package_check.py: read statement.pdf and
+    receipt.jpg of the folder, save its expenses.json, and export them to expenses.xlsx."""
+    def path(name: str) -> str: return os.path.join(folder, name)
+    os.environ.pop("DATABASE_URL", None)
+    os.environ.update(EXPENSE_TRACKER_DATA_DIR=folder, DB_PATH=path("check.db"), BACKUP_DIR=path("backups"))
+    try:
+        import db
+        from ingestion.receipt.service import analyze_receipt
+        from services import commands, data_commands
+        from services.bank_import_commands import preview_bank_import
+        db.init_db()
+        user = db.create_user("package_check", "package_check@example.com", "x", "Package Check")
+        with open(path("statement.pdf"), "rb") as pdf, open(path("receipt.jpg"), "rb") as image:
+            statement = preview_bank_import(user, "statement.pdf", pdf.read(), statement_currency="RSD")
+            receipt = analyze_receipt(image.read(), user_id=user, default_currency="RSD")
+        with open(path("expenses.json"), encoding="utf-8") as stream:
+            for expense in json.load(stream): commands.add_expense(user, **expense)
+        with open(path("expenses.xlsx"), "wb") as book: book.write(data_commands.export_xlsx(user, "expenses"))
+        with open(path("answers.json"), "w", encoding="utf-8") as stream:
+            json.dump({"statement": statement, "receipt": receipt}, stream, default=str)
+    except Exception:
+        # The packaged program has no console, and it would show a window and wait.
+        with open(path("error.txt"), "w", encoding="utf-8") as stream: stream.write(traceback.format_exc())
+        raise SystemExit(1) from None
+
+
 def _database_smoke_check(state: str) -> None:
     import importlib
     previous = {name: os.environ.get(name) for name in ("EXPENSE_TRACKER_DATA_DIR", "DB_PATH", "DATABASE_URL")}
@@ -679,6 +707,7 @@ def main() -> None:
     if len(sys.argv) == 2 and sys.argv[1] == "--smoke": _smoke_check(); return
     if len(sys.argv) == 3 and sys.argv[1] == "--db-smoke": _database_smoke_check(sys.argv[2]); return
     if len(sys.argv) == 2 and sys.argv[1] == "--ocr-smoke": _ocr_smoke_check(); return
+    if len(sys.argv) == 3 and sys.argv[1] == "--work-smoke": _work_smoke_check(sys.argv[2]); return
     try: _run_desktop()
     except Exception as exc: _fail(str(exc))
 

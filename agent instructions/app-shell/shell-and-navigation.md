@@ -30,6 +30,7 @@ launcher.py main()
 ```
 
 `launcher.py --smoke` checks a build without opening a window, `--ocr-smoke` checks the receipt reader.
+`--work-smoke FOLDER` works with the files that `tools/package_check.py` makes, for the check of the Windows package.
 `run_server.bat` and `run_server.ps1` check the Python environment, build the pages when they are older than
 their source (`tools/build_desktop_ui.py`), and call `launcher.py`.
 
