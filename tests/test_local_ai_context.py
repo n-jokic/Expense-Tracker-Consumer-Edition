@@ -198,6 +198,33 @@ def test_the_old_model_is_released_before_the_new_one_is_loaded(settings, monkey
     assert held == [(), ()]
 
 
+def test_after_a_failed_gpu_start_the_model_is_loaded_once(settings, monkeypatch):
+    class NoGpu(_model()):
+        def __init__(self, **kwargs):
+            super().__init__(**kwargs)
+            if kwargs["n_gpu_layers"]:
+                raise RuntimeError("no Vulkan")
+
+    monkeypatch.setattr(sys.modules["llama_cpp"], "Llama", NoGpu)
+    provider = LlamaCppProvider(settings)
+    for _ in range(4):
+        assert provider.generate(GenerationRequest("s", "u")).text == "Fine."
+    assert [load["n_gpu_layers"] for load in NoGpu.loads] == [-1, 0]
+
+    settings["ai_local_context"] = 8192
+    provider.generate(GenerationRequest("s", "u"))
+    settings["ai_local_gpu_layers"] = 20  # the user asks for the GPU again
+    provider.generate(GenerationRequest("s", "u"))
+    other = llm.Path(settings["ai_local_model"]).with_name("other.gguf")
+    other.write_bytes(b"GGUF")
+    settings["ai_local_model"] = str(other)
+    provider.generate(GenerationRequest("s", "u"))
+    provider.generate(GenerationRequest("s", "u"))
+    assert [(load["n_gpu_layers"], load["n_ctx"], load["model_path"][-10:]) for load in NoGpu.loads[2:]] == [
+        (-1, 8192, "model.gguf"), (0, 8192, "model.gguf"), (20, 8192, "model.gguf"),
+        (0, 8192, "model.gguf"), (20, 8192, "other.gguf"), (0, 8192, "other.gguf")]
+
+
 def test_the_cpu_fallback_keeps_the_context_size(settings, monkeypatch):
     class NoGpu(_model()):
         def __init__(self, **kwargs):

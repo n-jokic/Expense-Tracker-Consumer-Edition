@@ -70,7 +70,7 @@ DEFAULT_LOCAL_CONTEXT = 4096
 _TEMPLATE_TOKENS = 64
 
 # One local generation at a time; the model is loaded once per
-# (path, gpu_layers, context size).
+# (path, gpu_layers setting, context size), also if it then runs on the CPU.
 _local_lock = threading.Lock()
 _local_cache: tuple = ()  # (model_path, gpu_layers, context, llama instance) or ()
 _last_result: LocalResult | None = None  # backing store for local_diagnostic()
@@ -179,7 +179,9 @@ def _get_local_model(settings: dict):
                 _last_result = LocalResult(None, (
                     "Vulkan initialization failed; using CPU fallback. "
                     f"Original error: {e}"))
-                _local_cache = (path, 0, context, model)
+                # Under the setting that was asked for, or the next call would
+                # try the GPU and load the model again.
+                _local_cache = (path, gpu_layers, context, model)
                 log.warning("local LLM Vulkan load failed; using CPU fallback: %s", e)
                 return model
             except Exception as cpu_error:
