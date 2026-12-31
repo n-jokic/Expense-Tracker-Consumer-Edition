@@ -330,15 +330,20 @@ def sync_v2(request: Request, req: SyncRequest, authorization: Optional[str] = H
                                        "out of order; restart at page 0"})
         state = deepcopy(state)
     since = state["since"]
-    # Before the first sync of a pairing, `base` is from an earlier pairing. It counts only
-    # up to the last sync of any phone with this PC: it can also be from another PC.
-    last_sync = dev.get("last_sync_at") or max(
-        (d["last_sync_at"] for d in get_devices(dev["user_id"]) if d["last_sync_at"]),
-        default=None)
+    last_cursors = {d["last_sync_at"] for d in get_devices(dev["user_id"])} - {None}
+
+    def had_cursor(base):
+        """Whether ``base`` is a cursor of this PC. One from before this pairing counts only
+        if it is the last one of a phone of the user: another PC can have a copy of the data."""
+        if not base:  # an app that sends `since` also sends `base`
+            return req.since is None and dev["last_sync_at"] is not None
+        base = sync_core.parse_since(base)
+        return base in last_cursors or bool(
+            base and dev["last_sync_at"] and base >= dev["created_at"])
     result = sync_core.apply_changes(
-        dev["user_id"], [c.model_dump() for c in req.changes], last_sync,
-        # An app that sends `since` also sends `base`.
-        sends_base=req.since is not None or not dev.get("last_sync_at"))
+        dev["user_id"],
+        [{**c.model_dump(), "had_cursor": had_cursor(c.base)} for c in req.changes],
+        dev["last_sync_at"])
     _bump_after_sync(dev["user_id"], result)
     if req.snapshot_page == 0:
         started_at = new_sync_cursor(dev["id"])

@@ -1175,12 +1175,12 @@ def _apply_update(user_id, table, record_id, clean, since, extra=None, had_curso
     return result
 
 
-def apply_changes(user_id: int, changes: list, since=None, sends_base=False) -> dict:
+def apply_changes(user_id: int, changes: list, since=None) -> dict:
     """Apply a device's changes (validated, atomically, conflict-checked).
 
-    since = the latest cursor that the device can have, recorded by the server (datetime
-    or ISO). A change can carry an earlier ``base`` cursor. sends_base = without a
-    ``base``, the device had no cursor when the user made the edit.
+    since = the device's server-recorded last_sync_at (datetime or ISO). A
+    change can carry an earlier ``base`` cursor. Its ``had_cursor`` is False if the
+    device had no cursor of this server when the user made the edit.
     Returns {"applied": [...], "conflicts": [...], "failed": [...]} and "resend",
     the rows that the device must get again (see snapshot_page).
     """
@@ -1230,10 +1230,9 @@ def apply_changes(user_id: int, changes: list, since=None, sends_base=False) -> 
                 failed.append({"id": rid, "table": table,
                                "error": "dashboard is owned by another household member"})
                 continue
-            base = ch.get("base")
-            res = _apply_update(user_id, table, rid, clean, earlier_cursor(base, since),
-                                extra, had_cursor=since is not None and
-                                (bool(base) or not sends_base))
+            res = _apply_update(user_id, table, rid, clean,
+                                earlier_cursor(ch.get("base"), since), extra,
+                                had_cursor=ch.get("had_cursor", since is not None))
         except ValueError as exc:
             failed.append({"id": rid, "table": table, "error": str(exc)})
             continue
