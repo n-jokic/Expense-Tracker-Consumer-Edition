@@ -41,8 +41,7 @@ NAME = "expense_categorizer"
 # Status-line compositions of forecasting.ml_status_line (verbatim pins).
 STATUS_EMPTY = ("Keyword rules only — 10 more labelled expenses until a "
                 "candidate can train (then activate it above).")
-STATUS_READY = ("Keyword rules only — enough labelled expenses exist for a "
-                "candidate; activate v1 to enable ML.")
+STATUS_READY = "Keyword rules only — v1 is ready; activate it to enable ML."
 STATUS_ACTIVE_V1 = ("ML model v1 active — suggestions come from your own "
                     "history.")
 
@@ -174,10 +173,10 @@ def test_ml_models_candidate_shape_and_status_line(tmp_path):
 # ── A model without a passed test does not choose (NJO-141) ───────────────────
 
 @pytest.mark.parametrize(("label", "status_line"), [
-    ("untested", "Keyword rules only — the newest candidate is not tested yet "
+    ("untested", "Keyword rules only — v1 is not tested yet "
      "(a test needs 12 labelled expenses, with at least 2 categories in the "
      "older ones)."),
-    ("weak", "Keyword rules only — the newest candidate is not good enough yet "
+    ("weak", "Keyword rules only — v1 is not good enough yet "
      "(it did not reach 95% correct on your newest expenses)."),
 ])
 def test_model_without_a_passed_test_leaves_the_choice_to_keywords(
@@ -208,7 +207,7 @@ def test_model_without_a_passed_test_leaves_the_choice_to_keywords(
         after = _suggest(client, "hofer market run")
         assert after["source"] == "keywords" and after["confidence"] is None
         assert _models(client)["status_line"] == status_line.replace(
-            "Keyword rules only — the newest candidate is",
+            "Keyword rules only — v1 is",
             "Keyword rules choose the category — the active ML model v1 is")
     finally:
         client.close()

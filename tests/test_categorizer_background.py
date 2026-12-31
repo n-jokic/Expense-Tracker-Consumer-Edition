@@ -334,7 +334,7 @@ def test_settings_do_not_suggest_an_old_version_that_cannot_answer(desktop):
     with db.get_session() as session:                    # made before the rows were stored
         session.query(db.MlModel).filter_by(user_id=user_id).update({"training_rows": None})
     status, labels = view()                              # the same expenses: it can be trained
-    assert "activate v1" in status and labels == ["New candidate awaiting your review"]
+    assert "v1 is ready; activate it" in status and labels == ["New candidate awaiting your review"]
 
     add_expenses(user_id, 1)
     status, labels = view()
@@ -343,7 +343,7 @@ def test_settings_do_not_suggest_an_old_version_that_cannot_answer(desktop):
 
     forecasting.train_candidate(user_id)
     status, labels = view()
-    assert "activate v2" in status and labels == ["New candidate awaiting your review"]
+    assert "v2 is ready; activate it" in status and labels == ["New candidate awaiting your review"]
     db.discard_ml_model_version(user_id, NAME, 2)
     status, labels = view()
     assert "you discarded the model for your current expenses" in status
@@ -354,5 +354,30 @@ def test_settings_do_not_suggest_an_old_version_that_cannot_answer(desktop):
     old = make_model_info(NAME, 0, 12, "earlier expenses", {"accuracy": 1.0})
     register_model(old, user_id=user_id)                 # v3, newer but without rows
     status, labels = view()
-    assert "activate v2" in status and labels[0].startswith("Cannot be used any more")
+    assert "v2 is ready; activate it" in status and labels[0].startswith("Cannot be used any more")
     assert db.get_active_ml_model(user_id, NAME) is None
+
+
+def test_settings_suggest_a_working_version_with_few_expenses_left(desktop):
+    user_id = desktop.user_id
+    add_expenses(user_id)
+    forecasting.train_candidate(user_id)
+    for expense_id in db.get_expenses(user_id)["id"].tolist()[:-9]:
+        db.soft_delete_expense(user_id, expense_id)
+    body = desktop.get("/ml/models")
+    assert body["labelled_count"] == 9
+    assert "v1 is ready; activate it" in body["status_line"]
+    db.activate_ml_model(user_id, NAME, 1)
+    assert forecasting._active_categorizer(user_id) is not None
+
+
+def test_an_old_candidate_beside_a_working_active_version_says_so(desktop):
+    user_id = desktop.user_id
+    add_expenses(user_id)
+    forecasting.train_candidate(user_id)
+    db.activate_ml_model(user_id, NAME, 1)
+    old = make_model_info(NAME, 0, 12, "earlier expenses", {"accuracy": 1.0})
+    register_model(old, user_id=user_id)                 # v2 without rows
+    body = desktop.get("/ml/models")
+    assert body["status_line"].startswith("ML model v1 active")
+    assert body["models"][0]["candidate_status"].startswith("Cannot be used any more")

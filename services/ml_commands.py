@@ -476,8 +476,6 @@ def ml_view(user_id: int) -> dict:
             newer = (item["version"], None)
         elif item["dataset_fingerprint"] == fingerprint and newer is None:
             newer = (item["version"], item_doubt)
-    if categorizer_active_version is None and newer:
-        doubt = newer[1]
     status_line = ml_status_line(
         categorizer_active_version, labelled, doubt=doubt,
         has_candidate=newer is not None,
