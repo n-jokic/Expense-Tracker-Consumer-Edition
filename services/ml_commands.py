@@ -43,7 +43,7 @@ grouped per name (the tab groups by name), the ACTIVE row, the CANDIDATE
 (newest version when it differs from the active one), the tab's verbatim
 candidate-status strings, the full version history (oldest→newest, what the
 tab's version-history select renders), the tab's stale badge condition
-(active fingerprint ≠ newest fingerprint → "your data changed since
+(active fingerprint ≠ fingerprint of the expenses now → "your data changed since
 training"), the labelled-expense count (#23: rows carrying a category) and
 the ml_status_line composition. forecasting.ml_status_line is a PURE function
 (no session state) so the desktop composes the SAME line from the SAME inputs;
