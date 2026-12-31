@@ -1,7 +1,7 @@
 name: Windows package
 
 # Builds the program with build_exe.bat, as on a PC, and works with it. The other checks run the
-# source code only. It publishes and uploads nothing: the files are gone with the runner.
+# source code only. It publishes and uploads nothing, so it also saves no cache.
 on:
   pull_request:
     paths:
@@ -34,17 +34,16 @@ jobs:
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
-          cache: pip
       - uses: actions/setup-node@v6
         with:
           node-version: "26.7.0"
-          cache: npm
-          cache-dependency-path: desktop_ui/package-lock.json
       - run: npm ci
         working-directory: desktop_ui
       - run: python -m venv .venv
       # Also runs the finished program with --smoke and --ocr-smoke.
+      # A failure there can show a window that waits, so the time is limited.
       - name: Build the program and its installer
+        timeout-minutes: 25
         run: cmd /c build_exe.bat
         env:
           CI: "1"

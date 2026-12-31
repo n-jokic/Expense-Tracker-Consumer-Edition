@@ -55,9 +55,10 @@ def check(command: list[str]) -> None:
     assert statement == [("2026-12-05", "LIDL BEOGRAD", 2350.4), ("2026-12-07", "IDEA 45", 1200.0)], statement
     assert answers["statement"]["counts"]["incoming"] == 1, answers["statement"]["counts"]
 
-    receipt = [answers["receipt"][name] for name in ("ok", "merchant", "amount")]
+    # No fallback: the package has its own reader and must not need Tesseract.
+    receipt = [answers["receipt"][name] for name in ("ok", "merchant", "amount", "fallback_code")]
     print("receipt:", receipt)
-    assert receipt == [True, "Lidl", 2340.5], receipt
+    assert receipt == [True, "Lidl", 2340.5, None], receipt
 
     column = [cell.value for cell in rows[0]].index("description")
     cells = [row[column] for row in rows[1:]]
