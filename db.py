@@ -5253,6 +5253,8 @@ def resolve_sync_conflict_atomic(user_id, conflict_id, choice, session=None, che
                     # of the record, and validate_fields does not know them.
                     sync_core._recompute_derived_eur(
                         existing.table_name, clean, rates, existing=target)
+                    if existing.table_name == "holdings":
+                        sync_core.scale_holding_lots(s, target, clean)
                 try:
                     applied = _apply_record_fields_in_session(
                         s, user_id, existing.table_name, record_id, clean)

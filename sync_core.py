@@ -67,6 +67,7 @@ from domain.dashboard_definition import (
 )
 from domain.dashboard_identity import canonical_dashboard_id, dashboard_id_matches
 from services.day_rates import rates_of_day, uses_latest_rate
+from services.portfolio_commands import scale_holding_lots
 
 SYNC_MODELS = {"expenses": Expense, "income": Income, "savings": Savings,
                "savings_accounts": SavingsAccount,
@@ -1163,6 +1164,8 @@ def _apply_update(user_id, table, record_id, clean, since, extra=None, had_curso
             _demote_dashboard_defaults(s, user_id, exclude_id=obj.id)
         if table == "expenses":
             money_before = (obj.amount, obj.currency, obj.date)
+        if table == "holdings":
+            scale_holding_lots(s, obj, clean)
         for k, v in clean.items():
             if k in PROTECTED or not hasattr(obj, k):
                 continue

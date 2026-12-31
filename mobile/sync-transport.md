@@ -225,6 +225,10 @@ Status: **normative** for the phone client and the desktop API.
    "Keep PC" closes it. Before, the answer was `200` with `applied: false`, and the phone said
    that the choice was saved.
 
+33. Since NJO-180 a synced quantity, cost or currency of a holding also changes its saved buys
+   (`holding_lots`), each by its share, so that a sale uses the new cost. The dates of the buys
+   and the trade list stay. The phone app never sends such a change.
+
 ## Unknown fields
 
 The PC database is the hub. An unknown field is one that this PC version has
