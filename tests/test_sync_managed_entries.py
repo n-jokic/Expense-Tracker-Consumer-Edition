@@ -1,7 +1,7 @@
 """Sync keeps the rules of the PC pages for entries that another money flow wrote."""
 
 import uuid
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 from fastapi.testclient import TestClient
@@ -141,3 +141,37 @@ def test_an_entry_of_the_user_can_still_change(phone, model, marks):
     body = sync(None, _change(model, rid, {
         "is_deleted": True, "deleted_at": "2026-02-01T00:00:00"}))
     assert not body["conflicts"] and _row(model, rid)["is_deleted"]
+
+
+def test_a_refused_edit_gives_a_second_phone_no_conflict(phone, monkeypatch):
+    """NJO-158: the refusal changes nothing, so the entry must not look changed."""
+    monkeypatch.setattr(api.sync_core, "SNAPSHOT_OVERLAP", timedelta(0))
+    uid, sync, _resolve = phone
+    rid = _add(uid, Savings, accrual_key="savings-interest:x")
+    first = sync(None)["cursor"]
+    _device, code = create_pairing_device(uid)
+    second_phone = {"Authorization": f"Bearer {complete_pairing(code, 'Second')}"}
+    with TestClient(api.app) as client:
+        def second(since, *changes):
+            res = client.post("/api/v2/sync", headers=second_phone, json={
+                "since": since, "schema_version": 4, "changes": list(changes)})
+            assert res.status_code == 200, res.text
+            return res.json()
+        cursor = second("1970-01-01T00:00:00")["cursor"]
+        stamp = _stamp(rid)
+        body = sync(first, _change(Savings, rid, {"deposited": 70.0, "currency": "EUR"}))
+        assert body["conflicts"] == [{"id": rid, "table": "savings"}]
+        [row] = body["snapshot"]["savings"]  # the first phone goes back to the version of the PC
+        assert (row["id"], row["deposited"]) == (rid, 50.0)
+        assert _stamp(rid) == stamp
+        # The second phone changed the goal, which the user may do, before it synced again.
+        waiting = {**_change(Savings, rid, {"goal_name": "Bike"}), "base": cursor}
+        assert second(cursor)["snapshot"]["savings"] == []
+        assert second(cursor, waiting)["conflicts"] == []
+    assert _row(Savings, rid)["goal_name"] == "Bike"
+    assert sync(body["cursor"])["snapshot"]["savings"][0]["goal_name"] == "Bike"
+
+
+def _stamp(rid):
+    with get_session() as s:
+        return s.get(Savings, rid).updated_at
