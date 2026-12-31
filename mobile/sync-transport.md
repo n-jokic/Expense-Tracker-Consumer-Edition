@@ -162,7 +162,10 @@ Status: **normative** for the phone client and the desktop API.
    the `base` of new edits, and its first sync sends `since: 1970-01-01T00:00:00` with the mark
    from 21, to get everything. A `base` from before the pairing can be from another PC with a
    copy of the data. So the PC takes it only if it is exactly the last cursor that this PC gave
-   to a phone of the user that is still paired. Every other one counts as missing.
+   to a phone of the user that is still paired. Every other one counts as missing. One gap
+   remains: if the phone synced with the old PC after the pairing code was made on the new one
+   (or uses a copied pairing without a new code), or if the clock of the old PC is ahead, an
+   edit sent after the first sync with the new PC can replace a change of that PC.
    A phone app before NJO-157 forgets the cursor at the pairing, and an edit before its first
    sync has no `base`. A request with `since` but a change without `base` means that the phone
    had no cursor, so the PC does not know which version was edited. It then records a conflict
