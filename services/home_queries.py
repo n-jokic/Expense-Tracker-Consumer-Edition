@@ -17,6 +17,7 @@ from forecasting import (MIN_HISTORY_MONTHS, MIN_LABELLED_FOR_TRAINING,
                          MIN_ROWS_FOR_ANOMALIES)
 from services import finance_queries as finance
 from services.dashboard_panels import load_dashboard_panels
+from services.ml_commands import categorizer_state
 
 DEFAULT_PRESETS = [
     {"id": "coffee", "label": "Coffee", "amount": 2.50, "currency": "EUR",
@@ -150,14 +151,15 @@ def intelligence_status(user_id: int, settings: dict, expenses: pd.DataFrame) ->
         ai = "Deterministic services ready · AI provider status unavailable"
 
     try:
-        versions = db.list_ml_models(user_id, "expense_categorizer")
-        active = db.get_active_ml_model(user_id, "expense_categorizer")
+        model = categorizer_state(user_id, expenses)       # the rule of Settings (NJO-173)
     except Exception:
-        versions, active = [], None
+        model = {"active": None, "newer": None}
     labelled = 0 if expenses.empty else int(expenses["category"].notna().sum())
-    if active is not None:
-        categorizer = f"categorizer active (v{active.version})"
-    elif versions:
+    if model["active"] and (model["lost"] or model["doubt"]):
+        categorizer = f"categorizer keyword rules, because v{model['active']} cannot choose (see Settings)"
+    elif model["active"]:
+        categorizer = f"categorizer active (v{model['active']})"
+    elif model["newer"]:
         categorizer = "categorizer candidate awaiting review"
     elif labelled >= MIN_LABELLED_FOR_TRAINING:
         categorizer = "categorizer keyword rules"

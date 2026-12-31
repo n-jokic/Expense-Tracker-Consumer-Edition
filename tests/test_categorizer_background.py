@@ -358,6 +358,33 @@ def test_settings_do_not_suggest_an_old_version_that_cannot_answer(desktop):
     assert db.get_active_ml_model(user_id, NAME) is None
 
 
+def test_home_and_settings_agree_on_a_version_that_can_answer(desktop):
+    def home():
+        return next(part for part in desktop.get("/home/overview")["intelligence"].split(" · ")
+                    if part.startswith("categorizer"))
+
+    user_id = desktop.user_id
+    add_expenses(user_id)
+    forecasting.train_candidate(user_id)
+    with db.get_session() as session:                    # v1 is from before the rows were stored
+        session.query(db.MlModel).filter_by(user_id=user_id).update({"training_rows": None})
+    assert home() == "categorizer candidate awaiting review"
+    add_expenses(user_id, 1)
+    assert "no usable model yet" in desktop.get("/ml/models")["status_line"]
+    assert home() == "categorizer keyword rules"
+    forecasting.clear_categorizers()                     # as after a restart
+    db.activate_ml_model(user_id, NAME, 1)
+    assert "cannot be used any more" in desktop.get("/ml/models")["status_line"]
+    assert home() == "categorizer keyword rules, because v1 cannot choose (see Settings)"
+
+    db.deactivate_ml_model(user_id, NAME)
+    forecasting.train_candidate(user_id)
+    assert home() == "categorizer candidate awaiting review"
+    db.activate_ml_model(user_id, NAME, 2)
+    assert home() == "categorizer active (v2)"
+    assert versions(user_id) == [1, 2]
+
+
 def test_settings_suggest_a_working_version_with_few_expenses_left(desktop):
     user_id = desktop.user_id
     add_expenses(user_id)
