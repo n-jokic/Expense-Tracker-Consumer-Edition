@@ -214,3 +214,47 @@ def test_a_conflict_of_only_a_new_currency_holds_no_calculated_value(phone, tabl
                 "fields": {"currency": "RSD"}})
     [conflict] = db.get_sync_conflicts(uid)
     assert conflict["device_value"] == {"currency": "RSD"}
+
+
+# ── NJO-174: amounts that the phone did not send ─────────────────────────────
+
+@pytest.mark.parametrize("table, name, unsent", [
+    ("income", "actual", "budgeted"), ("income", "actual", "rate"),
+    ("loans", "principal", "early_repayment_surcharge_value")])
+def test_keep_mine_does_not_bring_back_an_amount_that_the_phone_did_not_send(
+        phone, table, name, unsent):
+    """The phone edits an entry in USD in euros. The card does not list the other amounts."""
+    uid, sync, keep_mine = phone
+    _add(uid, table, "old")
+    change = {"table": table, "id": "old", "base": "2020-01-01T00:00:00",
+              "fields": {name: 70, f"{name}_eur": 70, "currency": "EUR"}}
+    assert sync(None, change)["conflicts"]
+    [conflict] = db.get_sync_conflicts(uid)
+    with db.get_session() as s:
+        setattr(s.get(SYNC_MODELS[table], "old"), unsent, 90.0)
+    sync(None)  # the phone gets the new version of the PC for its card
+    keep_mine()
+    row = _row(table, "old")
+    assert (row[name], row["currency"], row[unsent]) == (70, "EUR", 72)  # 90 USD
+    assert conflict["device_value"] == change["fields"]
+
+
+def test_a_rate_change_gives_no_second_conflict_for_a_repeated_edit(phone):
+    uid, sync, _keep_mine = phone
+    _add(uid, "income", "again")
+    change = {"table": "income", "id": "again", "base": "2020-01-01T00:00:00",
+              "fields": {"actual": 70, "actual_eur": 70, "currency": "EUR"}}
+    sync(None, change)
+    db.save_settings(uid, {"currency_rates": {"USD": 2}})
+    assert sync(None, change)["conflicts"]
+    assert len(db.get_sync_conflicts(uid)) == 1
+
+
+def test_a_conflict_from_an_older_pc_version_is_not_recorded_again(phone):
+    uid, sync, _keep_mine = phone
+    _add(uid, "income", "older")
+    fields = {"actual": 70, "actual_eur": 70, "currency": "EUR"}
+    db.add_sync_conflict(uid, "income", "older", {
+        **fields, "budgeted": 40.0, "budgeted_eur": 40.0, "rate": 4.0}, {})
+    assert sync(None, {"table": "income", "id": "older", "fields": fields})["conflicts"]
+    assert len(db.get_sync_conflicts(uid)) == 1

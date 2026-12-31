@@ -53,7 +53,8 @@ def revoke_device(user_id: int, device_id: str, *,
 def _state(session, user_id: int, conflict) -> tuple:
     """(record, device values, server values, revision) of a conflict. The record
     is as it is NOW: the stored server value is from the time of the sync, and the
-    record can have changed since. ``revision`` changes with every such change."""
+    record can have changed since. ``revision`` changes with every such change, but not
+    with a refresh of the market price."""
     import db as db_module
     import sync_core
     table, record_id = conflict.table_name, conflict.record_id
@@ -72,8 +73,11 @@ def _state(session, user_id: int, conflict) -> tuple:
         **sync_core._serialize(record)}
     device = sync_core.with_currency(table, conflict.device_value or {},
                                      conflict.server_value or {})
+    # A new market price is not a change of the user, and "Keep mine" does not replace it.
+    quote = {"last_price", "last_price_date"} - device.keys() if table == "holdings" else set()
     return record, device, current, canonical_request_hash(
-        {"conflict": conflict.id, "device": device, "server": current})
+        {"conflict": conflict.id, "device": device,
+         "server": {name: value for name, value in current.items() if name not in quote}})
 
 
 def _view(session, user_id: int, conflict) -> dict:
