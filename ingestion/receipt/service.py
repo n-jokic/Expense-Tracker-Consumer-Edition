@@ -73,10 +73,6 @@ def _cache_put(key: str, compat: dict) -> None:
     while len(_CACHE) > _CACHE_MAXSIZE:
         _CACHE.popitem(last=False)
 
-def _best_total(cands: list[FieldCandidate]):
-    return cands[0] if cands else None
-
-
 def _tokens_to_text(document: OCRDocument) -> str:
     """Group document tokens by line_id, joining tokens within a line with a
     single space and lines with newlines. Mirrors the canonical raw_text used
