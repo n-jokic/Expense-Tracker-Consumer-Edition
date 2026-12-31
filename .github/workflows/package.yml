@@ -14,7 +14,6 @@ on:
       - tools/package_check.py
       - tests/test_launcher_smoke.py
       - ingestion/**
-      - infra/**
       - pdf_import.py
       - ocr.py
       - utils.py
