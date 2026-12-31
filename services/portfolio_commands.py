@@ -409,6 +409,36 @@ def sell_holding_units(user_id: int, holding_id: str, qty: float,
                          affected_ids=(str(holding_id),))
 
 
+def scale_holding_lots(session, holding, new: dict) -> None:
+    """Bring the lots to a quantity or cost that a sync sets on the holding, so that a
+    sale uses it (NJO-180). Call it before the new values are written. The lots keep
+    their dates and their share; a holding without lots gets one at its first sale."""
+    import db as _db
+
+    new = {name: float(new[name] or 0.0) for name in ("quantity", "cost_total", "cost_eur")
+           if name in new}
+    if all(abs(value - float(getattr(holding, name) or 0.0)) <= 1e-6
+           for name, value in new.items()):
+        return
+    lots = session.query(_db.HoldingLot).filter(_db.HoldingLot.holding_id == holding.id)
+    if lots.count() == 0:
+        return
+    _db.ensure_holding_lots_backfilled(holding.user_id, session, holding.id)
+    lots = lots.all()
+    units = [float(lot.quantity) for lot in lots]
+    for name, value in new.items():
+        parts = [float(getattr(lot, name) or 0.0) for lot in lots]
+        if sum(parts) <= 0:
+            parts = units
+        for lot, part in zip(lots, parts):
+            setattr(lot, name, round(value * part / sum(parts), 8))
+    for lot in lots:
+        if lot.quantity <= LOT_EPS:
+            session.delete(lot)
+        elif lot.cost_total > 0 and lot.cost_eur > 0:
+            lot.rate_at_buy = round(lot.cost_total / lot.cost_eur, 6)
+
+
 def unrealized_accrual_eur(user_id: int, rate=None) -> float:
     """Projected annual accrual: SUM(max(0, value - cost) * rate).
 

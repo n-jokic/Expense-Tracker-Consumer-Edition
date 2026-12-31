@@ -9,6 +9,7 @@ from fastapi.testclient import TestClient
 import api
 import db
 from auth import hash_password
+from services.portfolio_commands import record_portfolio_buy, sell_holding_units
 from sync_core import _DERIVED_PAIRS, SYNC_MODELS
 
 DAY = date(2026, 1, 10)
@@ -258,3 +259,37 @@ def test_a_conflict_from_an_older_pc_version_is_not_recorded_again(phone):
         **fields, "budgeted": 40.0, "budgeted_eur": 40.0, "rate": 4.0}, {})
     assert sync(None, {"table": "income", "id": "older", "fields": fields})["conflicts"]
     assert len(db.get_sync_conflicts(uid)) == 1
+
+
+@pytest.mark.parametrize("change,first,rest", [
+    ({"cost_total": 2000.0}, 640.0, 960.0),
+    ({"currency": "RSD"}, 4.0, 6.0),  # 1,000 RSD instead of 1,000 USD
+    ({"quantity": 20.0}, 160.0, 640.0),
+    ({"cost_total": 1000.0, "quantity": 10.0, "currency": "USD"}, 320.0, 480.0),  # no change
+], ids=["cost", "currency", "quantity", "the same values"])
+@pytest.mark.parametrize("conflict", [False, True], ids=["accepted", "keep mine"])
+def test_a_sale_uses_the_synced_cost_of_a_holding(phone, change, first, rest, conflict):
+    """NJO-180: the saved buys kept the old cost, and a sale uses them."""
+    uid, sync, keep_mine = phone
+    for units, day in ((4.0, date(2026, 1, 5)), (6.0, date(2026, 1, 6))):
+        _tx, rid, _lot = record_portfolio_buy(
+            uid, symbol="VT", quantity=units, price=100.0, currency="USD", fx_rate=1.25,
+            trade_date=day).affected_ids
+    since = sync(None)["cursor"]
+    if change.get("quantity") == 10.0:  # the same values: a new rate changes nothing
+        db.save_settings(uid, {"currency_rates": {"USD": 2.0}})
+    if conflict:
+        db.update_holding(uid, rid, {"name": "PC"})
+    sync(since, {"table": "holdings", "id": rid, "fields": change, "base": since})
+    if conflict:
+        if db.get_sync_conflicts(uid):
+            keep_mine()
+        assert db.get_holdings(uid).iloc[0]["name"] == "PC"
+    for units, basis in ((4.0, first), (None, rest)):
+        [holding] = db.get_holdings(uid).to_dict("records")
+        lots = db.get_holding_lots(uid, rid)
+        for name in ("quantity", "cost_total", "cost_eur"):
+            assert lots[name].sum() == pytest.approx(holding[name])
+        sell_holding_units(uid, rid, units or holding["quantity"], 100.0,
+                           sell_date=date(2026, 2, 1), tax_rate=0.0)
+        assert db.get_portfolio_transactions(uid)["basis_eur"].iloc[-1] == pytest.approx(basis)
