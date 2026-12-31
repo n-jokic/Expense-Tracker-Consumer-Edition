@@ -1,0 +1,29 @@
+name: Phone file
+
+# Temporary, only on this branch. Puts the encrypted result of the phone build on this branch.
+on:
+  push:
+    branches: [claude/phone-build-20261231]
+
+permissions:
+  contents: write
+  actions: read
+
+jobs:
+  fetch:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v6
+      - run: |
+          gh run download 52968844772 --name phone-build-encrypted --dir "$RUNNER_TEMP/in"
+          mkdir encrypted
+          split -b 40M "$RUNNER_TEMP/in/phone-build.cms" encrypted/phone-build.cms.
+          sha256sum "$RUNNER_TEMP/in/phone-build.cms"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add encrypted
+          git commit -qm "Temporary: encrypted phone build"
+          git push
+        env:
+          GH_TOKEN: ${{ github.token }}
