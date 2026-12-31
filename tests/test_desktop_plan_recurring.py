@@ -130,6 +130,23 @@ def test_a_logged_average_is_not_a_payment_of_the_subscription(plan, days, price
         assert after == {key: value for key, value in before.items() if key != "bills"}
 
 
+@pytest.mark.parametrize("monthly, yearly, yearly_is_logged", [(2.99, 99.0, False), (50.0, 250.0, True)])
+def test_a_yearly_fee_of_the_same_payee_does_not_hide_the_monthly_payment(
+        plan, monthly, yearly, yearly_is_logged):
+    bill = plan.add(description="Netflix", amount=monthly)
+    for index in range(29):
+        yearly_now = index % 12 == 3
+        amounts = [monthly] if not yearly_now else [yearly] if yearly_is_logged else [monthly, yearly]
+        for amount in amounts:
+            db.add_expense(plan.user_id, {
+                "date": TODAY - timedelta(days=round(30.4 * index)), "category": "Groceries",
+                "description": "Netflix", "amount": amount, "currency": "EUR", "amount_eur": amount,
+                "rec_template_id": bill["id"] if amount == monthly or yearly_is_logged else None})
+    row, = finance_queries.subscriptions(plan.user_id)
+    assert (row["cadence"], row["price"]) == ("monthly", monthly)
+    assert [named["same_price"] for named in row["bills"]] == [True]
+
+
 def test_a_logged_monthly_payment_is_a_payment_of_the_subscription(plan):
     bill = plan.add(description="Netflix", amount=10.0)
     for index in range(1, 7):

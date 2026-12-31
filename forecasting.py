@@ -1208,27 +1208,21 @@ def _own_payments(grp: pd.DataFrame, min_count: int) -> pd.DataFrame:
     """The payments without the monthly averages that the user logged (NJO-172).
 
     A recurring bill of a weekly, quarterly or yearly payment has the average
-    per month, a times the price p, with a = payments a year / 12. Logged from
+    per month: a times the price, with a = payments a year / 12. Logged from
     that bill, it is an expense beside the payments: not a payment, and not a
-    new price. A logged amount is an average when it is nearer to a p than to
-    p (beyond sqrt(a) p), and the other payments have this cadence. p is the
-    median of the payments that were not logged from a bill. When all were, it
-    is the end of their range that is farthest from the averages."""
+    new price. A logged amount x is an average when |x - a p| <= 0.1 a p for
+    the price p of any payment, and when the rest has the cadence of a."""
     if "rec_template_id" not in grp.columns:
         return grp
     amounts = grp["amount_eur"]
-    logged = (grp["rec_template_id"].fillna("") != "") & (amounts > 0)
+    logged = grp["rec_template_id"].fillna("") != ""
     if not logged.any():
         return grp
-    others = amounts[~logged & (amounts > 0)]
     for cadence, count in PAYMENTS_A_YEAR.items():
-        middle = math.sqrt(count / 12)
         if cadence == "monthly":        # its average is the payment
             continue
-        if middle > 1:
-            averages = logged & (amounts > middle * (others.median() if len(others) else amounts[logged].min()))
-        else:
-            averages = logged & (amounts < middle * (others.median() if len(others) else amounts[logged].max()))
+        usual = amounts[amounts > 0].to_numpy() * count / 12
+        averages = logged & amounts.map(lambda x: bool((abs(usual - x) <= 0.1 * usual).any()))
         own = grp[~averages]
         dates = own["date"].dropna().sort_values()
         if averages.any() and len(dates) >= min_count and _cadence(dates)[0] == cadence:
