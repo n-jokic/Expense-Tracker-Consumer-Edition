@@ -33,7 +33,7 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from db import (init_db, complete_pairing, device_by_token, issued_cursors, touch_device_sync,
                 new_sync_cursor, bump_data_revision, get_settings, get_budgets, effective_taxonomy,
-                get_data_revision, get_household_by_member,
+                get_data_revision, get_household_by_member, get_session,
                 get_sync_conflicts, resolve_sync_conflict_atomic)
 from utils import get_rates
 from ai.orchestrator import try_deterministic
@@ -538,6 +538,8 @@ def resolve_conflict(request: Request, conflict_id: Annotated[int, Path(ge=0, le
 
     If-Match is the ``revision`` of the conflict that the user saw. If the
     record changed since then, choice="device" is a 409 and writes nothing.
+    If the device value cannot be written, for example because the record is
+    gone, it is a 422 and the conflict stays open.
     Older phones send none: their last sync decides."""
     init_db()
     dev = _auth(request, authorization)
@@ -547,10 +549,18 @@ def resolve_conflict(request: Request, conflict_id: Annotated[int, Path(ge=0, le
             "message": "choice must be device or server"})
     uid = dev["user_id"]
     try:
-        result = resolve_sync_conflict_atomic(
-            uid, conflict_id, req.choice,
-            check=lambda session, conflict: sync_admin_commands.check_seen(
-                session, uid, conflict, if_match, dev["last_sync_at"]))
+        with get_session() as session:
+            result = resolve_sync_conflict_atomic(
+                uid, conflict_id, req.choice, session=session,
+                check=lambda session, conflict: sync_admin_commands.check_seen(
+                    session, uid, conflict, if_match, dev["last_sync_at"]))
+            if result and result["resolved"] and req.choice == "device":
+                if not result["applied"]:  # rolls back, so the phone's version is not lost
+                    raise ValueError(
+                        "The PC could not write this version, for example because the entry "
+                        "was deleted there, so nothing was saved. Choose the version of the "
+                        "PC to close this conflict")
+                bump_data_revision(uid, session=session)
     except sync_admin_commands.ConflictChanged:
         raise HTTPException(status_code=409, detail={
             "code": "CONFLICT_CHANGED",
