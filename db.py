@@ -755,6 +755,7 @@ class Device(Base):
     paired_over_https = Column(Boolean, default=False)  # else the token was sent in plain text
     created_at   = Column(DateTime, default=_utcnow)
     last_sync_at = Column(DateTime, nullable=True)
+    issued_cursors = Column(Text, nullable=True)  # the last ones, separated by spaces
 
 
 class UserMilestone(Base):
@@ -1218,6 +1219,7 @@ def _migrate(engine):
     _add_missing_columns(engine, "devices", {
         "token_expires_at": "TIMESTAMP",
         "paired_over_https": "BOOLEAN DEFAULT FALSE",
+        "issued_cursors": "TEXT",
     })
     _backfill_soft_delete_nulls(engine)
     _migrate_taxonomy(engine)
@@ -4811,6 +4813,15 @@ def get_devices(user_id):
                  "token_expires_at": d.token_expires_at} for d in rows]
 
 
+def issued_cursors(user_id):
+    """The last cursors that this PC gave to each paired phone of the user."""
+    with get_session() as s:
+        rows = s.query(Device.last_sync_at, Device.issued_cursors).filter(
+            Device.user_id == user_id, Device.token_hash.isnot(None)).all()
+    return ({last for last, _issued in rows if last}  # also from before issued_cursors
+            | {datetime.fromisoformat(c) for _last, issued in rows for c in (issued or "").split()})
+
+
 def device_by_token(token):
     """Resolve a device (and its user) from a raw token. Returns dict or None.
 
@@ -4826,7 +4837,6 @@ def device_by_token(token):
             return None  # token expired — re-pair the device
         return {"id": dev.id, "user_id": dev.user_id, "name": dev.name,
                 "last_sync_at": _naive_utc(dev.last_sync_at),
-                "created_at": _naive_utc(dev.created_at),
                 "paired_over_https": bool(dev.paired_over_https)}
 
 
@@ -4841,12 +4851,21 @@ def new_sync_cursor(device_id):
         return _utcnow().replace(tzinfo=None)
 
 
+CURSORS_KEPT = 200  # for each phone; an edit rarely waits over more than one sync
+
+
 def touch_device_sync(device_id, synced_at=None):
     with get_session() as s:
         dev = s.query(Device).filter(Device.id == device_id).first()
         if dev:
+            issued = (dev.issued_cursors or "").split()
+            last = dev.last_sync_at and _naive_utc(dev.last_sync_at).isoformat()
+            if last and last not in issued:  # from a PC version without issued_cursors
+                issued.append(last)
             dev.last_sync_at = (_naive_utc(synced_at) if synced_at is not None
                                 else _utcnow())
+            dev.issued_cursors = " ".join(
+                [*issued, _naive_utc(dev.last_sync_at).isoformat()][-CURSORS_KEPT:])
             # Sliding window: an actively syncing device stays valid.
             dev.token_expires_at = _utcnow() + timedelta(days=TOKEN_LIFETIME_DAYS)
 
