@@ -213,8 +213,8 @@ Status: **normative** for the phone client and the desktop API.
    itself (the phone app does not).
 
 32. Since NJO-176 the PC answers "Keep mine" with `422 CONFLICT_RESOLVE_INVALID` if it cannot
-   write the phone's version, because the entry is gone or the choice would restore a deleted
-   one. The conflict stays open with the phone's values, the phone shows the reason, and
+   write the phone's version, for example because the entry is gone or the choice would restore
+   a deleted one. The conflict stays open with the phone's values, the phone shows the reason, and
    "Keep PC" closes it. Before, the answer was `200` with `applied: false`, and the phone said
    that the choice was saved.
 

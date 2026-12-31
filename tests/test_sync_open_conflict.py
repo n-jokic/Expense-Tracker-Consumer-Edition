@@ -174,7 +174,7 @@ def test_keep_mine_does_not_say_saved_when_the_entry_is_gone(user, phone, table,
     assert card["server_value"]["is_deleted"] is True
     refused = _choose(phone, card, "device", new_app)
     assert refused.status_code == 422, refused.text
-    assert "no longer has this entry" in refused.json()["error"]["message"]
+    assert "deleted there, so nothing was saved" in refused.json()["error"]["message"]
     assert _card(phone)["device_value"][field] == "phone"  # still there to read
     assert _choose(phone, card, "server", new_app).json() == {
         "resolved": True, "applied": False, "choice": "server"}

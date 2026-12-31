@@ -557,8 +557,9 @@ def resolve_conflict(request: Request, conflict_id: Annotated[int, Path(ge=0, le
             if result and result["resolved"] and req.choice == "device":
                 if not result["applied"]:  # rolls back, so the phone's version is not lost
                     raise ValueError(
-                        "The PC no longer has this entry, or it was deleted there, so nothing "
-                        "was saved. Choose the version of the PC to close this conflict")
+                        "The PC could not write this version, for example because the entry "
+                        "was deleted there, so nothing was saved. Choose the version of the "
+                        "PC to close this conflict")
                 bump_data_revision(uid, session=session)
     except sync_admin_commands.ConflictChanged:
         raise HTTPException(status_code=409, detail={

@@ -698,7 +698,7 @@
     },
     "/api/v2/conflicts/{conflict_id}/resolve": {
       "post": {
-        "description": "Resolve one conflict. choice=\"device\" writes the device value into\nthe server record first; choice=\"server\" keeps the PC version. Both\nmark the conflict resolved. Cross-user ids resolve to 404.\n\nIf-Match is the ``revision`` of the conflict that the user saw. If the\nrecord changed since then, choice=\"device\" is a 409 and writes nothing.\nOlder phones send none: their last sync decides.",
+        "description": "Resolve one conflict. choice=\"device\" writes the device value into\nthe server record first; choice=\"server\" keeps the PC version. Both\nmark the conflict resolved. Cross-user ids resolve to 404.\n\nIf-Match is the ``revision`` of the conflict that the user saw. If the\nrecord changed since then, choice=\"device\" is a 409 and writes nothing.\nIf the device value cannot be written, for example because the record is\ngone, it is a 422 and the conflict stays open.\nOlder phones send none: their last sync decides.",
         "operationId": "resolve_conflict_api_v2_conflicts__conflict_id__resolve_post",
         "parameters": [
           {
