@@ -51,15 +51,6 @@ def _strip_suffix_words(s: str) -> str:
     return _SUFFIX_TOKENS.sub(" ", s).strip()
 
 
-def _seeded_aliases(known_canonicals: list[str] | None = None) -> dict[str, str]:
-    """Combine built-in aliases with casefolded known_canonicals."""
-    out = dict(_ALIAS_NORM_TO_CANONICAL)
-    if known_canonicals:
-        for c in known_canonicals:
-            out.setdefault(c.casefold(), c)
-    return out
-
-
 def normalize_merchant(raw: str) -> str:
     """Deterministic cleaning: unicode normalize, casefold, strip IDs/prefixes/punct.
 
