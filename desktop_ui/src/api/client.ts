@@ -293,7 +293,8 @@ export type RecurringInput = {
 };
 export type RecurringTemplate = RecurringInput & {
   id: string; amount_eur: number; due_date: string | null; sort_order: number;
-  state: 'due' | 'overdue' | 'logged' | 'upcoming' | 'inactive';
+  // 'average': the average per month of a weekly, quarterly or yearly payment (NJO-178).
+  state: 'due' | 'overdue' | 'logged' | 'average' | 'upcoming' | 'inactive';
   revision: string;
 };
 export type RecurringResponse = {

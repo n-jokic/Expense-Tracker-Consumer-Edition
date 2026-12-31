@@ -6,7 +6,7 @@ import pytest
 
 import db
 from plan_client import PlanClient, code, new_user, signed_in
-from services import finance_queries
+from services import alert_emails, finance_queries
 
 URL = "/api/web/v1/plan/recurring"
 TODAY = date.today()
@@ -172,6 +172,38 @@ def test_a_logged_monthly_payment_is_a_payment_of_the_subscription(plan):
     plan.send("POST", f"/{bill['id']}/log", {"amount": 13.0, "date": TODAY.isoformat()}, rev=bill["revision"])
     row, = finance_queries.subscriptions(plan.user_id)
     assert (row["months_seen"], row["price"], row["last_date"]) == (7, 13.0, TODAY)
+
+
+@pytest.mark.parametrize("sentence", [      # as InsightsPage.tsx writes it
+    "Average of 10.00 EUR each week.", "Average of 1300.50 RSD every 3 months.", "Average of 120.00 EUR each year."])
+def test_a_bill_with_an_average_does_not_ask_to_be_logged(plan, sentence):
+    plan.add(description="Gym", amount=30.0, due_day=TODAY.day, notes="Average gym each year.")
+    bill = plan.add(description="Netflix", amount=10.0, due_day=TODAY.day)
+    db.add_expense(plan.user_id, {                       # the payment itself
+        "date": TODAY, "category": "Groceries", "description": "Netflix",
+        "amount": 120.0, "currency": "EUR", "amount_eur": 120.0})
+    assert bill["state"] == "due"
+
+    def home():
+        body = plan.client.get("/api/web/v1/home/overview").json()
+        month = body["month_plan"]
+        return month["reserve_eur"], month["unpaid_bills"], [due["name"] for due in body["upcoming_bills"]]
+
+    def emails():
+        settings = {**db.get_settings(plan.user_id), "bill_reminder_days": 0}
+        return [mail.subject for mail in alert_emails.due_emails(plan.user_id, settings, TODAY)]
+
+    assert home() == (40.0, 2, ["Gym", "Netflix"])
+    assert emails() == ["Bill Reminder: Gym", "Bill Reminder: Netflix"]
+    changed = plan.send("PATCH", f"/{bill['id']}", _body(
+        bill, notes=f"Detected from your spending. {sentence}"), rev=bill["revision"])
+    assert changed.status_code == 200, changed.text
+    assert (plan.item("Netflix")["state"], plan.item("Gym")["state"]) == ("average", "due")
+    assert home() == (30.0, 1, ["Gym"])
+    assert emails() == ["Bill Reminder: Gym"]
+    # It still counts in the monthly total and in the fixed costs.
+    assert finance_queries.get_recurring_monthly_total(plan.user_id) == 40.0
+    assert plan.client.get("/api/web/v1/home/overview").json()["bill_count"] == 2
 
 
 def test_insights_name_the_bills_of_a_subscription(plan):
