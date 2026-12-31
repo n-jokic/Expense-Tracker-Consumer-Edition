@@ -57,37 +57,81 @@ jobs:
             unzip -l $v.apk | grep -E 'index.android.bundle|lib/' || true
           done 2>&1 | tee checks.txt
       - name: Try the app in an emulator
-        timeout-minutes: 30
+        timeout-minutes: 20
         continue-on-error: true
         run: |
+          set +e
           export PATH=$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$ANDROID_HOME/cmdline-tools/latest/bin:$PATH
+          export ANDROID_AVD_HOME=$HOME/avd; mkdir -p $ANDROID_AVD_HOME
           cd $RUNNER_TEMP/out
           sudo chmod 666 /dev/kvm
-          sdkmanager "platform-tools" "emulator" "system-images;android-34;google_apis;x86_64" < /dev/null | tail -3
-          echo no | avdmanager create avd -n t -k "system-images;android-34;google_apis;x86_64" -d pixel_6
-          emulator -avd t -no-window -no-audio -no-boot-anim -gpu swiftshader_indirect -memory 4096 > emu.txt 2>&1 &
-          adb wait-for-device
-          for i in $(seq 120); do [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && break; sleep 3; done
-          adb shell getprop ro.product.cpu.abilist | tee abi.txt
-          adb root; sleep 5; adb wait-for-device
-          show() {
-            adb shell am force-stop $PKG; adb logcat -c
-            adb shell monkey -p $PKG -c android.intent.category.LAUNCHER 1 > /dev/null; sleep 40
-            echo "== $1 pid: $(adb shell pidof $PKG)"
-            adb shell dumpsys package $PKG | grep -E 'versionCode|versionName|firstInstallTime|lastUpdateTime'
-            adb shell "cd /data/data/$PKG && find . -type f | grep -vE 'cache' | xargs ls -li"
-            adb exec-out screencap -p > $1.png
-            adb shell uiautomator dump /sdcard/u.xml > /dev/null; adb pull /sdcard/u.xml $1.xml > /dev/null
-            adb logcat -d > $1.log
-            grep -E 'FATAL|ReactNativeJS' $1.log | head -20 || true
-          }
-          {
-            adb install old.apk; show 1-old
-            adb install -r new.apk; show 2-over-old
-            adb uninstall $PKG
-            adb install new.apk; show 3-new-alone
-          } 2>&1 | tee emulator.txt
-          adb emu kill || true
+          sdkmanager "platform-tools" "emulator" "system-images;android-34;google_apis;x86_64" < /dev/null > sdk.txt 2>&1
+          echo no | avdmanager create avd -n t -k "system-images;android-34;google_apis;x86_64" -d pixel_6 > avd.txt 2>&1
+          emulator -avd t -no-window -no-audio -no-boot-anim -no-snapshot -gpu swiftshader_indirect -memory 4096 > emu.txt 2>&1 &
+          timeout 180 adb wait-for-device || { echo "NO DEVICE"; tail -5 avd.txt; tail -20 emu.txt; exit 1; }
+          for i in $(seq 80); do [ "$(adb shell getprop sys.boot_completed | tr -d '\r')" = 1 ] && break; sleep 3; done
+          echo "abis: $(adb shell getprop ro.product.cpu.abilist)"
+          cat > ../try.py <<'PY'
+          import re, subprocess, sys, time
+          import xml.etree.ElementTree as ET
+          PKG = "com.anonymous.expensetrackermobile"
+          def adb(*a):
+              r = subprocess.run(["adb", *a], capture_output=True, timeout=180)
+              return (r.stdout + r.stderr).decode(errors="replace")
+          def nodes():
+              for _ in range(5):
+                  adb("shell", "uiautomator", "dump", "/sdcard/u.xml")
+                  x = adb("exec-out", "cat", "/sdcard/u.xml")
+                  try:
+                      return [n.attrib for n in ET.fromstring(x[x.index("<?xml"):]).iter("node")]
+                  except (ValueError, ET.ParseError):
+                      time.sleep(3)
+              return []
+          def words(ns):
+              return " | ".join(dict.fromkeys(t for n in ns for t in (n["text"], n["content-desc"]) if t))[:900]
+          def tap(want, seconds=60):
+              end = time.time() + seconds
+              while time.time() < end:
+                  for n in nodes():
+                      if re.fullmatch(want, n["text"]) or re.fullmatch(want, n["content-desc"]):
+                          x1, y1, x2, y2 = map(int, re.findall(r"\d+", n["bounds"]))
+                          adb("shell", "input", "tap", str((x1 + x2) // 2), str((y1 + y2) // 2)); time.sleep(3)
+                          return True
+                  time.sleep(2)
+              print("NOT FOUND:", want, "| screen:", words(nodes()))
+              return False
+          def write(want, value):
+              tap(want); adb("shell", "input", "text", value); time.sleep(1)
+              if "mInputShown=true" in adb("shell", "dumpsys", "input_method"):
+                  adb("shell", "input", "keyevent", "4"); time.sleep(2)
+          def launch(name):
+              adb("shell", "am", "force-stop", PKG); adb("logcat", "-c")
+              adb("shell", "monkey", "-p", PKG, "-c", "android.intent.category.LAUNCHER", "1"); time.sleep(35)
+              shot(name)
+          def shot(name):
+              open(name + ".png", "wb").write(subprocess.run(["adb", "exec-out", "screencap", "-p"], capture_output=True).stdout)
+              log = adb("logcat", "-d"); open(name + ".log", "w").write(log)
+              print("==", name, "| pid", adb("shell", "pidof", PKG).strip(), "| crashes", log.count("FATAL EXCEPTION"))
+              print("screen:", words(nodes())); sys.stdout.flush()
+          def info():
+              print("\n".join(l.strip() for l in adb("shell", "dumpsys", "package", PKG).splitlines() if re.search("versionName|InstallTime|lastUpdate|primaryCpuAbi", l)))
+          print("install old:", adb("install", "old.apk").strip()); info()
+          launch("1-old-start")
+          write("Your name", "Tester"); tap("Create local profile"); time.sleep(4); shot("2-old-home")
+          tap("Add an entry"); write("Amount in euros", "12.34"); write("Expense category|Category", "Food")
+          shot("3-old-form")
+          tap("Log expense|Add expense|Log", 20); time.sleep(4); shot("4-old-saved")
+          launch("5-old-again")
+          print("install new over old:", adb("install", "-r", "new.apk").strip()); info()
+          launch("6-new-over-old")
+          tap("Activity.*", 20); shot("7-new-activity")
+          print("uninstall:", adb("uninstall", PKG).strip())
+          print("install new alone:", adb("install", "new.apk").strip())
+          launch("8-new-alone")
+          PY
+          python3 ../try.py 2>&1 | tee emulator.txt
+          adb emu kill
+          true
       - name: Encrypt
         if: always()
         run: |
