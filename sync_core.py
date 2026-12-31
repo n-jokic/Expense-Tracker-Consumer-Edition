@@ -1149,8 +1149,11 @@ def _apply_update(user_id, table, record_id, clean, since, extra=None, had_curso
         # gets both times one after the other.
         created = _norm_dt(getattr(obj, "created_at", None)) or datetime.min
         after_creation = created + timedelta(seconds=1)
-        if not had_cursor:
+        if not had_cursor and since != server_updated:  # equal: the edit of this phone (base)
             since = min(since or after_creation, after_creation)
+            # The entry was created on another PC whose clock is ahead (NJO-171).
+            if server_updated is not None and server_updated < created - timedelta(seconds=1):
+                since = datetime.min
         changed_on_server = server_updated is not None and server_updated > since
         if changed_on_server and fields_differ(server_record, {**clean, **extra}):
             return conflict()
@@ -1181,7 +1184,8 @@ def _apply_update(user_id, table, record_id, clean, since, extra=None, had_curso
             # its own new row, or the one of the base that it already has (None). An edit
             # without a new value does not change updated_at.
             s.flush()
-            base = (max(_norm_dt(obj.updated_at), since) if not changed_on_server
+            base = (max(_norm_dt(obj.updated_at), since if had_cursor else datetime.min)
+                    if not changed_on_server
                     else after_creation if created > since else None)
             result["base"] = base and base.isoformat()
         if (table == "expenses" and money_before != (obj.amount, obj.currency, obj.date)
