@@ -124,7 +124,8 @@ Status: **normative** for the phone client and the desktop API.
    another part of the PC app wrote, any change of such an income entry, and the deletion
    of both. The change is recorded as a conflict and leaves the queue, and the same
    response sends the row again, because the phone already shows its own version. Only
-   the version of the PC can be kept. The phone stores the owner (`managed_by`), makes
+   the version of the PC can be kept. Since NJO-158 the refusal does not change `updated_at`,
+   so a waiting edit on another phone gives no conflict. The phone stores the owner (`managed_by`), makes
    these fields read-only, and asks for everything once after the update, as in 13.
 23. Since NJO-123 the response that reports a conflict also holds the PC's row of that
    entry when the row did not change after `since`. A row that changes again during the

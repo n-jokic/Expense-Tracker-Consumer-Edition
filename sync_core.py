@@ -1129,9 +1129,7 @@ def _apply_update(user_id, table, record_id, clean, since, extra=None, had_curso
         try:
             check_managed_entry(s, table, obj, clean)
         except ManagedEntryError:
-            # The device already shows its own version: send the row again.
-            obj.updated_at = _utcnow()
-            return refused
+            return refused  # the device gets the row again, like every conflict
         if table == "dashboards":
             try:
                 _normalize_dashboard_fields(s, user_id, clean, existing=obj)
