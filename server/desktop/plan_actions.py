@@ -79,7 +79,7 @@ class RecurringTemplate(BaseModel):
     start_month: str | None
     notes: str
     active: bool
-    state: str  # due | overdue | logged | upcoming | inactive
+    state: str  # due | overdue | logged | average | upcoming | inactive
     sort_order: int
     revision: str
 

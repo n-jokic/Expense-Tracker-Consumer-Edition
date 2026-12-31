@@ -2,11 +2,12 @@ import { useEffect, useState, type FormEvent } from 'react';
 import type { ApiClient, Bootstrap, RecurringResponse, RecurringTemplate } from '../api/client';
 import { CategoryRows, type CategoryLayout } from './CategoryRows';
 import { EmptyState, ErrorState } from '../components/States';
-import { todayIso, usePlanActions, withCurrent } from './planActions';
+import { AVERAGE_NOTE, todayIso, usePlanActions, withCurrent } from './planActions';
 import { fromRecord } from './money';
 
 const STATE_LABELS: Record<RecurringTemplate['state'], string> = {
   due: 'Due', overdue: 'Overdue', logged: 'Logged this month',
+  average: 'Monthly average, nothing to log',
   upcoming: 'Not started', inactive: 'Removed',
 };
 
@@ -176,7 +177,14 @@ export function RecurringSection({ client, csrfToken, bootstrap, onChanged }: {
           </div>
           <label htmlFor="recurring-notes">Notes</label>
           <input id="recurring-notes" value={form.notes} maxLength={500}
+                 aria-describedby={AVERAGE_NOTE.test(form.notes) ? 'recurring-average' : undefined}
                  onChange={(event) => setForm({ ...form, notes: event.target.value })} />
+          {AVERAGE_NOTE.test(form.notes) && (
+            <p className="muted" id="recurring-average">
+              The sentence “Average of …” marks the amount as an average, so there is nothing to log.
+              Remove it for a normal monthly bill.
+            </p>
+          )}
           {editing && (
             <label>
               <input type="checkbox" checked={form.active}
@@ -227,7 +235,7 @@ export function RecurringSection({ client, csrfToken, bootstrap, onChanged }: {
                     {item.subcategory && <><br /><small className="muted">{item.subcategory}</small></>}
                   </td>
                   <td>{fromRecord(item.amount_eur, item.amount, item.currency)}</td>
-                  <td>{item.state === 'upcoming' ? `from ${item.start_month}` : item.due_date ?? '—'}</td>
+                  <td>{item.state === 'upcoming' ? `from ${item.start_month}` : item.state === 'average' ? '—' : item.due_date ?? '—'}</td>
                   <td>{STATE_LABELS[item.state]}</td>
                   <td>
                     <div className="activity-actions">
