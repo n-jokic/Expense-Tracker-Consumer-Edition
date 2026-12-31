@@ -129,7 +129,7 @@ def build_document() -> dict:
         sync("PC deletion reaches phone A", "A")
     db.delete_user_account(uid)
     for conflict in conflicts:
-        conflict["id"] = "<id>"
+        conflict.update(id="<id>", revision="<revision>")
     return {"meta": {"source": "api.py /api/v2/sync + /api/v2/conflicts"},
             "conflicts": scrub(conflicts), "steps": steps}
 

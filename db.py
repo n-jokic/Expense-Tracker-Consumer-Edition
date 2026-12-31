@@ -5129,7 +5129,7 @@ def _apply_record_fields_in_session(session, user_id, table_name, record_id,
     return True
 
 
-def resolve_sync_conflict_atomic(user_id, conflict_id, choice, session=None):
+def resolve_sync_conflict_atomic(user_id, conflict_id, choice, session=None, check=None):
     """Claim and resolve one conflict, including an optional device write.
 
     The unresolved conditional update is the claim. No record write occurs
@@ -5137,6 +5137,8 @@ def resolve_sync_conflict_atomic(user_id, conflict_id, choice, session=None):
     Returns None for an unknown/cross-user conflict and a ``resolved=False``
     result when another caller already claimed it. A caller that passes
     ``session`` owns the transaction and the data-revision bump.
+    ``check(session, conflict)`` can refuse the device write by raising: nobody
+    can change the record between it and the write.
     """
     with (nullcontext(session) if session is not None else get_session()) as s:
         claimed = (s.query(SyncConflict)
@@ -5163,9 +5165,13 @@ def resolve_sync_conflict_atomic(user_id, conflict_id, choice, session=None):
 
         applied = False
         if choice == "device":
+            if check is not None:
+                check(s, existing)
             device_value = existing.device_value or {}
             if isinstance(device_value, dict) and device_value and existing.record_id:
                 import sync_core
+                device_value = sync_core.with_currency(
+                    existing.table_name, device_value, existing.server_value or {})
                 try:
                     rates = sync_core._get_user_rates(user_id)
                 except Exception:
