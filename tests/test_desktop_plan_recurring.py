@@ -130,6 +130,21 @@ def test_a_logged_average_is_not_a_payment_of_the_subscription(plan, days, price
         assert after == {key: value for key, value in before.items() if key != "bills"}
 
 
+@pytest.mark.parametrize("amount, logged", [(12.5, True), (10.0, False)])
+def test_only_a_logged_amount_near_the_average_is_left_out(plan, amount, logged):
+    bill = plan.add(description="Netflix", amount=10.0)          # the average of 30.00 each quarter
+    for index in range(1, 6):
+        db.add_expense(plan.user_id, {
+            "date": TODAY - timedelta(days=91 * index), "category": "Groceries", "description": "Netflix",
+            "amount": 30.0, "currency": "EUR", "amount_eur": 30.0,
+            "rec_template_id": bill["id"] if index == 5 else None})
+    db.add_expense(plan.user_id, {
+        "date": TODAY, "category": "Groceries", "description": "Netflix", "amount": amount,
+        "currency": "EUR", "amount_eur": amount, "rec_template_id": bill["id"] if logged else None})
+    row, = finance_queries.subscriptions(plan.user_id)
+    assert (row["months_seen"], row["price"], row["last_date"]) == (6, amount, TODAY)
+
+
 @pytest.mark.parametrize("monthly, yearly, yearly_is_logged", [(2.99, 99.0, False), (50.0, 250.0, True)])
 def test_a_yearly_fee_of_the_same_payee_does_not_hide_the_monthly_payment(
         plan, monthly, yearly, yearly_is_logged):
@@ -150,7 +165,7 @@ def test_a_yearly_fee_of_the_same_payee_does_not_hide_the_monthly_payment(
 def test_a_logged_monthly_payment_is_a_payment_of_the_subscription(plan):
     bill = plan.add(description="Netflix", amount=10.0)
     for index in range(1, 7):
-        amount, template = (10.0, None) if index < 5 else (5.0, bill["id"])
+        amount, template = (10.0, None) if index < 5 else (3.33, bill["id"])     # 1/3, but the rest is monthly
         db.add_expense(plan.user_id, {
             "date": TODAY - timedelta(days=30 * index), "category": "Groceries", "description": "Netflix",
             "amount": amount, "currency": "EUR", "amount_eur": amount, "rec_template_id": template})
