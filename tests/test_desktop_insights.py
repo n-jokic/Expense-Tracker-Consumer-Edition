@@ -709,7 +709,7 @@ _DEPTH_KEYS = {"cycle_start", "cycle_end", "cycle_anchored", "days_in_period",
 
 _SUB_KEYS = {"description", "category", "amount_eur", "months_seen",
              "avg_gap_days", "cadence", "amount_change_pct",
-             "price_change_narrative", "last_date"}
+             "price_change_narrative", "last_date", "price", "price_currency"}
 
 
 def test_insights_forecast_depth_mirrors_the_salary_cycle_engine(users):
@@ -856,7 +856,9 @@ def test_insights_subscriptions_detected_with_cadence_and_amount_stats(users):
     assert subs[0] == {
         "description": "Spotify Premium",
         "category": "Fun",
-        "amount_eur": 10.0,                       # median of 10,10,10,20
+        "amount_eur": 20.0,                       # the price now (NJO-166)
+        "price": 20.0,
+        "price_currency": "EUR",
         "months_seen": 4,
         "avg_gap_days": 30.0,                     # (31 + 28 + 31) / 3
         "cadence": "monthly",
@@ -864,6 +866,29 @@ def test_insights_subscriptions_detected_with_cadence_and_amount_stats(users):
         "price_change_narrative":
             "Spotify Premium appears to have increased from €10.00 to €20.00 on 2026-04-05.",
         "last_date": "2026-04-05",
+    }
+
+
+def test_insights_subscriptions_give_the_price_now_in_its_currency(users):
+    """"Add" makes a recurring bill of `price` in `price_currency`."""
+    user_id = users[0]
+    for index in range(6):
+        for name, amount, currency, rate in (
+                ("Netflix", 10.0 if index < 5 else 13.0, "EUR", 1.0),
+                ("Github", 10.0 if index < 5 else 12.0, "USD", 0.8 + index / 50),
+                ("Power company", (52.0, 48.0, 61.0, 55.0, 47.0, 66.0)[index], "EUR", 1.0)):
+            db.add_expense(user_id, {
+                "date": date(2026, 1 + index, 5), "category": "Fun", "description": name,
+                "amount": amount, "currency": currency, "amount_eur": round(amount * rate, 2)})
+
+    with _client(user_id) as client:
+        body = client.get(_INSIGHTS, params={"period": "2026-06"}).json()
+
+    assert {row["description"]: (row["price"], row["price_currency"], row["amount_eur"])
+            for row in body["subscriptions"]} == {
+        "Netflix": (13.0, "EUR", 13.0),
+        "Github": (12.0, "USD", 10.8),            # at the rate of the last payment
+        "Power company": (53.5, "EUR", 53.5),     # it varies: the median
     }
 
 
