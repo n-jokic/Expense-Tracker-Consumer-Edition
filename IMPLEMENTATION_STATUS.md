@@ -639,6 +639,10 @@ month (52, 4 or 1 payments a year / 12), because a bill counts every month. The 
 that amount before the user adds the bill. A bill with the full price of such a payment is
 not changed by the app; the list offers to update it. An average that the user logs from the
 bill is not a payment of the subscription (`forecasting._own_payments`).
+Since NJO-178 the notes of such a bill have the sentence "Average of 120.00 EUR each year."
+By this sentence (`domain/periods.AVERAGE_NOTE`) Plan shows the bill as "Monthly average,
+nothing to log", and Home and the bill emails leave it out of what is still to pay. It still
+counts in the monthly total. Without the sentence it is a normal bill. The phone shows it as due.
 
 ### NJO-14: action coverage of the savings page
 

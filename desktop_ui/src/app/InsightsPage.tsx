@@ -28,6 +28,15 @@ function monthlyText(item: Subscription): string {
   return fromRecord(item.monthly_eur, item.monthly_price, item.price_currency) + (EVERY[item.cadence] ? ' a month' : '');
 }
 
+/** The notes of a bill, with one sentence when its amount is an average. By this
+ * sentence Plan, Home and the emails know that there is nothing to log for the
+ * bill (NJO-178, domain/periods.AVERAGE_NOTE). */
+function billNotes(notes: string, item: Subscription): string {
+  const own = notes.replace(/ ?Average of \d+\.\d\d [A-Z]{3} (each week|every 3 months|each year)\./, '');
+  const every = EVERY[item.cadence];
+  return every ? `${own} Average of ${item.price.toFixed(2)} ${item.price_currency} ${every}.`.trim() : own;
+}
+
 // "/insights#forecast" opens the section with the heading id "forecast-heading".
 // "Spending pace" is always first. "In short" is not always on the page.
 const SECTIONS = [
@@ -44,7 +53,8 @@ export function InsightsPage({ client, live, csrfToken }: { client: ApiClient; l
   // A failed reload keeps the list that is shown.
   const bills = usePlanActions('insights-subscription', () => client.insights().then(setInsights, () => {}));
 
-  // Changes only the price of the bill, and only when it is still as shown.
+  // Changes only the price of the bill and the sentence on an average in its
+  // notes, and only when it is still as shown.
   async function updateBill(item: Subscription, bill: Subscription['bills'][number], key: string) {
     const { items } = await client.recurring();
     const now = items.find((template) => template.id === bill.id && template.active);
@@ -55,7 +65,7 @@ export function InsightsPage({ client, live, csrfToken }: { client: ApiClient; l
     return client.updateRecurring(now.id, {
       description: now.description, category: now.category, subcategory: now.subcategory,
       amount: item.monthly_price, currency: item.price_currency, due_day: now.due_day,
-      start_month: now.start_month, notes: now.notes, active: true,
+      start_month: now.start_month, notes: billNotes(now.notes, item), active: true,
     }, csrfToken!, now.revision, key);
   }
 
@@ -143,7 +153,7 @@ export function InsightsPage({ client, live, csrfToken }: { client: ApiClient; l
                   onClick={() => void bills.run(item.description, (key) => client.createRecurring({
                     description: item.description, category: item.category, subcategory: '', amount: item.monthly_price,
                     currency: item.price_currency, due_day: null, start_month: null, active: true,
-                    notes: 'Detected from your spending' + (EVERY[item.cadence] ? `. Average of ${item.price.toFixed(2)} ${item.price_currency} ${EVERY[item.cadence]}.` : ''),
+                    notes: billNotes(EVERY[item.cadence] ? 'Detected from your spending.' : 'Detected from your spending', item),
                   }, csrfToken!, key))}>{item.bills.length > 0 ? 'Add another' : 'Add'}</button>
               </>}
             </p>

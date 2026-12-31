@@ -7,6 +7,7 @@ import { fromRecord } from './money';
 
 const STATE_LABELS: Record<RecurringTemplate['state'], string> = {
   due: 'Due', overdue: 'Overdue', logged: 'Logged this month',
+  average: 'Monthly average, nothing to log',
   upcoming: 'Not started', inactive: 'Removed',
 };
 
@@ -227,7 +228,7 @@ export function RecurringSection({ client, csrfToken, bootstrap, onChanged }: {
                     {item.subcategory && <><br /><small className="muted">{item.subcategory}</small></>}
                   </td>
                   <td>{fromRecord(item.amount_eur, item.amount, item.currency)}</td>
-                  <td>{item.state === 'upcoming' ? `from ${item.start_month}` : item.due_date ?? '—'}</td>
+                  <td>{item.state === 'upcoming' ? `from ${item.start_month}` : item.state === 'average' ? '—' : item.due_date ?? '—'}</td>
                   <td>{STATE_LABELS[item.state]}</td>
                   <td>
                     <div className="activity-actions">

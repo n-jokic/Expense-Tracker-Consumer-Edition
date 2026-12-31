@@ -274,19 +274,25 @@ describe('InsightsPage', () => {
     }), 'csrf', expect.any(String));
   });
 
-  it('updates a bill that has the yearly price to the average per month', async () => {
+  it.each([
+    ['annual', 'mine', 'mine Average of 120.00 EUR each year.'],
+    ['annual', '', 'Average of 120.00 EUR each year.'],
+    ['annual', 'mine Average of 100.00 EUR each year. more', 'mine more Average of 120.00 EUR each year.'],
+    ['monthly', 'mine Average of 40.00 EUR every 3 months.', 'mine'],
+    ['monthly', ' mine ', ' mine '],
+  ])('updates a bill of a payment that is %s with the notes "%s"', async (cadence, notes, expected) => {
     const [spotify] = data.subscriptions;
     const bill = { id: 'b1', description: 'Domain', category: 'Fun', due_day: null, start_month: null, amount: 120, currency: 'EUR', amount_eur: 120, same_price: false };
     const updateRecurring = vi.fn().mockResolvedValue({ message: 'Template updated.' });
     const client = {
       ...rest, updateRecurring, insights: vi.fn().mockResolvedValue({ ...data, subscriptions: [
-        { ...spotify, cadence: 'annual', amount_eur: 120, price: 120, price_currency: 'EUR', monthly_price: 10, monthly_eur: 10, bills: [bill] }] }),
-      recurring: () => Promise.resolve({ items: [{ ...bill, subcategory: '', notes: 'mine', active: true, revision: 'r1' }] }),
+        { ...spotify, cadence, amount_eur: 120, price: 120, price_currency: 'EUR', monthly_price: 10, monthly_eur: 10, bills: [bill] }] }),
+      recurring: () => Promise.resolve({ items: [{ ...bill, subcategory: '', notes, active: true, revision: 'r1' }] }),
     } as unknown as ApiClient;
     render(<InsightsPage client={client} live csrfToken="csrf" />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Update bill Domain, €120.00, Fun to €10.00 a month' }));
+    fireEvent.click(await screen.findByRole('button', { name: /^Update bill Domain, €120.00, Fun to €10.00/ }));
     expect(await screen.findByText('Template updated.')).toBeInTheDocument();
-    expect(updateRecurring).toHaveBeenCalledExactlyOnceWith('b1', expect.objectContaining({ amount: 10, currency: 'EUR', notes: 'mine' }), 'csrf', 'r1', expect.any(String));
+    expect(updateRecurring).toHaveBeenCalledExactlyOnceWith('b1', expect.objectContaining({ amount: 10, currency: 'EUR', notes: expected }), 'csrf', 'r1', expect.any(String));
   });
 
   it.each([{ amount: 11 }, { description: 'Gym' }, { due_day: 20 }])('does not update a bill that has %o now', async (change) => {

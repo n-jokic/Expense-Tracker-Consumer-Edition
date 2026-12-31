@@ -11,7 +11,8 @@ import pandas as pd
 import db
 import llm
 from domain.periods import (Period, due_date_for, filter_started_templates,
-                            quarter_period, unlogged_templates, year_period)
+                            quarter_period, unlogged_templates,
+                            without_averages, year_period)
 from finance import without_term_transfers
 from forecasting import (MIN_HISTORY_MONTHS, MIN_LABELLED_FOR_TRAINING,
                          MIN_ROWS_FOR_ANOMALIES)
@@ -194,7 +195,9 @@ def overview(user_id: int, period: Period, today: date | None = None) -> dict:
     debt = finance.get_debt_summary(user_id)
     money = finance.unallocated_breakdown(user_id)
     month = finance.get_expense_summary(user_id)
-    unpaid = unlogged_templates(recurring, all_expenses, today) if not recurring.empty else []
+    # A bill with an average has nothing to pay or to log (NJO-178).
+    to_pay = without_averages(recurring)
+    unpaid = unlogged_templates(to_pay, all_expenses, today) if not to_pay.empty else []
     return {
         "period": {"start": period.start, "end_exclusive": period.end_exclusive},
         "previous_income_eur": _total(finance._period_frame(all_income, before), "actual_eur"),
@@ -205,7 +208,7 @@ def overview(user_id: int, period: Period, today: date | None = None) -> dict:
         "fixed_costs_eur": fixed, "bill_count": bill_count,
         "debt_eur": debt["total_debt_eur"], "debt_free_date": debt["debt_free_date"],
         "net_worth_eur": finance.get_net_worth(user_id)["net_worth_eur"],
-        "upcoming_bills": upcoming_bills(recurring, all_expenses, today),
+        "upcoming_bills": upcoming_bills(to_pay, all_expenses, today),
         "allocation": {
             "unallocated_eur": money["unallocated_eur"],
             "received_eur": round(money["inflows_eur"] + money["financing_inflows_eur"], 2),
