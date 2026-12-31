@@ -99,6 +99,14 @@ describe('PortfolioSection', () => {
     expect(onChanged).toHaveBeenCalled();
   });
 
+  it('says which exchange rate a sale uses', async () => {
+    await open({ holdings: [apple, { ...apple, id: 'h3', symbol: 'GIFT', cost_eur: 0, basis_rate: 1.08 }] });
+    click('Sell AAPL');
+    expect(screen.getByText(/Proceeds before tax/)).toHaveTextContent('This uses the average exchange rate of your buys.');
+    click('Sell GIFT');
+    expect(screen.getByText(/Proceeds before tax/)).toHaveTextContent('This uses the latest exchange rate.');
+  });
+
   it('sells with the holding revision and shows the proceeds in EUR', async () => {
     const { client } = await open();
     click('Sell AAPL');
