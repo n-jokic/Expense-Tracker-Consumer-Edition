@@ -1015,6 +1015,7 @@ def init_db(force_migrate: bool = False):
     Base.metadata.create_all(engine)
     if force_migrate or not _MIGRATED:
         _migrate(engine)
+        forget_future_cursors()
         _MIGRATED = True
 
 
@@ -4825,6 +4826,24 @@ def issued_cursors(user_id):
             Device.user_id == user_id, Device.token_hash.isnot(None)).all()
     return ({last for last, _issued in rows if last}  # also from before issued_cursors
             | {datetime.fromisoformat(c) for _last, issued in rows for c in (issued or "").split()})
+
+
+def forget_future_cursors():
+    """Drop the sync cursors that are later than the time of this PC.
+
+    A clock that ran ahead gave them: on the PC that the data comes from, or here before
+    it was corrected. A change that this PC makes now gets an earlier time, so such a
+    cursor would hide it (NJO-177). The phone then gets every row again."""
+    with get_session() as s:
+        devices = s.query(Device).filter(Device.last_sync_at.isnot(None)).all()
+        now = _utcnow().replace(tzinfo=None)  # after the read, so later than our own cursors
+        for dev in devices:
+            issued = (dev.issued_cursors or "").split()
+            kept = [c for c in issued if datetime.fromisoformat(c) <= now]
+            if len(kept) < len(issued):
+                dev.issued_cursors = " ".join(kept)
+            if _naive_utc(dev.last_sync_at) > now:
+                dev.last_sync_at = max(map(datetime.fromisoformat, kept), default=None)
 
 
 def device_by_token(token):
