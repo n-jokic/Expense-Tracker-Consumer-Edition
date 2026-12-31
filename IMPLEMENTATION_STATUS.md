@@ -698,7 +698,7 @@ If-Match.
 
 | Legacy action (`app_pages/portfolio.py`) | Desktop |
 |---|---|
-| Record a buy with the total paid | yes |
+| Record a buy with the total paid | yes. Since NJO-183 with the exchange rate of its day |
 | Sell units, oldest first, with withheld tax | yes. Two equal sales on one day both count; legacy ignores the second. Both apps ask before a sale at a price more than 10 % away from the last quote (NJO-43). Since NJO-183 the exchange rate of the sale day converts the proceeds; before, the average rate of the buys did |
 | Remove a holding | yes, after a confirmation |
 | Import a generic or IBKR file: preview, template, all or nothing | yes. The template download in the packaged app is not checked yet |
