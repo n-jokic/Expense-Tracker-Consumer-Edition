@@ -884,8 +884,8 @@ def subscriptions(user_id: int, limit: int = 6) -> list[dict]:
 
     Serializes forecasting.detect_subscriptions (cadence-aware M6 detection):
     the fields the legacy watch renders (description, months_seen,
-    avg_gap_days, median amount, price-change narrative) plus category,
-    cadence and the amount-change stat. The legacy "Add"-to-recurring ACTION
+    avg_gap_days, amount, price-change narrative) plus category, cadence, the
+    amount-change stat and the price now in the currency of the payments. The legacy "Add"-to-recurring ACTION
     (insights.py:539-558) is a recurring-template mutation and is deliberately
     NOT part of this read-only surface. Rows arrive sorted by most recent
     charge (the detector's order) and are capped by ``limit``.
@@ -905,6 +905,8 @@ def subscriptions(user_id: int, limit: int = 6) -> list[dict]:
             "description": str(row.get("description") or "")[:240],
             "category": str(row.get("category") or "")[:80],
             "amount_eur": round(float(row.get("amount_eur") or 0.0), 2),
+            "price": round(float(row.get("new_median") or 0.0), 2),
+            "price_currency": str(row.get("price_currency") or "EUR"),
             "months_seen": max(int(row.get("months_seen") or 0), 0),
             "avg_gap_days": round(float(row.get("avg_gap_days") or 0.0), 1),
             "cadence": str(row.get("cadence") or ""),

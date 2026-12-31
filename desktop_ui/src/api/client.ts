@@ -464,6 +464,7 @@ export type InsightsResponse = {
   // Subscription watch. "Add" sends a row to POST /plan/recurring.
   subscriptions: Array<{
     description: string; category: string; amount_eur: number;
+    price: number; price_currency: string;
     months_seen: number; avg_gap_days: number; cadence: string;
     amount_change_pct: number; price_change_narrative: string | null;
     last_date: string;

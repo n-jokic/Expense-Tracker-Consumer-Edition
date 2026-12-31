@@ -34,7 +34,7 @@ const data: InsightsResponse = {
   },
   subscriptions: [
     {
-      description: 'Spotify Premium', category: 'Fun', amount_eur: 12.5,
+      description: 'Spotify Premium', category: 'Fun', amount_eur: 15, price: 16.5, price_currency: 'USD',
       months_seen: 4, avg_gap_days: 30, cadence: 'monthly',
       amount_change_pct: 50,
       price_change_narrative: 'Spotify Premium appears to have increased from €10.00 to €15.00 on 2026-04-05.',
@@ -206,7 +206,7 @@ describe('InsightsPage', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Add Spotify Premium to recurring bills' }));
     expect(await screen.findByText('Template saved.')).toBeInTheDocument();
     expect(createRecurring).toHaveBeenCalledWith(expect.objectContaining({
-      description: 'Spotify Premium', category: 'Fun', amount: 12.5, currency: 'EUR', active: true,
+      description: 'Spotify Premium', category: 'Fun', amount: 16.5, currency: 'USD', active: true,
     }), 'csrf', expect.any(String));
   });
 
