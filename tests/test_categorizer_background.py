@@ -303,13 +303,16 @@ def test_settings_say_when_an_old_active_version_cannot_answer(desktop):
     forecasting.train_candidate(user_id)
     assert status().startswith(lost) and status().endswith("Activate v2 to replace it.")
     # A newer version that may not choose either is not the advice.
-    weak = make_model_info(NAME, 0, 12, "other", {"accuracy": 0.2, "test_rows": 2})
-    register_model(weak, user_id=user_id, training_rows=[["a", "b", ""]])
+    now = forecasting._dataset_fingerprint(db.get_expenses(user_id))
+    for fingerprint in (now, "earlier expenses"):
+        weak = make_model_info(NAME, 0, 12, fingerprint, {"accuracy": 0.2, "test_rows": 2})
+        register_model(weak, user_id=user_id, training_rows=[["a", "b", ""]])
     assert status().endswith("Activate v2 to replace it.")
     db.discard_ml_model_version(user_id, NAME, 2)
     assert status().startswith(lost) and "v3 is not good enough yet" in status()
-    db.discard_ml_model_version(user_id, NAME, 3)
+    db.discard_ml_model_version(user_id, NAME, 3)        # v4 says nothing about now
     assert status().startswith(lost) and "You discarded the newer version" in status()
+    db.discard_ml_model_version(user_id, NAME, 4)
     assert versions(user_id) == [1]
     assert db.get_active_ml_model(user_id, NAME).version == 1
 

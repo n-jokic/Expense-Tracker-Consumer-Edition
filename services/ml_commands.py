@@ -459,20 +459,25 @@ def ml_view(user_id: int) -> dict:
             "versions": versions,
         })
 
-    # The versions that can be trained again: number -> why it may not choose.
-    usable = {item["version"]: categorizer_doubt(item["metrics"])
-              for item in by_name.get(CATEGORIZER_NAME, [])
-              if item["id"] in with_rows or item["dataset_fingerprint"] == fingerprint}
-    lost = categorizer_active_version is not None and categorizer_active_version not in usable
-    if lost:            # while it is in memory, it still answers
-        lost = not is_categorizer_ready(int(user_id), next(
-            item["dataset_fingerprint"] for item in by_name[CATEGORIZER_NAME] if item["is_active"]))
+    # `newer` can replace an active version that cannot answer: the newest one
+    # that may choose, or else the one for the expenses of now with its doubt.
+    lost, newer = False, None
+    for item in by_name.get(CATEGORIZER_NAME, []):      # the oldest first
+        current = item["dataset_fingerprint"] == fingerprint
+        can_train = current or item["id"] in with_rows
+        doubt = categorizer_doubt(item["metrics"])
+        if item["is_active"]:       # while it is in memory, it still answers
+            lost = not can_train and not is_categorizer_ready(
+                int(user_id), item["dataset_fingerprint"])
+        elif can_train and doubt is None:
+            newer = (item["version"], None)
+        elif current and newer is None:
+            newer = (item["version"], doubt)
     status_line = ml_status_line(
         categorizer_active_version, labelled, doubt=categorizer_doubt_text,
         has_candidate=CATEGORIZER_NAME in by_name,
         discarded=db_module.is_ml_dataset_discarded(
             int(user_id), CATEGORIZER_NAME, fingerprint),
-        lost=lost, newer=max(   # the newest without a doubt, else the newest
-            usable.items(), key=lambda item: (item[1] is None, item[0]), default=None))
+        lost=lost, newer=newer)
     return {"models": groups, "active_model_id": active_model_id,
             "status_line": status_line, "labelled_count": labelled}
