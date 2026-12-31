@@ -109,6 +109,30 @@ def test_sell_is_fifo_and_moves_the_net_proceeds_to_cash(portfolio):
     assert portfolio.read()["trades"][0]["basis_eur"] == 1550
 
 
+def test_free_shares_are_sold_with_the_latest_rate(portfolio):
+    db.save_settings(portfolio.user_id, {"currency_rates": {"USD": 1.25}})
+    db.add_holding(portfolio.user_id, {"symbol": "GIFT", "quantity": 4.0,
+                                       "currency": "USD", "last_price": 50.0})
+    holding = portfolio.holding("GIFT")
+    assert (holding["cost_eur"], holding["value_eur"], holding["basis_rate"]) == (0, 160, 1.25)
+    assert portfolio.sell(holding, 1, 50).status_code == 200
+    db.save_settings(portfolio.user_id, {"currency_rates": {"USD": 2}})
+    assert portfolio.sell(portfolio.holding("GIFT"), 3, 50, withheld_tax_eur=5).status_code == 200
+    assert [(trade["net_cash_eur"], trade["basis_eur"], trade["tax_eur"])
+            for trade in portfolio.read()["trades"]] == [(70, 0, 5), (40, 0, 0)]
+    assert portfolio.cash() == 5000 + 110
+    sales = db.get_income(portfolio.user_id).query("source == 'Investment sale'")
+    assert sorted(sales["actual_eur"]) == [40, 70]
+
+
+def test_a_rounding_rest_of_a_sold_lot_gives_no_exchange_rate(portfolio):
+    db.save_settings(portfolio.user_id, {"currency_rates": {"USD": 1.25}})
+    db.add_holding(portfolio.user_id, {
+        "symbol": "GIFT", "quantity": 4.0, "currency": "USD", "last_price": 50.0,
+        "cost_total": 0.000001, "cost_eur": 0.01})
+    assert portfolio.holding("GIFT")["basis_rate"] == 1.25
+
+
 def test_two_equal_sales_on_one_day_both_count(portfolio):
     portfolio.buy()
     for _ in range(2):

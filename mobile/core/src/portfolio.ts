@@ -24,7 +24,7 @@ export function q2(v: number): number {
   return Number(decimalStringToScaled(String(v), 2, "half-up")) / 100;
 }
 
-/** Mirrors portfolio_commands._holding_fx. */
+/** Mirrors portfolio_commands._holding_fx for a holding with a cost. */
 function holdingFx(h: HoldingBasis): number {
   const ce = h.cost_eur || 0;
   const ct = h.cost_total || 0;
