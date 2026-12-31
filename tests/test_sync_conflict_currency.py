@@ -276,6 +276,8 @@ def test_a_sale_uses_the_synced_cost_of_a_holding(phone, change, first, rest, co
             uid, symbol="VT", quantity=units, price=100.0, currency="USD", fx_rate=1.25,
             trade_date=day).affected_ids
     since = sync(None)["cursor"]
+    if change.get("quantity") == 10.0:  # the same values: a new rate changes nothing
+        db.save_settings(uid, {"currency_rates": {"USD": 2.0}})
     if conflict:
         db.update_holding(uid, rid, {"name": "PC"})
     sync(since, {"table": "holdings", "id": rid, "fields": change, "base": since})

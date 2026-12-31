@@ -499,7 +499,10 @@ def _recompute_derived_eur(table: str, clean: dict, rates: dict, existing=None) 
             if ct is None and existing is not None and ("cost_eur" in clean or new_currency):
                 ct = getattr(existing, "cost_total", None)
             if ("cost_total" in clean or "currency" in clean or "cost_eur" in clean) and ct is not None:
-                clean["cost_eur"] = to_eur(float(ct), cur, rates)
+                # The same cost again keeps its value from the days of the buys.
+                same = (existing is not None and existing.cost_eur
+                        and float(ct) == existing.cost_total and cur == old)
+                clean["cost_eur"] = existing.cost_eur if same else to_eur(float(ct), cur, rates)
         elif table == "recurring":
             # Mirrors the income/expenses treatment: the template's amount
             # converts through the user's rate table, never client trust.

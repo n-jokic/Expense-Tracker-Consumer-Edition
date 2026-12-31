@@ -227,7 +227,8 @@ Status: **normative** for the phone client and the desktop API.
 
 33. Since NJO-180 a synced quantity, cost or currency of a holding also changes its saved buys
    (`holding_lots`), each by its share, so that a sale uses the new cost. The dates of the buys
-   and the trade list stay. The phone app never sends such a change.
+   and the trade list stay. The same cost again keeps its EUR value, also after a rate change.
+   The phone app sends these fields only when it adds a holding.
 
 ## Unknown fields
 
