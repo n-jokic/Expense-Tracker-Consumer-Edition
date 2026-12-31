@@ -346,7 +346,8 @@ def subscription_changes(user_id: int) -> dict:
     return {
         "count": len(records),
         "subscriptions": records,
-        "_provenance": _prov("subscription_changes", row_count=len(records)),
+        "_provenance": _prov("subscription_changes", row_count=len(records), currency_basis=" and ".join(
+            sorted({row["price_currency"] for row in records}) or ["EUR"])),
         "_truncated": len(records) >= MAX_RESULT_ROWS,
     }
 

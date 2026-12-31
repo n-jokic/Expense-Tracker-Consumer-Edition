@@ -611,6 +611,10 @@ Since NJO-127 every question that the PC answers without an AI model gets a sent
 budget runway, savings progress, unusual expenses and price changes, which gave raw JSON
 (`tests/test_ask_without_ai.py`). The budget runway counts the same budget and spending as
 the Home page: the overall budget, or the category budgets with only their own spending.
+Since NJO-128 a price change of a regular payment is found from the first payment with the
+new price, in Ask and in the subscription list on Insights, with its date and in the
+currency of the payments. A bill that varies counts only when it changes by more than
+5 times its usual step (`forecasting._price_changes`, `tests/test_forecasting.py`).
 
 ### NJO-14: action coverage of the savings page
 
