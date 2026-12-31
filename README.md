@@ -1060,7 +1060,7 @@ are local to your data, degrade gracefully, and never block the UI.
   gives the same suggestions until you activate another version. After an app
   start it is trained again from them, by the background job or by the first
   suggestion, whichever comes first. Account deletion
-  clears the cache. A version activated before this was added has no such
+  clears the cache. A version activated before this was added can have no such
   expenses: after a change it can stop answering. The keyword rules then choose,
   and the ML tab says so and what you can do.
 - **Precedence:** classifier → keyword map → manual review. You always see and

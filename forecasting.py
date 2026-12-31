@@ -1068,8 +1068,8 @@ def ml_status_line(active_version: int | None, labelled_count: int,
         missing = max(min_labelled - n, 0)
         if newer:
             version, newer_doubt = newer
-            advice = (f"v{version} is {newer_doubt}." if newer_doubt else
-                      f"Activate v{version} to replace it.")
+            advice = (f"v{version} is {newer_doubt}. A new one comes when they change."
+                      if newer_doubt else f"Activate v{version} to replace it.")
         elif missing:
             advice = f"A new version needs {missing} more labelled expense{'s' if missing != 1 else ''}."
         elif discarded:
