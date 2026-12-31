@@ -39,15 +39,18 @@ for (const mode of ['before', 'after']) {
     }
     let hangs = 0;
     let runs = 0;
-    while (Date.now() - start < 270_000 && hangs < 8) {
+    while (Date.now() - start < 150_000 && hangs < 12) {
       runs += 1;
       log.length = 0;
       open.clear();
-      await page.goto(mode === 'before' ? '/' : 'about:blank');
-      await page.waitForTimeout(runs % 7 * 5);
+      // The page that is left sends requests all the time, so that the race is likely.
+      const chatter = () => page.evaluate(() => { setInterval(() => { void fetch('/api/web/v1/session').catch(() => {}); }, 2); });
+      if (mode === 'before') await page.goto('/');
+      await chatter();
+      if (mode === 'after') await page.goto('about:blank');
       await page.goto(runs % 2 ? '/plan#progress' : '/settings#ai');
       try {
-        await page.waitForLoadState('networkidle', { timeout: 12_000 });
+        await page.waitForLoadState('networkidle', { timeout: 8_000 });
       } catch {
         hangs += 1;
         console.log(`DIAG ${mode} HANG in run ${runs}; open: ${JSON.stringify([...open.values()])}`);

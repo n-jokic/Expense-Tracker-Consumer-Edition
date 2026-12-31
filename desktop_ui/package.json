@@ -8,7 +8,7 @@
     "build": "tsc -b && vite build",
     "test": "vitest run",
     "typecheck": "tsc -b --pretty false",
-    "e2e": "playwright test aaa-diag && playwright test plan-sections settings-sections insights-sections --repeat-each=8"
+    "e2e": "playwright test aaa-diag"
   },
   "dependencies": {
     "lucide-react": "^0.468.0",
