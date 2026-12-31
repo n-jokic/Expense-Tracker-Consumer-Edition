@@ -11,7 +11,7 @@ v2 security model:
 - `since` is the device's server-recorded last_sync_at (issued by the
   server) — the client cannot pass null/future timestamps to bypass conflict
   detection. A client can only name an EARLIER cursor: the one it had stored
-  when the user made the edit (`base`).
+  when the user made the edit (`base`), or say that it had none.
 - Compare-and-update runs in ONE database session (no TOCTOU window).
 - Record existence checks are scoped to the user (no cross-account oracle).
 - Business invariants (>0, <=MAX_AMOUNT / MAX_SAVINGS_TARGET, enum checks)
@@ -24,7 +24,8 @@ v2 security model:
 Conflict rule (simple and reviewable): if a record was edited on the server
 AFTER the version the device edited (`base`, else its last sync) AND the device wants to write different values,
 the change is NOT applied — it is recorded in sync_conflicts for manual
-resolution in Settings → Sync. Re-sending a change whose conflict is still
+resolution in Settings → Sync. If the device had no cursor, that version is unknown,
+and every edit of the record after its creation counts. Re-sending a change whose conflict is still
 unresolved returns the same conflict, also after the device cursor advanced.
 
 Deletion wins. An edit of a deleted row is a conflict, also if the device edited
@@ -1039,8 +1040,9 @@ def check_managed_entry(session, table: str, obj, clean: dict) -> None:
             "cannot be changed or deleted here. Keep the version of the PC.")
 
 
-def _apply_update(user_id, table, record_id, clean, since, extra=None):
-    """Read-compare-write in ONE session/transaction (atomic). Returns
+def _apply_update(user_id, table, record_id, clean, since, extra=None, had_cursor=True):
+    """Read-compare-write in ONE session/transaction (atomic). Without
+    had_cursor, the version that the device edited is unknown. Returns
     None when the record does not exist for this user, {"updated": True}
     on success, or {"conflict": ..., "server": ...} when a conflict is
     detected and the change is NOT applied."""
@@ -1138,8 +1140,12 @@ def _apply_update(user_id, table, record_id, clean, since, extra=None):
             if obj.deleted_at is not None or clean.get("deleted_at") is not None:
                 clean["is_default"] = False
         server_updated = _norm_dt(getattr(obj, "updated_at", None))
-        changed_on_server = (since is not None and server_updated is not None
-                             and server_updated > since)
+        if not had_cursor:
+            # The device has the row, so it saw it at its creation or later. A new row
+            # gets both times one after the other.
+            created = (_norm_dt(getattr(obj, "created_at", None)) or datetime.min) + timedelta(seconds=1)
+            since = min(since or created, created)
+        changed_on_server = server_updated is not None and server_updated > since
         if changed_on_server and fields_differ(server_record, {**clean, **extra}):
             return conflict()
         if table == "dashboards" and clean.get("is_default") is True:
@@ -1173,7 +1179,8 @@ def apply_changes(user_id: int, changes: list, since=None) -> dict:
     """Apply a device's changes (validated, atomically, conflict-checked).
 
     since = the device's server-recorded last_sync_at (datetime or ISO). A
-    change can carry an earlier ``base`` cursor.
+    change can carry an earlier ``base`` cursor. Its ``had_cursor`` is False if the
+    device had no cursor of this server when the user made the edit.
     Returns {"applied": [...], "conflicts": [...], "failed": [...]} and "resend",
     the rows that the device must get again (see snapshot_page).
     """
@@ -1224,7 +1231,8 @@ def apply_changes(user_id: int, changes: list, since=None) -> dict:
                                "error": "dashboard is owned by another household member"})
                 continue
             res = _apply_update(user_id, table, rid, clean,
-                                earlier_cursor(ch.get("base"), since), extra)
+                                earlier_cursor(ch.get("base"), since), extra,
+                                had_cursor=ch.get("had_cursor", since is not None))
         except ValueError as exc:
             failed.append({"id": rid, "table": table, "error": str(exc)})
             continue
