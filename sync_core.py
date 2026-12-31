@@ -1140,7 +1140,7 @@ def _apply_update(user_id, table, record_id, clean, since, extra=None, had_curso
             if obj.deleted_at is not None or clean.get("deleted_at") is not None:
                 clean["is_default"] = False
         server_updated = _norm_dt(getattr(obj, "updated_at", None))
-        if since is None or not had_cursor:
+        if not had_cursor:
             # The device has the row, so it saw it at its creation or later. A new row
             # gets both times one after the other.
             created = (_norm_dt(getattr(obj, "created_at", None)) or datetime.min) + timedelta(seconds=1)
@@ -1178,9 +1178,9 @@ def _apply_update(user_id, table, record_id, clean, since, extra=None, had_curso
 def apply_changes(user_id: int, changes: list, since=None, sends_base=False) -> dict:
     """Apply a device's changes (validated, atomically, conflict-checked).
 
-    since = the device's server-recorded last_sync_at (datetime or ISO). A
-    change can carry an earlier ``base`` cursor. sends_base = without a ``base``,
-    the device had no cursor when the user made the edit.
+    since = the latest cursor that the device can have, recorded by the server (datetime
+    or ISO). A change can carry an earlier ``base`` cursor. sends_base = without a
+    ``base``, the device had no cursor when the user made the edit.
     Returns {"applied": [...], "conflicts": [...], "failed": [...]} and "resend",
     the rows that the device must get again (see snapshot_page).
     """
@@ -1232,7 +1232,8 @@ def apply_changes(user_id: int, changes: list, since=None, sends_base=False) -> 
                 continue
             base = ch.get("base")
             res = _apply_update(user_id, table, rid, clean, earlier_cursor(base, since),
-                                extra, had_cursor=bool(base) or not sends_base)
+                                extra, had_cursor=since is not None and
+                                (bool(base) or not sends_base))
         except ValueError as exc:
             failed.append({"id": rid, "table": table, "error": str(exc)})
             continue

@@ -31,7 +31,7 @@ from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from db import (init_db, complete_pairing, device_by_token, touch_device_sync,
+from db import (init_db, complete_pairing, device_by_token, get_devices, touch_device_sync,
                 new_sync_cursor, bump_data_revision, get_settings, get_budgets, effective_taxonomy,
                 get_data_revision, get_household_by_member,
                 get_sync_conflicts, resolve_sync_conflict_atomic)
@@ -330,11 +330,15 @@ def sync_v2(request: Request, req: SyncRequest, authorization: Optional[str] = H
                                        "out of order; restart at page 0"})
         state = deepcopy(state)
     since = state["since"]
-    result = sync_core.apply_changes(dev["user_id"],
-                                     [c.model_dump() for c in req.changes],
-                                     dev.get("last_sync_at"),
-                                     # An app that sends `since` also sends `base`.
-                                     sends_base=req.since is not None)
+    # Before the first sync of a pairing, `base` is from an earlier pairing. It counts only
+    # up to the last sync of any phone with this PC: it can also be from another PC.
+    last_sync = dev.get("last_sync_at") or max(
+        (d["last_sync_at"] for d in get_devices(dev["user_id"]) if d["last_sync_at"]),
+        default=None)
+    result = sync_core.apply_changes(
+        dev["user_id"], [c.model_dump() for c in req.changes], last_sync,
+        # An app that sends `since` also sends `base`.
+        sends_base=req.since is not None or not dev.get("last_sync_at"))
     _bump_after_sync(dev["user_id"], result)
     if req.snapshot_page == 0:
         started_at = new_sync_cursor(dev["id"])

@@ -437,6 +437,27 @@ def test_the_queue_of_a_phone_that_was_paired_again_keeps_its_base(user, phone):
     assert again.rows[unchanged]["description"] == "phone"
 
 
+def test_a_base_of_another_pc_does_not_hide_a_pc_change(user, phone):
+    """The phone synced with the old PC after this PC got a copy of its data."""
+    phone.sync()  # with a phone that this PC knows
+    rid = _pc_expense(user)
+    db.update_expense(user, rid, {"description": "PC"})
+    with db.get_session() as s:
+        s.query(db.Expense).filter_by(id=rid).update({"created_at": EARLIER})
+    moved = Phone(phone.client, user)
+    later = (datetime.fromisoformat(phone.cursor) + timedelta(hours=1)).isoformat()
+    assert moved.sync(moved.edit(rid, base=later, description="phone"))["conflicts"] == [
+        {"id": rid, "table": "expenses"}]
+
+
+@pytest.mark.parametrize("changed", [True, False])
+def test_a_base_that_this_pc_cannot_know_counts_as_none(user, phone, changed):
+    """No phone synced with this PC before."""
+    rid = _old_expense(user, changed)
+    body = phone.sync(phone.edit(rid, base="9999-01-01T00:00:00", description="phone"))
+    assert body["conflicts"] == ([{"id": rid, "table": "expenses"}] if changed else [])
+
+
 def test_a_phone_app_without_cursors_syncs_as_before(user, phone):
     """It sends no cursor at all, so the PC uses the time of its last sync."""
     rid = _old_expense(user)
