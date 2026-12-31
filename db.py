@@ -3790,28 +3790,33 @@ def get_holding_lots(user_id, holding_id):
     return _parse_dates(df, ["lot_date", "created_at"])
 
 
-def ensure_holding_lots_backfilled(user_id, session=None):
-    """#15 lazy migration: every legacy holding without lots gets exactly one
-    initial lot carrying its full remaining basis. Safe to call often."""
+def ensure_holding_lots_backfilled(user_id, session=None, holding_id=None):
+    """#15 lazy migration: units of a holding that no lot covers get one lot with the
+    rest of the cost. That is the whole holding from an older version, also if the user
+    bought more of it later (NJO-179). Safe to call often."""
     with (nullcontext(session) if session else get_session()) as s:
-        holdings = (s.query(Holding)
-                    .filter(Holding.user_id == user_id,
-                            Holding.quantity > 1e-9).all())
+        holdings = s.query(Holding).filter(Holding.user_id == user_id,
+                                           Holding.quantity > 1e-9)
+        if holding_id is not None:
+            holdings = holdings.filter(Holding.id == holding_id)
         created = 0
-        for h in holdings:
-            has_lot = (s.query(HoldingLot.id)
-                       .filter(HoldingLot.holding_id == h.id).first())
-            if has_lot:
+        for h in holdings.all():
+            lots = s.query(HoldingLot).filter(HoldingLot.holding_id == h.id).all()
+            quantity = round(float(h.quantity) - sum(float(lot.quantity) for lot in lots), 8)
+            if lots and quantity <= 1e-6:  # the smallest quantity that a sale can have
                 continue
-            rate_buy = (float(h.cost_eur) > 0 and float(h.cost_total) > 0
-                        and round(float(h.cost_total) / float(h.cost_eur), 6)
-                        or 1.0)
-            lot_date = h.created_at.date() if h.created_at else date.today()
+            cost_total, cost_eur = (
+                max(0.0, round(float(getattr(h, name) or 0.0)
+                               - sum(float(getattr(lot, name) or 0.0) for lot in lots), 6))
+                for name in ("cost_total", "cost_eur"))
+            rate_buy = (round(cost_total / cost_eur, 6)
+                        if cost_eur > 0 and cost_total > 0 else 1.0)
             s.add(HoldingLot(
-                user_id=user_id, holding_id=h.id, lot_date=lot_date,
-                quantity=float(h.quantity or 0.0),
-                cost_total=float(h.cost_total or 0.0),
-                cost_eur=float(h.cost_eur or 0.0), rate_at_buy=rate_buy))
+                user_id=user_id, holding_id=h.id,
+                lot_date=h.created_at.date() if h.created_at else date.today(),
+                quantity=quantity, cost_total=cost_total, cost_eur=cost_eur,
+                rate_at_buy=rate_buy,
+                created_at=h.created_at or _utcnow()))  # before a buy of the same day
             log_audit(s, user_id, "CREATE", "holding_lots", str(h.id),
                       {"backfill": True})
             created += 1

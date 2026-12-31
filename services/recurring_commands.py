@@ -8,7 +8,7 @@ from datetime import date
 import pandas as pd
 
 from domain.money import MAX_AMOUNT
-from domain.periods import due_date_for, unlogged_templates
+from domain.periods import AVERAGE_NOTE, due_date_for, unlogged_templates
 from services.day_rates import latest_rate_note, rates_of_day
 from services.idempotency import canonical_request_hash
 from services.plan_commands import (PlanCommandError, PlanOutcome,
@@ -86,6 +86,8 @@ def list_recurring(user_id: int, today: date | None = None) -> dict:
                 state = "upcoming"
             elif row.id not in unlogged:
                 state = "logged"
+            elif AVERAGE_NOTE.search(row.notes or ""):      # NJO-178
+                state = "average"
             else:
                 state = "overdue" if due and due < today else "due"
             items.append({

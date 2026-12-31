@@ -521,6 +521,8 @@ require confirmation dialogs. Every change is written to the **audit log**.
 - A monthly checklist shows every due template; **"Log now"** opens a popover
   prefilled with the expected amount so you can record the **actual** amount
   (which may differ).
+- A template with the monthly average of a weekly, quarterly or yearly payment
+  (from **Insights**) counts every month, but there is nothing to log for it.
 - **Fully editable**: description, expected amount, currency, due day, start
   month, and notes can all be changed later — **editing a template never
   rewrites expenses already logged**. Past entries keep the amounts and
