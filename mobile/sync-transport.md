@@ -208,6 +208,11 @@ Status: **normative** for the phone client and the desktop API.
    bring back an old budget, and the same edit sent again after a rate change made a second
    conflict. A conflict that an older PC version recorded still holds the converted amounts.
 
+31. Since NJO-175 a refresh of the market price of a holding does not change the `revision` (26)
+   of its conflict, so "Keep mine" is not refused after it, and the new price stays. Any other
+   change of the holding still refuses it, and so does a new price if the device sent a price
+   itself (the phone app does not).
+
 ## Unknown fields
 
 The PC database is the hub. An unknown field is one that this PC version has
