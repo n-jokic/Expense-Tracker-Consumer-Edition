@@ -239,13 +239,14 @@
       "response": {
         "applied": [
           {
+            "base": "<cursor 2>",
             "id": "m-1",
             "status": "updated",
             "table": "expenses"
           }
         ],
         "conflicts": [],
-        "cursor": "<cursor 2>",
+        "cursor": "<cursor 3>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -317,7 +318,7 @@
       "response": {
         "applied": [],
         "conflicts": [],
-        "cursor": "<cursor 3>",
+        "cursor": "<cursor 4>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -383,7 +384,7 @@
       "request": {
         "changes": [
           {
-            "base": "<cursor 2>",
+            "base": "<cursor 3>",
             "fields": {
               "description": "From A",
               "x_tag": {
@@ -395,19 +396,20 @@
           }
         ],
         "schema_version": 4,
-        "since": "<cursor 2>",
+        "since": "<cursor 3>",
         "snapshot_page": 0
       },
       "response": {
         "applied": [
           {
+            "base": "<cursor 5>",
             "id": "m-1",
             "status": "updated",
             "table": "expenses"
           }
         ],
         "conflicts": [],
-        "cursor": "<cursor 4>",
+        "cursor": "<cursor 6>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -468,7 +470,7 @@
       "request": {
         "changes": [
           {
-            "base": "<cursor 3>",
+            "base": "<cursor 4>",
             "fields": {
               "description": "From B",
               "x_tag": {
@@ -480,7 +482,7 @@
           }
         ],
         "schema_version": 4,
-        "since": "<cursor 3>",
+        "since": "<cursor 4>",
         "snapshot_page": 0
       },
       "response": {
@@ -491,7 +493,7 @@
             "table": "expenses"
           }
         ],
-        "cursor": "<cursor 5>",
+        "cursor": "<cursor 7>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -552,7 +554,7 @@
       "request": {
         "changes": [
           {
-            "base": "<cursor 3>",
+            "base": "<cursor 4>",
             "fields": {
               "description": "From B",
               "x_tag": {
@@ -564,7 +566,7 @@
           }
         ],
         "schema_version": 4,
-        "since": "<cursor 5>",
+        "since": "<cursor 7>",
         "snapshot_page": 0
       },
       "response": {
@@ -575,7 +577,7 @@
             "table": "expenses"
           }
         ],
-        "cursor": "<cursor 6>",
+        "cursor": "<cursor 8>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -636,13 +638,13 @@
       "request": {
         "changes": [],
         "schema_version": 4,
-        "since": "<cursor 6>",
+        "since": "<cursor 8>",
         "snapshot_page": 0
       },
       "response": {
         "applied": [],
         "conflicts": [],
-        "cursor": "<cursor 7>",
+        "cursor": "<cursor 9>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -703,13 +705,13 @@
       "request": {
         "changes": [],
         "schema_version": 4,
-        "since": "<cursor 4>",
+        "since": "<cursor 6>",
         "snapshot_page": 0
       },
       "response": {
         "applied": [],
         "conflicts": [],
-        "cursor": "<cursor 8>",
+        "cursor": "<cursor 10>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -770,7 +772,7 @@
       "request": {
         "changes": [
           {
-            "base": "<cursor 8>",
+            "base": "<cursor 10>",
             "fields": {
               "revision": 1
             },
@@ -779,13 +781,13 @@
           }
         ],
         "schema_version": 4,
-        "since": "<cursor 8>",
+        "since": "<cursor 10>",
         "snapshot_page": 0
       },
       "response": {
         "applied": [],
         "conflicts": [],
-        "cursor": "<cursor 9>",
+        "cursor": "<cursor 11>",
         "failed": [
           {
             "error": "revision is server-managed",
@@ -816,13 +818,13 @@
       "request": {
         "changes": [],
         "schema_version": 4,
-        "since": "<cursor 9>",
+        "since": "<cursor 11>",
         "snapshot_page": 0
       },
       "response": {
         "applied": [],
         "conflicts": [],
-        "cursor": "<cursor 10>",
+        "cursor": "<cursor 12>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -883,13 +885,13 @@
       "request": {
         "changes": [],
         "schema_version": 4,
-        "since": "<cursor 7>",
+        "since": "<cursor 9>",
         "snapshot_page": 0
       },
       "response": {
         "applied": [],
         "conflicts": [],
-        "cursor": "<cursor 11>",
+        "cursor": "<cursor 13>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -950,7 +952,7 @@
       "request": {
         "changes": [
           {
-            "base": "<cursor 7>",
+            "base": "<cursor 9>",
             "fields": {
               "notes": "B note"
             },
@@ -959,7 +961,7 @@
           }
         ],
         "schema_version": 4,
-        "since": "<cursor 11>",
+        "since": "<cursor 13>",
         "snapshot_page": 0
       },
       "response": {
@@ -970,7 +972,7 @@
             "table": "expenses"
           }
         ],
-        "cursor": "<cursor 12>",
+        "cursor": "<cursor 14>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -1031,13 +1033,13 @@
       "request": {
         "changes": [],
         "schema_version": 4,
-        "since": "<cursor 12>",
+        "since": "<cursor 14>",
         "snapshot_page": 0
       },
       "response": {
         "applied": [],
         "conflicts": [],
-        "cursor": "<cursor 13>",
+        "cursor": "<cursor 15>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -1062,7 +1064,7 @@
       "request": {
         "changes": [
           {
-            "base": "<cursor 10>",
+            "base": "<cursor 12>",
             "fields": {
               "deleted_at": "2026-02-01T10:00:00.000Z",
               "is_deleted": true
@@ -1072,19 +1074,20 @@
           }
         ],
         "schema_version": 4,
-        "since": "<cursor 10>",
+        "since": "<cursor 12>",
         "snapshot_page": 0
       },
       "response": {
         "applied": [
           {
+            "base": "<cursor 16>",
             "id": "m-1",
             "status": "updated",
             "table": "expenses"
           }
         ],
         "conflicts": [],
-        "cursor": "<cursor 14>",
+        "cursor": "<cursor 17>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -1145,7 +1148,7 @@
       "request": {
         "changes": [
           {
-            "base": "<cursor 10>",
+            "base": "<cursor 12>",
             "fields": {
               "deleted_at": "2026-02-01T10:00:00.000Z",
               "is_deleted": true
@@ -1155,19 +1158,20 @@
           }
         ],
         "schema_version": 4,
-        "since": "<cursor 10>",
+        "since": "<cursor 12>",
         "snapshot_page": 0
       },
       "response": {
         "applied": [
           {
+            "base": null,
             "id": "m-1",
             "status": "updated",
             "table": "expenses"
           }
         ],
         "conflicts": [],
-        "cursor": "<cursor 15>",
+        "cursor": "<cursor 18>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -1228,13 +1232,13 @@
       "request": {
         "changes": [],
         "schema_version": 4,
-        "since": "<cursor 13>",
+        "since": "<cursor 15>",
         "snapshot_page": 0
       },
       "response": {
         "applied": [],
         "conflicts": [],
-        "cursor": "<cursor 16>",
+        "cursor": "<cursor 19>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -1295,13 +1299,13 @@
       "request": {
         "changes": [],
         "schema_version": 4,
-        "since": "<cursor 15>",
+        "since": "<cursor 18>",
         "snapshot_page": 0
       },
       "response": {
         "applied": [],
         "conflicts": [],
-        "cursor": "<cursor 17>",
+        "cursor": "<cursor 20>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -1326,13 +1330,13 @@
       "request": {
         "changes": [],
         "schema_version": 4,
-        "since": "<cursor 16>",
+        "since": "<cursor 19>",
         "snapshot_page": 0
       },
       "response": {
         "applied": [],
         "conflicts": [],
-        "cursor": "<cursor 18>",
+        "cursor": "<cursor 21>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -1357,7 +1361,7 @@
       "request": {
         "changes": [
           {
-            "base": "<cursor 17>",
+            "base": "<cursor 20>",
             "fields": {
               "amount": 12.5,
               "amount_eur": 12.5,
@@ -1381,7 +1385,7 @@
           }
         ],
         "schema_version": 4,
-        "since": "<cursor 17>",
+        "since": "<cursor 20>",
         "snapshot_page": 0
       },
       "response": {
@@ -1393,7 +1397,7 @@
           }
         ],
         "conflicts": [],
-        "cursor": "<cursor 19>",
+        "cursor": "<cursor 22>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -1459,13 +1463,13 @@
       "request": {
         "changes": [],
         "schema_version": 4,
-        "since": "<cursor 18>",
+        "since": "<cursor 21>",
         "snapshot_page": 0
       },
       "response": {
         "applied": [],
         "conflicts": [],
-        "cursor": "<cursor 20>",
+        "cursor": "<cursor 23>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -1531,13 +1535,13 @@
       "request": {
         "changes": [],
         "schema_version": 4,
-        "since": "<cursor 20>",
+        "since": "<cursor 23>",
         "snapshot_page": 0
       },
       "response": {
         "applied": [],
         "conflicts": [],
-        "cursor": "<cursor 21>",
+        "cursor": "<cursor 24>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -1603,7 +1607,7 @@
       "request": {
         "changes": [
           {
-            "base": "<cursor 20>",
+            "base": "<cursor 23>",
             "fields": {
               "notes": "Same"
             },
@@ -1612,19 +1616,20 @@
           }
         ],
         "schema_version": 4,
-        "since": "<cursor 21>",
+        "since": "<cursor 24>",
         "snapshot_page": 0
       },
       "response": {
         "applied": [
           {
+            "base": null,
             "id": "m-2",
             "status": "updated",
             "table": "expenses"
           }
         ],
         "conflicts": [],
-        "cursor": "<cursor 22>",
+        "cursor": "<cursor 25>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -1690,13 +1695,13 @@
       "request": {
         "changes": [],
         "schema_version": 4,
-        "since": "<cursor 19>",
+        "since": "<cursor 22>",
         "snapshot_page": 0
       },
       "response": {
         "applied": [],
         "conflicts": [],
-        "cursor": "<cursor 23>",
+        "cursor": "<cursor 26>",
         "failed": [],
         "snapshot": {
           "dashboards": [],
@@ -1716,6 +1721,460 @@
               "loan_payment_type": "regular",
               "loan_surcharge_eur": 0.0,
               "notes": "Same",
+              "rec_template_id": null,
+              "recurring": false,
+              "subcategory": "",
+              "suggest_accepted": null,
+              "suggest_category": null,
+              "suggest_confidence": null,
+              "suggest_merchant": null,
+              "suggest_model_version": null,
+              "suggest_source": null,
+              "suggest_subcategory": null,
+              "suggest_subcategory_accepted": null,
+              "suggest_subcategory_confidence": null,
+              "suggest_subcategory_source": null,
+              "trip_id": null,
+              "updated_at": "<ts>",
+              "user_id": "<uid>",
+              "x_tag": {
+                "label": "later version",
+                "weights": [
+                  1,
+                  2.5,
+                  null
+                ]
+              }
+            }
+          ],
+          "holdings": [],
+          "income": [],
+          "loans": [],
+          "recurring": [],
+          "savings": [],
+          "savings_accounts": [],
+          "trips": []
+        },
+        "snapshot_page": 0,
+        "truncated": false
+      },
+      "status": 200
+    },
+    {
+      "lost": false,
+      "name": "third entry",
+      "phone": "A",
+      "request": {
+        "changes": [
+          {
+            "base": "<cursor 26>",
+            "fields": {
+              "amount": 12.5,
+              "amount_eur": 12.5,
+              "category": "Groceries",
+              "currency": "EUR",
+              "date": "2026-01-10",
+              "description": "Shop",
+              "is_deleted": false,
+              "subcategory": "",
+              "x_tag": {
+                "label": "later version",
+                "weights": [
+                  1,
+                  2.5,
+                  null
+                ]
+              }
+            },
+            "id": "m-3",
+            "table": "expenses"
+          }
+        ],
+        "schema_version": 4,
+        "since": "<cursor 26>",
+        "snapshot_page": 0
+      },
+      "response": {
+        "applied": [
+          {
+            "id": "m-3",
+            "status": "created",
+            "table": "expenses"
+          }
+        ],
+        "conflicts": [],
+        "cursor": "<cursor 27>",
+        "failed": [],
+        "snapshot": {
+          "dashboards": [],
+          "expenses": [
+            {
+              "amount": 12.5,
+              "amount_eur": 12.5,
+              "category": "Groceries",
+              "created_at": "<ts>",
+              "currency": "EUR",
+              "date": "2026-01-10",
+              "deleted_at": null,
+              "description": "Shop",
+              "id": "m-3",
+              "is_deleted": false,
+              "loan_id": null,
+              "loan_payment_type": "regular",
+              "loan_surcharge_eur": 0.0,
+              "notes": "",
+              "rec_template_id": null,
+              "recurring": false,
+              "subcategory": "",
+              "suggest_accepted": null,
+              "suggest_category": null,
+              "suggest_confidence": null,
+              "suggest_merchant": null,
+              "suggest_model_version": null,
+              "suggest_source": null,
+              "suggest_subcategory": null,
+              "suggest_subcategory_accepted": null,
+              "suggest_subcategory_confidence": null,
+              "suggest_subcategory_source": null,
+              "trip_id": null,
+              "updated_at": "<ts>",
+              "user_id": "<uid>",
+              "x_tag": {
+                "label": "later version",
+                "weights": [
+                  1,
+                  2.5,
+                  null
+                ]
+              }
+            }
+          ],
+          "holdings": [],
+          "income": [],
+          "loans": [],
+          "recurring": [],
+          "savings": [],
+          "savings_accounts": [],
+          "trips": []
+        },
+        "snapshot_page": 0,
+        "truncated": false
+      },
+      "status": 200
+    },
+    {
+      "lost": true,
+      "name": "third entry edited, response lost",
+      "phone": "A",
+      "request": {
+        "changes": [
+          {
+            "base": "<cursor 27>",
+            "fields": {
+              "notes": "A note"
+            },
+            "id": "m-3",
+            "table": "expenses"
+          }
+        ],
+        "schema_version": 4,
+        "since": "<cursor 27>",
+        "snapshot_page": 0
+      },
+      "response": {
+        "applied": [
+          {
+            "base": "<cursor 28>",
+            "id": "m-3",
+            "status": "updated",
+            "table": "expenses"
+          }
+        ],
+        "conflicts": [],
+        "cursor": "<cursor 29>",
+        "failed": [],
+        "snapshot": {
+          "dashboards": [],
+          "expenses": [
+            {
+              "amount": 12.5,
+              "amount_eur": 12.5,
+              "category": "Groceries",
+              "created_at": "<ts>",
+              "currency": "EUR",
+              "date": "2026-01-10",
+              "deleted_at": null,
+              "description": "Shop",
+              "id": "m-3",
+              "is_deleted": false,
+              "loan_id": null,
+              "loan_payment_type": "regular",
+              "loan_surcharge_eur": 0.0,
+              "notes": "A note",
+              "rec_template_id": null,
+              "recurring": false,
+              "subcategory": "",
+              "suggest_accepted": null,
+              "suggest_category": null,
+              "suggest_confidence": null,
+              "suggest_merchant": null,
+              "suggest_model_version": null,
+              "suggest_source": null,
+              "suggest_subcategory": null,
+              "suggest_subcategory_accepted": null,
+              "suggest_subcategory_confidence": null,
+              "suggest_subcategory_source": null,
+              "trip_id": null,
+              "updated_at": "<ts>",
+              "user_id": "<uid>",
+              "x_tag": {
+                "label": "later version",
+                "weights": [
+                  1,
+                  2.5,
+                  null
+                ]
+              }
+            }
+          ],
+          "holdings": [],
+          "income": [],
+          "loans": [],
+          "recurring": [],
+          "savings": [],
+          "savings_accounts": [],
+          "trips": []
+        },
+        "snapshot_page": 0,
+        "truncated": false
+      },
+      "status": 200
+    },
+    {
+      "lost": false,
+      "name": "retry during another edit",
+      "phone": "A",
+      "request": {
+        "changes": [
+          {
+            "base": "<cursor 27>",
+            "fields": {
+              "notes": "A note"
+            },
+            "id": "m-3",
+            "table": "expenses"
+          }
+        ],
+        "schema_version": 4,
+        "since": "<cursor 27>",
+        "snapshot_page": 0
+      },
+      "response": {
+        "applied": [
+          {
+            "base": null,
+            "id": "m-3",
+            "status": "updated",
+            "table": "expenses"
+          }
+        ],
+        "conflicts": [],
+        "cursor": "<cursor 30>",
+        "failed": [],
+        "snapshot": {
+          "dashboards": [],
+          "expenses": [
+            {
+              "amount": 12.5,
+              "amount_eur": 12.5,
+              "category": "Groceries",
+              "created_at": "<ts>",
+              "currency": "EUR",
+              "date": "2026-01-10",
+              "deleted_at": null,
+              "description": "From the PC",
+              "id": "m-3",
+              "is_deleted": false,
+              "loan_id": null,
+              "loan_payment_type": "regular",
+              "loan_surcharge_eur": 0.0,
+              "notes": "A note",
+              "rec_template_id": null,
+              "recurring": false,
+              "subcategory": "",
+              "suggest_accepted": null,
+              "suggest_category": null,
+              "suggest_confidence": null,
+              "suggest_merchant": null,
+              "suggest_model_version": null,
+              "suggest_source": null,
+              "suggest_subcategory": null,
+              "suggest_subcategory_accepted": null,
+              "suggest_subcategory_confidence": null,
+              "suggest_subcategory_source": null,
+              "trip_id": null,
+              "updated_at": "<ts>",
+              "user_id": "<uid>",
+              "x_tag": {
+                "label": "later version",
+                "weights": [
+                  1,
+                  2.5,
+                  null
+                ]
+              }
+            }
+          ],
+          "holdings": [],
+          "income": [],
+          "loans": [],
+          "recurring": [],
+          "savings": [],
+          "savings_accounts": [],
+          "trips": []
+        },
+        "snapshot_page": 0,
+        "truncated": false
+      },
+      "status": 200
+    },
+    {
+      "lost": false,
+      "name": "the other edit conflicts",
+      "phone": "A",
+      "request": {
+        "changes": [
+          {
+            "base": "<cursor 27>",
+            "fields": {
+              "description": "From A",
+              "notes": "A note"
+            },
+            "id": "m-3",
+            "table": "expenses"
+          }
+        ],
+        "schema_version": 4,
+        "since": "<cursor 30>",
+        "snapshot_page": 0
+      },
+      "response": {
+        "applied": [],
+        "conflicts": [
+          {
+            "id": "m-3",
+            "table": "expenses"
+          }
+        ],
+        "cursor": "<cursor 31>",
+        "failed": [],
+        "snapshot": {
+          "dashboards": [],
+          "expenses": [
+            {
+              "amount": 12.5,
+              "amount_eur": 12.5,
+              "category": "Groceries",
+              "created_at": "<ts>",
+              "currency": "EUR",
+              "date": "2026-01-10",
+              "deleted_at": null,
+              "description": "From the PC",
+              "id": "m-3",
+              "is_deleted": false,
+              "loan_id": null,
+              "loan_payment_type": "regular",
+              "loan_surcharge_eur": 0.0,
+              "notes": "A note",
+              "rec_template_id": null,
+              "recurring": false,
+              "subcategory": "",
+              "suggest_accepted": null,
+              "suggest_category": null,
+              "suggest_confidence": null,
+              "suggest_merchant": null,
+              "suggest_model_version": null,
+              "suggest_source": null,
+              "suggest_subcategory": null,
+              "suggest_subcategory_accepted": null,
+              "suggest_subcategory_confidence": null,
+              "suggest_subcategory_source": null,
+              "trip_id": null,
+              "updated_at": "<ts>",
+              "user_id": "<uid>",
+              "x_tag": {
+                "label": "later version",
+                "weights": [
+                  1,
+                  2.5,
+                  null
+                ]
+              }
+            }
+          ],
+          "holdings": [],
+          "income": [],
+          "loans": [],
+          "recurring": [],
+          "savings": [],
+          "savings_accounts": [],
+          "trips": []
+        },
+        "snapshot_page": 0,
+        "truncated": false
+      },
+      "status": 200
+    },
+    {
+      "lost": false,
+      "name": "last deletion",
+      "phone": "A",
+      "request": {
+        "changes": [
+          {
+            "base": "<cursor 31>",
+            "fields": {
+              "deleted_at": "2026-02-01T10:00:00.000Z",
+              "is_deleted": true
+            },
+            "id": "m-3",
+            "table": "expenses"
+          }
+        ],
+        "schema_version": 4,
+        "since": "<cursor 31>",
+        "snapshot_page": 0
+      },
+      "response": {
+        "applied": [
+          {
+            "base": "<cursor 32>",
+            "id": "m-3",
+            "status": "updated",
+            "table": "expenses"
+          }
+        ],
+        "conflicts": [],
+        "cursor": "<cursor 33>",
+        "failed": [],
+        "snapshot": {
+          "dashboards": [],
+          "expenses": [
+            {
+              "amount": 12.5,
+              "amount_eur": 12.5,
+              "category": "Groceries",
+              "created_at": "<ts>",
+              "currency": "EUR",
+              "date": "2026-01-10",
+              "deleted_at": "2026-02-01T10:00:00",
+              "description": "From the PC",
+              "id": "m-3",
+              "is_deleted": true,
+              "loan_id": null,
+              "loan_payment_type": "regular",
+              "loan_surcharge_eur": 0.0,
+              "notes": "A note",
               "rec_template_id": null,
               "recurring": false,
               "subcategory": "",

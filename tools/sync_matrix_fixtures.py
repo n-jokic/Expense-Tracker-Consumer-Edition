@@ -127,6 +127,16 @@ def build_document() -> dict:
         sync("PC deletion reaches phone B during an edit", "B")
         sync("waiting edit of a deleted entry", "B", {"notes": "Same"}, rid="m-2", base=base)
         sync("PC deletion reaches phone A", "A")
+        # The PC accepts the edit, but the phone does not hear it. The user edits the entry
+        # again during the next sync, after a change on the PC (NJO-168).
+        sync("third entry", "A", CREATE, rid="m-3")
+        base = cursors["A"]
+        sync("third entry edited, response lost", "A", {"notes": "A note"}, rid="m-3", lost=True)
+        db.update_expense(uid, "m-3", {"description": "From the PC"})
+        sync("retry during another edit", "A", {"notes": "A note"}, rid="m-3")
+        sync("the other edit conflicts", "A", {"description": "From A", "notes": "A note"},
+             rid="m-3", base=base)
+        sync("last deletion", "A", deletion, rid="m-3")
     db.delete_user_account(uid)
     for conflict in conflicts:
         conflict.update(id="<id>", revision="<revision>")

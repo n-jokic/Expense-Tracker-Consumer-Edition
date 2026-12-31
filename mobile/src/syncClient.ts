@@ -230,7 +230,7 @@ export async function pushChanges(
   const appliedEntries = rawApplied
     .map((a) => a as Record<string, unknown>)
     .filter((a) => typeof a.table === "string" && typeof a.id === "string")
-    .map((a) => ({ table: a.table as string, id: a.id as string, latestRate: a.latest_rate === true }));
+    .map((a) => ({ table: a.table as string, id: a.id as string, latestRate: a.latest_rate === true, ...(a.base === undefined ? {} : { base: a.base as string | null }) }));
   const conflictEntries = (Array.isArray(json.conflicts) ? json.conflicts : [])
     .map((c) => c as Record<string, unknown>)
     .filter((c) => typeof c.table === "string" && typeof c.id === "string")
