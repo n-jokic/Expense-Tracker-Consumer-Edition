@@ -150,7 +150,7 @@ for (const c of fx.cases.portfolio_sells as Array<{
   input: {
     holding: { quantity: number; cost_total: number; cost_eur: number };
     lots: Array<{ quantity: number; cost_total: number; cost_eur: number }>;
-    qty: number; price: number; tax_rate: number;
+    qty: number; price: number; fx: number; tax_rate: number;
   };
   expect?: {
     lots_after: Array<{ quantity: number; cost_total: number; cost_eur: number }>;
@@ -162,7 +162,7 @@ for (const c of fx.cases.portfolio_sells as Array<{
   const label = "portfolio_sell[" + c.kind + "]";
   try {
     const r = fifoSell(c.input.holding, c.input.lots, c.input.qty,
-      c.input.price, c.input.tax_rate);
+      c.input.price, c.input.fx, c.input.tax_rate);
     if (c.expect_error_prefix !== undefined) {
       check(label, false, `expected error, got ${JSON.stringify(r.saleLeg)}`);
       continue;
