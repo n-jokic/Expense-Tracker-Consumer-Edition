@@ -56,3 +56,8 @@ export function usePlanActions(prefix: string, reload: () => Promise<void>) {
 
   return { busy, error, message, question, run };
 }
+
+/** The sentence in the notes of a bill whose amount is the average per month of
+ * another payment. By it, Plan, Home and the emails know that there is nothing
+ * to log for the bill (NJO-178, the same as domain/periods.AVERAGE_NOTE). */
+export const AVERAGE_NOTE = /Average of \d+\.\d\d [A-Z]{3} (?:each week|every 3 months|each year)\./;
