@@ -72,6 +72,17 @@ describe('RecurringSection', () => {
       'r1', { amount: 34.5, date: '2026-09-06' }, 'csrf', 'rev-1', expect.any(String)));
   });
 
+  it('has nothing to log for a bill with a monthly average', async () => {
+    await open([template({ state: 'average', notes: 'Average of 120.00 EUR each year.' })]);
+    const row = (await screen.findByText('Monthly average, nothing to log')).closest('tr')!;
+    expect(within(row).queryByText('2026-09-05')).not.toBeInTheDocument();
+    expect(within(row).queryByRole('button', { name: 'Log Gym' })).not.toBeInTheDocument();
+    click('Edit Gym');
+    expect(screen.getByLabelText('Notes')).toHaveAccessibleDescription(/there is nothing to log. Remove it for a normal monthly bill./);
+    fill('Notes', '');
+    expect(screen.queryByText(/Remove it for a normal monthly bill/)).not.toBeInTheDocument();
+  });
+
   it('offers no log button for a bill that is logged or not started', async () => {
     await open([template({ state: 'logged' }),
       template({ id: 'r2', description: 'Later', state: 'upcoming', start_month: '2030-01' })]);

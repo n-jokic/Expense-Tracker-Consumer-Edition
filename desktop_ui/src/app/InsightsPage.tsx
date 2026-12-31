@@ -7,7 +7,7 @@ import { Metric } from './Metric';
 import { SpendingPace } from './SpendingPace';
 import { InsightsForecast } from './InsightsForecast';
 import { InsightsOverview } from './InsightsOverview';
-import { usePlanActions } from './planActions';
+import { AVERAGE_NOTE, usePlanActions } from './planActions';
 import { fromEur, fromRecord } from './money';
 import { coveredDates } from './period';
 import { useSectionLinks } from './sectionLinks';
@@ -28,6 +28,13 @@ function monthlyText(item: Subscription): string {
   return fromRecord(item.monthly_eur, item.monthly_price, item.price_currency) + (EVERY[item.cadence] ? ' a month' : '');
 }
 
+/** The notes of a bill, with the sentence of AVERAGE_NOTE when its amount is an average. */
+function billNotes(notes: string, item: Subscription): string {
+  const own = notes.replace(new RegExp(` ?${AVERAGE_NOTE.source}`, 'g'), '');
+  const every = EVERY[item.cadence];
+  return every ? `${own} Average of ${item.price.toFixed(2)} ${item.price_currency} ${every}.`.trim() : own;
+}
+
 // "/insights#forecast" opens the section with the heading id "forecast-heading".
 // "Spending pace" is always first. "In short" is not always on the page.
 const SECTIONS = [
@@ -44,7 +51,8 @@ export function InsightsPage({ client, live, csrfToken }: { client: ApiClient; l
   // A failed reload keeps the list that is shown.
   const bills = usePlanActions('insights-subscription', () => client.insights().then(setInsights, () => {}));
 
-  // Changes only the price of the bill, and only when it is still as shown.
+  // Changes only the price of the bill and the sentence on an average in its
+  // notes, and only when it is still as shown.
   async function updateBill(item: Subscription, bill: Subscription['bills'][number], key: string) {
     const { items } = await client.recurring();
     const now = items.find((template) => template.id === bill.id && template.active);
@@ -52,10 +60,12 @@ export function InsightsPage({ client, live, csrfToken }: { client: ApiClient; l
     if (!now || shown.some((field) => now[field] !== bill[field])) {
       throw new Error('This bill was changed or removed elsewhere. Look at it again.');
     }
+    const notes = billNotes(now.notes, item);
+    if ([...notes].length > 500) throw new Error('The notes of this bill are too long. Shorten them in Plan, then update it again.');
     return client.updateRecurring(now.id, {
       description: now.description, category: now.category, subcategory: now.subcategory,
       amount: item.monthly_price, currency: item.price_currency, due_day: now.due_day,
-      start_month: now.start_month, notes: now.notes, active: true,
+      start_month: now.start_month, notes, active: true,
     }, csrfToken!, now.revision, key);
   }
 
@@ -121,7 +131,7 @@ export function InsightsPage({ client, live, csrfToken }: { client: ApiClient; l
                 <small className="muted">{` · ${item.cadence} · ${item.months_seen} months · every ~${Math.round(item.avg_gap_days)} days`}</small>
                 {item.price_change_narrative ? <small className="muted">{item.price_change_narrative}</small> : null}
                 {EVERY[item.cadence] && item.monthly_price > 0 ? <small className="muted">
-                  {`Paid ${EVERY[item.cadence]}. A recurring bill counts every month, so it gets the average: ${monthlyText(item)}.`}
+                  {`Paid ${EVERY[item.cadence]}. A recurring bill counts every month, so it gets the average: ${monthlyText(item)}.${item.bills.length > 0 ? '' : ' Plan does not ask you to log it.'}`}
                 </small> : null}
                 {item.bills.length > 0 ? <small className="muted">
                   {`In your recurring bills: ${item.bills.map(billText).join(' · ')}.${item.bills.length > 1 ? ' Each one counts.' : ''}`}
@@ -143,7 +153,7 @@ export function InsightsPage({ client, live, csrfToken }: { client: ApiClient; l
                   onClick={() => void bills.run(item.description, (key) => client.createRecurring({
                     description: item.description, category: item.category, subcategory: '', amount: item.monthly_price,
                     currency: item.price_currency, due_day: null, start_month: null, active: true,
-                    notes: 'Detected from your spending' + (EVERY[item.cadence] ? `. Average of ${item.price.toFixed(2)} ${item.price_currency} ${EVERY[item.cadence]}.` : ''),
+                    notes: billNotes(EVERY[item.cadence] ? 'Detected from your spending.' : 'Detected from your spending', item),
                   }, csrfToken!, key))}>{item.bills.length > 0 ? 'Add another' : 'Add'}</button>
               </>}
             </p>
