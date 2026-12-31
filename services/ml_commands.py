@@ -43,7 +43,7 @@ grouped per name (the tab groups by name), the ACTIVE row, the CANDIDATE
 (newest version when it differs from the active one), the tab's verbatim
 candidate-status strings, the full version history (oldest→newest, what the
 tab's version-history select renders), the tab's stale badge condition
-(active fingerprint ≠ newest fingerprint → "your data changed since
+(active fingerprint ≠ fingerprint of the expenses now → "your data changed since
 training"), the labelled-expense count (#23: rows carrying a category) and
 the ml_status_line composition. forecasting.ml_status_line is a PURE function
 (no session state) so the desktop composes the SAME line from the SAME inputs;
@@ -393,8 +393,8 @@ def ml_view(user_id: int) -> dict:
     Mirrors app_pages/settings.py tab_ml: versions grouped per name
     (oldest→newest), the ACTIVE row, the CANDIDATE (the newest version when
     it differs from the active one), the tab's verbatim candidate-status
-    strings, the stale-badge condition (active fingerprint ≠ newest
-    fingerprint) and the labelled-expense count (#23) feeding
+    strings, the stale-badge condition (active fingerprint ≠ fingerprint of
+    the expenses now, because the newest version can be discarded, NJO-162) and the labelled-expense count (#23) feeding
     forecasting.ml_status_line for the expense_categorizer — the same pure
     composition the tab renders."""
     import db as db_module
@@ -413,7 +413,9 @@ def ml_view(user_id: int) -> dict:
     for item in items:
         by_name.setdefault(item["name"], []).append(item)
 
-    from forecasting import categorizer_doubt, ml_status_line
+    from forecasting import (CATEGORIZER_NAME, _dataset_fingerprint,
+                             categorizer_doubt, ml_status_line)
+    fingerprint = _dataset_fingerprint(expenses_df)
     groups: list[dict] = []
     active_model_id: int | None = None
     categorizer_active_version: int | None = None
@@ -445,14 +447,18 @@ def ml_view(user_id: int) -> dict:
             # tab_ml ACTIVE badge condition: the data changed since training
             "active_stale": (active is not None
                              and active["dataset_fingerprint"]
-                             != newest["dataset_fingerprint"]),
+                             != (fingerprint if name == CATEGORIZER_NAME
+                                 else newest["dataset_fingerprint"])),
             "candidate": candidate,
             "candidate_status": candidate_status,
             "versions": versions,
         })
 
-    status_line = ml_status_line(categorizer_active_version, labelled,
-                                 doubt=categorizer_doubt_text,
-                                 has_candidate="expense_categorizer" in by_name)
+    has_candidate = CATEGORIZER_NAME in by_name
+    status_line = ml_status_line(
+        categorizer_active_version, labelled, doubt=categorizer_doubt_text,
+        has_candidate=has_candidate,
+        discarded=not has_candidate and db_module.is_ml_dataset_discarded(
+            int(user_id), CATEGORIZER_NAME, fingerprint))
     return {"models": groups, "active_model_id": active_model_id,
             "status_line": status_line, "labelled_count": labelled}
