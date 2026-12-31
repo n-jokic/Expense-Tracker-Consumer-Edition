@@ -50,9 +50,10 @@ def revoke_device(user_id: int, device_id: str, *,
                             prepare=lambda: None, execute=execute)
 
 
-def _view(session, user_id: int, conflict) -> dict:
-    """The conflict next to the record as it is NOW. The stored server value
-    is from the time of the sync, and the record can have changed since."""
+def _state(session, user_id: int, conflict) -> tuple:
+    """(record, device values, server values, revision) of a conflict. The record
+    is as it is NOW: the stored server value is from the time of the sync, and the
+    record can have changed since. ``revision`` changes with every such change."""
     import db as db_module
     import sync_core
     table, record_id = conflict.table_name, conflict.record_id
@@ -69,9 +70,18 @@ def _view(session, user_id: int, conflict) -> dict:
     current = {} if record is None else {
         **sync_core._extra_fields(session, table, [record.id]).get(record.id, {}),
         **sync_core._serialize(record)}
-    device = conflict.device_value or {}
+    device = sync_core.with_currency(table, conflict.device_value or {},
+                                     conflict.server_value or {})
+    return record, device, current, canonical_request_hash(
+        {"conflict": conflict.id, "device": device, "server": current})
+
+
+def _view(session, user_id: int, conflict) -> dict:
+    """The conflict for the desktop page."""
+    record, device, current, revision = _state(session, user_id, conflict)
     return {
-        "id": conflict.id, "table_name": table, "record_id": record_id,
+        "id": conflict.id, "table_name": conflict.table_name,
+        "record_id": conflict.record_id,
         "title": str(current.get("description") or current.get("name")
                      or current.get("source") or ""),
         "created_at": conflict.created_at,
@@ -81,8 +91,47 @@ def _view(session, user_id: int, conflict) -> dict:
         "fields": [{"name": name, "device": value, "server": current.get(name)}
                    for name, value in device.items()
                    if name not in _PROTECTED and value != current.get(name)],
-        "revision": canonical_request_hash(
-            {"conflict": conflict.id, "device": device, "server": current})}
+        "revision": revision}
+
+
+def open_conflicts(user_id: int) -> list[dict]:
+    """The open conflicts for the card on the phone, newest first."""
+    import db as db_module
+    from sync_core import json_safe
+    result = []
+    with db_module.get_session() as session:
+        for conflict in (session.query(db_module.SyncConflict)
+                         .filter(db_module.SyncConflict.user_id == int(user_id),
+                                 db_module.SyncConflict.resolved.is_(False))
+                         .order_by(db_module.SyncConflict.created_at.desc())
+                         .limit(MAX_CONFLICTS)):
+            record, device, current, revision = _state(session, user_id, conflict)
+            result.append({
+                "id": conflict.id, "table_name": conflict.table_name,
+                "record_id": current.get("id", conflict.record_id), "device_value": device,
+                "server_value": json_safe(current) if record is not None
+                else {**(conflict.server_value or {}), "is_deleted": True},
+                "created_at": conflict.created_at, "revision": revision})
+    return result
+
+
+class ConflictChanged(Exception):
+    """The record changed after the values that the user saw."""
+
+
+def check_seen(session, user_id: int, conflict, revision: str | None, last_sync) -> None:
+    """Raise if "Keep mine" would replace values that the phone did not show.
+
+    A phone app from before NJO-159 sends no revision. It gets the open conflicts
+    at the end of every sync, so it did not see a change after its last one."""
+    record, _device, _current, current_revision = _state(session, user_id, conflict)
+    if revision is not None:
+        seen = revision.strip().strip('"') == current_revision
+    else:
+        changed_at = getattr(record, "updated_at", None)
+        seen = not (changed_at and last_sync) or changed_at <= last_sync
+    if not seen:
+        raise ConflictChanged
 
 
 def sync_overview(user_id: int) -> dict:

@@ -209,15 +209,35 @@ test("a sync sends the stored cursor and the base of each edit", async () => {
 test("a choice that was already made on the PC is not an error, but another refusal is", async () => {
   const original = globalThis.fetch;
   const answer = (status: number, code: string) => { globalThis.fetch = async () => new Response(JSON.stringify({ error: { code, message: "no", details: null } }), { status }); };
-  const choose = () => resolveConflict("http://127.0.0.1:8502", "token", 3, "device");
+  const choose = () => resolveConflict("http://127.0.0.1:8502", "token", { id: 3 }, "device");
   try {
     for (const [status, code] of [[409, "CONFLICT_ALREADY_RESOLVED"], [404, "CONFLICT_NOT_FOUND"]] as const) {
       answer(status, code);
       assert.deepEqual(await choose(), { resolved: false, applied: false });
     }
+    answer(409, "CONFLICT_CHANGED");
+    assert.deepEqual(await choose(), { resolved: false, applied: false, changed: true });
     answer(422, "CONFLICT_RESOLVE_INVALID");
     await assert.rejects(choose(), /CONFLICT_RESOLVE_INVALID/);
   } finally {
     globalThis.fetch = original;
   }
+});
+
+test("a choice names the version that the user saw, if the PC gave one", async () => {
+  const original = globalThis.fetch;
+  const sent: unknown[] = [];
+  globalThis.fetch = async (url, init) => {
+    sent.push([url, (init?.headers as Record<string, string>)["If-Match"], init?.body]);
+    return new Response(JSON.stringify({ resolved: true, applied: true }));
+  };
+  try {
+    for (const conflict of [{ id: 3, revision: "r1" }, { id: 4 }]) {
+      assert.equal((await resolveConflict("http://127.0.0.1:8502", "token", conflict, "device")).resolved, true);
+    }
+  } finally {
+    globalThis.fetch = original;
+  }
+  const url = (id: number) => `http://127.0.0.1:8502/api/v2/conflicts/${id}/resolve`;
+  assert.deepEqual(sent, [[url(3), "r1", '{"choice":"device"}'], [url(4), undefined, '{"choice":"device"}']]);
 });
