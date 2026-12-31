@@ -515,7 +515,8 @@ def test_an_edit_during_the_retry_does_not_replace_a_pc_change(user, phone, on_p
     phone.sync()
     sleep(0.05)  # the clock of Windows can stand still for 16 ms
     phone.sync(phone.edit(rid, notes="x"), lost=True)
-    db.update_expense(user, rid, on_pc)
+    if on_pc:
+        db.update_expense(user, rid, on_pc)
     rest = _edit_during(phone, rid, {"notes": "x"}, description="phone")
     # The PC cannot tell the first edit of the phone from an edit of the PC, so this is a
     # conflict also if the PC changed nothing (rule 8).
