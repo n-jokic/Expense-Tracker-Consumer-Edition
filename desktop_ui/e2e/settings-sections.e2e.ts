@@ -84,7 +84,9 @@ test('with two columns, a section that loads late does not move the opened one a
     let release = () => {};
     const held = new Promise<void>((resolve) => { release = resolve; });
     await page.route(`**/api/web/v1/${late}`, async (route) => { await held; await route.continue(); });
-    await page.goto('/'); // so that the next address loads the page again
+    // An empty page first, so that the next address loads the page again. After a page of the
+    // app, a late request of that page could count for the next one and never end (NJO-182).
+    await page.goto('about:blank');
     await page.goto(`/settings#${hash}`);
     await expect(section(page, name)).toBeFocused();
     // The other sections are complete, so only the late one changes the layout.
