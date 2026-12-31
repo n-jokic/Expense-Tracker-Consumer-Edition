@@ -1060,8 +1060,9 @@ are local to your data, degrade gracefully, and never block the UI.
   gives the same suggestions until you activate another version. After an app
   start it is trained again from them, by the background job or by the first
   suggestion, whichever comes first. Account deletion
-  clears the cache. A version activated before this was added can need one more
-  activation of the newest candidate.
+  clears the cache. A version activated before this was added can have no such
+  expenses: after a change it can stop answering. The keyword rules then choose,
+  and the ML tab says so and what you can do.
 - **Precedence:** classifier → keyword map → manual review. You always see and
   can change the suggestion before anything is saved.
 - **Telemetry (measurement-first):** every suggestion records its source
@@ -1083,7 +1084,8 @@ ML tab shows exactly one of these states:
 - **Active**: the live version with its metrics; if your data changed since
   it was trained, the tab says so ("your data changed since training"). A new
   automatic training run registers a **new candidate**. Until you activate it,
-  the active version keeps giving suggestions. **Deactivate** turns suggestions off
+  the active version keeps giving suggestions (the exception is a version from
+  before its expenses were stored, see Freshness). **Deactivate** turns suggestions off
   without deleting anything; **Discard** removes one non-active candidate
   only, and it does not come back until you add or delete an expense or change
   a description or category. Every
