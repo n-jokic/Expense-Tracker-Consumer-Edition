@@ -35,6 +35,7 @@ from domain.money import (
     NEAR_LIMIT_THRESHOLD,
     SAVINGS_GOAL_PCT,
     SAVINGS_TARGET_PCT,
+    SUPPORTED_CURRENCIES,
     find_rate,
     get_rates,
     to_eur,
@@ -884,10 +885,11 @@ def subscriptions(user_id: int, limit: int = 6) -> list[dict]:
 
     Serializes forecasting.detect_subscriptions (cadence-aware M6 detection):
     the fields the legacy watch renders (description, months_seen,
-    avg_gap_days, median amount, price-change narrative) plus category,
-    cadence and the amount-change stat. The legacy "Add"-to-recurring ACTION
-    (insights.py:539-558) is a recurring-template mutation and is deliberately
-    NOT part of this read-only surface. Rows arrive sorted by most recent
+    avg_gap_days, amount, price-change narrative) plus category, cadence, the
+    amount-change stat and the price now in the currency of the payments (in
+    euros when the app has no rate for it). The legacy "Add"-to-recurring
+    ACTION (insights.py:539-558) is a recurring-template mutation and is
+    deliberately NOT part of this read-only surface. Rows arrive sorted by most recent
     charge (the detector's order) and are capped by ``limit``.
     """
     import forecasting as fc
@@ -901,10 +903,16 @@ def subscriptions(user_id: int, limit: int = 6) -> list[dict]:
         # None into NaN (truthy, unlike None) — without this guard the wire
         # serves the literal string "nan" for no-price-change rows.
         has_narrative = narrative is not None and not pd.isna(narrative)
+        price, currency = row["new_median"], str(row["price_currency"]).strip()
+        if currency not in SUPPORTED_CURRENCIES:
+            # A recurring bill needs a rate, and an old row can have none.
+            price, currency = row["amount_eur"], "EUR"
         rows.append({
             "description": str(row.get("description") or "")[:240],
             "category": str(row.get("category") or "")[:80],
             "amount_eur": round(float(row.get("amount_eur") or 0.0), 2),
+            "price": round(float(price or 0.0), 2),
+            "price_currency": currency,
             "months_seen": max(int(row.get("months_seen") or 0), 0),
             "avg_gap_days": round(float(row.get("avg_gap_days") or 0.0), 1),
             "cadence": str(row.get("cadence") or ""),

@@ -138,8 +138,10 @@ def save_template(user_id: int, fields: dict, *, template_id: str | None = None,
             for other in _templates(session, user_id):
                 if (other.description == values["description"]
                         and other.category == values["category"]
-                        and round(other.amount_eur or 0.0, 2)
-                        == round(values["amount_eur"], 2) and other.active):
+                        and ((other.amount, other.currency)
+                             == (values["amount"], values["currency"])
+                             or round(other.amount_eur or 0.0, 2)
+                             == round(values["amount_eur"], 2)) and other.active):
                     return False, (other.id,), "This template already exists."
             row = db_module.Recurring(user_id=int(user_id), **values)
             session.add(row)
