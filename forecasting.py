@@ -1057,11 +1057,11 @@ def ml_status_line(active_version: int | None, labelled_count: int,
     """#23: one-line state of the expense categorizer for the ML tab.
 
     Tells the user plainly whether suggestions are ML-backed right now and,
-    when not, exactly what is missing before a candidate can train. `doubt`
-    is the categorizer_doubt of the active version, or of the candidate when
-    none is active. `discarded`: the user discarded the version for the current
-    expenses. `lost`: the active version cannot be trained again (NJO-167), and
-    `newer` is the version that can replace it, with its categorizer_doubt."""
+    when not, exactly what is missing before a candidate can train. `doubt` is
+    the categorizer_doubt of the active version. `discarded`: the user
+    discarded the version for the current expenses. `lost`: the active version
+    cannot be trained again (NJO-167). `newer` is the version to activate, with
+    its categorizer_doubt."""
     v = active_version if active_version else None
     n = max(int(labelled_count or 0), 0)
     if v and lost:
@@ -1085,23 +1085,25 @@ def ml_status_line(active_version: int | None, labelled_count: int,
                 f"v{v} is {doubt}.")
     if v:
         return f"ML model v{v} active — suggestions come from your own history."
+    if newer and not newer[1]:      # also with few expenses left
+        return f"Keyword rules only — v{newer[0]} is ready; activate it to enable ML."
     missing = max(min_labelled - n, 0)
     if missing > 0:
         return (f"Keyword rules only — {missing} more labelled expense"
                 f"{'s' if missing != 1 else ''} until a candidate can train "
                 "(then activate it above).")
-    if doubt:
-        return f"Keyword rules only — the newest candidate is {doubt}."
+    if newer:
+        return f"Keyword rules only — v{newer[0]} is {newer[1]}."
     if discarded and not has_candidate:
         return ("Keyword rules only — you discarded the model for your current "
                 "expenses. The app trains a new one after you add or delete an "
                 "expense or change a description or category.")
     if not has_candidate:
-        return ("Keyword rules only — no model yet. The app trains one in the "
+        return ("Keyword rules only — no usable model yet. The app trains one in the "
                 "background, soon after it starts and then every hour, when "
                 "your expenses have at least 2 categories.")
     return ("Keyword rules only — enough labelled expenses exist for a "
-            "candidate; activate it above to enable ML.")
+            "candidate; activate it to enable ML.")
 
 
 # ── 4. Subscription / recurring detection (M6 cadence-aware) ─────────────────
