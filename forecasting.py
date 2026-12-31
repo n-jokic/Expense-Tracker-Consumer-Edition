@@ -1123,6 +1123,9 @@ _CADENCE_MAX_GAP: dict[str, int] = {
 }
 
 
+PAYMENTS_A_YEAR: dict[str, int] = {"weekly": 52, "monthly": 12, "quarterly": 4, "annual": 1}
+
+
 def _classify_gap(days: float) -> str | None:
     for name, (lo, hi) in _CADENCE_RANGES.items():
         if lo <= days <= hi:
@@ -1176,6 +1179,57 @@ def _price_changes(prices: list[float]):
             yield k, old, new
 
 
+def _cadence(dates: pd.Series) -> tuple[str | None, float]:
+    """(cadence, average gap in days) of sorted dates; no cadence when the
+    gaps are not regular."""
+    gaps = dates.diff().dropna().dt.days.astype(float)
+    if gaps.empty:
+        return None, 0.0
+    avg_gap = float(gaps.mean())
+    buckets = gaps.map(_classify_gap)
+    counts = {name: int((buckets == name).sum()) for name in _CADENCE_RANGES}
+    cadence = max(counts, key=lambda name: counts[name])
+    share = counts[cadence] / len(gaps)
+    # Require ≥60% of gaps in the dominant bucket for a confident cadence
+    if share < 0.6:
+        cadence = _classify_gap(avg_gap)
+        if not cadence or counts[cadence] == 0:
+            return None, avg_gap
+    if float(gaps.max()) > _CADENCE_MAX_GAP[cadence]:
+        return None, avg_gap
+    # The average can be out of range when at least 80% of the gaps are in it.
+    lo, hi = _CADENCE_RANGES[cadence]
+    if not lo <= avg_gap <= hi and share < 0.8:
+        return None, avg_gap
+    return cadence, avg_gap
+
+
+def _own_payments(grp: pd.DataFrame, min_count: int) -> pd.DataFrame:
+    """The payments without the monthly averages that the user logged (NJO-172).
+
+    A recurring bill of a weekly, quarterly or yearly payment has the average
+    per month: a times the price, with a = payments a year / 12. Logged from
+    that bill, it is an expense beside the payments: not a payment, and not a
+    new price. A logged amount x is an average when |x - a p| <= 0.1 a p for
+    the price p of any payment, and when the rest has the cadence of a."""
+    if "rec_template_id" not in grp.columns:
+        return grp
+    amounts = grp["amount_eur"]
+    logged = grp["rec_template_id"].fillna("") != ""
+    if not logged.any():
+        return grp
+    for cadence, count in PAYMENTS_A_YEAR.items():
+        if cadence == "monthly":        # its average is the payment
+            continue
+        usual = amounts[amounts > 0].to_numpy() * count / 12
+        averages = logged & amounts.map(lambda x: bool((abs(usual - x) <= 0.1 * usual).any()))
+        own = grp[~averages]
+        dates = own["date"].dropna().sort_values()
+        if averages.any() and len(dates) >= min_count and _cadence(dates)[0] == cadence:
+            return own
+    return grp
+
+
 def detect_subscriptions(expenses_df: pd.DataFrame, min_months: int = 3) -> pd.DataFrame:
     """Find recurring merchant charges with cadence detection (M6).
 
@@ -1213,44 +1267,15 @@ def detect_subscriptions(expenses_df: pd.DataFrame, min_months: int = 3) -> pd.D
         return pd.DataFrame()
     groups = []
     for merchant_key, grp in df.groupby("_merchant_key"):
+        grp = _own_payments(grp, min_months)
         if len(grp) < min_months:
             continue
         dates = grp["date"].dropna().sort_values()
         if len(dates) < min_months:
             continue
-        gaps = dates.diff().dropna().dt.days.astype(float)
-        if gaps.empty:
+        cadence, avg_gap = _cadence(dates)
+        if not cadence:
             continue
-        avg_gap = float(gaps.mean()) if len(gaps) else 0.0
-        max_gap = float(gaps.max()) if len(gaps) else 0.0
-        # Cadence classification: majority bucket
-        bucket_counts: dict[str, int] = {k: 0 for k in _CADENCE_RANGES}
-        for g in gaps:
-            b = _classify_gap(float(g))
-            if b:
-                bucket_counts[b] += 1
-        dominant = max(bucket_counts, key=lambda k: bucket_counts[k])
-        dominant_share = bucket_counts[dominant] / max(len(gaps), 1)
-        # Require ≥60% of gaps in dominant bucket for a confident cadence
-        if dominant_share < 0.6:
-            # fallback: check if avg_gap falls in any bucket
-            cadence = _classify_gap(avg_gap)
-            if not cadence:
-                continue
-            # need at least one gap in that bucket
-            if bucket_counts.get(cadence, 0) == 0:
-                continue
-        else:
-            cadence = dominant
-        # Validate max_gap bound for cadence
-        if max_gap > _CADENCE_MAX_GAP.get(cadence, 60):
-            continue
-        # Regularity already enforced by dominant_share; also avg_gap must be in cadence range
-        lo, hi = _CADENCE_RANGES[cadence]
-        if not (lo <= avg_gap <= hi):
-            # allow if dominant_share high but avg slightly off — still accept if 80% gaps in range
-            if dominant_share < 0.8:
-                continue
         amounts = grp["amount_eur"].dropna().astype(float)
         if amounts.empty:
             continue
