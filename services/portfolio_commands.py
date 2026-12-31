@@ -73,15 +73,18 @@ def save_tax_model(user_id: int, patch: dict) -> CommandResult:
                          affected_ids=("tax_model",))
 
 
-def _holding_fx(h) -> float:
-    """1 EUR = X holding-currency, derived from stored basis (fallback 1)."""
+def _holding_fx(h, rates: dict) -> float | None:
+    """1 EUR = X holding-currency, derived from the stored basis. A holding
+    without a cost, for example free shares, uses the latest rate, or None if
+    there is none. Rounding can leave a cost below one cent of sold lots."""
+    from domain.money import find_rate
     try:
         ce, ct = float(h.cost_eur or 0.0), float(h.cost_total or 0.0)
-        if ce > 0 and ct > 0:
+        if ce >= 0.01 and ct >= 0.01:
             return ct / ce
     except (TypeError, ValueError):
         pass
-    return 1.0
+    return find_rate(h.currency, rates)
 
 
 def _transaction_key(user_id: int, broker: str, account_ref: str,
@@ -259,7 +262,7 @@ def sell_holding_units(user_id: int, holding_id: str, qty: float,
     import db as _db
     from db import (Holding, HoldingLot, Income, PortfolioTransaction,
                     log_audit)
-    from domain.money import SUPPORTED_CURRENCIES
+    from domain.money import SUPPORTED_CURRENCIES, get_rates
 
     qty = round(_finite_amount(qty, "Quantity"), 8)
     price = _finite_amount(price_per_unit, "Price")
@@ -309,7 +312,7 @@ def sell_holding_units(user_id: int, holding_id: str, qty: float,
 
         if (h.currency or "EUR") not in SUPPORTED_CURRENCIES:
             raise CommandError(f"unsupported currency {h.currency!r}")
-        fx_sell = _holding_fx(h)
+        fx_sell = _holding_fx(h, get_rates(_db.get_settings(user_id, session=s)))
         remaining = qty
         c_eur = c_orig = 0.0
         allocations = []
@@ -333,7 +336,7 @@ def sell_holding_units(user_id: int, holding_id: str, qty: float,
             remaining -= take
         c_eur = _q2(c_eur)
 
-        proceeds_eur = _q2(qty * price / (fx_sell or 1.0))
+        proceeds_eur = _q2(qty * price / fx_sell)
         gain_eur = proceeds_eur - c_eur
         if withheld_tax_eur is None:
             rate = (get_tax_model(user_id)["realized_default_rate"]
@@ -406,13 +409,17 @@ def unrealized_accrual_eur(user_id: int, rate=None) -> float:
     Simplified preset model - ignores Vorabpauschale basis mechanics
     (documented upgrade path)."""
     import db as _db
+    from domain.money import get_rates
 
     rate = (get_tax_model(user_id)["realized_default_rate"]
             if rate is None else max(0.0, float(rate)))
+    rates = get_rates(_db.get_settings(user_id))
     total = 0.0
     for h in _db.get_holdings(user_id).itertuples(index=False):
         cost = float(getattr(h, "cost_eur", 0.0) or 0.0)
-        fx = _holding_fx(h) or 1.0
+        fx = _holding_fx(h, rates)
+        if fx is None:
+            continue  # without a rate it counts at cost, so there is no gain
         value = (float(getattr(h, "quantity", 0.0) or 0.0)
                  * float(getattr(h, "last_price", 0.0) or 0.0) / fx)
         total += max(0.0, value - cost) * rate
@@ -425,11 +432,13 @@ def book_unrealized_tax_accrual(user_id: int, year: int, *,
 
     Deduped per (user, symbol, year) via settlement_ref; nudges each
     holding's EUR cost basis up by its booked accrual."""
-    from db import Holding, Income, log_audit
+    from db import Holding, Income, get_settings, log_audit
+    from domain.money import get_rates
 
     year = int(year)
     rate = (get_tax_model(user_id)["realized_default_rate"]
             if rate is None else max(0.0, float(rate)))
+    rates = get_rates(get_settings(user_id))
     s = _session()
     booked = []
     try:
@@ -443,7 +452,9 @@ def book_unrealized_tax_accrual(user_id: int, year: int, *,
                 Income.is_deleted.isnot(True)).first()
             if dup is not None:
                 continue
-            fx = _holding_fx(h) or 1.0
+            fx = _holding_fx(h, rates)
+            if fx is None:
+                continue  # without a rate it counts at cost, so there is no gain
             value = (float(h.quantity or 0.0)
                      * float(h.last_price or 0.0) / fx)
             accrual = _q2(max(0.0, value - float(h.cost_eur or 0.0)) * rate)
