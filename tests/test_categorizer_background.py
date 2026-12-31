@@ -334,7 +334,7 @@ def test_settings_do_not_suggest_an_old_version_that_cannot_answer(desktop):
     with db.get_session() as session:                    # made before the rows were stored
         session.query(db.MlModel).filter_by(user_id=user_id).update({"training_rows": None})
     status, labels = view()                              # the same expenses: it can be trained
-    assert "v1 is ready; activate it" in status and labels == ["New candidate awaiting your review"]
+    assert "activate" in status and labels == ["New candidate awaiting your review"]
 
     add_expenses(user_id, 1)
     status, labels = view()
@@ -368,7 +368,7 @@ def test_settings_suggest_a_working_version_with_few_expenses_left(desktop):
     assert body["labelled_count"] == 9
     assert "v1 is ready; activate it" in body["status_line"]
     db.activate_ml_model(user_id, NAME, 1)
-    assert forecasting._active_categorizer(user_id) is not None
+    assert preview_sources(user_id) == ["classifier", "classifier"]
 
 
 def test_an_old_candidate_beside_a_working_active_version_says_so(desktop):

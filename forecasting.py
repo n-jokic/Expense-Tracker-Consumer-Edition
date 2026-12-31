@@ -1057,10 +1057,11 @@ def ml_status_line(active_version: int | None, labelled_count: int,
     """#23: one-line state of the expense categorizer for the ML tab.
 
     Tells the user plainly whether suggestions are ML-backed right now and,
-    when not, exactly what is missing before a candidate can train. `doubt`
-    is the categorizer_doubt of the active version. `discarded`: the user discarded the version for the current
-    expenses. `lost`: the active version cannot be trained again (NJO-167).
-    `newer` is the version to activate, with its categorizer_doubt."""
+    when not, exactly what is missing before a candidate can train. `doubt` is
+    the categorizer_doubt of the active version. `discarded`: the user
+    discarded the version for the current expenses. `lost`: the active version
+    cannot be trained again (NJO-167). `newer` is the version to activate, with
+    its categorizer_doubt."""
     v = active_version if active_version else None
     n = max(int(labelled_count or 0), 0)
     if v and lost:
