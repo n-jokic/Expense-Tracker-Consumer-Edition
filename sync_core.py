@@ -1151,6 +1151,9 @@ def _apply_update(user_id, table, record_id, clean, since, extra=None, had_curso
         after_creation = created + timedelta(seconds=1)
         if not had_cursor and since != server_updated:  # equal: the edit of this phone (base)
             since = min(since or after_creation, after_creation)
+            # The entry was created on another PC whose clock is ahead (NJO-171).
+            if server_updated is not None and server_updated < created - timedelta(seconds=1):
+                since = datetime.min
         changed_on_server = server_updated is not None and server_updated > since
         if changed_on_server and fields_differ(server_record, {**clean, **extra}):
             return conflict()

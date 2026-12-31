@@ -533,7 +533,8 @@ a conflict, if the answer of the sync before was lost. It needs the new phone ap
 PC app. Checked with the phone's sync code and the real sync API, not on a phone (NJO-18).
 Since NJO-171 the PC knows which sync times it gave to a phone. So an edit of a phone that
 moves between two PCs with a copy of the same data does not replace a PC change without a
-conflict. The installed phone app gets this with the PC update. Checked in the same way.
+conflict, and the phone gets every row again. The installed phone app gets this with the PC
+update. A PC whose clock is ahead can still hide a change (rule 27). Checked in the same way.
 Since NJO-165 a sync change of only the currency also gives the entry a new EUR value, for
 every synced kind with an amount. The phone app never sends such a change.
 Since NJO-118 the conflict card on the phone lists only the fields that the phone sent

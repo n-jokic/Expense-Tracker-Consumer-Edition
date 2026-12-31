@@ -306,15 +306,19 @@ def sync_v2(request: Request, req: SyncRequest, authorization: Optional[str] = H
         raise HTTPException(status_code=400, detail={
             "code": "SNAPSHOT_PAGE_INVALID",
             "message": "snapshot continuation pages cannot contain changes"})
+    cursors = issued_cursors(dev["user_id"])
     # Server-owned paging state prevents a client from forging the keyset
     # cursor and advancing its trusted conflict timestamp.
     with _snapshot_lock:
         if req.snapshot_page == 0:
             state = {
                 "page": 0,
-                # A device that never finished a sync gets everything.
+                # A device that never finished a sync gets everything. The same holds for a
+                # cursor of another PC with a copy of the data: the device can show its rows.
                 "since": (sync_core.earlier_cursor(req.since, dev["last_sync_at"])
-                          if dev.get("last_sync_at") else None),
+                          if dev.get("last_sync_at") and (
+                              req.since is None or sync_core.parse_since(req.since) in cursors)
+                          else None),
                 "started_at": None,
                 "after": {},
                 "resend": [],
@@ -330,7 +334,6 @@ def sync_v2(request: Request, req: SyncRequest, authorization: Optional[str] = H
                                        "out of order; restart at page 0"})
         state = deepcopy(state)
     since = state["since"]
-    cursors = issued_cursors(dev["user_id"])
 
     def had_cursor(base):
         """Whether this PC gave ``base`` to a phone of the user. It can also be from another

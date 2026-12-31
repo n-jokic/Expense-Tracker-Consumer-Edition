@@ -42,6 +42,7 @@ class Device(Base):  # devices
     token_expires_at datetime | None
     created_at       datetime (utcnow)
     last_sync_at     datetime | None  # cursor — updated by touch_device_sync when the last snapshot page is sent
+    issued_cursors   str | None       # last 200 cursors given to this phone; only these count as `base`
 
 class SyncConflict(Base):  # sync_conflicts
     id           PK int autoincrement

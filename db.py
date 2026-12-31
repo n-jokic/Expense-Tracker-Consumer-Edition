@@ -4858,9 +4858,10 @@ def touch_device_sync(device_id, synced_at=None):
     with get_session() as s:
         dev = s.query(Device).filter(Device.id == device_id).first()
         if dev:
-            # The last cursor from before issued_cursors existed is kept too.
-            issued = (dev.issued_cursors or "").split() or (
-                [dev.last_sync_at.isoformat()] if dev.last_sync_at else [])
+            issued = (dev.issued_cursors or "").split()
+            last = dev.last_sync_at and _naive_utc(dev.last_sync_at).isoformat()
+            if last and last not in issued:  # from a PC version without issued_cursors
+                issued.append(last)
             dev.last_sync_at = (_naive_utc(synced_at) if synced_at is not None
                                 else _utcnow())
             dev.issued_cursors = " ".join(

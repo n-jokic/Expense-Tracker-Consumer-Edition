@@ -165,9 +165,13 @@ Status: **normative** for the phone client and the desktop API.
    copy of the data. So the PC takes a `base` only if it gave exactly this cursor to a phone of
    the user that is still paired. Since NJO-171 it keeps the last 200 cursors of each phone for
    that; before, it compared times, which can be wrong for a phone that moves between two PCs.
-   Every other `base` counts as missing, except one equal to the entry's `updated_at` (29). After
-   the restore of a backup the PC does not know the cursors that it gave after that backup, so an
-   edit that waits then can give a conflict that is not needed.
+   Every other `base` counts as missing, except one equal to the entry's `updated_at` (29). A
+   `since` that this PC did not give means that the phone can show the rows of another PC, so
+   the PC sends every row again. After the restore of a backup the PC does not know the cursors
+   that it gave after that backup, and after the update to NJO-171 it knows only the last one of
+   each phone. An edit that waits then can give a conflict that is not needed. One gap remains:
+   if the clock of the old PC was ahead when the data was copied, its cursors in the copy are
+   later than a change that the new PC makes soon after, and an edit can replace that change.
    A phone app before NJO-157 forgets the cursor at the pairing, and an edit before its first
    sync has no `base`. A request with `since` but a change without `base` means that the phone
    had no cursor, so the PC does not know which version was edited. It then records a conflict
@@ -194,7 +198,7 @@ Status: **normative** for the phone client and the desktop API.
    An older phone ignores `base` and uses the new cursor; an older PC sends none, and the phone
    does the same. Two limits stay. An entry with status `created` has no `base`, so a PC change
    of it before the end of the same sync is not seen. After a new pairing, the rest can give a
-   conflict although the PC changed nothing.
+   conflict although the PC changed nothing, if the old pairing was removed.
 
 ## Unknown fields
 

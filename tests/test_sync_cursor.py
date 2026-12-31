@@ -601,12 +601,34 @@ def test_an_edit_from_another_pc_does_not_replace_a_pc_change(user, phone, way, 
     assert moved.rows[rid]["description"] == "PC"
 
 
-def test_the_last_cursor_from_before_the_update_still_counts(user, phone):
-    """The column is new. The device has only its last sync time."""
+def test_a_change_older_than_the_creation_on_a_pc_with_a_clock_ahead_is_seen(user, phone):
+    """The old PC created the entry, its clock is ahead, and this PC changed the copy."""
+    rid = _pc_expense(user, description="PC")
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    _pc_set(db.Expense, rid, created_at=now + timedelta(minutes=5), updated_at=now)
+    base = (now + timedelta(minutes=6)).isoformat()
+    result = phone.sync(phone.edit(rid, base=base, description="phone"))
+    assert result["conflicts"] == [{"id": rid, "table": "expenses"}]
+
+
+def test_a_phone_that_comes_back_from_another_pc_gets_every_row_again(user, phone, monkeypatch):
+    """It shows the rows of the other PC, although this PC did not change its own."""
+    monkeypatch.setattr(api.sync_core, "SNAPSHOT_OVERLAP", timedelta(0))
+    rid = _old_expense(user)
+    phone.sync()
+    phone.rows[rid] = {**phone.rows[rid], "description": "other PC"}
+    phone.cursor = (datetime.now(timezone.utc).replace(tzinfo=None)).isoformat()
+    phone.sync()
+    assert phone.rows[rid]["description"] == "PC"
+
+
+@pytest.mark.parametrize("issued", [None, "2026-01-01T00:00:00"], ids=["update", "update again"])
+def test_the_last_cursor_from_before_the_update_still_counts(user, phone, issued):
+    """The column is new, or an older PC version, which does not write it, ran in between."""
     rid = _old_expense(user)
     phone.sync()
     [device] = db.get_devices(user)
-    _pc_set(db.Device, device["id"], issued_cursors=None)
+    _pc_set(db.Device, device["id"], issued_cursors=issued)
     waiting = phone.edit(rid, description="phone")
     phone.sync()
     assert phone.sync(waiting)["conflicts"] == []
