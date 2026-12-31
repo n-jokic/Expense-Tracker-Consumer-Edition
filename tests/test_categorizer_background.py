@@ -382,6 +382,11 @@ def test_home_and_settings_agree_on_a_version_that_can_answer(desktop):
     assert home() == "categorizer candidate awaiting review"
     db.activate_ml_model(user_id, NAME, 2)
     assert home() == "categorizer active (v2)"
+    with db.get_session() as session:                    # its test failed
+        session.query(db.MlModel).filter_by(user_id=user_id, version=2).update(
+            {"metrics": {"accuracy": 0.2, "test_rows": 2}})
+    assert "not good enough" in desktop.get("/ml/models")["status_line"]
+    assert home() == "categorizer keyword rules, because v2 cannot choose (see Settings)"
     assert versions(user_id) == [1, 2]
 
 
