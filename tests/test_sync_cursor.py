@@ -628,6 +628,30 @@ def test_a_phone_moved_with_the_data_of_a_pc_whose_clock_ran_ahead(
     assert phone.sync(phone.edit(other, description="phone"))["conflicts"] == []
 
 
+def test_a_change_after_the_clock_of_this_pc_was_corrected(user, phone, monkeypatch):
+    """The app was not started again. The phone syncs before the old, wrong time."""
+    rid = _old_expense(user)
+    with monkeypatch.context() as ahead:
+        ahead.setattr(db, "_utcnow", lambda: datetime.now(timezone.utc) + timedelta(minutes=5))
+        phone.sync()
+    db.update_expense(user, rid, {"description": "PC"})
+    waiting = phone.edit(rid, description="phone")
+    assert phone.sync(waiting)["conflicts"] == [{"id": rid, "table": "expenses"}]
+    assert phone.rows[rid]["description"] == "PC"
+
+
+def test_a_conflict_with_a_row_from_a_clock_that_ran_ahead_sends_the_row(user, phone):
+    """Otherwise the phone keeps its own version after "Keep PC"."""
+    rid = _old_expense(user)
+    phone.sync()
+    later = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=3)
+    _pc_set(db.Expense, rid, description="old PC", updated_at=later)
+    phone.rows[rid] = {**phone.rows[rid], "description": "phone"}
+    result = phone.sync(phone.edit(rid, description="phone"))
+    assert result["conflicts"] == [{"id": rid, "table": "expenses"}]
+    assert phone.rows[rid]["description"] == "old PC"
+
+
 def test_a_change_older_than_the_creation_on_a_pc_with_a_clock_ahead_is_seen(user, phone):
     """The old PC created the entry, its clock is ahead, and this PC changed the copy."""
     rid = _pc_expense(user, description="PC")

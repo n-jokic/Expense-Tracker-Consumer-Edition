@@ -1339,12 +1339,12 @@ def snapshot_page(user_id: int, since=None, limit: int = SNAPSHOT_LIMIT,
             else:
                 qq = (s.query(model).filter(model.user_id == user_id)
                       .order_by(id_col.asc()))
+            again = id_col.in_([r["id"] for r in resend if r["table"] == table])
             if since is not None and has_stamp:
-                qq = qq.filter(or_(
-                    stamp_col > since - SNAPSHOT_OVERLAP,
-                    id_col.in_([r["id"] for r in resend if r["table"] == table])))
+                qq = qq.filter(or_(stamp_col > since - SNAPSHOT_OVERLAP, again))
             if until is not None and has_stamp:
-                qq = qq.filter(stamp_col <= until)
+                # A row of a PC whose clock ran ahead can be later than ``until`` (NJO-177).
+                qq = qq.filter(or_(stamp_col <= until, again))
             if after.get(table) is not None:
                 qq = qq.filter(id_col > after[table])
             rows = qq.limit(limit + 1).all()
