@@ -389,13 +389,11 @@ EARLIER = datetime(2026, 1, 1)
 
 
 def _old_expense(uid, changed=True):
-    """An expense from January. ``changed``: the PC edited it after the creation."""
-    rid = _pc_expense(uid)
-    if changed:
-        db.update_expense(uid, rid, {"description": "PC"})
+    """An expense from January. ``changed``: the PC edited it a day after the creation."""
+    rid = _pc_expense(uid, description="PC" if changed else "original")
     with db.get_session() as s:
-        s.query(db.Expense).filter_by(id=rid).update(
-            {"created_at": EARLIER, **({} if changed else {"updated_at": EARLIER})})
+        s.query(db.Expense).filter_by(id=rid).update({
+            "created_at": EARLIER, "updated_at": EARLIER + timedelta(days=changed)})
     return rid
 
 
@@ -446,7 +444,8 @@ def test_a_base_of_another_pc_does_not_hide_a_pc_change(user, phone, synced, oth
     rid = _old_expense(user)
     if other_phone:
         phone.sync()  # after the change of the PC
-    old_pc = datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    old_pc = (now - timedelta(hours=1)).isoformat()
     moved = Phone(phone.client, user)
     waiting = moved.edit(rid, base=old_pc, description="phone")
     if synced != "never":
