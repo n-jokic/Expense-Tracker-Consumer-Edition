@@ -7,6 +7,7 @@ import pytest
 
 import api
 import db
+import market_data
 from test_sync_cursor import _pc_expense, _pc_set, phone, user  # noqa: F401 (fixtures)
 
 DAY = date(2026, 1, 10)
@@ -91,6 +92,44 @@ def test_a_choice_without_a_newer_change_is_not_refused(user, phone, new_app):
     db.update_expense(user, other, {"description": "another entry"})
     assert _choose(phone, _card(phone), "device", new_app).json()["applied"] is True
     assert _value("expenses", rid) == "phone"
+
+
+def _refresh_price(monkeypatch, user, price):
+    monkeypatch.setattr(market_data, "fetch_price", lambda _symbol: price)
+    assert market_data.refresh_prices_if_due(user) == (1, True)
+
+
+@both_apps
+def test_a_price_refresh_does_not_refuse_keep_mine_of_a_holding(user, phone, monkeypatch, new_app):
+    rid = _open_conflict(user, phone, "holdings")
+    card = _card(phone)
+    _refresh_price(monkeypatch, user, 7.5)
+    assert _choose(phone, card, "device", new_app).status_code == 200
+    with db.get_session() as s:
+        row = s.get(db.Holding, rid)
+        assert (row.symbol, row.last_price) == ("phone", 7.5)
+        assert row.last_price_date is not None
+
+
+@both_apps
+def test_a_change_of_a_holding_after_a_price_refresh_is_still_refused(user, phone, monkeypatch, new_app):
+    rid = _open_conflict(user, phone, "holdings")
+    card = _card(phone)
+    with db.get_session() as s:
+        s.get(db.Holding, rid).quantity = 2.0
+    _refresh_price(monkeypatch, user, 7.5)
+    assert _choose(phone, card, "device", new_app).status_code == 409
+    assert _value("holdings", rid) == "PC"
+
+
+def test_keep_mine_with_a_price_is_refused_after_a_price_refresh(user, phone, monkeypatch):
+    """Another client can send a price. It would replace the new one."""
+    _open_conflict(user, phone, "holdings")
+    with db.get_session() as s:
+        s.query(db.SyncConflict).one().device_value = {"last_price": 1.0}
+    card = _card(phone)
+    _refresh_price(monkeypatch, user, 7.5)
+    assert _choose(phone, card, "device", True).status_code == 409
 
 
 @both_apps
