@@ -33,7 +33,7 @@ from ai.router import (
     repair_missing_dates,
 )
 from ai.schemas import AdvisorToolCall, AdvisorResponse
-from ai.safety import (is_allowed_tool, sanitize_tool_result,
+from ai.safety import (is_allowed_tool, sanitize_outbound_text, sanitize_tool_result,
                        sanitize_untrusted_text)
 from ai import changes, prompts as P
 
@@ -623,7 +623,8 @@ def orchestrate(
                     # Another wording of the question cannot help. The reason of a
                     # failed load holds the path of the file, so it stays in Settings.
                     return {"answer": None, "tool_calls": [],
-                            "error": _MODEL_NOT_LOADED if res.load_failed else res.diagnostic}
+                            "error": (_MODEL_NOT_LOADED if res.load_failed
+                                      else sanitize_outbound_text(res.diagnostic))}
                 break
 
             # Allow planner to signal it is ready to answer
