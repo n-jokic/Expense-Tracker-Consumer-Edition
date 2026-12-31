@@ -150,6 +150,7 @@ test("the user can remove the sentence from the notes for a normal bill", async 
   const store = await openPhone();
   await applySnapshotRows(store, board.snapshot);
   const [year] = board.snapshot.recurring!.filter((row) => row.id === "b-year");
+  assert.deepEqual((await states(store, "2026-06-16"))["b-year"], ["average", "2026-06-05"]);
   await applySnapshotRows(store, { recurring: [{ ...year!, notes: "" }] });
   assert.deepEqual((await states(store, "2026-06-16"))["b-year"], ["overdue", "2026-06-05"]);
 });
