@@ -366,7 +366,7 @@ describe('SettingsPage', () => {
       .toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Deactivate' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Activate' })).not.toBeInTheDocument();
-    expect(screen.getByText(/No trained model yet/)).toBeInTheDocument();
+    expect(screen.getByText(/No trained model/)).toBeInTheDocument();
   });
 
   it('surfaces the exact discard guard message when the server rejects', async () => {

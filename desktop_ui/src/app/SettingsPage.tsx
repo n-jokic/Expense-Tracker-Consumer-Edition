@@ -581,7 +581,7 @@ export function SettingsPage({ client, live, onAccountDeleted = () => {} }: { cl
       </section>
       <section id="ml" tabIndex={-1} className="panel" aria-labelledby="ml-heading">
         <h2 id="ml-heading">ML models</h2>
-        <p className="muted">Training runs in the background, soon after the app starts and then every hour, when no version has your current expenses yet. It only ever registers a candidate — activation is always your explicit choice. Any category correction produces a new candidate; the previously active model keeps serving until you switch.</p>
+        <p className="muted">Training runs in the background, soon after the app starts and then every hour, when no version has your current expenses yet. It only ever registers a candidate — activation is always your explicit choice. A discarded version does not come back until you add or delete an expense or change a description or category. Any other category correction produces a new candidate; the previously active model keeps serving until you switch.</p>
         {mlError && <p className="muted">{`ML models unavailable: ${mlError}`}</p>}
         {ml && (
           <>
@@ -589,7 +589,7 @@ export function SettingsPage({ client, live, onAccountDeleted = () => {} }: { cl
             {mlActionError && <p role="alert" aria-label={mlActionError}>{mlActionError}</p>}
             {mlMessage && <p role="status" aria-label={mlMessage}>{mlMessage}</p>}
             {ml.models.length === 0 && (
-              <EmptyState message="No trained model yet. Once you have logged a handful of expenses, the app trains a candidate on your own categories automatically — it never goes live on its own. You review and activate it here." />
+              <EmptyState message="No trained model. A new one never goes live on its own: you review and activate it here." />
             )}
             {ml.models.map((group) => {
               const active = group.active;
@@ -622,7 +622,7 @@ export function SettingsPage({ client, live, onAccountDeleted = () => {} }: { cl
                       <p className="muted">{`${formatMetrics(candidate.metrics)} · trained on ${candidate.trained_rows} rows`}</p>
                       <button type="button" onClick={() => void runMlAction('ml-activate', candidate, client.activateMlModel)}
                               disabled={!csrfToken || busyScope !== null}>Activate</button>
-                      <button type="button" title="Remove this candidate only. The active model and other versions are untouched."
+                      <button type="button" title="Remove this candidate only. It does not come back until your expenses change. The active model and other versions are untouched."
                               onClick={() => void runMlAction('ml-discard', candidate, client.discardMlModel)}
                               disabled={!csrfToken || busyScope !== null}>Discard</button>
                     </>
@@ -640,7 +640,7 @@ export function SettingsPage({ client, live, onAccountDeleted = () => {} }: { cl
                                   onClick={() => void runMlAction('ml-activate', v, client.activateMlModel)}
                                   disabled={!csrfToken || busyScope !== null}>Activate</button>
                           <button type="button" aria-label={`Discard ${group.name} v${v.version}`}
-                                  title="Delete this non-active version."
+                                  title="Delete this non-active version. It does not come back until your expenses change."
                                   onClick={() => void runMlAction('ml-discard', v, client.discardMlModel)}
                                   disabled={!csrfToken || busyScope !== null}>Discard</button>
                         </span>

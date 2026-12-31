@@ -876,12 +876,14 @@ def _active_categorizer(expenses_df: pd.DataFrame, user_id):
 
 def train_candidate(user_id: int) -> None:
     """Get the active version ready, then train and register a candidate if
-    the labelled expenses changed.
+    the labelled expenses changed. A version that the user discarded does not
+    come back for the same expenses (NJO-162).
 
     This takes seconds, so only services/daily_jobs.py calls it, never a
     request (NJO-142). Only the last step writes: a training that stops with
     the app leaves nothing behind and starts again at the next run."""
-    from db import add_missing_ml_training_rows, get_expenses
+    from db import (add_missing_ml_training_rows, get_expenses,
+                    is_ml_dataset_discarded)
     from ml.registry import get_registered, make_model_info, register_model
     with _CANDIDATE_LOCK:
         clears = _cache_clears
@@ -893,7 +895,7 @@ def train_candidate(user_id: int) -> None:
                  if info.dataset_fingerprint == fp]
         for info in known:      # a version from before the rows were stored
             add_missing_ml_training_rows(user_id, CATEGORIZER_NAME, info.version, rows)
-        if known:
+        if known or is_ml_dataset_discarded(user_id, CATEGORIZER_NAME, fp):
             return
         model = get_categorizer(user_id, CATEGORIZER_MODEL_VERSION, fp)
         if model.trained_fingerprint != fp:
@@ -1043,13 +1045,15 @@ def pick_manual_suggestion(expenses_df: pd.DataFrame, text: str,
 
 def ml_status_line(active_version: int | None, labelled_count: int,
                    min_labelled: int = MIN_LABELLED_FOR_TRAINING,
-                   doubt: str | None = None, has_candidate: bool = True) -> str:
+                   doubt: str | None = None, has_candidate: bool = True,
+                   discarded: bool = False) -> str:
     """#23: one-line state of the expense categorizer for the ML tab.
 
     Tells the user plainly whether suggestions are ML-backed right now and,
     when not, exactly what is missing before a candidate can train. `doubt`
     is the categorizer_doubt of the active version, or of the candidate when
-    none is active."""
+    none is active. `discarded`: no version is left, and the user discarded the
+    one for the current expenses."""
     v = active_version if active_version else None
     n = max(int(labelled_count or 0), 0)
     if v and doubt:
@@ -1064,6 +1068,10 @@ def ml_status_line(active_version: int | None, labelled_count: int,
                 "(then activate it above).")
     if doubt:
         return f"Keyword rules only — the newest candidate is {doubt}."
+    if discarded:
+        return ("Keyword rules only — you discarded the model for your current "
+                "expenses. The app trains a new one after you add or delete an "
+                "expense or change a description or category.")
     if not has_candidate:
         return ("Keyword rules only — no model yet. The app trains one in the "
                 "background, soon after it starts and then every hour, when "
