@@ -122,8 +122,11 @@ export type ConflictJson = {
   table_name: string;
   record_id: string;
   device_value: Record<string, unknown> | null;
+  /** The entry as the PC had it when it sent this list. An older PC sends it as it was at the conflict. */
   server_value: Record<string, unknown> | null;
   created_at: string;
+  /** Names both versions. An older PC sends none. */
+  revision?: string;
 };
 
 export async function listConflicts(
@@ -141,24 +144,30 @@ export async function listConflicts(
   return Array.isArray(json.conflicts) ? json.conflicts : [];
 }
 
-/** `resolved` is false if the choice was already made elsewhere, for example on the PC. */
+/** `conflict` is the one that the user saw. `resolved` is false if the choice was already made
+ *  elsewhere, for example on the PC. `changed`: the PC changed the entry after the user saw it, so
+ *  it saved nothing and the conflict is still open. */
 export async function resolveConflict(
   baseUrl: string,
   token: string,
-  conflictId: number,
+  conflict: Pick<ConflictJson, "id" | "revision">,
   choice: "device" | "server",
-): Promise<{ resolved: boolean; applied: boolean }> {
+): Promise<{ resolved: boolean; applied: boolean; changed?: boolean }> {
   const res = await send(
     baseUrl,
-    `/api/v2/conflicts/${conflictId}/resolve`,
+    `/api/v2/conflicts/${conflict.id}/resolve`,
     {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      headers: {
+        "Content-Type": "application/json", Authorization: `Bearer ${token}`,
+        ...(conflict.revision ? { "If-Match": conflict.revision } : {}),
+      },
       body: JSON.stringify({ choice }),
     },
   );
   if (!res.ok) {
     const e = await readError(res);
+    if (e.code === "CONFLICT_CHANGED") return { resolved: false, applied: false, changed: true };
     if (e.code === "CONFLICT_ALREADY_RESOLVED" || e.code === "CONFLICT_NOT_FOUND") return { resolved: false, applied: false };
     throw new Error(`resolve failed (${res.status}) ${e.code}: ${e.message}`);
   }

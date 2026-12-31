@@ -118,13 +118,13 @@ export default function SyncSecurityScreen() {
                 title="Keep mine"
                 accessibilityLabel="Keep mine (Device value)"
                 disabled={syncBusy}
-                onPress={() => { void resolveConflict(conflict.id, "device"); }}
+                onPress={() => { void resolveConflict(conflict, "device"); }}
               />
               <Button
                 title="Keep PC"
                 accessibilityLabel="Keep PC value"
                 disabled={syncBusy}
-                onPress={() => { void resolveConflict(conflict.id, "server"); }}
+                onPress={() => { void resolveConflict(conflict, "server"); }}
               />
             </View>
           </View>

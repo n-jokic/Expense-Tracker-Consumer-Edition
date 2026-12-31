@@ -147,6 +147,17 @@ Status: **normative** for the phone client and the desktop API.
    than the deletion (not for dashboards). An entry that stayed on a phone before that leaves it with the next edit, or
    with a new pairing.
 
+26. Since NJO-159 the list of open conflicts holds the PC's row as it is now, not as it was
+   at the conflict, and a `revision` for each conflict. "Keep mine" sends the `revision` of
+   the card as `If-Match`. If the entry changed on the PC after the user saw the card, the PC
+   answers `409 CONFLICT_CHANGED` and writes nothing; the phone then syncs, which brings the
+   new values to the card. "Keep PC" is never refused, because it keeps the newest version.
+   An older phone sends no `If-Match`: the PC refuses "Keep mine" if the entry changed after
+   the last sync of that phone, and the phone shows the reason. An older PC sends no
+   `revision` and checks nothing, as before. An amount with a value in EUR that came without a
+   currency (24) is in the currency that the entry had at the conflict, also if the PC
+   changes it while the card is open.
+
 ## Unknown fields
 
 The PC database is the hub. An unknown field is one that this PC version has
@@ -189,7 +200,7 @@ the API by `tools/sync_matrix_fixtures.py` and replayed by the phone code in
 | v4 phone, v4 PC | Unknown fields make the round trip unchanged on all nine tables. | U, recording |
 | Request without a version | Accepted as v4 (older clients). | `tests/test_schema_negotiation.py` |
 | Offline | An offline create and its edits stay in one queued entry and survive a restart. | recording, `edits.test.ts` |
-| Conflict | A stale edit is stored once, with both versions. Either choice reaches both phones, also for an edit that waited during a sync (23). | U, C, recording |
+| Conflict | A stale edit is stored once, with both versions. Either choice reaches both phones, also for an edit that waited during a sync (23). "Keep mine" does not replace a PC change that the card did not show (26). | U, C, recording, `tests/test_sync_open_conflict.py` |
 | Tombstone | The deletion reaches the other phone and keeps the unknown fields. It also reaches a phone with a waiting edit of the entry (25). | U, C, recording |
 | Retry | A lost response is sent again. The repeated change is applied once. | C, recording |
 | Duplicate | A repeated create makes no second row; a repeated conflict makes no second conflict. | U, C, recording |

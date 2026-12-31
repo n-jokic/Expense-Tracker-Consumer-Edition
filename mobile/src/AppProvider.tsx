@@ -80,7 +80,8 @@ export type AppProviderValue = {
   pair: () => Promise<void>;
   /** Sends the queued changes, then gets the changes of the PC. */
   sync: () => Promise<void>;
-  resolveConflict: (id: number, choice: "device" | "server") => Promise<void>;
+  /** `conflict` is the one on the card, so that the PC knows which values the user saw. */
+  resolveConflict: (conflict: ConflictJson, choice: "device" | "server") => Promise<void>;
 };
 
 const AppContext = createContext<AppProviderValue | null>(null);
@@ -352,14 +353,17 @@ export function AppProvider({ children }: { children: ReactNode }) {
     void pull(true);
   }, [pull, syncBusy, unlockState]);
 
-  const resolve = useCallback(async (id: number, choice: "device" | "server") => {
+  const resolve = useCallback(async (conflict: ConflictJson, choice: "device" | "server") => {
     if (unlockStateRef.current !== "unlocked" || !syncToken || !syncUrl.trim()) return;
     // The sync is a part of the choice: an edit of the old version on this phone would
     // be a new conflict.
     await runSync(async () => {
-      const { resolved } = await resolveConflict(syncUrl, syncToken, id, choice);
-      const saved = resolved ? "Your choice is saved on the PC." : "This choice was already made on the PC, so nothing was changed.";
-      await rememberConflicts((await syncStoreRef.current?.loadConflicts() ?? []).filter((conflict) => conflict.id !== id));
+      const { resolved, changed } = await resolveConflict(syncUrl, syncToken, conflict, choice);
+      const saved = resolved ? "Your choice is saved on the PC."
+        : changed ? "The PC changed this entry again, so nothing was saved. Check its new values and choose again."
+        : "This choice was already made on the PC, so nothing was changed.";
+      // A changed conflict stays open. The sync gets its new values.
+      if (!changed) await rememberConflicts((await syncStoreRef.current?.loadConflicts() ?? []).filter(({ id }) => id !== conflict.id));
       let info = "Sync again to show it on this phone.";
       try { info = await exchange(syncToken); }
       finally { if (unlockStateRef.current === "unlocked") setPullInfo(`${saved} ${info}`); }

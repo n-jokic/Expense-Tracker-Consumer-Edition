@@ -38,6 +38,7 @@ from db import (init_db, complete_pairing, device_by_token, touch_device_sync,
 from utils import get_rates
 from ai.orchestrator import try_deterministic
 import sync_core
+from services import sync_admin_commands
 from domain.errors import (
     # Re-exported so this module's contract surface still names ErrorResponse
     # (identity-pinned by tests/test_error_envelope.py).
@@ -503,10 +504,12 @@ def list_conflicts(request: Request, resolved: bool = False,
                    authorization: Optional[str] = Header(default=None)):
     """Unresolved sync conflicts for this device's user (newest first),
     capped at 100. Additive Sync v4 surface: until now only the desktop
-    Settings UI could see these."""
+    Settings UI could see these. ``server_value`` of an open conflict is the
+    record as it is now, and ``revision`` identifies both versions."""
     init_db()
     dev = _auth(request, authorization)
-    rows = get_sync_conflicts(dev["user_id"], resolved=resolved)[:100]
+    rows = (get_sync_conflicts(dev["user_id"], resolved=True)[:100] if resolved
+            else sync_admin_commands.open_conflicts(dev["user_id"]))
     return {"conflicts": rows, "count": len(rows)}
 
 
@@ -514,10 +517,15 @@ def list_conflicts(request: Request, resolved: bool = False,
           responses=_error_responses(401, 404, 409, 413, 422, 500))
 def resolve_conflict(request: Request, conflict_id: Annotated[int, Path(ge=0, le=2**63 - 1)],
                      req: ResolveRequest,
+                     if_match: Optional[str] = Header(default=None, alias="If-Match"),
                      authorization: Optional[str] = Header(default=None)):
     """Resolve one conflict. choice="device" writes the device value into
     the server record first; choice="server" keeps the PC version. Both
-    mark the conflict resolved. Cross-user ids resolve to 404."""
+    mark the conflict resolved. Cross-user ids resolve to 404.
+
+    If-Match is the ``revision`` of the conflict that the user saw. If the
+    record changed since then, choice="device" is a 409 and writes nothing.
+    Older phones send none: their last sync decides."""
     init_db()
     dev = _auth(request, authorization)
     if req.choice not in ("device", "server"):
@@ -526,7 +534,15 @@ def resolve_conflict(request: Request, conflict_id: Annotated[int, Path(ge=0, le
             "message": "choice must be device or server"})
     uid = dev["user_id"]
     try:
-        result = resolve_sync_conflict_atomic(uid, conflict_id, req.choice)
+        result = resolve_sync_conflict_atomic(
+            uid, conflict_id, req.choice,
+            check=lambda session, conflict: sync_admin_commands.check_seen(
+                session, uid, conflict, if_match, dev["last_sync_at"]))
+    except sync_admin_commands.ConflictChanged:
+        raise HTTPException(status_code=409, detail={
+            "code": "CONFLICT_CHANGED",
+            "message": "The PC changed this entry again, so nothing was saved. "
+                       "Sync to see its new values, then choose again"})
     except ValueError as exc:
         raise HTTPException(status_code=422, detail={
             "code": "CONFLICT_RESOLVE_INVALID", "message": str(exc)})
