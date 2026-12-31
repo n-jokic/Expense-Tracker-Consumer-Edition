@@ -167,7 +167,7 @@ Status: **normative** for the phone client and the desktop API.
    that; before, it compared times, which can be wrong for a phone that moves between two PCs.
    Every other `base` counts as missing, except one equal to the entry's `updated_at` (29). A
    `since` that this PC did not give means that the phone can show the rows of another PC, so
-   the PC sends every row again. After the restore of a backup the PC does not know the cursors
+   the PC sends every row again (one with a time in the future when that time is over). After the restore of a backup the PC does not know the cursors
    that it gave after that backup, and after the update to NJO-171 it knows only the last one of
    each phone. An edit that waits then can give a conflict that is not needed. One gap remains:
    if the clock of the old PC was ahead when the data was copied, its cursors in the copy are

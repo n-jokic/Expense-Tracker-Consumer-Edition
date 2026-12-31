@@ -611,6 +611,16 @@ def test_a_change_older_than_the_creation_on_a_pc_with_a_clock_ahead_is_seen(use
     assert result["conflicts"] == [{"id": rid, "table": "expenses"}]
 
 
+def test_an_edit_during_the_first_sync_of_an_entry_from_a_pc_with_a_clock_ahead(user, phone):
+    """This PC changed nothing, so the second edit is no conflict."""
+    rid = _pc_expense(user)
+    later = datetime.now(timezone.utc).replace(tzinfo=None) + timedelta(minutes=5)
+    _pc_set(db.Expense, rid, created_at=later, updated_at=later)
+    phone.cursor = (later + timedelta(minutes=1)).isoformat()
+    rest = _edit_during(phone, rid, {"notes": "x"}, description="phone")
+    assert phone.sync(rest)["conflicts"] == []
+
+
 def test_a_phone_that_comes_back_from_another_pc_gets_every_row_again(user, phone, monkeypatch):
     """It shows the rows of the other PC, although this PC did not change its own."""
     monkeypatch.setattr(api.sync_core, "SNAPSHOT_OVERLAP", timedelta(0))
