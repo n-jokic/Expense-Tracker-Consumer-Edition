@@ -184,15 +184,16 @@ Status: **normative** for the phone client and the desktop API.
 
 29. An entry that the user edits again during the sync that sends its first part stays queued.
    Since NJO-168 each `applied` entry with status `updated` holds the `base` for that rest: the
-   time of the accepted change (or its `base`, if that is later), so that a later change of the PC is a conflict. `null` means
-   that the entry had changed before, with the same values as the first part. This happens
-   after a lost response, and the phone still shows the version of its old `base`, so it keeps
-   that one. The rest is then a conflict, also if only the lost edit of the phone changed the
-   entry (8). For an entry that the phone created with the lost request, `base` is one second
-   after the creation, and there is no conflict if the PC did not change it. An older phone ignores
-   `base` and uses the new cursor; an older PC sends none, and the phone does the same. Two limits
-   stay. An entry with status `created` has no `base`, so a PC change of it before the end of the
-   same sync is not seen. After a new pairing, the rest can give a conflict that nobody caused.
+   time of the accepted change (or its own `base`, if that is later), so that a later change of
+   the PC is a conflict. `null` means that the entry had changed before, with the same values as
+   the first part. This happens after a lost response, and the phone still shows the version of
+   its old `base`, so it keeps that one. The rest is then a conflict, also if only the lost edit
+   of the phone changed the entry (8). For an entry that the phone created with the lost request,
+   `base` is one second after the creation, and there is no conflict if the PC did not change it.
+   An older phone ignores `base` and uses the new cursor; an older PC sends none, and the phone
+   does the same. Two limits stay. An entry with status `created` has no `base`, so a PC change
+   of it before the end of the same sync is not seen. After a new pairing, the rest can give a
+   conflict although the PC changed nothing.
 
 ## Unknown fields
 
