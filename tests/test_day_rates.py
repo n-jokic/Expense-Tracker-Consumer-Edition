@@ -2,9 +2,10 @@
 invented."""
 
 import json
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 
 import pytest
+import time_machine
 
 import db
 import rates
@@ -205,6 +206,7 @@ class _Response:
         return False
 
 
+@time_machine.travel(datetime(2026, 7, 1, 12))  # on 1 January no day is missing
 def test_the_history_loads_by_year_and_continues_after_a_failure(user, monkeypatch):
     with db.get_session() as s:
         s.query(db.DailyRate).delete()

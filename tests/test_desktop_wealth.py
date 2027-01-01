@@ -168,7 +168,9 @@ def test_net_worth_includes_cash_and_only_real_changes_move_it():
         check(10000, cash=10000)
         db.add_loan(user_id, {
             "name": "Car loan", "principal": 5000.0, "principal_eur": 5000.0,
-            "annual_rate": 5.0, "start_date": TODAY, "term_months": 12, "status": "active"})
+            "annual_rate": 5.0, "start_date": TODAY, "term_months": 12, "status": "active",
+            # On the payment day the new loan already has a month of interest (NJO-189).
+            "payment_day": (TODAY + timedelta(days=1)).day})
         check(10000, cash=15000)
         cmd.deposit_to_goal(user_id, "Car", 3000.0, entry_date=TODAY)
         check(10000, cash=12000)
