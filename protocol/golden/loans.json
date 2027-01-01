@@ -322,6 +322,26 @@
       }
     },
     {
+      "asof": "2026-07-10",
+      "label": "half_cents_last",
+      "result": {
+        "monthly_payment": 10.08,
+        "months_paid": 6,
+        "next_payment": 10.11,
+        "next_payment_interest": 0.0,
+        "next_payment_principal": 10.08,
+        "payoff_amount": 10.11,
+        "payoff_date": "2026-07-10",
+        "remaining_balance": 10.11,
+        "remaining_months": 1,
+        "scheduled_interest_paid": 0.0,
+        "total_cost": 60.51,
+        "total_interest_paid": 0.0,
+        "total_interest_remaining": 0.0,
+        "total_surcharge_paid": 0.0
+      }
+    },
+    {
       "asof": "2026-12-01",
       "label": "start_on_payment_day",
       "result": {

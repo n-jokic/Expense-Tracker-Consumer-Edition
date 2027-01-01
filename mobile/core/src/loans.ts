@@ -124,7 +124,8 @@ export function loanSchedule(
   const payoffAmount = base * growth;
   // Up to half a cent per settled month, plus interest, is left over from
   // payments in whole cents: it goes into the last payment, not one more month.
-  const rounding = 0.005 * (r ? ((1 + r) ** settled - 1) / r : settled);
+  // 1e-6: floating-point remainder when each payment leaves exactly half a cent.
+  const rounding = 0.005 * (r ? ((1 + r) ** settled - 1) / r : settled) + 1e-6;
   let remainingMonths = 0;
   if (bal > 0.005 && monthly > base * r) {
     const [exact, least] = [base, base - rounding].map((b) => Math.ceil(

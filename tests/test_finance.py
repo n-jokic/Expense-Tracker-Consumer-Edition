@@ -311,6 +311,14 @@ def test_form_amount_closes_the_loan_around_the_last_due_day(rate, days):
     assert (done["remaining_balance"], done["payoff_date"]) == (0.0, dues[-1])
 
 
+@pytest.mark.parametrize("day", [date(2026, 7, 9), date(2026, 7, 10)])
+def test_last_form_amount_includes_exact_half_cents(day):
+    """60.51 / 6 = 10.085, so each payment of 10.08 leaves half a cent."""
+    payments = [(date(2026, month, 10), 10.08) for month in range(2, 7)]
+    s = loan_schedule(60.51, 0, 6, date(2026, 1, 10), 10, payments, asof=day)
+    assert (s["next_payment"], s["remaining_months"]) == (10.11, 1)
+
+
 def test_second_payment_in_a_month_books_no_more_interest():
     s = loan_schedule(5000, 5, 12, date(2026, 1, 10), 10,
                       [(date(2026, 2, 3), 428.04)], asof=date(2026, 2, 4))

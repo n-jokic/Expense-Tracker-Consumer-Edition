@@ -209,8 +209,9 @@ def loan_schedule(principal: float, annual_rate_pct: float, term_months: int,
 
     # Payments are whole cents, so each settled month can leave up to half a
     # cent unpaid, plus its interest. This much of the balance is no reason for
-    # one more month: it goes into the last payment.
-    rounding = 0.005 * (((1 + r) ** settled - 1) / r if r else settled)
+    # one more month: it goes into the last payment. 1e-6 absorbs the
+    # floating-point remainder when each payment leaves exactly half a cent.
+    rounding = 0.005 * (((1 + r) ** settled - 1) / r if r else settled) + 1e-6
 
     remaining_months = 0
     if bal > 0.005:

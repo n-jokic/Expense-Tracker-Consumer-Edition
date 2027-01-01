@@ -357,7 +357,7 @@ while bal>0.005 and k<=max(cur_k,0) and k<1200:
 - Zero rate: `x(bal) = bal/monthly`
 - Non-zero rate with `monthly <= base*r` (payment doesn't cover interest): `remaining_months=0` (no finite payoff)
 - Otherwise: `x(bal) = -log(1 - bal*r/monthly) / log(1+r)`
-- Rounding (NJO-190): payments are whole cents, so up to `rounding = 0.005 * ((1+r)**settled - 1)/r` (`0.005*settled` at zero rate) of the balance can be left over. It goes into the last payment and adds no month: `exact = ceil(x(base) - 1e-5)`, `least = ceil(x(base - rounding) - 1e-5)`, `remaining_months = max(least, min(exact, term_months - settled), 1)`. The `1e-5` absorbs the floating-point remainder. A missed or too small payment leaves more than `rounding`, so it still adds a month.
+- Rounding (NJO-190): payments are whole cents, so up to `rounding = 0.005 * ((1+r)**settled - 1)/r` (`0.005*settled` at zero rate), `+ 1e-6` for the floating-point remainder, of the balance can be left over. It goes into the last payment and adds no month: `exact = ceil(x(base) - 1e-5)`, `least = ceil(x(base - rounding) - 1e-5)`, `remaining_months = max(least, min(exact, term_months - settled), 1)`. The `1e-5` absorbs the floating-point remainder. A missed or too small payment leaves more than `rounding`, so it still adds a month.
 - Payoff date: `_next_due(start, payment_day, next_idx + remaining-1)` where `next_idx` is the current month while its payment is open, else the next month.
 
 **Returns (all rounded to 2dp unless date):**
