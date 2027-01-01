@@ -24,6 +24,9 @@ const CASE_INPUTS: Record<string, { pr: number; rt: number; tm: number; sd: stri
   never_amortizes: { pr: 10000, rt: 60, tm: 120, sd: "2026-01-10", pdy: 10, pays: [] },
   first_due_roll: { pr: 1200, rt: 0, tm: 12, sd: "2026-01-31", pdy: 1, pays: [["2026-03-01", 100, 0], ["2026-04-01", 100, 0], ["2026-05-01", 100, 0], ["2026-06-01", 100, 0]] },
   future_payment_excluded: { pr: 6000, rt: 5, tm: 18, sd: "2026-01-20", pdy: 20, pays: [["2026-02-20", 341.75, 0], ["2026-12-20", 341.75, 0]] },
+  new_loan: { pr: 5000, rt: 5, tm: 12, sd: "2026-06-15", pdy: 15, pays: [] },
+  whole_cents: { pr: 5000, rt: 5, tm: 6, sd: "2026-01-15", pdy: 15, pays: [["2026-02-15", 845.53, 0], ["2026-03-15", 845.53, 0], ["2026-04-15", 845.53, 0]] },
+  whole_cents_last: { pr: 1000, rt: 0, tm: 3, sd: "2026-03-15", pdy: 15, pays: [["2026-04-15", 333.33, 0], ["2026-05-15", 333.33, 0]] },
   start_on_payment_day: { pr: 5000, rt: 5, tm: 24, sd: "2026-12-01", pdy: 1, pays: [] },
 };
 for (const c of fx.schedules) {
@@ -37,6 +40,7 @@ for (const c of fx.schedules) {
     Math.abs(r.monthlyPayment - e.monthly_payment) < 1e-9 &&
     Math.abs(r.scheduledInterestPaid - e.scheduled_interest_paid) < 1e-9 &&
     Math.abs(r.totalSurchargePaid - e.total_surcharge_paid) < 1e-9 &&
+    Math.abs(r.nextPayment - e.next_payment) < 1e-9 &&
     Math.abs(r.nextPaymentInterest - e.next_payment_interest) < 1e-9 &&
     Math.abs(r.nextPaymentPrincipal - e.next_payment_principal) < 1e-9 &&
     Math.abs(r.totalCost - e.total_cost) < 1e-9 &&
