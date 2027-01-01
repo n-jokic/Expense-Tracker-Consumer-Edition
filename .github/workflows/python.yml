@@ -48,3 +48,14 @@ jobs:
       - run: npm run e2e
         env:
           E2E_PYTHON: python
+      # To find the cause of a failure that does not repeat. The repository is public: a trace
+      # holds the test users, pages and answers of tools/e2e_server.py, so give the step above
+      # no real key or password.
+      - name: Keep the traces of failed browser tests
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: browser-test-traces-${{ github.run_attempt }}
+          path: desktop_ui/test-results/**/trace.zip
+          if-no-files-found: ignore
+          retention-days: 7
