@@ -173,13 +173,13 @@ Status: **normative** for the phone client and the desktop API.
    each phone. An edit that waits then can give a conflict that is not needed.
    Since NJO-177 the PC removes the cursors that are later than its own time, at the start of
    the app and at each sync. They come from a clock that ran ahead, on the old PC or here before
-   it was corrected, and could hide a change that this PC makes now. One gap remains: if the
-   clock of this PC is set back while the app runs, a change from before the next sync is hidden
-   if that sync comes only after the old, wrong time.
+   it was corrected, and could hide a change that this PC makes now. Since NJO-186 each write to
+   the database does this too, in the same transaction. So a change is also sent if the clock of
+   this PC is set back while the app runs and the next sync comes only after the old, wrong time.
    An entry that the old PC changed with a time still in the future conflicts with each edit of
    the phone until that time is over, which can be a conflict that is not needed. The same holds
-   for a waiting edit after one start of the app with a clock far in the past, because the PC then
-   removes every cursor.
+   for a waiting edit after one start of the app, or one write, with a clock far in the past,
+   because the PC then removes every cursor.
    A phone app before NJO-157 forgets the cursor at the pairing, and an edit before its first
    sync has no `base`. A request with `since` but a change without `base` means that the phone
    had no cursor, so the PC does not know which version was edited. It then records a conflict
