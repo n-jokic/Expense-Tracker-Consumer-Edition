@@ -84,14 +84,14 @@ def calculate_early_repayment_surcharge(amount: float, mode: str,
 
 
 def _first_due(start: date, payment_day: int) -> date:
-    """First due date: the first occurrence of payment_day on or after the
-    loan start, clamped to the month's length (31st in February -> 28/29).
+    """First due date: the first occurrence of payment_day after the loan
+    start, clamped to the month's length (31st in February -> 28/29).
 
-    If payment_day already passed in the start month (e.g. loan starts Jan 31
-    with payment day 1), the first due falls in the next month — the loan
-    never accrues a phantom month before it exists.
+    If payment_day is the start day or already passed in the start month
+    (e.g. loan starts Jan 31 with payment day 1), the first due falls in the
+    next month — the loan never accrues a phantom month before it exists.
     """
-    if payment_day >= start.day:
+    if min(payment_day, calendar.monthrange(start.year, start.month)[1]) > start.day:
         anchor = start
     else:
         anchor = date(start.year + start.month // 12, start.month % 12 + 1, 1)

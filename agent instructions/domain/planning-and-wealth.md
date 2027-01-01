@@ -316,7 +316,7 @@ def calculate_early_repayment_surcharge(amount, mode, value):
 ### 10.1 Due-date clamping — `_first_due` / `_next_due`
 ```python
 def _first_due(start, payment_day):
-    if payment_day >= start.day: anchor = start
+    if min(payment_day, monthrange(start.year,start.month)[1]) > start.day: anchor = start
     else: anchor = date(next_month(start.year,start.month),1)  # never phantom month
     return date(anchor.year, anchor.month, min(payment_day, monthrange(...)[1]))
 def _next_due(start, payment_day, k):
@@ -325,6 +325,7 @@ def _next_due(start, payment_day, k):
     return date(year, month, min(payment_day, monthrange(year,month)[1]))
 ```
 - `payment_day=31` in February clamps to 28/29; `loan start Jan 31 + payment_day 1` ⇒ first due **Feb 1** (not Jan), preventing a phantom accrual month before the loan existed.
+- A loan that starts on its payment day is first due **one month later**, so its debt on the start day is its principal (NJO-189).
 - `_next_due` indexes from `first_due + k months` where each month clamps independently.
 
 ### 10.2 `loan_schedule(principal, annual_rate_pct, term_months, start_date, payment_day, payments, asof=None) -> dict`

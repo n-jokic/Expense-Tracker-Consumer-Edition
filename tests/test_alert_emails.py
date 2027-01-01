@@ -1,6 +1,6 @@
 """NJO-14 — alert emails from the desktop's hourly check."""
 
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
@@ -97,6 +97,18 @@ def test_a_loan_payment_is_reminded_once(user, outbox):
     for _ in range(2):
         alert_emails.send_due_emails(user.user_id)
     assert outbox == ["Loan Payment Reminder: Car"]
+
+
+def test_no_loan_reminder_in_the_month_before_the_first_payment(user, outbox):
+    db.save_settings(user.user_id, {"bill_reminder_days": 0})
+    loan = {"principal": 1000.0, "currency": "EUR", "principal_eur": 1000.0,
+            "annual_rate": 0.0, "term_months": 10, "status": "active"}
+    db.add_loan(user.user_id, {**loan, "name": "Starts today", "payment_day": 15,
+                               "start_date": MONDAY})
+    db.add_loan(user.user_id, {**loan, "name": "Due today", "payment_day": 15,
+                               "start_date": MONDAY - timedelta(days=1)})
+    alert_emails.send_due_emails(user.user_id)
+    assert outbox == ["Loan Payment Reminder: Due today"]
 
 
 def test_the_weekly_summary_goes_out_once_with_the_right_weeks(user, outbox, monkeypatch):
