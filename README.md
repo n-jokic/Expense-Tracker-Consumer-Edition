@@ -1254,6 +1254,10 @@ one. Use Node 26.7.0 as CI does: with Node 22 one phone test differs in the last
 digit. The latest results are in
 [IMPLEMENTATION_STATUS.md](./IMPLEMENTATION_STATUS.md).
 
+When a browser test fails on GitHub, the page of that run keeps its trace for 7 days
+(`browser-test-traces-1`). Unpack it and open each `trace.zip` with
+`npx playwright show-trace`.
+
 A pull request that changes the packaging, the launcher, the reading of documents or the
 Excel export also builds the Windows package on GitHub (the list is in
 `.github/workflows/package.yml`): `build_exe.bat`, then
