@@ -7,6 +7,7 @@ from datetime import date
 import pytest
 
 from finance import (
+    _next_due,
     annuity_payment,
     calculate_early_repayment_surcharge,
     derive_hourly_rate,
@@ -230,6 +231,45 @@ def test_loan_that_starts_on_its_payment_day_is_first_due_one_month_later():
     payments = [(date(2027 + k // 12, k % 12 + 1, 1), monthly) for k in range(24)]
     last = loan_schedule(5000, 5, 24, start, 1, payments, asof=date(2028, 12, 1))
     assert (last["remaining_balance"], last["payoff_date"]) == (0.0, date(2028, 12, 1))
+
+
+@pytest.mark.parametrize("rate", [0, 0.5, 5, 7.9, 12])
+@pytest.mark.parametrize("term", [1, 3, 12, 24, 60, 360])
+def test_loan_paid_on_time_in_whole_cents_ends_on_its_planned_date(rate, term):
+    """NJO-190: neither the floating-point remainder nor the payments in whole
+    cents may add a month."""
+    start = date(2026, 1, 10)
+    dues = [_next_due(start, 10, k) for k in range(term)]
+    for principal in (5000, 12345.67, 100000):
+        s = loan_schedule(principal, rate, term, start, 10, [], asof=start)
+        assert (s["remaining_months"], s["payoff_date"]) == (term, dues[-1])
+        payments = [(due, s["monthly_payment"]) for due in dues[:-1]]
+        for paid in {1, 2, 3, term // 2, term - 2, term - 1} & set(range(1, term)):
+            s = loan_schedule(principal, rate, term, start, 10, payments[:paid],
+                              asof=dues[paid - 1])
+            assert (s["remaining_months"], s["payoff_date"]) == (
+                term - paid, dues[-1]), (principal, paid)
+        # The last payment includes the cents that the rounding left over.
+        last = loan_schedule(principal, rate, term, start, 10, payments,
+                             asof=dues[-1])["next_payment"]
+        s = loan_schedule(principal, rate, term, start, 10,
+                          [*payments, (dues[-1], last)], asof=dues[-1])
+        assert (s["remaining_balance"], s["payoff_date"]) == (0.0, dues[-1])
+
+
+def test_missed_or_too_small_payment_still_adds_a_month():
+    start = date(2026, 1, 10)
+    dues = [_next_due(start, 10, k) for k in range(6)]
+    monthly = loan_schedule(10000, 5, 24, start, 10, [], asof=start)["monthly_payment"]
+    for first in (0.0, monthly - 1):
+        payments = [(dues[0], first)] + [(due, monthly) for due in dues[1:]]
+        s = loan_schedule(10000, 5, 24, start, 10, payments, asof=dues[-1])
+        assert s["remaining_months"] > 24 - 6
+        assert s["payoff_date"] > _next_due(start, 10, 23)
+    # Without interest, one missed payment is exactly one more month.
+    payments = [(due, 33.33) for due in dues[1:]]
+    s = loan_schedule(1000, 0, 30, start, 10, payments, asof=dues[-1])
+    assert s["remaining_months"] == 25
 
 
 def test_first_due_in_start_month_when_day_not_passed():

@@ -125,8 +125,8 @@ def loan_schedule(principal: float, annual_rate_pct: float, term_months: int,
 
     Returns: monthly_payment, remaining_balance, remaining_months, payoff_date,
     total_interest_paid, scheduled_interest_paid, total_surcharge_paid,
-    total_interest_remaining, next_payment_interest, next_payment_principal,
-    months_paid, total_cost.
+    total_interest_remaining, next_payment, next_payment_interest,
+    next_payment_principal, months_paid, total_cost.
     """
     monthly = annuity_payment(principal, annual_rate_pct, term_months)
     r = (annual_rate_pct / 100) / 12
@@ -192,23 +192,30 @@ def loan_schedule(principal: float, annual_rate_pct: float, term_months: int,
             break
         k += 1
 
+    # Payments are whole cents, so each booked month can leave up to half a cent
+    # unpaid, plus its interest. This much of the balance is no reason for one
+    # more month: it goes into the last payment.
+    rounding = 0.005 * (((1 + r) ** months_paid - 1) / r if r else months_paid)
+
     remaining_months = 0
     if bal > 0.005:
-        if r == 0:
+        # A payment that doesn't even cover interest: the balance GROWS every
+        # month, so the loan never amortizes under this payment.
+        # remaining_months stays 0 -> payoff_date stays None and the
+        # schedule reports an unbounded future instead of fabricating
+        # a one-month payoff.
+        if monthly > bal * r:
             # ceil, not round: a €149 balance with €100 payments still needs
-            # 2 payments (one full + one partial), never 1.
-            remaining_months = int(math.ceil(bal / monthly - 1e-9)) if monthly > 0 else 0
-        else:
-            if monthly > bal * r:
-                remaining_months = int(math.ceil(
-                    -math.log(1 - bal * r / monthly) / math.log(1 + r)))
-            else:
-                # Payment doesn't even cover interest: the balance GROWS every
-                # month, so the loan never amortizes under this payment.
-                # remaining_months stays 0 -> payoff_date stays None and the
-                # schedule reports an unbounded future instead of fabricating
-                # a one-month payoff.
-                remaining_months = 0
+            # 2 payments (one full + one partial), never 1. 1e-5 of a month
+            # absorbs the floating-point remainder.
+            exact, least = (
+                math.ceil((-math.log(1 - b * r / monthly) / math.log(1 + r)
+                           if r else b / monthly) - 1e-5)
+                for b in (bal, bal - rounding))
+            # The rounding may remove extra months, but none that the term of
+            # the loan still has.
+            remaining_months = max(
+                least, min(exact, term_months - months_paid), 1)
         if remaining_months:
             # k = last simulated month index + 1. The current month's payment
             # slot is still owed ONLY when its due date hasn't arrived AND no
@@ -228,6 +235,8 @@ def loan_schedule(principal: float, annual_rate_pct: float, term_months: int,
                           if remaining_months else None)
     next_interest = min(max(bal * r, 0.0), monthly) if bal > 0.005 else 0.0
     next_principal = min(max(monthly - next_interest, 0.0), bal) if bal > 0.005 else 0.0
+    # The last payment is the whole balance, with the rounding included.
+    next_payment = bal if bal - rounding <= monthly else monthly
     total_interest = interest_paid + surcharge_paid
 
     return {
@@ -240,6 +249,7 @@ def loan_schedule(principal: float, annual_rate_pct: float, term_months: int,
         "total_surcharge_paid": round(surcharge_paid, 2),
         "total_interest_remaining": (round(max(interest_remaining, 0.0), 2)
                                      if interest_remaining is not None else None),
+        "next_payment": round(next_payment, 2),
         "next_payment_interest": round(next_interest, 2),
         "next_payment_principal": round(next_principal, 2),
         "months_paid": months_paid,

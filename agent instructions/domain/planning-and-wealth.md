@@ -353,9 +353,10 @@ while bal>0.005 and k<=max(cur_k,0) and k<1200:
 - **Interest booking rule:** a month's interest is booked when **either** its due date has passed **or** a payment is applied to it (whichever first). This fixes the "burst payments before first due accrue zero interest" regression: every applied payment books one month's interest immediately, even before the due day. Correctness guard: early payments are idempotent across snapshots — a Jan 20 payment for a Jan 25 due books 12€ interest both `asof=Jan 21` and `asof=Jan 26` (single booking test in `test_finance`).
 
 **Analytic tail (remaining balance >0):**
-- Zero rate: `remaining_months = ceil(bal/monthly)`
+- Zero rate: `x(bal) = bal/monthly`
 - Non-zero rate with `monthly <= bal*r` (payment doesn't cover interest): `remaining_months=0` (no finite payoff)
-- Otherwise: `ceil(-log(1 - bal*r/monthly) / log(1+r))`; clamp to ≥1.
+- Otherwise: `x(bal) = -log(1 - bal*r/monthly) / log(1+r)`
+- Rounding (NJO-190): payments are whole cents, so up to `rounding = 0.005 * ((1+r)**months_paid - 1)/r` (`0.005*months_paid` at zero rate) of the balance can be left over. It goes into the last payment and adds no month: `exact = ceil(x(bal) - 1e-5)`, `least = ceil(x(bal - rounding) - 1e-5)`, `remaining_months = max(least, min(exact, term_months - months_paid), 1)`. The `1e-5` absorbs the floating-point remainder. A missed or too small payment leaves more than `rounding`, so it still adds a month.
 - Payoff date: `_next_due(start, payment_day, next_idx + remaining-1)` where `next_idx` is the next unpaid month slot (checks if current due's payment already landed).
 
 **Returns (all rounded to 2dp unless date):**
@@ -369,6 +370,7 @@ while bal>0.005 and k<=max(cur_k,0) and k<1200:
   "scheduled_interest_paid": interest_paid,
   "total_surcharge_paid": surcharge_paid,
   "total_interest_remaining": monthly*remaining - bal,   # None when the loan never pays off
+  "next_payment": bal if bal - rounding <= monthly else monthly,   # the last payment is the whole balance; prefills "Log payment"
   "next_payment_interest": min(max(bal*r,0), monthly),
   "next_payment_principal": min(max(monthly-next_interest,0), bal),
   "months_paid": int,

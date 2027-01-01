@@ -53,7 +53,7 @@ export type LoanScheduleResult = {
   monthlyPayment: number; remainingBalance: number; remainingMonths: number;
   payoffDate: string | null; totalInterestPaid: number; scheduledInterestPaid: number;
   totalSurchargePaid: number; totalInterestRemaining: number | null;
-  nextPaymentInterest: number; nextPaymentPrincipal: number;
+  nextPayment: number; nextPaymentInterest: number; nextPaymentPrincipal: number;
   monthsPaid: number; totalCost: number;
 };
 
@@ -112,13 +112,14 @@ export function loanSchedule(
     }
     k += 1;
   }
+  // Up to half a cent per booked month, plus interest, is left over from
+  // payments in whole cents: it goes into the last payment, not one more month.
+  const rounding = 0.005 * (r ? ((1 + r) ** monthsPaid - 1) / r : monthsPaid);
   let remainingMonths = 0;
-  if (bal > 0.005) {
-    if (r === 0) {
-      remainingMonths = monthly > 0 ? Math.ceil(bal / monthly - 1e-9) : 0;
-    } else if (monthly > bal * r) {
-      remainingMonths = Math.ceil(-Math.log(1 - bal * r / monthly) / Math.log(1 + r));
-    }
+  if (bal > 0.005 && monthly > bal * r) {
+    const [exact, least] = [bal, bal - rounding].map((b) => Math.ceil(
+      (r ? -Math.log(1 - b * r / monthly) / Math.log(1 + r) : b / monthly) - 1e-5));
+    remainingMonths = Math.max(least, Math.min(exact, termMonths - monthsPaid), 1);
   }
   if (remainingMonths) {
     const lastIdx = k - 1;
@@ -129,6 +130,7 @@ export function loanSchedule(
   const interestRemaining = remainingMonths ? monthly * remainingMonths - bal : null;
   const nextInterest = bal > 0.005 ? Math.min(Math.max(bal * r, 0), monthly) : 0;
   const nextPrincipal = bal > 0.005 ? Math.min(Math.max(monthly - nextInterest, 0), bal) : 0;
+  const nextPayment = bal - rounding <= monthly ? bal : monthly;
   const totalInterest = interestPaid + surchargePaid;
   return {
     monthlyPayment: pyRound(monthly, 2),
@@ -139,6 +141,7 @@ export function loanSchedule(
     scheduledInterestPaid: pyRound(interestPaid, 2),
     totalSurchargePaid: pyRound(surchargePaid, 2),
     totalInterestRemaining: interestRemaining === null ? null : pyRound(Math.max(interestRemaining, 0), 2),
+    nextPayment: pyRound(nextPayment, 2),
     nextPaymentInterest: pyRound(nextInterest, 2),
     nextPaymentPrincipal: pyRound(nextPrincipal, 2),
     monthsPaid,
