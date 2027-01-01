@@ -301,7 +301,7 @@ export type RecurringResponse = {
   items: RecurringTemplate[]; order_revision: string;
   collapsed_groups: string[]; layout_revision: string;
 };
-// Plan loans (NJO-13). `remaining` and `expected_payment` are in the loan currency.
+// Plan loans (NJO-13). `remaining`, `payoff_amount` and `expected_payment` are in the loan currency.
 export type FeeType = 'fixed' | 'percent';
 export type LoanInput = {
   name: string; principal: number; currency: string; annual_rate: number;
@@ -313,7 +313,7 @@ export type LoanItem = Omit<LoanInput, 'start_date'> & {
   id: string; start_date: string | null; principal_eur: number;
   status: 'active' | 'paid_off';
   monthly_payment_eur: number; remaining_eur: number; remaining: number | null;
-  expected_payment: number | null; remaining_months: number; payoff_date: string | null;
+  payoff_amount: number | null; expected_payment: number | null; remaining_months: number; payoff_date: string | null;
   interest_paid_eur: number; next_interest_eur: number; next_principal_eur: number;
   total_cost_eur: number; repaid_ratio: number; overdue: boolean;
   payments: Array<{ id: string; date: string; amount_eur: number; surcharge_eur: number; type: string }>;

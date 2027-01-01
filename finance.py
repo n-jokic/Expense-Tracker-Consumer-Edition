@@ -121,9 +121,11 @@ def loan_schedule(principal: float, annual_rate_pct: float, term_months: int,
     balance. Interest accrues on the running balance each month; a month's
     interest is booked when its due date has passed OR when a payment is
     applied to it — whichever comes first. Missed or partial payments extend
-    the payoff date.
+    the payoff date; an unpaid month counts as missed from the day after its
+    due date.
 
-    Returns: monthly_payment, remaining_balance, remaining_months, payoff_date,
+    Returns: monthly_payment, remaining_balance, payoff_amount (what a payment
+    made on ``asof`` must be to close the loan), remaining_months, payoff_date,
     total_interest_paid, scheduled_interest_paid, total_surcharge_paid,
     total_interest_remaining, next_payment, next_payment_interest,
     next_payment_principal, months_paid, total_cost.
@@ -192,10 +194,24 @@ def loan_schedule(principal: float, annual_rate_pct: float, term_months: int,
             break
         k += 1
 
-    # Payments are whole cents, so each booked month can leave up to half a cent
-    # unpaid, plus its interest. This much of the balance is no reason for one
-    # more month: it goes into the last payment.
-    rounding = 0.005 * (((1 + r) ** months_paid - 1) / r if r else months_paid)
+    # The payment of the current month is still open, and not missed, up to and
+    # on its due date. ``base`` is the balance without the interest of that
+    # month, so that the due date gives the same months as the day before it.
+    # A payment made now books that interest: ``growth``.
+    # k = last simulated month index + 1.
+    due_last = _next_due(start_date, payment_day, k - 1)
+    is_open = due_last >= asof and by_due.get(due_last, 0.0) <= 0.005
+    growth = 1 + r if is_open else 1.0
+    booked_today = is_open and due_last == asof
+    base = bal / growth if booked_today else bal
+    settled = months_paid - booked_today
+    payoff_amount = base * growth
+
+    # Payments are whole cents, so each settled month can leave up to half a
+    # cent unpaid, plus its interest. This much of the balance is no reason for
+    # one more month: it goes into the last payment. 1e-6 absorbs the
+    # floating-point remainder when each payment leaves exactly half a cent.
+    rounding = 0.005 * (((1 + r) ** settled - 1) / r if r else settled) + 1e-6
 
     remaining_months = 0
     if bal > 0.005:
@@ -204,44 +220,39 @@ def loan_schedule(principal: float, annual_rate_pct: float, term_months: int,
         # remaining_months stays 0 -> payoff_date stays None and the
         # schedule reports an unbounded future instead of fabricating
         # a one-month payoff.
-        if monthly > bal * r:
+        if monthly > base * r:
             # ceil, not round: a €149 balance with €100 payments still needs
             # 2 payments (one full + one partial), never 1. 1e-5 of a month
             # absorbs the floating-point remainder.
             exact, least = (
                 math.ceil((-math.log(1 - b * r / monthly) / math.log(1 + r)
                            if r else b / monthly) - 1e-5)
-                for b in (bal, bal - rounding))
+                for b in (base, base - rounding))
             # The rounding may remove extra months, but none that the term of
             # the loan still has.
             remaining_months = max(
-                least, min(exact, term_months - months_paid), 1)
+                least, min(exact, term_months - settled), 1)
         if remaining_months:
-            # k = last simulated month index + 1. The current month's payment
-            # slot is still owed ONLY when its due date hasn't arrived AND no
-            # payment was applied to it — if a payment already landed there,
-            # the remaining events start with the next month (k).
-            last_idx = k - 1
-            due_last = _next_due(start_date, payment_day, last_idx)
-            if due_last > asof and by_due.get(due_last, 0.0) <= 0.005:
-                next_idx = last_idx
-            else:
-                next_idx = last_idx + 1
+            # When the current month is paid or missed, the remaining payments
+            # start with the next month (k).
+            next_idx = k - 1 if is_open else k
             payoff = _next_due(start_date, payment_day,
                                next_idx + remaining_months - 1)
 
     # None marks "never pays off at this payment": future interest is unbounded.
     interest_remaining = ((monthly * remaining_months - bal)
                           if remaining_months else None)
-    next_interest = min(max(bal * r, 0.0), monthly) if bal > 0.005 else 0.0
-    next_principal = min(max(monthly - next_interest, 0.0), bal) if bal > 0.005 else 0.0
-    # The last payment is the whole balance, with the rounding included.
-    next_payment = bal if bal - rounding <= monthly else monthly
+    next_interest = min(max(base * r, 0.0), monthly) if bal > 0.005 else 0.0
+    next_principal = min(max(monthly - next_interest, 0.0), base) if bal > 0.005 else 0.0
+    # The last payment closes the loan, with the rounding included.
+    next_payment = (payoff_amount if (base - rounding) * growth <= monthly
+                    else monthly)
     total_interest = interest_paid + surcharge_paid
 
     return {
         "monthly_payment": round(monthly, 2),
         "remaining_balance": round(bal, 2),
+        "payoff_amount": round(payoff_amount, 2),
         "remaining_months": remaining_months,
         "payoff_date": payoff,
         "total_interest_paid": round(total_interest, 2),
@@ -278,8 +289,9 @@ def loan_payment_split(principal: float, annual_rate_pct: float, term_months: in
     amount_eur`` cent-exact (locked representation check).
 
     Returns: balance_before, available_eur, principal_eur, interest_eur,
-    surcharge_eur, pays_off (the payment reaches the remaining balance within
-    the locked €0.01 tolerance).
+    surcharge_eur, payoff_amount (``balance_before`` plus the interest that
+    this payment itself books before the due date), pays_off (the payment
+    reaches payoff_amount within the locked €0.01 tolerance).
     """
     total = round(float(amount_eur or 0.0), 2)
     surcharge = round(min(max(float(surcharge_eur or 0.0), 0.0), total), 2)
@@ -296,8 +308,9 @@ def loan_payment_split(principal: float, annual_rate_pct: float, term_months: in
         "principal_eur": round(available - interest, 2),
         "interest_eur": interest,
         "surcharge_eur": surcharge,
+        "payoff_amount": sched["payoff_amount"],
         # Locked payoff invariant: |remaining| ≤ €0.01 counts as paid off.
-        "pays_off": available >= bal_before - 0.01,
+        "pays_off": available >= sched["payoff_amount"] - 0.01,
     }
 
 

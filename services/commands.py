@@ -1792,7 +1792,7 @@ def record_loan_payment(user_id: int, loan_id: str, amount_eur: float, date, *,
                     "amount minus surcharge.")
             ic = min(max(ic, 0.0), max(available, 0.0))
         principal_component = _q2(max(available, 0.0) - ic)
-        if available > bal_before + EUR_TOLERANCE:
+        if available > float(split["payoff_amount"]) + EUR_TOLERANCE:
             raise LoanOverpayment(
                 f"Payment exceeds the remaining balance: "
                 f"{principal_component:.2f} € principal vs "
@@ -2147,8 +2147,7 @@ def apply_auto_allocations(user_id: int, *, income_amount_eur: float,
                     int(loan.get("term_months") or 0),
                     start_d, int(loan.get("payment_day") or 1),
                     payments, income_date)
-                remaining = float(sched["remaining_balance"])
-                capped = min(amount, max(0.0, remaining))
+                capped = min(amount, sched["payoff_amount"])
                 if capped < 0.005:
                     entry["amount_eur"] = 0.0
                     summary["skipped"].append(entry)

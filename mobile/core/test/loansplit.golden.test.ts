@@ -16,7 +16,7 @@ function check(name: string, ok: boolean, detail = ""): void {
 }
 
 for (const c of fx.splits) {
-  const hist: LoanPaymentRow[] = c.label === "with_surcharge" || c.label === "payoff_shot" ? [] : [
+  const hist: LoanPaymentRow[] = c.label === "with_surcharge" || c.label === "payoff_shot" || c.label.endsWith("before_due_day") ? [] : [
     { date: "2026-02-10", amount_eur: 438.71, surcharge_eur: 0 },
     { date: "2026-03-10", amount_eur: 438.71, surcharge_eur: 0 },
   ];
@@ -24,6 +24,7 @@ for (const c of fx.splits) {
   if (c.label === "with_surcharge") { principal = 5000; rate = 7.9; term = 12; sd = "2026-01-05"; pdy = 5; pdate = "2026-06-05"; amt = 300; sc = 50; }
   else if (c.label === "payoff_shot") { principal = 1000; rate = 5; term = 12; sd = "2026-01-10"; pdy = 10; pdate = "2026-06-10"; amt = 1100; sc = 0; }
   else if (c.label === "partial_tiny") { principal = 9000; rate = 5; term = 24; sd = "2026-01-10"; pdy = 10; pdate = "2026-06-10"; amt = 10; sc = 0; }
+  else if (c.label.endsWith("before_due_day")) { principal = 1000; term = 12; pdate = "2026-02-05"; amt = c.label === "payoff_before_due_day" ? 1004.17 : 1000; }
   const s2 = loanPaymentSplit(principal, rate, term, sd, pdy, hist, pdate, amt, sc);
   const ok = Math.abs(s2.balanceBefore - c.balance_before) < 1e-9 &&
     Math.abs(s2.availableEur - c.available_eur) < 1e-9 &&

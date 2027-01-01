@@ -10,7 +10,7 @@ function loan(overrides: Partial<LoanItem> = {}): LoanItem {
     id: 'l1', name: 'Car', principal: 1200, currency: 'EUR', principal_eur: 1200,
     annual_rate: 0, start_date: '2026-01-01', term_months: 12, payment_day: 1, status: 'active',
     notes: '', early_repayment_surcharge_type: 'percent', early_repayment_surcharge_value: 2,
-    monthly_payment_eur: 100, remaining_eur: 900, remaining: 900, expected_payment: 100,
+    monthly_payment_eur: 100, remaining_eur: 900, remaining: 900, payoff_amount: 900, expected_payment: 100,
     remaining_months: 9, payoff_date: '2026-12-01', interest_paid_eur: 0, next_interest_eur: 0,
     next_principal_eur: 100, total_cost_eur: 1200, repaid_ratio: 0.25, overdue: true,
     payments: [{ id: 'p1', date: '2026-02-01', amount_eur: 303, surcharge_eur: 3, type: 'early' }],
@@ -52,7 +52,7 @@ describe('LoansSection', () => {
   });
 
   it('opens a loan whose currency has no rate, without an amount to pay', async () => {
-    await open([loan({ currency: 'JPY', remaining: null, expected_payment: null })]);
+    await open([loan({ currency: 'JPY', remaining: null, payoff_amount: null, expected_payment: null })]);
     expect(screen.getByRole('article', { name: 'Car' })).toHaveTextContent('Remaining €900.00 (no rate for JPY)');
     click('Log payment for Car');
     expect(screen.getByLabelText('Payment (JPY)')).toHaveValue(null);
@@ -97,6 +97,13 @@ describe('LoansSection', () => {
     await waitFor(() => expect(client.repayLoanEarly).toHaveBeenCalledWith('l1', {
       principal: 200, fee_type: 'percent', fee_value: 3, date: '2026-03-01', save_fee_as_default: true,
     }, 'csrf', 'rev-1', expect.any(String)));
+  });
+
+  it('fills in the amount that closes the loan, with the interest of this month', async () => {
+    await open([loan({ payoff_amount: 903.75 })]);
+    click('Repay Car early');
+    expect(screen.getByLabelText('Principal (EUR)')).toHaveValue(903.75);
+    expect(screen.getByText(/To close the loan today, repay 903.75 EUR/)).toBeInTheDocument();
   });
 
   it('asks before it deletes, and closes after a conflict', async () => {

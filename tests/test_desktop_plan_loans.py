@@ -162,6 +162,19 @@ def test_last_payment_includes_the_rounded_cents(plan):
         0.0, date(start.year, 4, 1).isoformat())
 
 
+@pytest.mark.parametrize("early", [False, True])
+def test_form_amounts_close_a_loan_before_its_due_day(plan, early):
+    """NJO-192: both forms include the interest that the payment books. The
+    loan starts today, so its first due day is next month."""
+    loan = plan.add(principal=100, annual_rate=12, term_months=1)
+    assert (loan["remaining"], loan["payoff_amount"], loan["expected_payment"]) == (
+        100.0, 101.0, 101.0)
+    response = (plan.repay(loan, loan["payoff_amount"]) if early
+                else plan.pay(loan, loan["expected_payment"]))
+    assert "is paid off" in response.json()["message"]
+    assert plan.loan()["remaining_eur"] == 0.0
+
+
 def test_deleting_the_payment_expense_restores_the_balance(plan):
     plan.pay(plan.add(), 100)
     db.soft_delete_expense(plan.user_id, plan.expenses().iloc[0]["id"])

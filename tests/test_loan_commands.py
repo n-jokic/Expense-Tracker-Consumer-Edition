@@ -120,6 +120,23 @@ def test_split_sums_to_payment_cent_exact_with_surcharge():
     assert split["pays_off"] is True
 
 
+def test_payment_before_the_due_day_closes_the_loan_with_its_own_interest(user):
+    """NJO-192: on Feb 05 the balance is 1000.00, and a payment books 10.00."""
+    lid = _add_loan(user, principal=1000.0, rate=12.0, term=10, day=20,
+                    start=date(2025, 1, 20))
+    day = date(2025, 2, 5)
+    with pytest.raises(cmd.LoanOverpayment):
+        cmd.record_loan_payment(user, lid, 1010.02, day)
+    cmd.record_loan_payment(user, lid, 1010.0, day)
+    assert _loan_status(user, lid) == "paid_off"
+    other = _add_loan(user, name="Other", principal=1000.0, rate=12.0, term=10,
+                      day=20, start=date(2025, 1, 20))
+    cmd.record_loan_payment(user, other, 1000.0, day)
+    assert _loan_status(user, other) == "active"
+    cmd.record_loan_payment(user, other, 10.0, day)
+    assert _loan_status(user, other) == "paid_off"
+
+
 # ── record_loan_payment: split, atomicity, audit ─────────────────────────────
 
 def test_payment_split_sums_exactly_and_is_audited(user):

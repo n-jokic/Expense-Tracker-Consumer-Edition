@@ -50,7 +50,7 @@ export type LoanPaymentRow = {
   principal_eur?: number | null;
 };
 export type LoanScheduleResult = {
-  monthlyPayment: number; remainingBalance: number; remainingMonths: number;
+  monthlyPayment: number; remainingBalance: number; payoffAmount: number; remainingMonths: number;
   payoffDate: string | null; totalInterestPaid: number; scheduledInterestPaid: number;
   totalSurchargePaid: number; totalInterestRemaining: number | null;
   nextPayment: number; nextPaymentInterest: number; nextPaymentPrincipal: number;
@@ -112,29 +112,38 @@ export function loanSchedule(
     }
     k += 1;
   }
-  // Up to half a cent per booked month, plus interest, is left over from
+  // The payment of the current month is open, and not missed, up to and on its
+  // due date. base = balance without the interest of that month; a payment made
+  // now books that interest (growth).
+  const dueLast = nextDue(startDate, paymentDay, k - 1);
+  const isOpen = dueLast >= asofISO && (byDue[dueLast] ?? 0) <= 0.005;
+  const growth = isOpen ? 1 + r : 1;
+  const bookedToday = isOpen && dueLast === asofISO;
+  const base = bookedToday ? bal / growth : bal;
+  const settled = monthsPaid - (bookedToday ? 1 : 0);
+  const payoffAmount = base * growth;
+  // Up to half a cent per settled month, plus interest, is left over from
   // payments in whole cents: it goes into the last payment, not one more month.
-  const rounding = 0.005 * (r ? ((1 + r) ** monthsPaid - 1) / r : monthsPaid);
+  // 1e-6: floating-point remainder when each payment leaves exactly half a cent.
+  const rounding = 0.005 * (r ? ((1 + r) ** settled - 1) / r : settled) + 1e-6;
   let remainingMonths = 0;
-  if (bal > 0.005 && monthly > bal * r) {
-    const [exact, least] = [bal, bal - rounding].map((b) => Math.ceil(
+  if (bal > 0.005 && monthly > base * r) {
+    const [exact, least] = [base, base - rounding].map((b) => Math.ceil(
       (r ? -Math.log(1 - b * r / monthly) / Math.log(1 + r) : b / monthly) - 1e-5));
-    remainingMonths = Math.max(least, Math.min(exact, termMonths - monthsPaid), 1);
+    remainingMonths = Math.max(least, Math.min(exact, termMonths - settled), 1);
   }
   if (remainingMonths) {
-    const lastIdx = k - 1;
-    const dueLast = nextDue(startDate, paymentDay, lastIdx);
-    const nextIdx = (dueLast > asofISO && (byDue[dueLast] ?? 0) <= 0.005) ? lastIdx : lastIdx + 1;
-    payoff = nextDue(startDate, paymentDay, nextIdx + remainingMonths - 1);
+    payoff = nextDue(startDate, paymentDay, (isOpen ? k - 1 : k) + remainingMonths - 1);
   }
   const interestRemaining = remainingMonths ? monthly * remainingMonths - bal : null;
-  const nextInterest = bal > 0.005 ? Math.min(Math.max(bal * r, 0), monthly) : 0;
-  const nextPrincipal = bal > 0.005 ? Math.min(Math.max(monthly - nextInterest, 0), bal) : 0;
-  const nextPayment = bal - rounding <= monthly ? bal : monthly;
+  const nextInterest = bal > 0.005 ? Math.min(Math.max(base * r, 0), monthly) : 0;
+  const nextPrincipal = bal > 0.005 ? Math.min(Math.max(monthly - nextInterest, 0), base) : 0;
+  const nextPayment = (base - rounding) * growth <= monthly ? payoffAmount : monthly;
   const totalInterest = interestPaid + surchargePaid;
   return {
     monthlyPayment: pyRound(monthly, 2),
     remainingBalance: pyRound(bal, 2),
+    payoffAmount: pyRound(payoffAmount, 2),
     remainingMonths,
     payoffDate: payoff,
     totalInterestPaid: pyRound(totalInterest, 2),
@@ -185,7 +194,7 @@ export function loanPaymentSplit(
     interestEur: interest,
     surchargeEur: surcharge,
     // Locked payoff invariant: |remaining| within EUR 0.01 counts as paid off.
-    paysOff: available >= balBefore - 0.01,
+    paysOff: available >= sched.payoffAmount - 0.01,
   };
 }
 

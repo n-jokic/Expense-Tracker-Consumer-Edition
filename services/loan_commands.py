@@ -93,9 +93,11 @@ def list_loans(user_id: int, today: date | None = None) -> list[dict]:
                     float(loan.early_repayment_surcharge_value or 0.0),
                 "monthly_payment_eur": sched["monthly_payment"],
                 "remaining_eur": remaining,
-                # Both in the loan currency, to fill in the payment forms.
+                # In the loan currency. The last two fill in the payment forms.
                 # None without a rate.
                 "remaining": round(remaining * rate, 2) if rate else None,
+                "payoff_amount": round(sched["payoff_amount"] * rate, 2)
+                if rate else None,
                 "expected_payment": round(sched["next_payment"] * rate, 2)
                 if rate else None,
                 "remaining_months": sched["remaining_months"],

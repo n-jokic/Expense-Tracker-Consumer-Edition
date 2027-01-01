@@ -167,6 +167,7 @@ class LoanItem(BaseModel):
     monthly_payment_eur: float
     remaining_eur: float
     remaining: float | None
+    payoff_amount: float | None
     expected_payment: float | None
     remaining_months: int
     payoff_date: _iso_date | None
