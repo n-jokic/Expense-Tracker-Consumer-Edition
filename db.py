@@ -22,7 +22,7 @@ import pandas as pd
 from sqlalchemy import (
     create_engine, Column, Integer, String, Float, Boolean, JSON,
     DateTime, Date, ForeignKey, Text, event, UniqueConstraint, CheckConstraint,
-    text, func, or_
+    text, func, or_, select, update
 )
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import (
@@ -305,7 +305,16 @@ def get_engine():
             @event.listens_for(_engine, "connect")
             def _on_connect(dbapi_conn, _):
                 _keyed_pragmas(dbapi_conn)
+        event.listen(_engine, "commit", _before_commit)
     return _engine
+
+
+def _before_commit(conn):
+    """The clock can be set back while the app runs. The next sync can come after the old,
+    wrong time, so the transaction of a change also drops the cursors that hide it (NJO-186)."""
+    # Before the migration, `devices` can lack columns. SQLite opens no transaction to read.
+    if _MIGRATED and getattr(conn.connection.dbapi_connection, "in_transaction", True):
+        _forget_future_cursors(conn)
 
 
 def _get_session_factory():
@@ -4835,15 +4844,24 @@ def forget_future_cursors():
     it was corrected. A change that this PC makes now gets an earlier time, so such a
     cursor would hide it (NJO-177). The phone then gets every row again."""
     with get_session() as s:
-        devices = s.query(Device).filter(Device.last_sync_at.isnot(None)).all()
-        now = _utcnow().replace(tzinfo=None)  # after the read, so later than our own cursors
-        for dev in devices:
-            issued = (dev.issued_cursors or "").split()
-            kept = [c for c in issued if datetime.fromisoformat(c) <= now]
-            if len(kept) < len(issued):
-                dev.issued_cursors = " ".join(kept)
-            if _naive_utc(dev.last_sync_at) > now:
-                dev.last_sync_at = max(map(datetime.fromisoformat, kept), default=None)
+        _forget_future_cursors(s.connection())
+
+
+def _forget_future_cursors(conn):
+    devices = conn.execute(
+        select(Device.id, Device.last_sync_at, Device.issued_cursors)
+        .where(Device.last_sync_at.isnot(None))).all()
+    now = _utcnow().replace(tzinfo=None)  # after the read, so later than our own cursors
+    for dev in devices:
+        issued = (dev.issued_cursors or "").split()
+        kept = [c for c in issued if datetime.fromisoformat(c) <= now]
+        last = _naive_utc(dev.last_sync_at)
+        if last > now:
+            last = max(map(datetime.fromisoformat, kept), default=None)
+        elif len(kept) == len(issued):
+            continue
+        conn.execute(update(Device).where(Device.id == dev.id).values(
+            last_sync_at=last, issued_cursors=" ".join(kept)))
 
 
 def device_by_token(token):

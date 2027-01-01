@@ -612,11 +612,11 @@ def test_a_phone_moved_with_the_data_of_a_pc_whose_clock_ran_ahead(
     now = datetime.now(timezone.utc).replace(tzinfo=None)
     ahead = now + timedelta(minutes=5)
     [device] = db.get_devices(user)
+    monkeypatch.setattr(db, "_MIGRATED", False)  # the app is not started yet on the new PC
     _pc_set(db.Device, device["id"], last_sync_at=ahead, issued_cursors=ahead.isoformat())
     phone.cursor = ahead.isoformat()
     waiting = phone.edit(rid, description="phone")
 
-    monkeypatch.setattr(db, "_MIGRATED", False)  # the app starts on the new PC
     db.init_db()
     db.update_expense(user, rid, {"description": "PC"})
     db.update_expense(user, other, {"description": "PC"})
@@ -628,16 +628,24 @@ def test_a_phone_moved_with_the_data_of_a_pc_whose_clock_ran_ahead(
     assert phone.sync(phone.edit(other, description="phone"))["conflicts"] == []
 
 
-def test_a_change_after_the_clock_of_this_pc_was_corrected(user, phone, monkeypatch):
-    """The app was not started again. The phone syncs before the old, wrong time."""
+@pytest.mark.parametrize("synced", ["before that time", "after that time"])
+def test_a_change_after_the_clock_of_this_pc_was_corrected(user, phone, synced, monkeypatch):
+    """The app was not started again. The phone syncs before or after the old, wrong time
+    (NJO-186)."""
     rid = _old_expense(user)
+    other = _old_expense(user)
     with monkeypatch.context() as ahead:
         ahead.setattr(db, "_utcnow", lambda: datetime.now(timezone.utc) + timedelta(minutes=5))
         phone.sync()
     db.update_expense(user, rid, {"description": "PC"})
+    db.update_expense(user, other, {"description": "PC"})
     waiting = phone.edit(rid, description="phone")
+    if synced == "after that time":
+        monkeypatch.setattr(db, "_utcnow", lambda: datetime.now(timezone.utc) + timedelta(minutes=9))
     assert phone.sync(waiting)["conflicts"] == [{"id": rid, "table": "expenses"}]
-    assert phone.rows[rid]["description"] == "PC"
+    assert phone.rows[rid]["description"] == phone.rows[other]["description"] == "PC"
+    # From now on the phone has a new cursor, and its edits are accepted.
+    assert phone.sync(phone.edit(other, description="phone"))["conflicts"] == []
 
 
 def test_a_conflict_with_a_row_from_a_clock_that_ran_ahead_sends_the_row(user, phone):
