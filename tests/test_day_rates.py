@@ -165,7 +165,7 @@ def test_the_phone_changes_only_the_day_or_only_the_currency(user):
         result = _sync(user, rid, date="2026-02-02")
         assert result["conflicts"] == result["failed"] == []
         assert _row(user, rid)[2] == 50.0
-    _sync(user, rid, currency="RSD", date=JAN.isoformat())
+    _sync(user, rid, db._utcnow(), currency="RSD", date=JAN.isoformat())
     assert _row(user, rid)[2] == 1.0
 
 
@@ -173,8 +173,10 @@ def test_the_pc_tells_the_phone_that_it_used_the_latest_rate(user):
     created = _sync(user, "phone-2", date=OLD.isoformat(), category="Other",
                     description="Taxi", amount=100.0, currency="USD")
     assert created["applied"][0]["latest_rate"] is True
-    assert "latest_rate" not in _sync(user, "phone-2", description="Cab")["applied"][0]
-    assert _sync(user, "phone-2", amount=10.0, currency="USD")["applied"][0]["latest_rate"] is True
+    edited = _sync(user, "phone-2", description="Cab")["applied"][0]
+    assert "latest_rate" not in edited
+    assert _sync(user, "phone-2", edited["base"], amount=10.0,
+                 currency="USD")["applied"][0]["latest_rate"] is True
 
 
 def test_keeping_the_phone_version_of_a_new_day_calculates_the_value(user):
