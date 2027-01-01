@@ -151,7 +151,9 @@ def test_rewards_earned_milestones_carry_persisted_earned_at_and_streak():
         _expense(user_id)                                   # first_expense
         _income(user_id, source="Salary", amount_eur=2000.0)  # first_income+salary
         yesterday = TODAY - timedelta(days=1)
-        _expense(user_id, description="Yesterday coffee", d=yesterday)
+        # On the first of a month, yesterday is in the month before. Without an
+        # Entertainment expense there, no_luxury_month would be earned too.
+        _expense(user_id, description="Yesterday cinema", category="Entertainment", d=yesterday)
         # persist the unlocks through the award flow's storage write so the
         # wall can show earned dates (gamification.award_new_milestones calls
         # exactly this)
