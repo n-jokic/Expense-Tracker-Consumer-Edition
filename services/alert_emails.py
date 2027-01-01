@@ -37,7 +37,7 @@ def due_emails(user_id: int, settings: dict, today: date) -> list[AlertEmail]:
     import notifications as mail
     from domain.money import get_rates
     from domain.periods import unlogged_templates, without_averages
-    from finance import annuity_payment
+    from finance import _first_due, annuity_payment
     from utils import NEAR_LIMIT_THRESHOLD, effective_category_budgets
 
     rates = get_rates(settings)
@@ -105,7 +105,10 @@ def due_emails(user_id: int, settings: dict, today: date) -> list[AlertEmail]:
         if (loan["status"] != "active" or str(loan["id"]) in paid
                 or str(loan["id"]) in markers.get(f"loan_{month_key}", [])
                 or today.day < mail.due_reminder_day(payment_day, days_before,
-                                                     month_length)):
+                                                     month_length)
+                or (pd.notna(loan["start_date"])
+                    and _first_due(loan["start_date"].date(), payment_day)
+                    > today.replace(day=month_length))):
             continue
         monthly = annuity_payment(
             loan["principal_eur"] if pd.notna(loan["principal_eur"]) else 0.0,

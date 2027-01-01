@@ -13,34 +13,34 @@
   "splits": [
     {
       "available_eur": 438.71,
-      "balance_before": 9362.33,
-      "interest_eur": 39.01,
+      "balance_before": 9319.79,
+      "interest_eur": 38.83,
       "label": "regular",
       "pays_off": false,
-      "principal_eur": 399.7,
+      "principal_eur": 399.88,
       "surcharge_eur": 0.0
     },
     {
       "available_eur": 250.0,
-      "balance_before": 5200.78,
-      "interest_eur": 34.24,
+      "balance_before": 5166.76,
+      "interest_eur": 34.01,
       "label": "with_surcharge",
       "pays_off": false,
-      "principal_eur": 215.76,
+      "principal_eur": 215.99,
       "surcharge_eur": 50.0
     },
     {
       "available_eur": 1100.0,
-      "balance_before": 1025.26,
-      "interest_eur": 4.27,
+      "balance_before": 1021.01,
+      "interest_eur": 4.25,
       "label": "payoff_shot",
       "pays_off": true,
-      "principal_eur": 1095.73,
+      "principal_eur": 1095.75,
       "surcharge_eur": 0.0
     },
     {
       "available_eur": 10.0,
-      "balance_before": 8337.07,
+      "balance_before": 8298.78,
       "interest_eur": 10.0,
       "label": "partial_tiny",
       "pays_off": false,

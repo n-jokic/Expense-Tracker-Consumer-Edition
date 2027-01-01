@@ -20,12 +20,12 @@ function normIso(d: string | null | undefined): string | null {
   return typeof d === "string" && /^\d{4}-\d{2}-\d{2}$/.test(d) ? d : null;
 }
 
-/** First occurrence of payment_day on/after start, clamped. */
+/** First occurrence of payment_day after start, clamped. */
 export function firstDue(startISO: string, paymentDay: number): string {
   const parts = startISO.split("-");
   const y = Number(parts[0]), m = Number(parts[1]), d = Number(parts[2]);
   let ay = y, am = m;
-  if (paymentDay < d) {
+  if (Math.min(paymentDay, daysInMonth(y, m)) <= d) {
     ay = y + Math.floor(m / 12);
     am = (m % 12) + 1;
   }

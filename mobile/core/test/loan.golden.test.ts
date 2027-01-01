@@ -24,6 +24,7 @@ const CASE_INPUTS: Record<string, { pr: number; rt: number; tm: number; sd: stri
   never_amortizes: { pr: 10000, rt: 60, tm: 120, sd: "2026-01-10", pdy: 10, pays: [] },
   first_due_roll: { pr: 1200, rt: 0, tm: 12, sd: "2026-01-31", pdy: 1, pays: [["2026-03-01", 100, 0], ["2026-04-01", 100, 0], ["2026-05-01", 100, 0], ["2026-06-01", 100, 0]] },
   future_payment_excluded: { pr: 6000, rt: 5, tm: 18, sd: "2026-01-20", pdy: 20, pays: [["2026-02-20", 341.75, 0], ["2026-12-20", 341.75, 0]] },
+  start_on_payment_day: { pr: 5000, rt: 5, tm: 24, sd: "2026-12-01", pdy: 1, pays: [] },
 };
 for (const c of fx.schedules) {
   const inp = CASE_INPUTS[c.label];
@@ -44,7 +45,7 @@ for (const c of fx.schedules) {
 }
 for (const d of fx.due_dates) {
   // rebuild start/day from label map:
-  const m: Record<string, [string, number]> = { clamp_feb: ["2026-01-31", 31], roll_month: ["2026-01-31", 1], k_three: ["2026-03-15", 20], leap_year: ["2027-01-31", 30] };
+  const m: Record<string, [string, number]> = { clamp_feb: ["2026-01-31", 31], roll_month: ["2026-01-31", 1], k_three: ["2026-03-15", 20], leap_year: ["2027-01-31", 30], same_day: ["2026-12-01", 1], same_day_clamped: ["2026-02-28", 31] };
   const [sd, pdy] = m[d.label];
   const okF = firstDue(sd, pdy) === d.first;
   const okN = nextDue(sd, pdy, d.k) === d.next;
