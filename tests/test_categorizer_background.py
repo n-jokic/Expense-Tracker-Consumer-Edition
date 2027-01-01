@@ -85,9 +85,12 @@ def test_after_an_app_start_only_the_active_version_is_trained(desktop, trained,
     assert writes == [] and versions(desktop.user_id) == [1]
 
 
-def test_the_daily_jobs_make_one_candidate_for_each_change(desktop, trained):
-    daily_jobs.train_category_models()                   # users of other test files
-    trained.clear()
+def test_the_daily_jobs_make_one_candidate_for_each_change(desktop, trained, monkeypatch):
+    # Users left by other test files would push this user's model out of the
+    # cache, which holds 8 models (NJO-187).
+    train = forecasting.train_candidate
+    monkeypatch.setattr(forecasting, "train_candidate",
+                        lambda user_id: train(user_id) if user_id == desktop.user_id else None)
     add_expenses(desktop.user_id)
     for _ in range(2):
         daily_jobs.train_category_models()
