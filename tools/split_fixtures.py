@@ -51,6 +51,17 @@ SPLIT_CASES = [
                  "payment_day": 10, "payments": HIST,
                  "payment_date": "2026-06-10", "amount_eur": 10.0,
                  "surcharge_eur": 0.0}),
+    # Before the due day the payment books the interest of the month itself.
+    ("payoff_before_due_day", {"principal": 1000.0, "annual_rate_pct": 5.0,
+                 "term_months": 12, "start_date": "2026-01-10",
+                 "payment_day": 10, "payments": [],
+                 "payment_date": "2026-02-05", "amount_eur": 1004.17,
+                 "surcharge_eur": 0.0}),
+    ("interest_open_before_due_day", {"principal": 1000.0, "annual_rate_pct": 5.0,
+                 "term_months": 12, "start_date": "2026-01-10",
+                 "payment_day": 10, "payments": [],
+                 "payment_date": "2026-02-05", "amount_eur": 1000.0,
+                 "surcharge_eur": 0.0}),
 ]
 
 # amount, mode, value -> surcharge

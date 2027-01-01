@@ -46,6 +46,24 @@
       "pays_off": false,
       "principal_eur": 0.0,
       "surcharge_eur": 0.0
+    },
+    {
+      "available_eur": 1004.17,
+      "balance_before": 1000.0,
+      "interest_eur": 4.17,
+      "label": "payoff_before_due_day",
+      "pays_off": true,
+      "principal_eur": 1000.0,
+      "surcharge_eur": 0.0
+    },
+    {
+      "available_eur": 1000.0,
+      "balance_before": 1000.0,
+      "interest_eur": 4.17,
+      "label": "interest_open_before_due_day",
+      "pays_off": false,
+      "principal_eur": 995.83,
+      "surcharge_eur": 0.0
     }
   ],
   "surcharges": [
