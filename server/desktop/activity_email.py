@@ -29,7 +29,8 @@ class EmailText(BaseModel):
 
 
 class EmailCandidate(BaseModel):
-    """``currency`` is None when the email does not name one clearly."""
+    """``currency`` is None when the email does not name one clearly.
+    ``other_amount`` is the second reading of an unclear amount."""
 
     model_config = ConfigDict(extra="forbid")
 
@@ -40,6 +41,7 @@ class EmailCandidate(BaseModel):
     subcategory: str
     date: date | None
     confidence: float
+    other_amount: float | None = None
     source_email: str | None = None
     uid: str | None = None
 

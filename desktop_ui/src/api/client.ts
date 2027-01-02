@@ -180,7 +180,7 @@ export type EmailCandidate = {
   description: string; amount: number; category: string; subcategory: string; date: string | null;
   /** null: the email does not name the currency clearly. */
   currency: string | null;
-  confidence: number; source_email: string | null; uid: string | null;
+  confidence: number; other_amount: number | null; source_email: string | null; uid: string | null;
 };
 export type FetchedEmails = { candidates: EmailCandidate[]; checked: number; uids_without_candidates: string[] };
 export type ExpenseHistory = { total: number; offset: number; items: HistoryExpense[] };

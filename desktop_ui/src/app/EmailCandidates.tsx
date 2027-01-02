@@ -3,7 +3,10 @@ import type { ApiClient, EmailCandidate } from '../api/client';
 import { ErrorState } from '../components/States';
 import { todayIso, usePlanActions, withCurrent } from './planActions';
 
-type Item = EmailCandidate & { key: string; currency: string; duplicate: boolean };
+// An unclear amount is null until the user picks one of its two readings.
+type Item = Omit<EmailCandidate, 'amount'> & {
+  key: string; amount: number | null; amounts: number[]; currency: string; duplicate: boolean;
+};
 
 /** Order emails, pasted or from the inbox. Nothing is saved until the user
  * books an item. A fetched email stays unread until all its items are done. */
@@ -25,7 +28,11 @@ export function EmailCandidates({ client, csrfToken, currencies, onBooked }: {
       // Fetching again returns the emails that are still open here.
       const open = new Set(current.map((item) => item.uid));
       return [...current, ...candidates.filter((item) => item.uid === null || !open.has(item.uid))
-        .map((item) => ({ ...item, key: crypto.randomUUID(), currency: item.currency ?? '', duplicate: false }))];
+        .map((item) => ({
+          ...item, key: crypto.randomUUID(), currency: item.currency ?? '', duplicate: false,
+          amount: item.other_amount === null ? item.amount : null,
+          amounts: item.other_amount === null ? [] : [item.amount, item.other_amount],
+        }))];
     });
   }
 
@@ -70,13 +77,14 @@ export function EmailCandidates({ client, csrfToken, currencies, onBooked }: {
   }
 
   async function book(item: Item) {
-    if (!csrfToken) return;
+    const { amount } = item;
+    if (!csrfToken || amount === null) return;
     let undoToken: string | null = null;
     let duplicate = false;
     const outcome = await run(`book:${item.key}`, async (key) => {
       try {
         const result = await client.createExpense({
-          description: item.description, amount: item.amount, currency: item.currency,
+          description: item.description, amount, currency: item.currency,
           category: item.category, subcategory: item.subcategory, date: item.date ?? todayIso(),
           reject_duplicate: !item.duplicate,
         }, csrfToken, key);
@@ -120,7 +128,14 @@ export function EmailCandidates({ client, csrfToken, currencies, onBooked }: {
                   {item.source_email && ` · from "${item.source_email}"`}
                 </small>
               </span>
-              <strong>{item.amount.toFixed(2)}</strong>
+              {item.amounts.length === 0 ? <strong>{item.amount?.toFixed(2)}</strong> : (
+                <select aria-label={`Amount of ${item.description}`} value={item.amount ?? ''} disabled={busy}
+                        onChange={(event) => setItems(items.map((other) => (
+                          other.key === item.key ? { ...other, amount: Number(event.target.value), duplicate: false } : other)))}>
+                  {item.amount === null && <option value="">Choose amount</option>}
+                  {item.amounts.map((option) => <option key={option} value={option}>{option.toFixed(2)}</option>)}
+                </select>
+              )}
               <select aria-label={`Currency of ${item.description}`} value={item.currency} disabled={busy}
                       onChange={(event) => setItems(items.map((other) => (
                         other.key === item.key ? { ...other, currency: event.target.value, duplicate: false } : other)))}>
@@ -128,7 +143,7 @@ export function EmailCandidates({ client, csrfToken, currencies, onBooked }: {
                 {withCurrent(currencies, item.currency).map((option) => <option key={option}>{option}</option>)}
               </select>
               <div className="activity-actions">
-                <button type="button" disabled={!csrfToken || busy || !item.currency} aria-label={`Book ${item.description}`}
+                <button type="button" disabled={!csrfToken || busy || !item.currency || item.amount === null} aria-label={`Book ${item.description}`}
                         onClick={() => void book(item)}>{item.duplicate ? 'Book anyway' : 'Book'}</button>
                 <button type="button" disabled={busy} aria-label={`Discard ${item.description}`}
                         onClick={() => void finish(item)}>Discard</button>

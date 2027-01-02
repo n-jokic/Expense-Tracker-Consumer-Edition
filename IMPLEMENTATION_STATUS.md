@@ -766,9 +766,9 @@ If-Match (428 without it, 409 when stale).
 | Edit all fields | yes, one row at a time; legacy saves several rows together. The EUR value changes only when the amount or currency changes |
 | Move several rows to the trash | yes, all or none |
 | Restore a trashed expense | yes, newest deletion first |
-| Scan a receipt | yes (5A) |
+| Scan a receipt | yes (5A). An item amount that can be read in two ways gets a warning (NJO-229) |
 | Download expenses.xlsx | yes, the `expenses` file of the Settings export. It also holds the trashed rows, marked in `is_deleted` |
-| Paste an order email and book or discard each item | yes, with the currency of the email; without a clear one the user has to choose it (NJO-194). Legacy books every amount as EUR |
+| Paste an order email and book or discard each item | yes, with the currency of the email; without a clear one the user has to choose it (NJO-194). The same for an amount that can be read in two ways, such as "2 350,40" (NJO-229). Legacy books every amount as EUR |
 | Fetch unseen emails from the inbox | yes. An email is marked as read only after each of its items is booked or discarded, or if it has none; legacy marks it at once and can lose it |
 
 In a window of 992 px or less (the default is 960), the main fields are one row

@@ -247,6 +247,15 @@ def test_analyze_happy_path_returns_fields_items_and_truncated_text(monkeypatch)
         db.delete_user_account(user_id)
 
 
+def test_an_unclear_item_amount_gives_a_warning():
+    """NJO-229: "Mleko 2 350,40" can be 2,350.40 or 2 pieces at 350.40."""
+    from server.desktop import activity_receipts
+
+    body = activity_receipts._analyze_response({"ok": True, "text": "Mleko 2 350,40"}, "EUR")
+    assert body.line_items[0].line_total == 2350.4
+    assert "Mleko: 2350.40 can also be 350.40. Check this row." in body.warnings
+
+
 def test_analyze_survives_missing_fields_with_warnings(monkeypatch):
     db.init_db()
     user_id = _user("sparse")

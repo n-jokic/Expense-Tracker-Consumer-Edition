@@ -100,6 +100,8 @@ def extract_total_candidates(document: OCRDocument, raw_text: str | None = None)
             raw_text = ""
     if not raw_text:
         return []
+    from ocr import join_space_thousands
+    raw_text, _ = join_space_thousands(raw_text)
     lines = raw_text.splitlines()
     n_lines = max(len(lines), 1)
     # map amount -> line info
