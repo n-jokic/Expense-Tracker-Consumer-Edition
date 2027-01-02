@@ -8,8 +8,9 @@ characterization (Wave-hardening): every assertion here records observed
 behavior of the current code — nothing aspirational.
 
 What "foundation" means in this codebase (discovery summary):
-  * There is NO numbered migration registry and NO PRAGMA user_version.
-    The migration mechanism is: ``init_db()`` = ``Base.metadata.create_all``
+  * There is NO numbered migration registry. PRAGMA user_version holds only
+    db.SCHEMA_NUMBER, so that the repair of old category names runs once
+    (tests/test_schema_number.py). The migration mechanism is: ``init_db()`` = ``Base.metadata.create_all``
     (creates missing tables at full current shape) followed by the ordered,
     imperative statement sequence inside ``db._migrate`` — per-table
     ``ALTER TABLE ADD COLUMN`` batches (``_add_missing_columns``), data
