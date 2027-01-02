@@ -70,6 +70,7 @@ class DataSettings(BaseModel):
 
     exports: list[ExportTable]
     last_backup: str | None
+    last_backup_error: str | None  # local time of this PC and the reason
     github: GithubBackup
     inbox: Inbox
     email: EmailAlerts

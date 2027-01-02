@@ -31,7 +31,7 @@ from sqlalchemy.orm import (
 from sqlalchemy.orm.attributes import flag_modified
 
 from crypto import sqlcipher_key_pragma
-from app_paths import state_dir
+from app_paths import file_lock, state_dir
 from domain.dashboard_identity import canonical_dashboard_id, dashboard_id_matches
 
 try:
@@ -292,6 +292,30 @@ def _ensure_db_encrypted():
         "wait a moment and reload the page.")
 
 
+class NewerDatabaseError(RuntimeError):
+    pass
+
+
+def _stop_at_newer_file(number):
+    if number > SCHEMA_NUMBER:
+        raise NewerDatabaseError(
+            f"A newer version of Expense Tracker made this database (schema {number}, "
+            f"this version knows {SCHEMA_NUMBER}). Nothing was changed. "
+            "Install the newest version of the app to open it.")
+
+
+def _check_file_number():
+    """Before the engine opens the file, so that an old version of the app writes nothing."""
+    if not os.path.exists(DB_PATH):
+        return
+    con = sqlite3.connect(DB_PATH) if _file_is_plaintext(DB_PATH) else _raw_connect()
+    try:
+        number = con.execute("PRAGMA user_version").fetchone()[0]
+    finally:
+        con.close()
+    _stop_at_newer_file(number)
+
+
 def get_engine():
     global _engine
     if _engine is None:
@@ -299,7 +323,10 @@ def get_engine():
             _engine = create_engine(DATABASE_URL)
         else:
             os.makedirs(BASE_DIR, exist_ok=True)
+            if _file_is_plaintext(DB_PATH):
+                _check_file_number()  # the encryption below replaces the file
             _ensure_db_encrypted()
+            _check_file_number()
             _engine = create_engine(
                 f"sqlite:///{DB_PATH}",
                 module=_sqlite_module(),
@@ -1016,6 +1043,9 @@ _MIGRATED = False
 
 # Stored in the SQLite file as PRAGMA user_version. 0 = made before the number existed,
 # 1 = the old category names are repaired.
+# RULE: each change that adds a table or a column, or repairs data, raises it by one.
+# init_db makes a backup only when the number of the file is lower, and an older version
+# of the app refuses the file only when its number is higher.
 SCHEMA_NUMBER = 1
 
 
@@ -1026,14 +1056,32 @@ def init_db(force_migrate: bool = False, *, repair_future_cursors: bool = True):
     loops otherwise); pass force_migrate=True when a test has re-seeded
     legacy data and needs the migration re-applied. Sync requests defer cursor
     repair until after validating the device token.
+
+    The desktop process and the sync API start together, so a file lock lets one of
+    them migrate while the other waits. PostgreSQL has no schema number and no backup.
     """
     global _MIGRATED
     engine = get_engine()
-    Base.metadata.create_all(engine)
-    if force_migrate or not _MIGRATED:
+    if _MIGRATED and not force_migrate:
+        Base.metadata.create_all(engine)
+        return
+    sqlite = engine.dialect.name == "sqlite"
+    with file_lock(f"{DB_PATH}.migrate.lock") if sqlite else nullcontext():
+        number = SCHEMA_NUMBER
+        if sqlite:
+            with engine.connect() as conn:
+                number = conn.exec_driver_sql("PRAGMA user_version").scalar()
+                has_tables = conn.exec_driver_sql("SELECT count(*) FROM sqlite_master").scalar()
+            _stop_at_newer_file(number)  # a newer version can migrate while this one waits
+            if number < SCHEMA_NUMBER and has_tables:
+                _backup_before_migration()
+        Base.metadata.create_all(engine)
         _migrate(engine)
         if repair_future_cursors:
             forget_future_cursors()
+        if number < SCHEMA_NUMBER:
+            with engine.begin() as conn:
+                conn.exec_driver_sql(f"PRAGMA user_version = {SCHEMA_NUMBER}")
         _MIGRATED = True
 
 
@@ -1675,11 +1723,11 @@ def _repair_old_category_names(engine):
         return
     with engine.begin() as conn:
         conn.exec_driver_sql("BEGIN IMMEDIATE")
-        if conn.exec_driver_sql("PRAGMA user_version").scalar() >= SCHEMA_NUMBER:
+        if conn.exec_driver_sql("PRAGMA user_version").scalar() >= 1:
             return
         _migrate_taxonomy(conn)
         _migrate_settings_taxonomy(conn)
-        conn.exec_driver_sql(f"PRAGMA user_version = {SCHEMA_NUMBER}")
+        conn.exec_driver_sql("PRAGMA user_version = 1")
 
 
 def _migrate_taxonomy(conn):
@@ -4692,6 +4740,68 @@ def delete_user_account(user_id):
 
 # ── Backups (SQLite only) ─────────────────────────────────────────────────────
 
+# When and why the last backup failed, None after a good one. Only in memory: the
+# usual cause is a full disk or a missing folder, and the daily job tries at each start.
+LAST_BACKUP_ERROR = None
+
+
+def _copy_database(dest, check=False):
+    """Copy the open database to dest. The copy gets its name only when it is complete
+    and, with check, when SQLite finds no fault in it."""
+    global LAST_BACKUP_ERROR
+    tmp = f"{dest}.tmp"
+    try:
+        os.makedirs(BACKUP_DIR, exist_ok=True)
+        src = _raw_connect(DB_PATH)
+        try:
+            dst = _raw_connect(tmp)
+            try:
+                with dst:
+                    src.backup(dst)
+            finally:
+                dst.close()
+        finally:
+            src.close()
+        if check:
+            con = _raw_connect(tmp)
+            try:
+                result = con.execute("PRAGMA integrity_check").fetchone()[0]
+            finally:
+                con.close()
+            if result != "ok":
+                raise RuntimeError(f"the copy of the database is damaged: {result}")
+        os.replace(tmp, dest)
+    except Exception as exc:
+        LAST_BACKUP_ERROR = f"{datetime.now():%Y-%m-%d %H:%M}: {exc}"
+        for leftover in (tmp, f"{tmp}-wal", f"{tmp}-shm"):
+            try:
+                os.remove(leftover)
+            except OSError:
+                pass
+        raise
+    LAST_BACKUP_ERROR = None
+
+
+def _backup_before_migration():
+    """Keep a checked copy of the file as it is before the schema change."""
+    prefix = f"before_schema_{SCHEMA_NUMBER}_"
+    _copy_database(os.path.join(
+        BACKUP_DIR, f"{prefix}{datetime.now():%Y-%m-%d_%H%M%S}_{uuid.uuid4().hex[:6]}.db"),
+        check=True)
+    copies = sorted((f for f in os.listdir(BACKUP_DIR)
+                     if f.startswith("before_schema_") and f.endswith(".db")),
+                    key=lambda f: os.path.getmtime(os.path.join(BACKUP_DIR, f)))
+    # A migration that fails is tried again on a file that is already partly changed.
+    # Only the first copy for this number shows the data from before.
+    first = next(f for f in copies if f.startswith(prefix))
+    for old in copies[:-3]:
+        if old != first:
+            try:
+                os.remove(os.path.join(BACKUP_DIR, old))
+            except OSError:
+                pass
+
+
 def backup_db(force: bool = False):
     """Copy the SQLite database into BACKUP_DIR (WAL-safe, stays encrypted).
 
@@ -4709,7 +4819,6 @@ def backup_db(force: bool = False):
     if engine.dialect.name != "sqlite" or not os.path.exists(DB_PATH):
         return None
 
-    os.makedirs(BACKUP_DIR, exist_ok=True)
     today = date.today()
     marker = os.path.join(BACKUP_DIR, ".last_backup")
     try:
@@ -4723,18 +4832,7 @@ def backup_db(force: bool = False):
     stamp = datetime.now().strftime("%Y-%m-%d_%H%M%S")
     dest = os.path.join(BACKUP_DIR,
                         f"expense_tracker_{stamp}_{uuid.uuid4().hex[:6]}.db")
-    tmp = f"{dest}.tmp"
-    src = _raw_connect(DB_PATH)
-    try:
-        dst = _raw_connect(tmp)
-        try:
-            with dst:
-                src.backup(dst)
-        finally:
-            dst.close()
-    finally:
-        src.close()
-    os.replace(tmp, dest)
+    _copy_database(dest)
 
     # The marker is bookkeeping only: a failed write must not turn a
     # successful backup into an exception for the caller.

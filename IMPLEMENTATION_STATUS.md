@@ -411,7 +411,7 @@ Windows app (`ALLOW_DOWNLOADS` in `launcher.py`), and a real GitHub upload.
 |---|---|
 | Export everything (zip) or one table (xlsx) | yes. The inbox account is no longer exported, also on the legacy page |
 | Back up the database now | yes |
-| Automatic backup once a day, on this PC and on GitHub | yes, a background loop in the launcher (`services/daily_jobs.py`) |
+| Automatic backup once a day, on this PC and on GitHub | yes, a background loop in the launcher (`services/daily_jobs.py`). It also runs when a database change fails, and Settings shows the last error (NJO-195) |
 | GitHub backup settings, upload now, last result | yes. The token is write-only |
 | Inbox settings (IMAP) | yes. A new server needs the password again |
 | Read order emails from the inbox | on the Activity page (NJO-44) |
