@@ -1012,19 +1012,21 @@ class UserTaxonomy(Base):
 _MIGRATED = False
 
 
-def init_db(force_migrate: bool = False):
+def init_db(force_migrate: bool = False, *, repair_future_cursors: bool = True):
     """Create missing tables and run additive migrations.
 
     Migrations only run ONCE per process by default (they issue DELETE/UPDATE
     loops otherwise); pass force_migrate=True when a test has re-seeded
-    legacy data and needs the migration re-applied.
+    legacy data and needs the migration re-applied. Sync requests defer cursor
+    repair until after validating the device token.
     """
     global _MIGRATED
     engine = get_engine()
     Base.metadata.create_all(engine)
     if force_migrate or not _MIGRATED:
         _migrate(engine)
-        forget_future_cursors()
+        if repair_future_cursors:
+            forget_future_cursors()
         _MIGRATED = True
 
 
@@ -4828,22 +4830,25 @@ def get_devices(user_id):
                  "token_expires_at": d.token_expires_at} for d in rows]
 
 
-def issued_cursors(user_id):
-    """The last cursors that this PC gave to each paired phone of the user."""
-    with get_session() as s:
-        rows = s.query(Device.last_sync_at, Device.issued_cursors).filter(
-            Device.user_id == user_id, Device.token_hash.isnot(None)).all()
-    return ({last for last, _issued in rows if last}  # also from before issued_cursors
-            | {datetime.fromisoformat(c) for _last, issued in rows for c in (issued or "").split()})
+def device_cursor_state(session, user_id, device_id):
+    """The device's last cursor and the cursors issued to all the user's paired phones."""
+    rows = session.query(Device.id, Device.last_sync_at, Device.issued_cursors).filter(
+        Device.user_id == user_id, Device.token_hash.isnot(None)).all()
+    last_sync = next((_naive_utc(last) for row_id, last, _issued in rows
+                      if row_id == device_id), None)
+    cursors = ({last for _row_id, last, _issued in rows if last}
+               | {datetime.fromisoformat(c) for _row_id, _last, issued in rows
+                  for c in (issued or "").split()})
+    return last_sync, cursors
 
 
-def forget_future_cursors():
+def forget_future_cursors(*, session=None):
     """Drop the sync cursors that are later than the time of this PC.
 
     A clock that ran ahead gave them: on the PC that the data comes from, or here before
     it was corrected. A change that this PC makes now gets an earlier time, so such a
     cursor would hide it (NJO-177). The phone then gets every row again."""
-    with get_session() as s:
+    with (nullcontext(session) if session is not None else get_session()) as s:
         _forget_future_cursors(s.connection())
 
 

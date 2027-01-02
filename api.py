@@ -31,8 +31,7 @@ from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from db import (init_db, complete_pairing, device_by_token, issued_cursors, touch_device_sync,
-                new_sync_cursor, forget_future_cursors, bump_data_revision, get_settings,
+from db import (init_db, complete_pairing, device_by_token, get_settings,
                 get_budgets, effective_taxonomy, get_data_revision, get_household_by_member,
                 get_sync_conflicts)
 from utils import get_rates
@@ -272,13 +271,6 @@ def pair(req: PairRequest, request: Request):
     return {"token": token, "user_id": dev["user_id"]}
 
 
-def _bump_after_sync(user_id: int, result: dict) -> None:
-    """Invalidate the web app's cached readers after any real change — the
-    API and the web app share one database and one data-revision counter."""
-    if result.get("applied") or result.get("conflicts"):
-        bump_data_revision(user_id, include_household=True)
-
-
 @app.post(
     "/api/v2/sync",
     responses={
@@ -300,15 +292,14 @@ def _bump_after_sync(user_id: int, result: dict) -> None:
     },
 )
 def sync_v2(request: Request, req: SyncRequest, authorization: Optional[str] = Header(default=None)):
-    init_db()
+    init_db(repair_future_cursors=False)
     _check_schema_version(req.schema_version, req.client_name)
-    forget_future_cursors()
     dev = _auth(request, authorization)
     if req.snapshot_page > 0 and req.changes:
         raise HTTPException(status_code=400, detail={
             "code": "SNAPSHOT_PAGE_INVALID",
             "message": "snapshot continuation pages cannot contain changes"})
-    cursors = issued_cursors(dev["user_id"])
+    last_sync, cursors = sync_core.prepare_device_sync(dev["user_id"], dev["id"])
     # Server-owned paging state prevents a client from forging the keyset
     # cursor and advancing its trusted conflict timestamp.
     with _snapshot_lock:
@@ -317,8 +308,8 @@ def sync_v2(request: Request, req: SyncRequest, authorization: Optional[str] = H
                 "page": 0,
                 # A device that never finished a sync gets everything. The same holds for a
                 # cursor of another PC with a copy of the data: the device can show its rows.
-                "since": (sync_core.earlier_cursor(req.since, dev["last_sync_at"])
-                          if dev.get("last_sync_at") and (
+                "since": (sync_core.earlier_cursor(req.since, last_sync)
+                          if last_sync is not None and (
                               req.since is None or sync_core.parse_since(req.since) in cursors)
                           else None),
                 "started_at": None,
@@ -341,15 +332,14 @@ def sync_v2(request: Request, req: SyncRequest, authorization: Optional[str] = H
         """Whether this PC gave ``base`` to a phone of the user. It can also be from another
         PC with a copy of the data, and the times of the two PCs say nothing about that."""
         if not base:  # an app that sends `since` also sends `base`
-            return req.since is None and dev["last_sync_at"] is not None
+            return req.since is None and last_sync is not None
         return sync_core.parse_since(base) in cursors
-    result = sync_core.apply_changes(
+    result = sync_core.apply_device_changes(
         dev["user_id"],
         [{**c.model_dump(), "had_cursor": had_cursor(c.base)} for c in req.changes],
-        dev["last_sync_at"])
-    _bump_after_sync(dev["user_id"], result)
+        last_sync)
     if req.snapshot_page == 0:
-        started_at = new_sync_cursor(dev["id"])
+        started_at = sync_core.start_device_snapshot(dev["id"])
         with _snapshot_lock:
             current = _snapshot_sessions.get(dev["id"])
             if current is None or current["page"] != 0:
@@ -374,7 +364,7 @@ def sync_v2(request: Request, req: SyncRequest, authorization: Optional[str] = H
         else:
             _snapshot_sessions.pop(dev["id"], None)
     if not truncated:
-        touch_device_sync(dev["id"], state["started_at"])
+        sync_core.complete_device_snapshot(dev["id"], state["started_at"])
     return {"applied": result["applied"], "conflicts": result["conflicts"],
             "failed": result["failed"], "snapshot": snap,
             "truncated": truncated, "snapshot_page": req.snapshot_page,

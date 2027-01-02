@@ -54,6 +54,8 @@ from db import (
     Budget, Recurring, Trip, Dashboard, User,
     SyncConflict, SyncExtraFields, add_sync_conflict, log_audit, get_settings, _utcnow,
     TAXONOMY_RESERVED_CATEGORY, known_taxonomy,
+    bump_data_revision, device_cursor_state, forget_future_cursors,
+    new_sync_cursor, touch_device_sync,
 )
 from utils import (
     CATEGORIES, remap_category_subcategory,
@@ -1200,6 +1202,31 @@ def _apply_update(user_id, table, record_id, clean, since, extra=None, had_curso
                 and uses_latest_rate(obj.currency, obj.date)):
             result["latest_rate"] = True
     return result
+
+
+def prepare_device_sync(user_id: int, device_id: str) -> tuple[datetime | None, set[datetime]]:
+    """Repair future cursors for the PC, then read the authenticated device's current state."""
+    with get_session() as session:
+        forget_future_cursors(session=session)
+        return device_cursor_state(session, user_id, device_id)
+
+
+def apply_device_changes(user_id: int, changes: list, last_sync: datetime | None) -> dict:
+    """Apply a phone's changes and invalidate cached desktop readers when data changed."""
+    result = apply_changes(user_id, changes, last_sync)
+    if result.get("applied") or result.get("conflicts"):
+        bump_data_revision(user_id, include_household=True)
+    return result
+
+
+def start_device_snapshot(device_id: str) -> datetime:
+    """Reserve the time used to bound the outgoing snapshot."""
+    return new_sync_cursor(device_id)
+
+
+def complete_device_snapshot(device_id: str, cursor: datetime) -> None:
+    """Record the issued cursor and refresh pairing expiry after the last page."""
+    touch_device_sync(device_id, cursor)
 
 
 def apply_changes(user_id: int, changes: list, since=None) -> dict:
