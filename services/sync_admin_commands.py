@@ -4,9 +4,11 @@ desktop Settings page (legacy Sync tab)."""
 from __future__ import annotations
 
 import json
+from datetime import datetime
 
-from services.idempotency import canonical_request_hash
-from services.plan_commands import (PlanCommandError, PlanOutcome,
+from services.idempotency import (ClaimMode, IdempotencyEngine, ReleasePolicy,
+                                  canonical_request_hash, store_result_on_marker)
+from services.plan_commands import (_ENGINE_ERRORS, PlanCommandError, PlanOutcome,
                                     check_revision, rejected, run_plan_command)
 
 MAX_CONFLICTS = 100  # as in GET /api/v2/conflicts
@@ -119,23 +121,71 @@ def open_conflicts(user_id: int) -> list[dict]:
     return result
 
 
-class ConflictChanged(Exception):
-    """The record changed after the values that the user saw."""
-
-
-def check_seen(session, user_id: int, conflict, revision: str | None, last_sync) -> None:
+def _check_seen(session, user_id: int, conflict, revision: str | None,
+                last_sync: datetime | None) -> None:
     """Raise if "Keep mine" would replace values that the phone did not show.
 
     A phone app from before NJO-159 sends no revision. It gets the open conflicts
     at the end of every sync, so it did not see a change after its last one."""
     record, _device, _current, current_revision = _state(session, user_id, conflict)
     if revision is not None:
-        seen = revision.strip().strip('"') == current_revision
+        seen = revision == current_revision
     else:
         changed_at = getattr(record, "updated_at", None)
         seen = not (changed_at and last_sync) or changed_at <= last_sync
     if not seen:
-        raise ConflictChanged
+        raise PlanCommandError(
+            409, "CONFLICT_CHANGED",
+            "The PC changed this entry again, so nothing was saved. "
+            "Sync to see its new values, then choose again")
+
+
+_PHONE_RESOLVE = IdempotencyEngine(
+    operation="sync.phone.conflict.resolve", errors=_ENGINE_ERRORS,
+    mode=ClaimMode.CALLER_TXN,
+    release_policy=ReleasePolicy.NEVER_RELEASE_ON_UNKNOWN)
+
+
+def resolve_phone_conflict(user_id: int, conflict_id: int, choice: str, *,
+                           if_match: str | None, last_sync: datetime | None,
+                           idempotency_key: str | None) -> dict:
+    """Commit the phone choice and its replay response together."""
+    import db as db_module
+
+    revision = if_match.strip().strip('"') if if_match is not None else None
+    request_hash = _PHONE_RESOLVE.request_hash(
+        {"conflict_id": conflict_id, "choice": choice, "revision": revision})
+    with db_module.get_session() as session:
+        marker, replay = _PHONE_RESOLVE.claim_on_session(
+            session, user_id, idempotency_key, request_hash)
+        if replay is not None:
+            if replay != {"resolved": True, "applied": choice == "device", "choice": choice}:
+                raise _ENGINE_ERRORS.on_unknown(replay)
+            return replay
+
+        try:
+            result = db_module.resolve_sync_conflict_atomic(
+                user_id, conflict_id, choice, session=session,
+                check=lambda session, conflict: _check_seen(
+                    session, user_id, conflict, revision, last_sync))
+        except ValueError as exc:
+            raise PlanCommandError(422, "CONFLICT_RESOLVE_INVALID", str(exc)) from exc
+        if result is None:
+            raise PlanCommandError(404, "CONFLICT_NOT_FOUND", "conflict not found")
+        if not result["resolved"]:
+            raise PlanCommandError(
+                409, "CONFLICT_ALREADY_RESOLVED", "conflict already resolved")
+        if choice == "device":
+            if not result["applied"]:
+                # Roll back the conflict claim when the phone's version cannot be written.
+                raise PlanCommandError(
+                    422, "CONFLICT_RESOLVE_INVALID",
+                    "The PC could not write this version, for example because the entry "
+                    "was deleted there, so nothing was saved. Choose the version of the "
+                    "PC to close this conflict")
+            db_module.bump_data_revision(user_id, session=session)
+        store_result_on_marker(marker, result)
+        return result
 
 
 def sync_overview(user_id: int) -> dict:

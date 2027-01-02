@@ -33,12 +33,13 @@ from starlette.exceptions import HTTPException as StarletteHTTPException
 
 from db import (init_db, complete_pairing, device_by_token, issued_cursors, touch_device_sync,
                 new_sync_cursor, forget_future_cursors, bump_data_revision, get_settings,
-                get_budgets, effective_taxonomy, get_data_revision, get_household_by_member, get_session,
-                get_sync_conflicts, resolve_sync_conflict_atomic)
+                get_budgets, effective_taxonomy, get_data_revision, get_household_by_member,
+                get_sync_conflicts)
 from utils import get_rates
 from ai.orchestrator import try_deterministic
 import sync_core
 from services import sync_admin_commands
+from services.plan_commands import PlanCommandError
 from domain.errors import (
     # Re-exported so this module's contract surface still names ErrorResponse
     # (identity-pinned by tests/test_error_envelope.py).
@@ -528,10 +529,11 @@ def list_conflicts(request: Request, resolved: bool = False,
 
 
 @app.post("/api/v2/conflicts/{conflict_id}/resolve",
-          responses=_error_responses(401, 404, 409, 413, 422, 500))
+          responses=_error_responses(400, 401, 404, 409, 413, 422, 500))
 def resolve_conflict(request: Request, conflict_id: Annotated[int, Path(ge=0, le=2**63 - 1)],
                      req: ResolveRequest,
                      if_match: Optional[str] = Header(default=None, alias="If-Match"),
+                     idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
                      authorization: Optional[str] = Header(default=None)):
     """Resolve one conflict. choice="device" writes the device value into
     the server record first; choice="server" keeps the PC version. Both
@@ -541,43 +543,20 @@ def resolve_conflict(request: Request, conflict_id: Annotated[int, Path(ge=0, le
     record changed since then, choice="device" is a 409 and writes nothing.
     If the device value cannot be written, for example because the record is
     gone, it is a 422 and the conflict stays open.
-    Older phones send none: their last sync decides."""
+    Older phones send no revision: their last sync decides.
+    Idempotency-Key makes a retry return the first successful result."""
     init_db()
     dev = _auth(request, authorization)
     if req.choice not in ("device", "server"):
         raise HTTPException(status_code=422, detail={
             "code": "CONFLICT_CHOICE_INVALID",
             "message": "choice must be device or server"})
-    uid = dev["user_id"]
     try:
-        with get_session() as session:
-            result = resolve_sync_conflict_atomic(
-                uid, conflict_id, req.choice, session=session,
-                check=lambda session, conflict: sync_admin_commands.check_seen(
-                    session, uid, conflict, if_match, dev["last_sync_at"]))
-            if result and result["resolved"] and req.choice == "device":
-                if not result["applied"]:  # rolls back, so the phone's version is not lost
-                    raise ValueError(
-                        "The PC could not write this version, for example because the entry "
-                        "was deleted there, so nothing was saved. Choose the version of the "
-                        "PC to close this conflict")
-                bump_data_revision(uid, session=session)
-    except sync_admin_commands.ConflictChanged:
-        raise HTTPException(status_code=409, detail={
-            "code": "CONFLICT_CHANGED",
-            "message": "The PC changed this entry again, so nothing was saved. "
-                       "Sync to see its new values, then choose again"})
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail={
-            "code": "CONFLICT_RESOLVE_INVALID", "message": str(exc)})
-    if result is None:
-        raise HTTPException(status_code=404, detail={
-            "code": "CONFLICT_NOT_FOUND", "message": "conflict not found"})
-    if not result["resolved"]:
-        raise HTTPException(status_code=409, detail={
-            "code": "CONFLICT_ALREADY_RESOLVED",
-            "message": "conflict already resolved"})
-    return result
+        return sync_admin_commands.resolve_phone_conflict(
+            dev["user_id"], conflict_id, req.choice, if_match=if_match,
+            last_sync=dev["last_sync_at"], idempotency_key=idempotency_key)
+    except PlanCommandError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
 
 
 if __name__ == "__main__":
