@@ -194,6 +194,9 @@ test('activity: foreign amount, duplicate warning, filters, trash and restore', 
   await page.getByRole('button', { name: 'Find items' }).click();
   await expect(page.getByLabel('Email items').locator('article')).toHaveCount(1);
   await expect(list.locator('article')).toHaveCount(1);
+  // The email names no currency, so the user has to choose one.
+  await expect(page.getByRole('button', { name: /^Book / })).toBeDisabled();
+  await page.getByLabel(/^Currency of /).selectOption('EUR');
   await page.getByRole('button', { name: /^Book / }).click();
   await expect(page.getByLabel('Email items')).toHaveCount(0);
   await expect(list.locator('article')).toHaveCount(2);
