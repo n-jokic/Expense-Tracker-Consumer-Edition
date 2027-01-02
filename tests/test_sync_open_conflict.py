@@ -46,11 +46,15 @@ def _card(phone):
     return conflict
 
 
-def _choose(phone, card, choice, new_app):
+def _choose(phone, card, choice, new_app, *, idempotency_key=None):
     # An installed app from before NJO-159 sends no revision.
-    revision = {"If-Match": card["revision"]} if new_app else {}
+    headers = dict(phone.headers)
+    if new_app:
+        headers["If-Match"] = card["revision"]
+    if idempotency_key is not None:
+        headers["Idempotency-Key"] = idempotency_key
     return phone.client.post(f"/api/v2/conflicts/{card['id']}/resolve",
-                             headers={**phone.headers, **revision}, json={"choice": choice})
+                             headers=headers, json={"choice": choice})
 
 
 def _value(table, rid):
@@ -91,6 +95,43 @@ def test_a_choice_without_a_newer_change_is_not_refused(user, phone, new_app):
     other = _pc_expense(user)
     db.update_expense(user, other, {"description": "another entry"})
     assert _choose(phone, _card(phone), "device", new_app).json()["applied"] is True
+    assert _value("expenses", rid) == "phone"
+
+
+@pytest.mark.parametrize("choice", ["device", "server"])
+def test_conflict_choice_replays_without_a_second_write(user, phone, choice):
+    rid = _open_conflict(user, phone)
+    card = _card(phone)
+    revision = db.get_data_revision(user)
+    key = "same-choice"
+
+    first = _choose(phone, card, choice, True, idempotency_key=key)
+    assert first.status_code == 200, first.text
+    assert first.json() == {"resolved": True, "applied": choice == "device", "choice": choice}
+    retry = _choose(phone, card, choice, True, idempotency_key=key)
+    assert retry.status_code == 200, retry.text
+    assert retry.json() == first.json()
+    other_choice = "server" if choice == "device" else "device"
+    reused = _choose(phone, card, other_choice, True, idempotency_key=key)
+    assert reused.status_code == 409, reused.text
+    assert reused.json()["error"]["code"] == "IDEMPOTENCY_KEY_REUSED"
+    assert db.get_data_revision(user) == revision + int(choice == "device")
+    assert _value("expenses", rid) == ("phone" if choice == "device" else "PC")
+
+
+def test_stale_conflict_choice_keeps_conflict_open_and_releases_key(user, phone):
+    rid = _open_conflict(user, phone)
+    card = _card(phone)
+    _pc_set(db.Expense, rid, description="PC again")
+    key = "rejected-choice"
+
+    refused = _choose(phone, card, "device", True, idempotency_key=key)
+    assert refused.status_code == 409, refused.text
+    assert refused.json()["error"]["code"] == "CONFLICT_CHANGED"
+    assert _value("expenses", rid) == "PC again"
+
+    retry = _choose(phone, _card(phone), "device", True, idempotency_key=key)
+    assert retry.status_code == 200, retry.text
     assert _value("expenses", rid) == "phone"
 
 

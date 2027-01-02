@@ -10,6 +10,17 @@
 
 Legend: `verified` (runtime evidence) · `partial` (gaps listed) · `unverified` · `missing`
 
+## Phone conflict retry (2027-01-02)
+
+The sync conflict service owns the choice, data revision and replay response in
+one transaction. A phone retries a choice with the same key for the conflict
+revision it saw. Earlier clients can omit the key and continue using the
+existing last-sync fallback when they also omit the revision.
+
+Windows verification on the slice based on 76962ebe passed 83 focused Python
+checks covering phone and desktop conflict resolution and golden fixtures.
+Mobile typecheck and all 230 core and parity tests passed.
+
 ## UI redesign verification (2026-12-29, integrated with restore/main at eb8c4c1)
 
 The desktop shell, Home, Activity, Plan, Wealth, Insights and Settings share

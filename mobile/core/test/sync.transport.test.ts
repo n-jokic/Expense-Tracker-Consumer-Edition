@@ -224,20 +224,25 @@ test("a choice that was already made on the PC is not an error, but another refu
   }
 });
 
-test("a choice names the version that the user saw, if the PC gave one", async () => {
+test("a choice names the version the user saw and reuses its key on retry", async () => {
   const original = globalThis.fetch;
   const sent: unknown[] = [];
   globalThis.fetch = async (url, init) => {
-    sent.push([url, (init?.headers as Record<string, string>)["If-Match"], init?.body]);
+    const headers = init?.headers as Record<string, string>;
+    sent.push([url, headers["If-Match"], headers["Idempotency-Key"], init?.body]);
     return new Response(JSON.stringify({ resolved: true, applied: true }));
   };
   try {
-    for (const conflict of [{ id: 3, revision: "r1" }, { id: 4 }]) {
+    for (const conflict of [{ id: 3, revision: "r1" }, { id: 3, revision: "r1" }, { id: 4 }]) {
       assert.equal((await resolveConflict("http://127.0.0.1:8502", "token", conflict, "device")).resolved, true);
     }
   } finally {
     globalThis.fetch = original;
   }
   const url = (id: number) => `http://127.0.0.1:8502/api/v2/conflicts/${id}/resolve`;
-  assert.deepEqual(sent, [[url(3), "r1", '{"choice":"device"}'], [url(4), undefined, '{"choice":"device"}']]);
+  assert.deepEqual(sent, [
+    [url(3), "r1", "phone-conflict:3:device:r1", '{"choice":"device"}'],
+    [url(3), "r1", "phone-conflict:3:device:r1", '{"choice":"device"}'],
+    [url(4), undefined, undefined, '{"choice":"device"}'],
+  ]);
 });

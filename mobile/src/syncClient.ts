@@ -160,7 +160,10 @@ export async function resolveConflict(
       method: "POST",
       headers: {
         "Content-Type": "application/json", Authorization: `Bearer ${token}`,
-        ...(conflict.revision ? { "If-Match": conflict.revision } : {}),
+        ...(conflict.revision ? {
+          "If-Match": conflict.revision,
+          "Idempotency-Key": `phone-conflict:${conflict.id}:${choice}:${conflict.revision}`,
+        } : {}),
       },
       body: JSON.stringify({ choice }),
     },
