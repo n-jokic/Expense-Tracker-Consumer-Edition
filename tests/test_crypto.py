@@ -63,6 +63,7 @@ def test_plaintext_db_migrates_in_place(monkeypatch):
     try:
         con.execute("CREATE TABLE things (id INTEGER PRIMARY KEY, name TEXT)")
         con.execute("INSERT INTO things (name) VALUES ('alpha'), ('beta')")
+        con.execute("PRAGMA user_version = 1")
         con.commit()
     finally:
         con.close()
@@ -79,6 +80,8 @@ def test_plaintext_db_migrates_in_place(monkeypatch):
     try:
         rows = con.execute("SELECT name FROM things ORDER BY name").fetchall()
         assert rows == [("alpha",), ("beta",)]
+        # Without the number, the repair of old category names would run again (NJO-193).
+        assert con.execute("PRAGMA user_version").fetchone() == (1,)
     finally:
         con.close()
     # No lock or temp leftovers.

@@ -191,6 +191,9 @@ def _migrate_plaintext_to_encrypted():
             con.execute(f"ATTACH DATABASE '{tmp_plain}' AS plaintext KEY ''")
             try:
                 con.execute("SELECT sqlcipher_export('main', 'plaintext')")
+                # The export does not copy the schema number.
+                number = con.execute("PRAGMA plaintext.user_version").fetchone()[0]
+                con.execute(f"PRAGMA main.user_version = {number}")
             finally:
                 con.execute("DETACH DATABASE plaintext")
             table_count = con.execute(
@@ -1011,6 +1014,10 @@ class UserTaxonomy(Base):
 
 _MIGRATED = False
 
+# Stored in the SQLite file as PRAGMA user_version. 0 = made before the number existed,
+# 1 = the old category names are repaired.
+SCHEMA_NUMBER = 1
+
 
 def init_db(force_migrate: bool = False):
     """Create missing tables and run additive migrations.
@@ -1054,7 +1061,11 @@ def _derive_ai_api_kind(engine):
 
 
 def _migrate(engine):
-    """Lightweight additive migrations for installs created before new columns."""
+    """Lightweight additive migrations for installs created before new columns.
+
+    Every step runs at each start. _repair_old_category_names stops by itself after
+    the first time; the comment at each other step says why it may run again."""
+    # Each _add_missing_columns below may run again: it adds only columns that are missing.
     _add_missing_columns(engine, "user_settings", {
         "currency_rates": "JSON",
         "rates_updated_at": "TIMESTAMP",
@@ -1099,19 +1110,23 @@ def _migrate(engine):
         "auto_alloc_rules": "JSON",
         "tax_model": "JSON",
     })
+    # May run again: fills only an empty ai_api_kind.
     _derive_ai_api_kind(engine)
     _add_missing_columns(engine, "households", {
         "owner_id": "INTEGER",
         "share_prefs": "JSON",
         "membership_revision": "INTEGER DEFAULT 0",
     })
+    # May run again: stops when the foreign key exists.
     _ensure_sqlite_household_owner_fk(engine)
+    # May run again: fills only empty revisions.
     _backfill_household_membership_revisions(engine)
+    # May run again: a column that is already NOT NULL stays as it is.
     _ensure_household_membership_revision_not_null(engine)
     from sqlalchemy import text as _text21
     with engine.begin() as _conn21:
         # Legacy households: the lowest member id becomes the owner (the
-        # creator pattern predates the column). Idempotent — NULLs only.
+        # creator pattern predates the column). May run again: fills only an empty owner.
         _conn21.execute(_text21(
             "UPDATE households SET owner_id = ("
             " SELECT MIN(u.id) FROM users u WHERE u.household_id = households.id)"
@@ -1168,10 +1183,15 @@ def _migrate(engine):
         "deleted_at": "TIMESTAMP",
         "revision": "INTEGER DEFAULT 0",
     })
+    # May run again: fills only empty revisions.
     _backfill_trip_revisions(engine)
+    # May run again: stops when the column is already NOT NULL.
     _ensure_trip_revision_not_null(engine)
+    # May run again: stops when the foreign key exists.
     _ensure_expense_trip_fk(engine)
+    # May run again: puts the same constraints back.
     _ensure_postgres_trip_constraints(engine)
+    # May run again: adds the foreign key only when it is missing.
     _ensure_postgres_household_owner_fk(engine)
     _add_missing_columns(engine, "ml_feedback_events", {
         "suggestion_type": "VARCHAR",
@@ -1209,7 +1229,7 @@ def _migrate(engine):
     })
     # The real last-edit time of older rows is unknown. Stamp them with the
     # upgrade time, so an offline edit made before it conflicts instead of
-    # silently overwriting a PC change.
+    # silently overwriting a PC change. May run again: fills only an empty updated_at.
     with engine.begin() as conn:
         for model in (Loan, Holding):
             conn.execute(model.__table__.update()
@@ -1231,13 +1251,18 @@ def _migrate(engine):
         "paired_over_https": "BOOLEAN DEFAULT FALSE",
         "issued_cursors": "TEXT",
     })
+    # May run again: fills only an empty is_deleted.
     _backfill_soft_delete_nulls(engine)
-    _migrate_taxonomy(engine)
-    _migrate_settings_taxonomy()
+    _repair_old_category_names(engine)
+    # May run again: the unique index leaves no double budgets to delete.
     _enforce_budget_scopes(engine)
+    # May run again: creates the index only when it is missing.
     _enforce_pairing_code_uniqueness(engine)
+    # May run again: the unique index leaves no double badges to delete.
     _enforce_milestone_uniqueness(engine)
+    # May run again: creates the indexes only when they are missing.
     _enforce_idempotency_indexes(engine)
+    # May run again: the unique index leaves no second default dashboard to reset.
     _enforce_foundation_indexes(engine)
 
 
@@ -1637,54 +1662,60 @@ def _backfill_soft_delete_nulls(engine):
             conn.execute(text(f"UPDATE {table} SET is_deleted=COALESCE(is_deleted,0) WHERE is_deleted IS NULL"))
 
 
-def _migrate_taxonomy(engine):
-    """Idempotent taxonomy rewrite: only rows whose category/subcategory pair
-    IS an old name are rewritten, so re-runs naturally match nothing."""
-    from sqlalchemy import inspect, text
+def _repair_old_category_names(engine):
+    """Rewrite the category names of the first versions, once for each file.
+
+    A name like "Personal" can also be an own category of the user, so a second run
+    would change the user's data (NJO-193). The desktop app and the sync API start
+    together: the write lock and the number in one transaction let only one of them
+    do the repair. PostgreSQL has no such number, so the repair does not run there."""
+    if engine.dialect.name != "sqlite":
+        return
+    with engine.begin() as conn:
+        conn.exec_driver_sql("BEGIN IMMEDIATE")
+        if conn.exec_driver_sql("PRAGMA user_version").scalar() >= SCHEMA_NUMBER:
+            return
+        _migrate_taxonomy(conn)
+        _migrate_settings_taxonomy(conn)
+        conn.exec_driver_sql(f"PRAGMA user_version = {SCHEMA_NUMBER}")
+
+
+def _migrate_taxonomy(conn):
+    """Rewrite the rows whose category/subcategory pair is an old name."""
     from utils import TAXONOMY_MIGRATION, CATEGORY_RENAMES
 
-    insp = inspect(engine)
-    tables = set(insp.get_table_names())
-
     # Expenses and recurring carry (category, subcategory); rewrite in place.
-    for table in ("expenses", "recurring"):
-        if table not in tables:
-            continue
-        with engine.begin() as conn:
-            for old_cat, old_sub, new_cat, new_sub in TAXONOMY_MIGRATION:
-                if (old_cat, old_sub) == (new_cat, new_sub):
-                    continue  # identity mapping — no-op
-                conn.execute(text(
-                    f"UPDATE {table} SET category=:nc, subcategory=:ns "
-                    f"WHERE category=:oc AND subcategory=:os"),
-                    {"nc": new_cat, "ns": new_sub, "oc": old_cat, "os": old_sub})
+    # The update of an expense also sets its updated_at (onupdate), so the next
+    # sync sends it to a phone that synced before.
+    for table in (Expense.__table__, Recurring.__table__):
+        for old_cat, old_sub, new_cat, new_sub in TAXONOMY_MIGRATION:
+            if (old_cat, old_sub) == (new_cat, new_sub):
+                continue  # identity mapping — no-op
+            conn.execute(table.update()
+                         .where(table.c.category == old_cat, table.c.subcategory == old_sub)
+                         .values(category=new_cat, subcategory=new_sub))
 
     # Budgets: two old scopes can collapse into one new scope (e.g. a
     # whole-category "Food & Dining" row and a "Food & Dining › Groceries"
     # row both become "Groceries › Groceries"). Merge by summing so the
     # unique scope constraint is never violated.
-    if "budgets" in tables:
-        _migrate_budgets_taxonomy(engine)
+    _migrate_budgets_taxonomy(conn)
 
     # big_purchases stores only a category.
-    if "big_purchases" in tables:
-        with engine.begin() as conn:
-            for old_cat, new_cat in CATEGORY_RENAMES.items():
-                if old_cat != new_cat:
-                    conn.execute(text(
-                        "UPDATE big_purchases SET category=:nc WHERE category=:oc"),
-                        {"nc": new_cat, "oc": old_cat})
+    for old_cat, new_cat in CATEGORY_RENAMES.items():
+        if old_cat != new_cat:
+            conn.execute(text(
+                "UPDATE big_purchases SET category=:nc WHERE category=:oc"),
+                {"nc": new_cat, "oc": old_cat})
 
 
-def _migrate_budgets_taxonomy(engine):
+def _migrate_budgets_taxonomy(conn):
     """Rewrite budget scopes, merging rows whose remapped scopes collide."""
-    from sqlalchemy import text
     from utils import remap_category_subcategory
 
-    with engine.begin() as conn:
-        rows = [dict(r) for r in conn.execute(text(
-            "SELECT id, user_id, year, month, category, subcategory, budgeted_eur "
-            "FROM budgets")).mappings()]
+    rows = [dict(r) for r in conn.execute(text(
+        "SELECT id, user_id, year, month, category, subcategory, budgeted_eur "
+        "FROM budgets")).mappings()]
 
     # Fast path: nothing to do when no scope actually changes.
     if not any(remap_category_subcategory(r["category"], r["subcategory"])
@@ -1701,32 +1732,32 @@ def _migrate_budgets_taxonomy(engine):
         scopes[key]["ids"].append(r["id"])
         scopes[key]["total"] += float(r["budgeted_eur"]) if pd.notna(r["budgeted_eur"]) else 0.0
 
-    with engine.begin() as conn:
-        for (uid, yr, mo, nc, ns), g in scopes.items():
-            keep = max(g["ids"])  # newest row survives, matching dedupe semantics
-            for rid in g["ids"]:
-                if rid != keep:
-                    conn.execute(text("DELETE FROM budgets WHERE id=:id"),
-                                 {"id": rid})
-            conn.execute(text(
-                "UPDATE budgets SET category=:nc, subcategory=:ns, "
-                "budgeted_eur=:v WHERE id=:id"),
-                {"nc": nc, "ns": ns, "v": g["total"], "id": keep})
+    for (uid, yr, mo, nc, ns), g in scopes.items():
+        keep = max(g["ids"])  # newest row survives, matching dedupe semantics
+        for rid in g["ids"]:
+            if rid != keep:
+                conn.execute(text("DELETE FROM budgets WHERE id=:id"),
+                             {"id": rid})
+        conn.execute(text(
+            "UPDATE budgets SET category=:nc, subcategory=:ns, "
+            "budgeted_eur=:v WHERE id=:id"),
+            {"nc": nc, "ns": ns, "v": g["total"], "id": keep})
 
 
-def _migrate_settings_taxonomy():
+def _migrate_settings_taxonomy(conn):
     """Rewrite user_settings fun/travel category pools to the new taxonomy."""
     from utils import remap_fun_categories, remap_travel_categories
-    with get_session() as s:
-        for obj in s.query(UserSettings).all():
-            if isinstance(obj.fun_categories, list):
-                new_fc = remap_fun_categories(obj.fun_categories)
-                if new_fc != obj.fun_categories:
-                    obj.fun_categories = new_fc
-            if isinstance(obj.travel_categories, list):
-                new_tc = remap_travel_categories(obj.travel_categories)
-                if new_tc != obj.travel_categories:
-                    obj.travel_categories = new_tc
+    table = UserSettings.__table__
+    for row in conn.execute(select(
+            table.c.user_id, table.c.fun_categories, table.c.travel_categories)).all():
+        changed = {}
+        if isinstance(row.fun_categories, list):
+            changed["fun_categories"] = remap_fun_categories(row.fun_categories)
+        if isinstance(row.travel_categories, list):
+            changed["travel_categories"] = remap_travel_categories(row.travel_categories)
+        if changed:
+            conn.execute(table.update().where(table.c.user_id == row.user_id)
+                         .values(**changed))
 
 
 def _enforce_pairing_code_uniqueness(engine):
