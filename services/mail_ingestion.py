@@ -5,8 +5,10 @@ Parses pasted order/shipping/subscription email text with the SAME extractors
 the receipt pipeline uses (ocr.guess_total_amount, the line-item grammar,
 bank_import's keyword category map) and produces structured candidates:
 
-    {"description", "amount_eur", "category", "subcategory",
+    {"description", "amount", "currency", "category", "subcategory",
      "date", "confidence"}
+
+``currency`` is None when the text does not name one clearly (NJO-194).
 
 Nothing books silently: the UI renders per-candidate Accept/Discard cards and
 Accept routes through services.commands.add_expense (audited, undoable).
@@ -16,6 +18,7 @@ from __future__ import annotations
 
 import re
 from datetime import date, datetime
+from html import unescape
 
 _DATE_PATTERNS = (
     re.compile(r"\b(\d{4})-(\d{2})-(\d{2})\b"),          # 2026-08-22
@@ -65,6 +68,48 @@ def _confidence(item_amounts: int, has_date: bool,
     return round(min(score, 1.0), 2)
 
 
+# The word or sign directly before and after an amount, on the same line.
+_TAG = r"[^\W\d_]{0,3}[$£¥\u20a0-\u20cf]|[^\W\d_]{2,3}"
+_TAG_BEFORE = re.compile(rf"(?<![^\W\d_])({_TAG})[^\S\n]*$")
+_TAG_AFTER = re.compile(rf"[^\S\n]*({_TAG})(?![^\W\d_])")
+
+
+def _currency_reader(text: str):
+    """Returns a function that gives the currency of an amount of the text, or
+    None when it is not clear.
+
+    The currency is the one written at the amount, else the only one of all
+    amounts. Other words do not count: "din" is also Romanian for "from", and
+    "Ron" is a name."""
+    from domain.money import SUPPORTED_CURRENCIES
+    from ingestion.receipt.currency_extractor import currencies_in
+    from ocr import _AMOUNT_RE, _DATE_RE
+    from pdf_import import _parse_amount_core
+
+    signs = {sign: code for code, sign in SUPPORTED_CURRENCIES.items()}
+    text = _DATE_RE.sub(" ", unescape(text))
+    found: dict[float, set] = {}  # None stands for a currency we do not know
+    for m in _AMOUNT_RE.finditer(text):
+        codes = found.setdefault(_parse_amount_core(m.group()), set())
+        before = _TAG_BEFORE.search(text[max(0, m.start() - 8):m.start()])
+        after = _TAG_AFTER.match(text[m.end():m.end() + 8])
+        for tag in (before, after):
+            word = tag[1] if tag else ""
+            if not word or word == "Ron" or (tag is before and word == "din"):
+                continue
+            known = {signs[word]} if word in signs else currencies_in(word)
+            codes |= known
+            if not known and (not word.isalpha() or (tag is after and word.isupper()
+                                                     and len(word) == 3)):
+                codes.add(None)
+    everywhere = set().union(*found.values())
+
+    def currency_of(amount: float) -> str | None:
+        codes = found.get(amount) or everywhere
+        return next(iter(codes)) if len(codes) == 1 else None
+    return currency_of
+
+
 def parse_email_text(text: str | None) -> list[dict]:
     """Turn pasted email text into booking candidates (never writes)."""
     raw = str(text or "").strip()
@@ -74,6 +119,7 @@ def parse_email_text(text: str | None) -> list[dict]:
     from ingestion.receipt.line_item_extractor import extract_line_items
 
     found_date = _find_date(raw)
+    currency_of = _currency_reader(raw)
     candidates: list[dict] = []
 
     # 1) structured product rows via the receipt grammar
@@ -101,7 +147,8 @@ def parse_email_text(text: str | None) -> list[dict]:
         cat, sub = _categorize(desc)
         candidates.append({
             "description": desc[:80],
-            "amount_eur": amt_f,
+            "amount": amt_f,
+            "currency": currency_of(amt_f),
             "category": cat,
             "subcategory": sub,
             "date": found_date,
@@ -118,7 +165,8 @@ def parse_email_text(text: str | None) -> list[dict]:
         cat, sub = _categorize(subject)
         candidates.append({
             "description": subject[:80],
-            "amount_eur": round(float(low_total), 2),
+            "amount": round(float(low_total), 2),
+            "currency": currency_of(low_total),
             "category": cat,
             "subcategory": sub,
             "date": found_date,
@@ -130,7 +178,7 @@ def parse_email_text(text: str | None) -> list[dict]:
     seen: set[tuple] = set()
     out: list[dict] = []
     for c in candidates:
-        key = (str(c["description"]).lower(), round(float(c["amount_eur"]), 2))
+        key = (str(c["description"]).lower(), round(float(c["amount"]), 2))
         if key in seen:
             continue
         seen.add(key)

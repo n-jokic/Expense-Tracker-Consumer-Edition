@@ -14,6 +14,7 @@ Parsing helpers are pure functions (unit-tested with mocked pdfplumber output).
 import io
 import math
 import re
+import unicodedata
 from collections import Counter
 from datetime import datetime
 from typing import NamedTuple
@@ -114,6 +115,31 @@ _NOISE_RE = re.compile(
     r"ukupno|totaal|"
     r"page\s+\d|statement\s+period|account\s+number|\biban\b|sort\s+code|"
     r"\bswift\b|\bbic\b|www\.|\btel\b|\bvat\b|tax\s+id",
+    re.IGNORECASE,
+)
+
+# --- Statement currency (NJO-194) ---------------------------------------------
+# Lines that can name the currency of the statement: a label, the title and the
+# headers of the money columns.
+_CURRENCY_LINE_RE = re.compile(
+    r"valut|валут|currency|währung|waehrung|moneta|"
+    r"izvod|извод|statement|kontoauszug|ra[čc]un|рачун|\baccount\b|\bkonto\b|"
+    r"\bamount\b|iznos|износ|betrag|isplat|исплат|uplat|уплат|debit|credit|"
+    r"\bsoll\b|\bhaben\b|duguje|дугује|potraž|potraz|потраж|zaduž|zaduz|задуж|"
+    r"odobren|одобрењ|promet|промет|balance|saldo|салдо|stanje|стање",
+    re.IGNORECASE,
+)
+# The currency of a purchase abroad, and the name of the account holder ("RON").
+_NOT_CURRENCY_LINE_RE = re.compile(
+    r"\borig|foreign|holder|inhaber|vlasni|власни|\bname\b|naziv|назив",
+    re.IGNORECASE,
+)
+_DINAR_RE = re.compile(r"\b(?:dinar\w*|динар\w*|рсд|дин)\b", re.IGNORECASE)
+# "50.000 EUR" and "EUR 20,00" are amounts, which can have another currency. The
+# end of an account number ("160-123-45 RSD") is not an amount.
+_TAGGED_AMOUNT_RE = re.compile(
+    r"(?<![\d.,/-])\d{1,3}(?:[.,\s]?\d{3})*(?:[.,]\d{1,2})?\s?(?:[A-Z]{3}\b|din\b|[€$])|"
+    r"(?:\b[A-Z]{3}|[€$])\s?\d+(?:[.,]\d+)+",
     re.IGNORECASE,
 )
 
@@ -917,14 +943,55 @@ def _borderless_transactions(page, tables, settings):
     return [row for batch in rows for row in batch]
 
 
+def find_statement_currency(text: str) -> str | None:
+    """The currency that the text of a statement names, or None when it names
+    none or more than one.
+
+    A line after the first transaction can belong to a purchase abroad or to a
+    second account. It can only make the currency unclear, not decide it."""
+    from ingestion.receipt.currency_extractor import currencies_in
+
+    lines: list[str] = []
+    for line in unicodedata.normalize("NFC", text).splitlines():
+        line = _DINAR_RE.sub("RSD", line).strip()
+        # A header cell can have its currency on a second line.
+        if lines and line and all(
+                len(word.strip("()[].")) <= 3 and currencies_in(word) for word in line.split()):
+            lines[-1] += " " + line
+        elif line:
+            lines.append(line)
+
+    before, found = set(), set()
+    in_transactions = False
+    for line in lines:
+        starts_with_date = any(rx.match(line) for rx in _DATE_RES)
+        dated = _parse_date_token(line) is not None
+        for rx in _DATE_RES:
+            line = rx.sub(" ", line)
+        amounts = [(t, a) for t in line.split() if (a := _parse_amount_token(t)) is not None]
+        if dated and _money_tokens(amounts) and not _is_noise(line):
+            in_transactions = True
+            continue
+        if (starts_with_date or not _CURRENCY_LINE_RE.search(line)
+                or _NOT_CURRENCY_LINE_RE.search(line)):
+            continue
+        codes = currencies_in(_TAGGED_AMOUNT_RE.sub(" ", line))
+        found |= codes
+        if not in_transactions:
+            before |= codes
+    return found.pop() if len(found) == 1 and before == found else None
+
+
 def extract_transactions_from_pdf(pdf_bytes: bytes) -> pd.DataFrame:
     """Open a PDF with pdfplumber and pull transactions from tables or text.
 
     Returns the normalized DataFrame (date, description, amount, currency).
     Its credit_rows attribute contains the indices of transactions read from
-    an explicit credit column.
+    an explicit credit column. The currency column is always EUR; the currency
+    that the statement names is in the statement_currency attribute, or None.
     """
     pages = []  # table rows and, when needed, fallback text for each page
+    page_texts = []
     try:
         pdf = pdfplumber.open(io.BytesIO(pdf_bytes))
     except Exception as e:
@@ -933,6 +1000,11 @@ def extract_transactions_from_pdf(pdf_bytes: bytes) -> pd.DataFrame:
         return pd.DataFrame(columns=["date", "description", "amount", "currency"])
     with pdf:
         for page in pdf.pages:
+            try:
+                text = page.extract_text() or ""
+            except Exception:
+                text = ""
+            page_texts.append(text)
             oversized_rows = []
             for settings in _TABLE_SETTINGS:
                 tables = _extract_tables(page, settings)
@@ -948,10 +1020,6 @@ def extract_transactions_from_pdf(pdf_bytes: bytes) -> pd.DataFrame:
                 if rows and not oversized_rows:
                     oversized_rows = rows
             else:
-                try:
-                    text = page.extract_text() or ""
-                except Exception:
-                    text = ""
                 pages.append((oversized_rows, text))
     texts = iter(_join_space_thousands([text for _, text in pages if text is not None]))
     all_rows = []
@@ -970,4 +1038,5 @@ def extract_transactions_from_pdf(pdf_bytes: bytes) -> pd.DataFrame:
     df = pd.DataFrame(all_rows, columns=["date", "description", "amount", "currency"])
     clean = df.dropna(subset=["date", "amount"])
     clean.attrs["credit_rows"] = tuple(credit_rows)
+    clean.attrs["statement_currency"] = find_statement_currency("\n".join(page_texts))
     return clean

@@ -46,6 +46,7 @@ export function ImportPage({ client, live, csrfToken }: {
   const [preview, setPreview] = useState<ImportParseResponse | null>(null);
   const [rows, setRows] = useState<ImportRowState[]>([]);
   const [summary, setSummary] = useState<ImportApplyResponse | null>(null);
+  const [confirmedCurrency, setConfirmedCurrency] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [parsing, setParsing] = useState(false);
   const [applying, setApplying] = useState(false);
@@ -68,6 +69,8 @@ export function ImportPage({ client, live, csrfToken }: {
 
   const includedRows = rows.filter((row) => row.include);
   const incomplete = includedRows.some((row) => row.date < '1900' || !Number(row.amount));
+  // The file does not name its currency: the user has to confirm it first.
+  const unknownCurrency = preview?.currency_source === 'unknown';
   const currencies = Object.keys(bootstrap.rates).sort();
   const latestRateRows = rows.filter((row) => row.row.latest_rate).length;
   const aboveAmountLimit = preview?.counts.above_amount_limit ?? 0;
@@ -85,15 +88,16 @@ export function ImportPage({ client, live, csrfToken }: {
     return !current || subcategories.includes(current) ? subcategories : [...subcategories, current];
   }
 
-  async function parseStatement(event: FormEvent) {
+  async function parseStatement(event: FormEvent, currency = statementCurrency) {
     event.preventDefault();
     if (!file) return;
     setParsing(true);
     setError(null);
     setSummary(null);
     try {
-      const result = await client.parseImport(file, statementCurrency || undefined, invertSign, csrfToken ?? undefined);
+      const result = await client.parseImport(file, currency || undefined, invertSign, csrfToken ?? undefined);
       setPreview(result);
+      setConfirmedCurrency(result.statement_currency);
       setRows(result.rows.map((row) => ({
         row,
         date: row.date,
@@ -131,7 +135,7 @@ export function ImportPage({ client, live, csrfToken }: {
 
   async function applyStatement(event: FormEvent) {
     event.preventDefault();
-    if (!csrfToken || includedRows.length === 0 || hasOversizedEdit) return;
+    if (!csrfToken || includedRows.length === 0 || hasOversizedEdit || unknownCurrency) return;
     setApplying(true);
     setError(null);
     const scope = 'import-apply';
@@ -211,7 +215,7 @@ export function ImportPage({ client, live, csrfToken }: {
             {preview.counts.importable} importable · {preview.counts.duplicate} duplicate · {preview.counts.invalid} invalid
           </p>
           {preview.counts.incoming > 0 && (
-            <p>{preview.counts.incoming === 1 ? '1 incoming payment' : `${preview.counts.incoming} incoming payments`} ({totalsText(preview.incoming_totals)}) {preview.counts.incoming === 1 ? 'is' : 'are'} not imported.</p>
+            <p>{preview.counts.incoming === 1 ? '1 incoming payment' : `${preview.counts.incoming} incoming payments`}{unknownCurrency ? '' : ` (${totalsText(preview.incoming_totals)})`} {preview.counts.incoming === 1 ? 'is' : 'are'} not imported.</p>
           )}
           {latestRateRows > 0 && (
             <p className="muted">{latestRateRows === 1 ? '1 row has' : `${latestRateRows} rows have`} no exchange rate for the day of the expense. The latest rate is used.</p>
@@ -235,6 +239,18 @@ export function ImportPage({ client, live, csrfToken }: {
               ? 'This file has no expenses to import. If these payments are expenses, change Invert amounts and parse the file again.'
               : 'This file has no expenses to import.'} />
           ) : (<>
+          {unknownCurrency && (
+            <form className="inline-form" aria-label="Confirm currency" onSubmit={(event) => parseStatement(event, confirmedCurrency)}>
+              <p role="status">The file does not say clearly which currency it uses. Confirm the currency before you import.</p>
+              <label htmlFor="import-confirm-currency">Currency of this file</label>
+              <select id="import-confirm-currency" value={confirmedCurrency} disabled={parsing}
+                      onChange={(event) => setConfirmedCurrency(event.target.value)}>
+                {currencies.map((currency) => <option key={currency} value={currency}>{currency}</option>)}
+              </select>
+              <button type="submit" disabled={parsing}>{parsing ? 'Parsing…' : `Use ${confirmedCurrency}`}</button>
+            </form>
+          )}
+          <fieldset className="import-rows" disabled={unknownCurrency}>
           <div className="table-scroll">
             <table aria-label="Import preview" className="import-table">
               <thead>
@@ -304,7 +320,7 @@ export function ImportPage({ client, live, csrfToken }: {
                         {(currencies.includes(row.currency) ? currencies : [row.currency, ...currencies]).map((currency) => <option key={currency} value={currency}>{currency}</option>)}
                       </select>
                     </td>
-                    <td>{edited ? 'on import' : row.row.amount_eur === null ? '—' : `€${row.row.amount_eur.toFixed(2)}`}</td>
+                    <td>{edited ? 'on import' : unknownCurrency || row.row.amount_eur === null ? '—' : `€${row.row.amount_eur.toFixed(2)}`}</td>
                     <td>
                       {exceedsPdfAmountLimit(row)
                         ? <span>Amount exceeds the 1,000,000 limit.</span>
@@ -323,8 +339,9 @@ export function ImportPage({ client, live, csrfToken }: {
               </tbody>
             </table>
           </div>
+          </fieldset>
           <form className="inline-form" aria-label="Apply import" onSubmit={applyStatement}>
-            <button type="submit" disabled={!csrfToken || applying || includedRows.length === 0 || incomplete || hasOversizedEdit}>
+            <button type="submit" disabled={!csrfToken || applying || includedRows.length === 0 || incomplete || hasOversizedEdit || unknownCurrency}>
               {applying ? 'Importing…' : `Import ${includedRows.length} selected row${includedRows.length === 1 ? '' : 's'}`}
             </button>
             {incomplete && <p className="muted">Every selected row needs a date (1900 or later) and an amount.</p>}

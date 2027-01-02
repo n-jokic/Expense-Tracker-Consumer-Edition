@@ -193,3 +193,26 @@ test('import vertical slice: parse CSV, duplicate flag, apply with idempotency, 
   const addForm = page.locator('form[aria-label="Add expense"]');
   await expect(addForm.getByText('Suggested Groceries / Groceries via keywords')).toBeVisible();
 });
+
+test('a file without a currency is not imported before the user confirms one', async ({ page }) => {
+  await page.goto(`/#startup_secret=${STARTUP_SECRET}`);
+  await page.locator('input[autocomplete="username"]').fill(USERNAME);
+  await page.locator('input[type="password"]').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
+  await page.getByRole('link', { name: 'Activity', exact: true }).click();
+  await page.getByRole('link', { name: 'Import' }).click();
+  await page.locator('#import-file').setInputFiles({
+    name: 'izvod.csv', mimeType: 'text/csv',
+    buffer: Buffer.from('Datum;Opis;Isplata;Uplata;Stanje\n15.01.2026;MAXI BEOGRAD;2.350,40;;97.649,60\n', 'utf8'),
+  });
+  await page.getByRole('button', { name: 'Parse file' }).click();
+
+  const importButton = page.getByRole('button', { name: 'Import 1 selected row' });
+  await expect(importButton).toBeDisabled();
+  await expect(page.getByLabel('Amount for row 1')).toBeDisabled();
+  await page.getByLabel('Currency of this file').selectOption('RSD');
+  await page.getByRole('button', { name: 'Use RSD' }).click();
+  await expect(importButton).toBeEnabled();
+  await expect(page.getByLabel('Currency for row 1')).toHaveValue('RSD');
+});

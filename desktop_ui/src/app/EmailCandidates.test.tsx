@@ -6,7 +6,7 @@ import { EmailCandidates } from './EmailCandidates';
 afterEach(cleanup);
 
 const lamp: EmailCandidate = {
-  description: 'Desk lamp', amount: 24.9, category: 'Home', subcategory: '', date: '2026-08-21',
+  description: 'Desk lamp', amount: 24.9, currency: 'EUR', category: 'Home', subcategory: '', date: '2026-08-21',
   confidence: 0.85, source_email: null, uid: null,
 };
 const saved = { changed: true, revision: 2, affected_ids: ['e1'], undo_token: 'undo-1', message: 'Expense added.' };
@@ -63,4 +63,19 @@ it('shows why the inbox could not be read', async () => {
   open({ fetchEmails: vi.fn().mockRejectedValue(new Error('Not configured')) });
   click('Fetch unread emails');
   expect(await screen.findByText('Not configured')).toBeInTheDocument();
+});
+
+it('uses the currency of the email, and books nothing until an unknown one is chosen', async () => {
+  const { client } = open({ parseEmail: vi.fn().mockResolvedValue({ candidates: [
+    { ...lamp, currency: 'RSD' }, { ...lamp, description: 'Bulb', currency: null }] }) });
+  fireEvent.change(screen.getByLabelText('Email text'), { target: { value: 'an order' } });
+  click('Find items');
+  expect(await screen.findByLabelText('Currency of Desk lamp')).toHaveValue('RSD');
+  const book = screen.getByRole('button', { name: 'Book Bulb', hidden: true });
+  expect(book).toBeDisabled();
+  fireEvent.change(screen.getByLabelText('Currency of Bulb'), { target: { value: 'USD' } });
+  expect(book).toBeEnabled();
+  fireEvent.click(book);
+  await waitFor(() => expect(client.createExpense).toHaveBeenCalledWith(
+    expect.objectContaining({ description: 'Bulb', currency: 'USD' }), 'csrf', expect.anything()));
 });

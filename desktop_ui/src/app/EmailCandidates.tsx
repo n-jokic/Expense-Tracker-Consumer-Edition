@@ -25,7 +25,7 @@ export function EmailCandidates({ client, csrfToken, currencies, onBooked }: {
       // Fetching again returns the emails that are still open here.
       const open = new Set(current.map((item) => item.uid));
       return [...current, ...candidates.filter((item) => item.uid === null || !open.has(item.uid))
-        .map((item) => ({ ...item, key: crypto.randomUUID(), currency: 'EUR', duplicate: false }))];
+        .map((item) => ({ ...item, key: crypto.randomUUID(), currency: item.currency ?? '', duplicate: false }))];
     });
   }
 
@@ -124,10 +124,11 @@ export function EmailCandidates({ client, csrfToken, currencies, onBooked }: {
               <select aria-label={`Currency of ${item.description}`} value={item.currency} disabled={busy}
                       onChange={(event) => setItems(items.map((other) => (
                         other.key === item.key ? { ...other, currency: event.target.value, duplicate: false } : other)))}>
+                {!item.currency && <option value="">Choose currency</option>}
                 {withCurrent(currencies, item.currency).map((option) => <option key={option}>{option}</option>)}
               </select>
               <div className="activity-actions">
-                <button type="button" disabled={!csrfToken || busy} aria-label={`Book ${item.description}`}
+                <button type="button" disabled={!csrfToken || busy || !item.currency} aria-label={`Book ${item.description}`}
                         onClick={() => void book(item)}>{item.duplicate ? 'Book anyway' : 'Book'}</button>
                 <button type="button" disabled={busy} aria-label={`Discard ${item.description}`}
                         onClick={() => void finish(item)}>Discard</button>

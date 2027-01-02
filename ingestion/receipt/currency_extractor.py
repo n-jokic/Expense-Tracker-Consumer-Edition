@@ -64,3 +64,9 @@ def extract_currency_candidates(document: OCRDocument, raw_text: str | None = No
         out.append(FieldCandidate(value=cur, confidence=float(conf), reasons=rs))
     out.sort(key=lambda x: x.confidence, reverse=True)
     return out
+
+
+def currencies_in(text: str) -> set[str]:
+    """The currencies that the text names, without the fallback."""
+    return {c.value for c in extract_currency_candidates(None, text)
+            if c.confidence > 0.3}
