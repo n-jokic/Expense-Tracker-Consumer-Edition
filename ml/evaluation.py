@@ -57,25 +57,22 @@ def score_forecast(y_true, y_pred) -> dict[str, float]:
     return {"mae": mae, "smape": smape, "bias": bias}
 
 
-def suggest_threshold_for_precision(y_true, y_prob, target_precision: float = 0.95) -> float:
-    """Threshold giving >= target_precision (if achievable), else max precision."""
+def suggest_threshold_for_precision(y_true, y_prob, target_precision: float = 0.95) -> float | None:
+    """Lowest threshold giving >= target_precision, or None when none does."""
     try:
         from sklearn.metrics import precision_recall_curve
-        import numpy as np
     except Exception:
-        return 0.5
+        return None
     y_true_l = list(y_true)
     y_prob_l = list(y_prob)
     # Assume binary "positive = correct class"? For multiclass we use max prob as confidence
     # and y_true == y_pred as correctness proxy — caller provides those.
     precisions, recalls, thresholds = precision_recall_curve(y_true_l, y_prob_l)
     # thresholds length = len(precisions)-1
-    best = 0.5
     for prec, thr in zip(precisions[:-1], thresholds):
         if prec >= target_precision:
-            best = float(thr)
-            break
-    return float(best)
+            return float(thr)
+    return None
 
 
 def rolling_origin_backtest(

@@ -3,6 +3,8 @@
 from datetime import date, timedelta
 from uuid import uuid4
 
+from unittest.mock import ANY
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import create_engine, inspect, text
@@ -130,7 +132,7 @@ def test_v4_trip_create_update_tombstone_and_snapshot(users):
 
     deleted = apply_changes(owner, [{
         "table": "trips", "id": "trip-v4", "fields": {"deleted_at": "2026-09-02T00:00:00"},
-    }])
+    }], since=updated["applied"][0]["base"])
     assert deleted["applied"][0]["status"] == "updated"
     assert get_trips(owner).empty
     rows, _ = snapshot(owner)
@@ -381,7 +383,7 @@ def test_v4_dashboard_create_update_tombstone_and_snapshot(users):
         "table": "dashboards", "id": dashboard_id, "fields": {
             "deleted_at": "2026-09-02T00:00:00",
         },
-    }])
+    }], since=updated["applied"][0]["base"])
     assert deleted["applied"][0]["status"] == "updated"
     rows, _ = snapshot(owner)
     assert rows["dashboards"][0]["deleted_at"] == "2026-09-02T00:00:00"
@@ -428,15 +430,15 @@ def test_v4_dashboard_ids_are_canonical_across_direct_and_sync_lifecycle(users):
         "fields": {"name": "Renamed"},
     }])
     assert updated["applied"] == [{
-        "id": dashboard_id, "table": "dashboards", "status": "updated",
+        "id": dashboard_id, "table": "dashboards", "status": "updated", "base": ANY,
     }]
 
     deleted = apply_changes(owner, [{
         "table": "dashboards", "id": dashboard_id.upper(),
         "fields": {"deleted_at": "2026-09-04T00:00:00"},
-    }])
+    }], since=updated["applied"][0]["base"])
     assert deleted["applied"] == [{
-        "id": dashboard_id, "table": "dashboards", "status": "updated",
+        "id": dashboard_id, "table": "dashboards", "status": "updated", "base": ANY,
     }]
     rows, _ = snapshot(owner)
     assert len(rows["dashboards"]) == 1
@@ -457,7 +459,7 @@ def test_v4_existing_dashboard_alias_is_updated_without_legacy_rewrite(users):
         "fields": {"name": "Updated legacy"},
     }])
     assert result["applied"] == [{
-        "id": dashboard_id, "table": "dashboards", "status": "updated",
+        "id": dashboard_id, "table": "dashboards", "status": "updated", "base": ANY,
     }]
     with get_session() as session:
         assert session.get(Dashboard, legacy_id).name == "Updated legacy"
@@ -661,7 +663,7 @@ def test_v4_default_demotion_is_visible_and_rejected_push_does_not_demote(users)
     with get_session() as session:
         stale = session.get(Dashboard, default_a).updated_at
     assert apply_changes(owner, [{"table": "dashboards", "id": default_a,
-        "fields": {"name": "server"}}])["applied"]
+        "fields": {"name": "server"}}], since=stale)["applied"]
     result = apply_changes(owner, [{"table": "dashboards", "id": default_a,
         "fields": {"name": "device", "is_default": True}}], since=stale)
     assert result["conflicts"] and not result["failed"]

@@ -10,14 +10,15 @@ import pandas as pd
 
 import db
 import llm
-from domain.money import SUPPORTED_CURRENCIES
 from domain.periods import (Period, due_date_for, filter_started_templates,
-                            quarter_period, unlogged_templates, year_period)
+                            quarter_period, unlogged_templates,
+                            without_averages, year_period)
 from finance import without_term_transfers
 from forecasting import (MIN_HISTORY_MONTHS, MIN_LABELLED_FOR_TRAINING,
                          MIN_ROWS_FOR_ANOMALIES)
 from services import finance_queries as finance
 from services.dashboard_panels import load_dashboard_panels
+from services.ml_commands import categorizer_state
 
 DEFAULT_PRESETS = [
     {"id": "coffee", "label": "Coffee", "amount": 2.50, "currency": "EUR",
@@ -123,7 +124,8 @@ def load_presets(user_id: int, session=None) -> list[dict]:
             "id": str(raw.get("id") or f"p{i}"),
             "label": str(raw.get("label") or f"Preset {i + 1}")[:60],
             "amount": amount,
-            "currency": raw.get("currency") if raw.get("currency") in SUPPORTED_CURRENCIES else "EUR",
+            # An unknown code stays, so that logging it is refused.
+            "currency": str(raw.get("currency") or "EUR")[:12],
             "category": category,
             "subcategory": subcategory if subcategory in categories.get(category, []) else "",
             "description": str(raw.get("description") or f"Quick {i + 1}")[:240],
@@ -150,14 +152,15 @@ def intelligence_status(user_id: int, settings: dict, expenses: pd.DataFrame) ->
         ai = "Deterministic services ready · AI provider status unavailable"
 
     try:
-        versions = db.list_ml_models(user_id, "expense_categorizer")
-        active = db.get_active_ml_model(user_id, "expense_categorizer")
+        model = categorizer_state(user_id, expenses)       # the rule of Settings (NJO-173)
     except Exception:
-        versions, active = [], None
+        model = {"active": None, "newer": None}
     labelled = 0 if expenses.empty else int(expenses["category"].notna().sum())
-    if active is not None:
-        categorizer = f"categorizer active (v{active.version})"
-    elif versions:
+    if model["active"] and (model["lost"] or model["doubt"]):
+        categorizer = f"categorizer keyword rules, because v{model['active']} cannot choose (see Settings)"
+    elif model["active"]:
+        categorizer = f"categorizer active (v{model['active']})"
+    elif model["newer"]:
         categorizer = "categorizer candidate awaiting review"
     elif labelled >= MIN_LABELLED_FOR_TRAINING:
         categorizer = "categorizer keyword rules"
@@ -192,7 +195,9 @@ def overview(user_id: int, period: Period, today: date | None = None) -> dict:
     debt = finance.get_debt_summary(user_id)
     money = finance.unallocated_breakdown(user_id)
     month = finance.get_expense_summary(user_id)
-    unpaid = unlogged_templates(recurring, all_expenses, today) if not recurring.empty else []
+    # A bill with an average has nothing to pay or to log (NJO-178).
+    to_pay = without_averages(recurring)
+    unpaid = unlogged_templates(to_pay, all_expenses, today) if not to_pay.empty else []
     return {
         "period": {"start": period.start, "end_exclusive": period.end_exclusive},
         "previous_income_eur": _total(finance._period_frame(all_income, before), "actual_eur"),
@@ -203,7 +208,7 @@ def overview(user_id: int, period: Period, today: date | None = None) -> dict:
         "fixed_costs_eur": fixed, "bill_count": bill_count,
         "debt_eur": debt["total_debt_eur"], "debt_free_date": debt["debt_free_date"],
         "net_worth_eur": finance.get_net_worth(user_id)["net_worth_eur"],
-        "upcoming_bills": upcoming_bills(recurring, all_expenses, today),
+        "upcoming_bills": upcoming_bills(to_pay, all_expenses, today),
         "allocation": {
             "unallocated_eur": money["unallocated_eur"],
             "received_eur": round(money["inflows_eur"] + money["financing_inflows_eur"], 2),

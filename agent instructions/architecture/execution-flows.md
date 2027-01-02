@@ -20,7 +20,7 @@ sequenceDiagram
   L->>API: start child process, wait for its health check
   L->>S: start page server, wait for its health check
   L->>J: start background loop (now, then every hour)
-  J->>J: init_db, backup_db; for each user: GitHub backup, rates older than 3 days, alert emails, milestones
+  J->>J: init_db, backup_db; for each user: GitHub backup, rates older than 3 days, alert emails, milestones, then category model training
   L->>W: open window
   W->>S: POST /api/web/v1/session/login: throttle 5/60s, bcrypt, session cookie + CSRF token
   S->>S: price refresh in a background thread after the sign-in
@@ -81,7 +81,7 @@ sequenceDiagram
     PDF->>PDF: lines strategy → text strategy fallback (borderless), column-role detect (_BALANCE/_DEBIT/_CREDIT/_DATE/_AMOUNT/_DESC), _HEADER/_NOISE filter, date-first day>12, amount ,/. groups
   end
   BI->>FC: predict_category(normalized_description) — TF-IDF+LogReg per-user, hash-cached
-  FC-->>BI: (category, subcategory, confidence, model_version) or None → fallback KEYWORD_MAP lowercase substring → Groceries default
+  FC-->>BI: (category, subcategory, confidence, model_version) or None → fallback KEYWORD_MAP whole words → Groceries default
   BI->>U: review editor (normalized frame date/description/amount/currency/category) — editable
   U->>BI: confirm selected rows
   loop each row

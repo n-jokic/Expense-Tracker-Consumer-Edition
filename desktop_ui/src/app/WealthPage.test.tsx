@@ -13,7 +13,7 @@ afterEach(() => {
 // the holdings from /portfolio — term_accounts is GONE; terms come from savingsTerms().
 const data: WealthResponse = {
   as_of: '2026-09-05',
-  net_worth_eur: 10500, savings_eur: 9000, locked_eur: 2000, portfolio_eur: 2500, debt_eur: 1000,
+  net_worth_eur: 11000, unallocated_eur: 500, savings_eur: 9000, locked_eur: 2000, portfolio_eur: 2500, debt_eur: 1000,
   holdings: [{
     id: 'h-1', symbol: 'VWCE', name: 'FTSE All-World', quantity: 10,
     currency: 'EUR', cost_eur: 1200, last_price: 130, last_price_date: '2026-09-04',
@@ -66,7 +66,7 @@ describe('WealthPage', () => {
     const client = baseClient();
     render(<WealthPage client={client} live />);
     await waitFor(() => expect(screen.getByRole('heading', { name: 'Wealth' })).toBeInTheDocument());
-    expect(screen.getByText('€10,500.00')).toBeInTheDocument();
+    expect(screen.getByText('€11,000.00')).toBeInTheDocument();
     expect(screen.getByText('€9,000.00')).toBeInTheDocument();
     expect(screen.getByText('€2,500.00')).toBeInTheDocument();
     expect(screen.getByText('€1,000.00')).toBeInTheDocument();
@@ -76,30 +76,31 @@ describe('WealthPage', () => {
   it('counts locked savings once and excludes debt from the asset shares', async () => {
     render(<WealthPage client={baseClient()} live />);
     const worth = within(await screen.findByRole('region', { name: 'Net worth' }));
-    expect(worth.getByText('€11,500.00')).toBeInTheDocument();
+    expect(worth.getByText('€12,000.00')).toBeInTheDocument();
     const mix = within(screen.getByRole('region', { name: 'Asset mix' }));
-    expect(mix.getByText('Liquid savings').parentElement).toHaveTextContent('€7,000.0060.9%');
-    expect(mix.getByText('Locked').parentElement).toHaveTextContent('€2,000.0017.4%');
-    expect(mix.getByText('Portfolio').parentElement).toHaveTextContent('€2,500.0021.7%');
+    expect(mix.getByText('Unallocated cash').parentElement).toHaveTextContent('€500.004.2%');
+    expect(mix.getByText('Liquid savings').parentElement).toHaveTextContent('€7,000.0058.3%');
+    expect(mix.getByText('Locked').parentElement).toHaveTextContent('€2,000.0016.7%');
+    expect(mix.getByText('Portfolio').parentElement).toHaveTextContent('€2,500.0020.8%');
   });
 
   it('displays a negative net worth in the chosen currency and still shows positive asset shares', async () => {
     setDisplayCurrency('USD', { USD: 1.2 });
     const client = baseClient({
-      wealth: vi.fn().mockResolvedValue({ ...data, net_worth_eur: -500, debt_eur: 12000 }),
+      wealth: vi.fn().mockResolvedValue({ ...data, net_worth_eur: -500, debt_eur: 12500 }),
     });
     render(<WealthPage client={client} live />);
     const worth = within(await screen.findByRole('region', { name: 'Net worth' }));
     expect(worth.getByText('-$600.00')).toBeInTheDocument();
-    expect(worth.getByText('$14,400.00')).toBeInTheDocument();
+    expect(worth.getByText('$15,000.00')).toBeInTheDocument();
     const mix = within(screen.getByRole('region', { name: 'Asset mix' }));
     expect(mix.getByText('$8,400.00')).toBeInTheDocument();
-    expect(mix.getByText('60.9%')).toBeInTheDocument();
+    expect(mix.getByText('58.3%')).toBeInTheDocument();
   });
 
   it('shows signed asset balances without shares when a component is negative', async () => {
     const client = baseClient({
-      wealth: vi.fn().mockResolvedValue({ ...data, savings_eur: 1500, net_worth_eur: 3000 }),
+      wealth: vi.fn().mockResolvedValue({ ...data, savings_eur: 1500, net_worth_eur: 3500 }),
     });
     render(<WealthPage client={client} live />);
     const mix = within(await screen.findByRole('region', { name: 'Asset mix' }));
@@ -108,10 +109,22 @@ describe('WealthPage', () => {
     expect(mix.queryByText(/%/)).not.toBeInTheDocument();
   });
 
+  it('explains a net worth that negative cash lowers', async () => {
+    const client = baseClient({
+      wealth: vi.fn().mockResolvedValue({
+        ...data, net_worth_eur: -500, unallocated_eur: -500, savings_eur: 0, locked_eur: 0, portfolio_eur: 0, debt_eur: 0, holdings: [],
+      }),
+    });
+    render(<WealthPage client={client} live />);
+    const mix = within(await screen.findByRole('region', { name: 'Asset mix' }));
+    expect(mix.getByText('Unallocated cash').parentElement).toHaveTextContent('-€500.00');
+    expect(mix.getByText(/Unallocated cash is below zero and lowers your net worth/)).toBeInTheDocument();
+  });
+
   it('leaves asset shares empty when every balance is zero', async () => {
     const client = baseClient({
       wealth: vi.fn().mockResolvedValue({
-        ...data, net_worth_eur: 0, savings_eur: 0, locked_eur: 0, portfolio_eur: 0, debt_eur: 0, holdings: [],
+        ...data, net_worth_eur: 0, unallocated_eur: 0, savings_eur: 0, locked_eur: 0, portfolio_eur: 0, debt_eur: 0, holdings: [],
       }),
     });
     render(<WealthPage client={client} live />);

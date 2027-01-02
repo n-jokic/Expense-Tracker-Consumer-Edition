@@ -9,7 +9,7 @@
 | Launcher | `launcher.py` | Single instance, data folder, ports, the window (pywebview), the sync API child, the daily jobs |
 | Server | `server/desktop/app.py` | Serves the built pages and the routes under `/api/web/v1`, only on `127.0.0.1` |
 | Pages | `desktop_ui/src/app/App.tsx` | Session check, sidebar, routes. `navItems` lists the pages in order |
-| Daily jobs | `services/daily_jobs.py` | Every hour: local and GitHub backup, exchange rates, alert emails, milestones. Each job checks for itself if it is due |
+| Daily jobs | `services/daily_jobs.py` | Every hour: local and GitHub backup, exchange rates, alert emails, milestones, training of a new category model (first a minute after the start, because it slows the pages). Each job checks for itself if it is due |
 
 Pages: Home `/`, Activity `/activity`, Income `/income`, Import `/import`, Plan `/plan`, Travel `/travel`,
 Wealth `/wealth`, Insights `/insights`, Ask `/ask`, Rewards `/rewards`, Dashboards `/dashboards`,
@@ -30,6 +30,7 @@ launcher.py main()
 ```
 
 `launcher.py --smoke` checks a build without opening a window, `--ocr-smoke` checks the receipt reader.
+`--work-smoke FOLDER` works with the files that `tools/package_check.py` makes, for the check of the Windows package.
 `run_server.bat` and `run_server.ps1` check the Python environment, build the pages when they are older than
 their source (`tools/build_desktop_ui.py`), and call `launcher.py`.
 

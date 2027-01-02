@@ -7,6 +7,7 @@ import {
   type IncomeEntry, type IncomeMutationResponse, type IncomeResponse, type IncomeSetup,
 } from '../api/client';
 import { fromEur, fromRecord } from './money';
+import { withCurrent } from './planActions';
 import { useSectionLinks } from './sectionLinks';
 
 // "/income#history" opens the section with the heading id "history-heading".
@@ -325,7 +326,7 @@ export function IncomePage({ client, live, csrfToken }: {
                 <label>Type<select name="type" defaultValue={editing.income_type}>{options(INCOME_TYPES)}</select></label>
                 <label>Amount<input name="actual" type="number" min="0.01" max="1000000" step="0.01" defaultValue={editing.actual} required /></label>
                 <label>Budgeted<input name="budgeted" type="number" min="0" max="1000000" step="0.01" defaultValue={editing.budgeted} /></label>
-                <label>Currency<select name="currency" defaultValue={editing.currency}>{options(currencies)}</select></label>
+                <label>Currency<select name="currency" defaultValue={editing.currency}>{options(withCurrent(currencies, editing.currency))}</select></label>
                 <label>Notes<input name="notes" maxLength={500} defaultValue={editing.notes} /></label>
                 <button type="submit" disabled={disabled}>Save</button>
                 <button type="button" disabled={busy} onClick={() => setEditing(null)}>Cancel</button>
@@ -394,7 +395,7 @@ export function IncomePage({ client, live, csrfToken }: {
             <label htmlFor="card-amount">Card amount</label>
             <input id="card-amount" name="amount" type="number" min="0" max="1000000" step="0.01" defaultValue={editingCard?.amount} required />
             <label htmlFor="card-currency">Card currency</label>
-            <select id="card-currency" name="currency" defaultValue={editingCard?.currency}>{options(currencies)}</select>
+            <select id="card-currency" name="currency" defaultValue={editingCard?.currency}>{options(withCurrent(currencies, editingCard?.currency ?? ''))}</select>
             <label htmlFor="card-due-day">Due day of month (optional)</label>
             <input id="card-due-day" name="due_day" type="number" min="1" max="31" defaultValue={editingCard?.due_day ?? ''} />
             <div className="inline-form">

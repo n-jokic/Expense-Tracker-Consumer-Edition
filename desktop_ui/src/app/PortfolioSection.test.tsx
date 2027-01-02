@@ -12,13 +12,13 @@ const key = expect.any(String);
 function holding(overrides: Partial<PortfolioHolding> = {}): PortfolioHolding {
   return {
     id: 'h1', symbol: 'VWCE', name: 'All-World', quantity: 10, currency: 'EUR', cost_eur: 1200,
-    last_price: 130, last_price_date: '2026-09-04', value_eur: 1300, basis_rate: 1, revision: 'rev-1',
+    last_price: 130, last_price_date: '2026-09-04', value_eur: 1300, no_rate: false, latest_rate: 1, revision: 'rev-1',
     lots: [{ date: '2026-01-02', quantity: 10, cost_eur: 1200, rate: 1 }], ...overrides,
   };
 }
 const apple = holding({
   id: 'h2', symbol: 'AAPL', name: 'Apple', quantity: 4, currency: 'USD', cost_eur: 400, last_price: 150,
-  last_price_date: null, value_eur: 360, basis_rate: 1.2, revision: 'rev-2', lots: [],
+  last_price_date: null, value_eur: 360, latest_rate: 1.2, revision: 'rev-2', lots: [],
 });
 
 async function open(overrides: Partial<PortfolioResponse> = {}, calls: Partial<Record<keyof ApiClient, unknown>> = {}) {
@@ -51,13 +51,36 @@ describe('PortfolioSection', () => {
     expect(screen.getByText('Market value').parentElement).toHaveTextContent('€1,660.00');
     expect(screen.getByRole('img', { name: 'Allocation: VWCE 78.3%, AAPL 21.7%' })).toBeInTheDocument();
     expect(screen.getByRole('img', { name: 'Value over time: Portfolio €1,660.00 on 2026-09-04' })).toBeInTheDocument();
-    expect(screen.getByText('Some days are estimated from the quantity of today.')).toBeInTheDocument();
+    expect(screen.getByText('Some days are estimated with the exchange rate of today.')).toBeInTheDocument();
   });
 
   it('shows a zero gain without a sign', async () => {
     await open({ holdings: [holding({ cost_eur: 1300 })] });
     const row = within(screen.getByRole('table', { name: 'Portfolio holdings' })).getByRole('row', { name: /VWCE/ });
     expect(within(row).getByText('€0.00')).toBeInTheDocument();
+  });
+
+  it('says which price is missing and shows that holding at its cost', async () => {
+    await open({ holdings: [holding(), { ...apple, last_price: 0, value_eur: 400 }] });
+    const row = within(screen.getByRole('table', { name: 'Portfolio holdings' })).getByRole('row', { name: /AAPL/ });
+    expect(row).toHaveTextContent('No price€400.00€400.00 at cost€0.00');
+    expect(screen.getByText('Market value').parentElement).toHaveTextContent('€1,700.00');
+    expect(screen.getByText(/^No price yet: AAPL\. The totals use the cost\./)).toBeInTheDocument();
+  });
+
+  it('marks a holding without an exchange rate and does not offer its sale', async () => {
+    await open({ holdings: [holding(), { ...apple, currency: 'JPY', value_eur: 400, no_rate: true }] });
+    const row = within(screen.getByRole('table', { name: 'Portfolio holdings' })).getByRole('row', { name: /AAPL/ });
+    expect(row).toHaveTextContent('150 JPY€400.00€400.00 no rate, at cost€0.00');
+    expect(screen.getByText('Market value').parentElement).toHaveTextContent('€1,700.00');
+    expect(screen.getByText(/^No exchange rate: AAPL \(JPY\)\. The totals use the cost\./)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Sell AAPL' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Sell VWCE' })).toBeEnabled();
+  });
+
+  it('keeps the value history after all holdings are sold', async () => {
+    await open({ holdings: [], value_history: [{ date: '2026-09-04', value_eur: 1660 }, { date: '2026-09-05', value_eur: 0 }] });
+    expect(screen.getByRole('img', { name: /^Value over time: / })).toBeInTheDocument();
   });
 
   it('records a buy and clears the form', async () => {
@@ -82,7 +105,11 @@ describe('PortfolioSection', () => {
     expect(screen.getByLabelText('Price per unit (USD)')).toHaveValue(150);
     fill(/Quantity to sell/, '2');
     fill('Tax withheld by the broker (€)', '5');
-    expect(screen.getByText(/about €250.00/)).toBeInTheDocument();
+    const proceeds = screen.getByText(/about €250.00/);
+    expect(proceeds).toHaveTextContent('This uses the latest exchange rate. The oldest');
+    fill('Sale date', '2026-01-05');
+    expect(proceeds).toHaveTextContent('The sale is booked with the rate of the sale date, if the app has one.');
+    fill('Sale date', todayIso());
     click('Confirm sale');
     await waitFor(() => expect(client.sellHolding).toHaveBeenCalledWith('h2', {
       quantity: 2, price: 150, sell_date: todayIso(), withheld_tax_eur: 5,

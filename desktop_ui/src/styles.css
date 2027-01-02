@@ -128,6 +128,7 @@ a { color: var(--accent); }
 .panel .state-card { margin-top: var(--space-3); padding: var(--space-4); background: var(--field); }
 .panel .state-card[role="status"] { margin: var(--space-2) 0 0; padding: 0; background: none; }
 .panel + .panel, .page > .panel, .page > .split, .panel > details { margin-top: var(--space-4); }
+.panel-grid > .panel, .stack > .panel { margin-top: 0; }
 .panel > h3 { margin: var(--space-4) 0 var(--space-2); font-size: 1rem; font-weight: 600; }
 .fold > summary { padding: var(--space-2) 0; font-weight: 600; }
 .panel .activity-form { max-width: none; }
@@ -309,6 +310,7 @@ th { color: var(--muted); font-weight: 700; }
 /* Wave 5A-3: import review + receipt scan */
 select { min-height: 2.5rem; padding: var(--space-2) var(--space-3); border: 1px solid var(--border); border-radius: 0.5rem; background: var(--field); color: inherit; font: inherit; }
 .import-table input, .import-table select { min-width: 8rem; }
+.import-rows { min-width: 0; margin: 0; padding: 0; border: 0; }
 .duplicate-badge { display: inline-block; padding: 0 var(--space-2); border: 1px solid var(--danger); color: var(--danger); border-radius: 999px; font-size: 0.75rem; font-weight: 700; }
 .import-issues { margin: var(--space-1) 0 0; padding-left: 1rem; color: var(--muted); }
 .activity-row + a { display: inline-block; margin-top: var(--space-3); }

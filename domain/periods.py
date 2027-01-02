@@ -9,6 +9,7 @@ from here after R6.
 from __future__ import annotations
 
 import calendar
+import re
 from dataclasses import dataclass
 from datetime import date as _date, datetime, timedelta as _td
 
@@ -112,6 +113,20 @@ def filter_started_templates(df, year: int, month: int):
     cur = f"{year:04d}-{month:02d}"
     started = df["start_month"].fillna("").astype(str).str.strip()
     return df[(started == "") | (started <= cur)]
+
+
+# "Add" and "Update bill" on Insights write this sentence into the notes of a
+# bill with the average per month of another payment (InsightsPage.tsx).
+AVERAGE_NOTE = re.compile(r"Average of \d+\.\d\d [A-Z]{3} (?:each week|every 3 months|each year)\.")
+
+
+def without_averages(recurring_df: pd.DataFrame) -> pd.DataFrame:
+    """The templates without those of an average (NJO-178). They count every
+    month, but there is nothing to pay or to log for them: the weekly,
+    quarterly or yearly payment is an expense of its own."""
+    if recurring_df.empty:
+        return recurring_df
+    return recurring_df[~recurring_df["notes"].fillna("").str.contains(AVERAGE_NOTE)]
 
 
 def unlogged_templates(recurring_df: pd.DataFrame, expenses_df: pd.DataFrame,

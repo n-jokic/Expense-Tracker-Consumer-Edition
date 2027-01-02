@@ -255,6 +255,9 @@ async def _get_insights_impl() -> dict:
         "spending_mom": fq.month_over_month(expenses, "amount_eur", today.year, today.month),
         "income_mom": fq.month_over_month(income, "actual_eur", today.year, today.month),
     }
+    for mom in (out["spending_mom"], out["income_mom"]):
+        if mom["previous"] <= 0:  # there is no percentage, as on Insights
+            del mom["change_pct"]
     top = fq.top_category_this_month(expenses, today.year, today.month)
     if top:
         out["top_category_this_month"] = {"category": top[0],
@@ -316,24 +319,19 @@ async def _add_expense_impl(amount: float, category: str, description: str = "",
         desc = normalize_description(description, required=True)
         cur = validate_currency(currency or "EUR")
         when = _canon_parse_date(date_str)
-        rates = _user_rates()
-        ae = to_eur(amt, cur, rates)
-        row = {
-            "date": when, "category": cat, "subcategory": sub,
-            "description": desc, "amount": amt, "currency": cur,
-            "amount_eur": ae, "recurring": False, "notes": "",
-            "via": "mcp",
-        }
         # #26 E2: MCP bookings go through the audited command layer — same
         # validation/audit/revision parity as the in-app agent path.
         from services import commands as _cmd
+        ae = _cmd._expense_to_eur(uid, amt, cur, when)
         res = _cmd.add_expense(uid, description=desc, amount_eur=ae,
                                category=cat, subcategory=sub, date=when,
                                currency=cur, amount=amt, via="mcp")
         return {"ok": True, "id": (res.affected_ids[0] if res.affected_ids
                                    else ""), "amount_eur": round(ae, 2),
                 "date": when.isoformat(),
-                "message": f"Logged expense '{desc}' ({cat}) for {amt:g} {cur}."}
+                "message": " ".join(filter(None, (
+                    f"Logged expense '{desc}' ({cat}) for {amt:g} {cur}.",
+                    res.note)))}
     except Exception as e:
         return _err(e)
 
@@ -467,7 +465,8 @@ async def get_milestones() -> dict:
 async def get_insights() -> dict:
     """Month-over-month spending/income trends, top category, unusual
     expenses, days until the monthly budget runs out, and an optional AI
-    narrative when a provider is configured."""
+    narrative when a provider is configured. change_pct is absent when the
+    previous month's total is not above zero."""
     try:
         return await _get_insights_impl()
     except Exception as e:

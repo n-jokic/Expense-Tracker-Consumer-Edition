@@ -66,7 +66,7 @@ def test_native_second_start_does_not_prepare_state_before_guard(monkeypatch, tm
     monkeypatch.setattr(launcher, "_bind_native_listener",
                         lambda excluded: events.append("listener") or Listener())
     monkeypatch.setattr(launcher, "_prepare_state",
-                        lambda project: events.append("state") or str(tmp_path))
+                        lambda: events.append("state") or str(tmp_path))
     monkeypatch.setattr(launcher, "_acquire_instance_guard",
                         lambda *args, **kwargs: events.append("guard") or False)
 
@@ -85,7 +85,7 @@ def test_incompatible_native_instance_is_rejected_without_terminating_it(monkeyp
     released = []
     monkeypatch.setitem(sys.modules, "webview", types.SimpleNamespace())
     monkeypatch.setattr(launcher, "_project_dir", lambda: str(tmp_path))
-    monkeypatch.setattr(launcher, "_prepare_state", lambda project: str(tmp_path))
+    monkeypatch.setattr(launcher, "_prepare_state", lambda: str(tmp_path))
     monkeypatch.setattr(launcher, "_configured_sync_port", lambda: 9902, raising=False)
     monkeypatch.setattr(launcher, "_create_mutex", lambda name: (probe, True))
     monkeypatch.setattr(launcher, "_release_mutex",
@@ -178,7 +178,7 @@ def test_desktop_mode_starts_secret_url_and_stops_servers(monkeypatch, tmp_path)
     monkeypatch.setitem(sys.modules, "uvicorn", fake_uvicorn)
     monkeypatch.setattr(launcher.threading, "Thread", Thread)
     monkeypatch.setattr(launcher, "_state_dir", lambda: str(tmp_path))
-    monkeypatch.setattr(launcher, "_prepare_state", lambda project: str(tmp_path))
+    monkeypatch.setattr(launcher, "_prepare_state", lambda: str(tmp_path))
     monkeypatch.delenv("EXPENSE_TRACKER_API_PORT", raising=False)
     monkeypatch.delenv("EXPENSE_TRACKER_SYNC_PORT", raising=False)
     monkeypatch.setattr(launcher, "_port_available", lambda port: True)
@@ -258,7 +258,7 @@ def test_native_startup_failure_cleans_sync_child_and_releases_mutex(monkeypatch
     monkeypatch.setitem(sys.modules, "webview", types.SimpleNamespace())
     monkeypatch.setitem(sys.modules, "uvicorn", types.SimpleNamespace())
     monkeypatch.setattr(launcher, "_project_dir", lambda: str(tmp_path))
-    monkeypatch.setattr(launcher, "_prepare_state", lambda project: str(tmp_path))
+    monkeypatch.setattr(launcher, "_prepare_state", lambda: str(tmp_path))
     monkeypatch.setattr(launcher, "_state_dir", lambda: str(tmp_path))
     monkeypatch.setattr(launcher, "_configured_sync_port", lambda: 9902)
     monkeypatch.setattr(launcher, "_create_mutex", lambda name: (handle, False))
@@ -324,7 +324,7 @@ def test_native_sync_readiness_failure_cleans_everything(monkeypatch, tmp_path):
         Config=lambda app, **kwargs: (app, kwargs), Server=Server))
     monkeypatch.setattr(launcher.threading, "Thread", Thread)
     monkeypatch.setattr(launcher, "_project_dir", lambda: str(tmp_path))
-    monkeypatch.setattr(launcher, "_prepare_state", lambda project: str(tmp_path))
+    monkeypatch.setattr(launcher, "_prepare_state", lambda: str(tmp_path))
     monkeypatch.setattr(launcher, "_state_dir", lambda: str(tmp_path))
     monkeypatch.setattr(launcher, "_configured_sync_port", lambda: 9902)
     monkeypatch.setattr(launcher, "_create_mutex", lambda name: (handle, False))
@@ -410,7 +410,7 @@ def test_native_sync_child_death_during_desktop_readiness_cleans_everything(monk
     monkeypatch.setattr(launcher.threading, "Thread", Thread)
     monkeypatch.setattr(launcher, "_project_dir", lambda: str(tmp_path))
     monkeypatch.setattr(launcher, "_state_dir", lambda: str(tmp_path))
-    monkeypatch.setattr(launcher, "_prepare_state", lambda project: str(tmp_path))
+    monkeypatch.setattr(launcher, "_prepare_state", lambda: str(tmp_path))
     monkeypatch.setattr(launcher, "_configured_sync_port", lambda: 9902)
     monkeypatch.setattr(launcher, "_bind_native_listener", lambda excluded: listener)
 
@@ -582,7 +582,7 @@ def test_readiness_polling_never_transmits_or_consumes_the_startup_secret(monkey
     monkeypatch.setattr(launcher.threading, "Thread", Thread)
     monkeypatch.setattr(launcher, "_project_dir", lambda: str(tmp_path))
     monkeypatch.setattr(launcher, "_state_dir", lambda: str(tmp_path))
-    monkeypatch.setattr(launcher, "_prepare_state", lambda project: str(tmp_path))
+    monkeypatch.setattr(launcher, "_prepare_state", lambda: str(tmp_path))
     monkeypatch.setattr(launcher, "_configured_sync_port", lambda: 9902)
     monkeypatch.setattr(launcher, "_bind_native_listener", lambda excluded: Listener())
     monkeypatch.setattr(launcher, "_acquire_instance_guard", lambda *args, **kwargs: True)
@@ -735,7 +735,7 @@ def test_native_prepare_state_runs_only_after_guard_holds_mutex(monkeypatch, tmp
 
     monkeypatch.setattr(launcher, "_acquire_instance_guard", acquire)
 
-    def prepare_state(project):
+    def prepare_state():
         assert guard_held, "_prepare_state must run while the instance mutex is held"
         events.append("state")
         raise RuntimeError("stop after serialized state preparation")
@@ -822,7 +822,7 @@ def test_native_readiness_polls_sync_child_until_ready_or_death(monkeypatch, tmp
     monkeypatch.setattr(launcher.threading, "Thread", Thread)
     monkeypatch.setattr(launcher, "_project_dir", lambda: str(tmp_path))
     monkeypatch.setattr(launcher, "_state_dir", lambda: str(tmp_path))
-    monkeypatch.setattr(launcher, "_prepare_state", lambda project: str(tmp_path))
+    monkeypatch.setattr(launcher, "_prepare_state", lambda: str(tmp_path))
     monkeypatch.setattr(launcher, "_configured_sync_port", lambda: 9902)
     monkeypatch.setattr(launcher, "_bind_native_listener", lambda excluded: listener)
     monkeypatch.setattr(launcher, "_create_mutex", lambda name: (handle, False))

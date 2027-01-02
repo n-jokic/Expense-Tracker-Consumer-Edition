@@ -8,7 +8,9 @@ Semantic choices kept from the legacy import (documented per the slice):
   (``session.begin_nested``) so one poisoned row cannot roll back the
   already-imported rows of the same batch.
 * Unknown/blank currency: blank/NaN -> EUR; an unknown code never converts
-  1:1 — the row is flagged and skipped.
+  1:1 — the row is flagged and skipped. A file that does not name its currency
+  gets ``currency_source`` "unknown" in the preview, and the Import page asks
+  for it (NJO-194).
 * Money is recomputed SERVER-side via domain.money.to_eur semantics; the
   client never supplies amount_eur.
 * No undo tokens: the legacy import had none.
@@ -27,7 +29,10 @@ import csv
 import io
 import math
 import re
+import unicodedata
+from collections import Counter
 from datetime import date as _date, datetime as _datetime
+from functools import lru_cache
 
 from services.idempotency import (ClaimMode, ErrorMap, IdempotencyEngine,
                                   ReleasePolicy, canonical_request_hash,
@@ -72,6 +77,8 @@ class ImportUnsupportedType(ImportCommandError):
 
 # ── Keyword-based auto-categorisation ────────────────
 
+# Whole words only, so plural forms, other endings and names written as one
+# word ("glovoapp") are entries of their own. The first match wins.
 KEYWORD_MAP = {
     # Groceries
     "lidl":           ("Groceries", "Groceries"),
@@ -84,53 +91,75 @@ KEYWORD_MAP = {
     "edeka":          ("Groceries", "Groceries"),
     "tesco":          ("Groceries", "Groceries"),
     "supermarket":    ("Groceries", "Groceries"),
+    "supermarkets":  ("Groceries", "Groceries"),
     "grocery":        ("Groceries", "Groceries"),
     # Dining Out
     "mcdonald":       ("Dining Out", "Restaurants & Takeaway"),
+    "mcdonalds":     ("Dining Out", "Restaurants & Takeaway"),
     "kfc":            ("Dining Out", "Restaurants & Takeaway"),
     "burger king":    ("Dining Out", "Restaurants & Takeaway"),
     "subway":         ("Dining Out", "Restaurants & Takeaway"),
     "pizza":          ("Dining Out", "Restaurants & Takeaway"),
+    "pizzas":        ("Dining Out", "Restaurants & Takeaway"),
     "restaurant":     ("Dining Out", "Restaurants & Takeaway"),
+    "restaurants":   ("Dining Out", "Restaurants & Takeaway"),
+    "restaurante":   ("Dining Out", "Restaurants & Takeaway"),
     "wolt":           ("Dining Out", "Food Delivery"),
     "glovo":          ("Dining Out", "Food Delivery"),
+    "glovoapp":      ("Dining Out", "Food Delivery"),
     "bolt food":      ("Dining Out", "Food Delivery"),
     "deliveroo":      ("Dining Out", "Food Delivery"),
     "starbucks":      ("Dining Out", "Coffee & Snacks"),
     "costa":          ("Dining Out", "Coffee & Snacks"),
     "cafe":           ("Dining Out", "Coffee & Snacks"),
+    "cafes":         ("Dining Out", "Coffee & Snacks"),
+    "cafeteria":     ("Dining Out", "Coffee & Snacks"),
     "coffee":         ("Dining Out", "Coffee & Snacks"),
+    "coffeeshop":    ("Dining Out", "Coffee & Snacks"),
     # Transport
     "uber":           ("Transport", "Taxi / Uber"),
+    "ubereats":      ("Transport", "Taxi / Uber"),
     "bolt":           ("Transport", "Taxi / Uber"),
     "cabify":         ("Transport", "Taxi / Uber"),
     "petrol":         ("Transport", "Fuel"),
     "fuel":           ("Transport", "Fuel"),
+    "fuels":         ("Transport", "Fuel"),
     "benzina":        ("Transport", "Fuel"),
+    "benzinarie":    ("Transport", "Fuel"),
     "rompetrol":      ("Transport", "Fuel"),
     "omv":            ("Transport", "Fuel"),
     "shell":          ("Transport", "Fuel"),
-    "bp ":            ("Transport", "Fuel"),
+    "bp":            ("Transport", "Fuel"),
     "metrorex":       ("Transport", "Public Transit"),
     "stb":            ("Transport", "Public Transit"),
     "transit":        ("Transport", "Public Transit"),
     "parking":        ("Transport", "Parking"),
+    "parkinga":      ("Transport", "Parking"),
+    "parkingservis": ("Transport", "Parking"),
     # Housing & Utilities
     "rent":           ("Housing & Utilities", "Rent / Mortgage"),
     "chiria":         ("Housing & Utilities", "Rent / Mortgage"),
     "mortgage":       ("Housing & Utilities", "Rent / Mortgage"),
+    "mortgages":     ("Housing & Utilities", "Rent / Mortgage"),
     "electrica":      ("Housing & Utilities", "Electricity"),
     "enel":           ("Housing & Utilities", "Electricity"),
     "electricity":    ("Housing & Utilities", "Electricity"),
     "gas":            ("Housing & Utilities", "Gas & Heating"),
+    "srbijagas":     ("Housing & Utilities", "Gas & Heating"),
+    "beogas":        ("Housing & Utilities", "Gas & Heating"),
+    "erdgas":        ("Housing & Utilities", "Gas & Heating"),
     "water":          ("Housing & Utilities", "Water"),
     "internet":       ("Housing & Utilities", "Internet & Phone"),
+    "interneta":     ("Housing & Utilities", "Internet & Phone"),
     "digi":           ("Housing & Utilities", "Internet & Phone"),
     "orange":         ("Housing & Utilities", "Internet & Phone"),
     "vodafone":       ("Housing & Utilities", "Internet & Phone"),
     "telekom":        ("Housing & Utilities", "Internet & Phone"),
+    "telekoma":      ("Housing & Utilities", "Internet & Phone"),
+    "telekomunikacije":("Housing & Utilities", "Internet & Phone"),
     # Health
     "gym":            ("Health", "Gym & Fitness"),
+    "gyms":          ("Health", "Gym & Fitness"),
     "fitness":        ("Health", "Gym & Fitness"),
     "world class":    ("Health", "Gym & Fitness"),
     "pharmacy":       ("Health", "Pharmacy"),
@@ -138,22 +167,36 @@ KEYWORD_MAP = {
     "catena":         ("Health", "Pharmacy"),
     "sensiblu":       ("Health", "Pharmacy"),
     "doctor":         ("Health", "Doctor / Specialist"),
+    "doctors":       ("Health", "Doctor / Specialist"),
     "dentist":        ("Health", "Dental"),
+    "dentists":      ("Health", "Dental"),
     "dental":         ("Health", "Dental"),
+    "dentalna":      ("Health", "Dental"),
     # Entertainment
     "netflix":        ("Entertainment", "Streaming Services"),
     "spotify":        ("Entertainment", "Streaming Services"),
     "hbo":            ("Entertainment", "Streaming Services"),
+    "hbomax":        ("Entertainment", "Streaming Services"),
     "disney":         ("Entertainment", "Streaming Services"),
+    "disneyplus":    ("Entertainment", "Streaming Services"),
     "amazon prime":   ("Entertainment", "Streaming Services"),
     "apple tv":       ("Entertainment", "Streaming Services"),
     "cinema":         ("Entertainment", "Cinema & Theater"),
+    "cinemas":       ("Entertainment", "Cinema & Theater"),
+    "cinematograf":  ("Entertainment", "Cinema & Theater"),
     "movie":          ("Entertainment", "Cinema & Theater"),
+    "movies":        ("Entertainment", "Cinema & Theater"),
     "theater":        ("Entertainment", "Cinema & Theater"),
+    "theaters":      ("Entertainment", "Cinema & Theater"),
     "concert":        ("Entertainment", "Concerts & Events"),
+    "concerts":      ("Entertainment", "Concerts & Events"),
     "festival":       ("Entertainment", "Concerts & Events"),
+    "festivals":     ("Entertainment", "Concerts & Events"),
     "steam":          ("Entertainment", "Hobbies"),
+    "steamgames":    ("Entertainment", "Hobbies"),
+    "steampowered":  ("Entertainment", "Hobbies"),
     "playstation":    ("Entertainment", "Hobbies"),
+    "playstationnetwork":("Entertainment", "Hobbies"),
     "xbox":           ("Entertainment", "Hobbies"),
     # Shopping
     "zara":           ("Shopping", "Clothing & Accessories"),
@@ -161,7 +204,9 @@ KEYWORD_MAP = {
     "mango":          ("Shopping", "Clothing & Accessories"),
     "clothing":       ("Shopping", "Clothing & Accessories"),
     "haircut":        ("Shopping", "Haircut & Grooming"),
+    "haircuts":      ("Shopping", "Haircut & Grooming"),
     "salon":          ("Shopping", "Haircut & Grooming"),
+    "salons":        ("Shopping", "Haircut & Grooming"),
     # Subscriptions & Software
     "adobe":          ("Subscriptions & Software", "Subscriptions & Software"),
     "microsoft":      ("Subscriptions & Software", "Subscriptions & Software"),
@@ -169,12 +214,24 @@ KEYWORD_MAP = {
     "dropbox":        ("Subscriptions & Software", "Subscriptions & Software"),
     # Fees & Taxes
     "tax":            ("Fees & Taxes", "Taxes & Fees"),
+    "taxes":         ("Fees & Taxes", "Taxes & Fees"),
+    "taxe":          ("Fees & Taxes", "Taxes & Fees"),
+    "taxa":          ("Fees & Taxes", "Taxes & Fees"),
     "anaf":           ("Fees & Taxes", "Taxes & Fees"),
     # Loans & Debt
     "loan payment":   ("Loans & Debt", "Loan Repayment"),
+    "loan payments": ("Loans & Debt", "Loan Repayment"),
     "installment":    ("Loans & Debt", "Loan Repayment"),
+    "installments":  ("Loans & Debt", "Loan Repayment"),
     "kredit":         ("Loans & Debt", "Loan Repayment"),
+    "kredita":       ("Loans & Debt", "Loan Repayment"),
+    "krediti":       ("Loans & Debt", "Loan Repayment"),
+    "kreditna":      ("Loans & Debt", "Loan Repayment"),
+    "kreditne":      ("Loans & Debt", "Loan Repayment"),
+    "kreditni":      ("Loans & Debt", "Loan Repayment"),
+    "kreditkarte":   ("Loans & Debt", "Loan Repayment"),
     "credit card":    ("Loans & Debt", "Credit Card"),
+    "credit cards":  ("Loans & Debt", "Credit Card"),
     "mastercard":     ("Loans & Debt", "Credit Card"),
     "visa":           ("Loans & Debt", "Credit Card"),
     "interest":       ("Loans & Debt", "Interest"),
@@ -182,15 +239,45 @@ KEYWORD_MAP = {
 
 
 def categorize_expense(description: str) -> tuple[str, str]:
-    """Return (category, subcategory) based on keyword matching."""
-    desc_lower = description.lower()
+    """Return (category, subcategory) of the first keyword in the text that has
+    no letter directly before or after it (digits and symbols are allowed)."""
+    # NFC: "š" can also arrive as "s" + a separate mark, which is no letter.
+    text = unicodedata.normalize("NFC", description).lower()
     for keyword, (cat, subcat) in KEYWORD_MAP.items():
-        if keyword in desc_lower:
-            return cat, subcat
+        for found in re.finditer(re.escape(keyword), text):
+            start, end = found.span()
+            if not (text[start - 1:start].isalpha() or text[end:end + 1].isalpha()):
+                return cat, subcat
     return "Other", "Miscellaneous"
 
 
 # ── Format detection & normalisation ────────────────
+
+# Header words of generic files (English, German, Serbian in both scripts),
+# matched on the lower-case name with "_" read as a space.
+_BALANCE_HEADER = re.compile(r"balan|saldo|stanje|kontostand|салдо|стање")
+_DATE_HEADER = re.compile(
+    r"(?<!up)date|datum|buchungstag|wertstellung|^valuta$|датум|^валута$")
+_DEBIT_HEADER = re.compile(
+    r"debit(?!or)|withdraw|\b(?:paid|money) out\b|soll|belast|lastschrift|"
+    r"ausgang|abgang|isplat|zaduž|zaduz|duguje|na teret|"
+    r"исплат|задуж|дугује|на терет")
+_CREDIT_HEADER = re.compile(
+    r"credit(?!or)|deposit|\b(?:paid|money) in\b|haben|gutschrift|"
+    r"eingang|zugang|uplat|odobren|potraž|potraz|u korist|"
+    r"уплат|одобрењ|потраж|у корист")
+_NOT_MONEY_HEADER = re.compile(
+    r"account|\bcard\b|limit|number|\bname|\btype\b|descr|"
+    r"kontonummer|\bkonto\b|(?<!sa )(?<!na )ra[čc]un|broj|naziv|svrha|opis|"
+    r"uplatila|uplatioc|(?<!са )(?<!на )рачун|број|назив|сврха|опис|уплатила|уплатиоц")
+# "Valuta" can also be the value date, so these count as a currency column only
+# when the values are currency codes.
+_CURRENCY_HEADER = re.compile(r"valuta|валута|währung|waehrung|moneta")
+_CURRENCY_NAME = re.compile(rf"currency|{_CURRENCY_HEADER.pattern}")
+_AMOUNT_HEADER = re.compile(
+    r"amount|value|sum|total|bedrag|betrag|umsatz|iznos|износ|"
+    r"kwota|montant")
+
 
 def detect_bank_format(df) -> str:
     cols = [c.lower() for c in df.columns]
@@ -214,9 +301,78 @@ def _pick(df, names, fallback_idx: int):
     return pd.Series(index=df.index, dtype=object)
 
 
-def _to_numeric_locale(series):
+_DASHES = re.compile("[−–—]")
+_DEBIT_NOTATION = re.compile(  # (12.50) and 12.50-
+    r"\(\s*(\d(?:[\d.,\s]*\d)?)\s*\)|(\d(?:[\d.,\s]*\d)?)\s*-")
+# Three digits after the last sign, as in "1 234,567", stay unread: they can be
+# decimals or thousands.
+_SPACE_THOUSANDS = re.compile(r"[+-]?\s*\d{1,3}(?:\s\d{3})+(?:[.,]\d{1,2})?")
+
+
+def _plain_number(text: str) -> str:
+    """Write "1 234,56", "−12,50", "(12,50)" and "12,50-" with a leading "-"
+    and no spaces (NJO-146). Other text only loses the spaces around it.
+
+    An amount with a currency stays unread: the row would get the currency of
+    the statement, which can be a different one."""
+    text = _DASHES.sub("-", text).strip()
+    debit = _DEBIT_NOTATION.fullmatch(text)
+    if debit:
+        text = "-" + (debit[1] or debit[2])
+    if _SPACE_THOUSANDS.fullmatch(text):
+        text = "".join(text.split())
+    return text
+
+
+def _has_amount_text(series):
+    """True for each cell that is not empty. A dash alone means empty."""
+    return series.notna() & ~series.map(lambda v: _plain_number(str(v))).isin(["", "-"])
+
+
+def _number_pattern(decimal: str, thousands: str):
+    """Matches a number that can only be written with this decimal separator."""
+    return re.compile(
+        rf"[+-]?\s*(?:\d{{1,3}}(?:{thousands}\d{{3}})+{decimal}\d+"  # 1,234.56
+        rf"|\d{{1,3}}(?:{thousands}\d{{3}}){{2,}}"                   # 1,234,567
+        rf"|\d*{decimal}(?:\d{{1,2}}|\d{{4,}})"                     # 12.50
+        rf"|(?:0\d*|\d{{4,}}){decimal}\d{{3}})")                    # 0.125, 1234.567
+
+
+_DOT_DECIMAL = _number_pattern(r"\.", ",")
+_COMMA_DECIMAL = _number_pattern(",", r"\.")
+_UNCLEAR_DOT = re.compile(r"[+-]?\s*[1-9]\d{0,2}\.\d{3}")  # 12.345
+
+
+def _dot_is_decimal(amounts, balances, bank_format: str) -> bool:
+    """Decide from the whole file if "12.345" is 12.345 (True) or 12,345.
+
+    Raises ImportFileInvalid when the file gives reasons for both."""
+    texts = [_plain_number(v) for col in amounts for v in col if isinstance(v, str)]
+    balance_texts = [_plain_number(v) for col in balances for v in col if isinstance(v, str)]
+    dot = any(_DOT_DECIMAL.fullmatch(t) for t in texts)
+    comma = any(_COMMA_DECIMAL.fullmatch(t) for t in texts + balance_texts)
+    unclear = next((t for t in texts if _UNCLEAR_DOT.fullmatch(t)), None)
+    if unclear is None or (dot and not comma):
+        return dot
+    if comma and not dot:
+        return False
+    if not dot and bank_format != "generic":
+        return True  # Revolut, N26 and Wise write a dot for decimals.
+    if not dot and not any(_DOT_DECIMAL.fullmatch(t) for t in balance_texts):
+        return False
+    raise ImportFileInvalid({
+        "code": "IMPORT_FILE_INVALID",
+        "message": f"The amount {unclear} is not clear: the dot can separate "
+                   "thousands or decimals, because the file uses more than one "
+                   "number format. Write all amounts in the same format, with "
+                   "two decimals, and try again.",
+        "details": None})
+
+
+def _to_numeric_locale(series, dot_decimal: bool = False):
     """Locale-aware numeric parsing: handles '12,50', '1.234,56', '1,234.56'
-    and Serbian dot-thousands '1.234' (= 1234).
+    and Serbian dot-thousands '1.234' (= 1234, or 1.234 with dot_decimal).
+    _plain_number lists the other notations that are read.
 
     Per-value heuristic: each token is examined independently so a column
     mixing '1.200' (thousands) with '1.50' (decimal) parses correctly.
@@ -256,14 +412,14 @@ def _to_numeric_locale(series):
     def conv(v):
         if not isinstance(v, str):
             return v
-        s = v.strip()
+        s = _plain_number(v)
         if not s:
             return v
         sign = ""
         if s[0] in "+-":
             sign = s[0]
             s = s[1:].strip()
-        if _pure_dot_thousands(s):
+        if _pure_dot_thousands(s) and not (dot_decimal and s.count(".") == 1):
             return sign + s.replace(".", "")
         if _pure_comma_thousands(s):
             return sign + s.replace(",", "")
@@ -290,27 +446,58 @@ def _parse_date_series(series):
 
 
 def _clean_currency(series):
-    """Normalise a currency column: strip/upper-case, leaving missing cells
-    EMPTY (""). The statement-currency fill uses these blanks, and
+    """Normalise a currency column: strip/upper-case and "din" as RSD, leaving
+    missing cells EMPTY (""). The statement-currency fill uses these blanks, and
     _to_eur_amount treats a still-blank cell as EUR as a final safety net."""
     import pandas as pd
     return (series.fillna("")
             .astype(str)
             .str.strip()
-            .str.upper())
+            .str.upper()
+            .replace({"DIN": "RSD", "DIN.": "RSD"}))
+
+
+def _currency_columns(df, names: dict) -> list:
+    """The columns that can hold the currency of the amount, best first."""
+    columns = []
+    for c, name in names.items():
+        if re.search(r"\borig|foreign", name):  # of a purchase abroad
+            continue
+        if _CURRENCY_HEADER.search(name):
+            # A code without a rate is allowed: the review flags its row.
+            codes = {v for v in _clean_currency(df[c]) if v}
+            if not codes or not all(re.fullmatch("[A-Z]{3}", code) for code in codes):
+                continue
+        elif "currency" not in name:
+            continue
+        columns.append(c)
+    return sorted(columns, key=lambda c: not _CURRENCY_NAME.fullmatch(names[c].strip()))
 
 
 def normalize_bank_csv(df, bank_format: str):
     """Return DataFrame with columns: date, description, amount, currency.
 
+    ``attrs["unreadable"]`` is the number of rows that were left out because
+    the date or the amount could not be read, without those with no amount.
+    ``attrs["sign_known"]`` is True when a credit column, or the Revolut format,
+    shows which rows are incoming payments (NJO-139).
+    ``attrs["currency_source"]`` is "text" when a header names the currency of
+    the amounts, as in "Amount (EUR)", else "column".
+
     Raises ImportFileInvalid for a file that it cannot parse."""
     import pandas as pd
+    from ingestion.receipt.currency_extractor import currencies_in
+    sign_known = bank_format == "revolut"
+    currency_source = "text" if bank_format == "n26" else "column"
     try:
         if bank_format == "revolut":
             out = pd.DataFrame()
             out["date"]        = _parse_date_series(_pick(df, ["Started Date"], 0))
             out["description"] = _pick(df, ["Description"], 2).fillna("").astype(str)
-            out["amount"]      = _to_numeric_locale(_pick(df, ["Amount"], 5))
+            amt = _pick(df, ["Amount"], 5)
+            out["amount"]      = _to_numeric_locale(
+                amt, _dot_is_decimal([amt], [], bank_format))
+            has_amount = _has_amount_text(amt)
             out["currency"]    = (_clean_currency(df["Currency"])
                                   if "Currency" in df.columns
                                   else pd.Series([""] * len(df)))
@@ -322,44 +509,119 @@ def normalize_bank_csv(df, bank_format: str):
             amt_col = next((c for c in df.columns if "amount" in c.lower()), None)
             amt = df[amt_col] if amt_col is not None else (
                 df.iloc[:, -1] if df.shape[1] else pd.Series(dtype=object))
-            out["amount"]      = _to_numeric_locale(amt)
+            out["amount"]      = _to_numeric_locale(
+                amt, _dot_is_decimal([amt], [], bank_format))
+            has_amount = _has_amount_text(amt)
             out["currency"]    = "EUR"
 
         elif bank_format == "wise":
             out = pd.DataFrame()
             out["date"]        = _parse_date_series(_pick(df, ["Date"], 0))
             out["description"] = _pick(df, ["Description"], 2).fillna("").astype(str)
+            amt = _pick(df, ["Source amount (after fees)", "Amount"], 3)
             out["amount"]      = _to_numeric_locale(
-                _pick(df, ["Source amount (after fees)", "Amount"], 3))
+                amt, _dot_is_decimal([amt], [], bank_format))
+            has_amount = _has_amount_text(amt)
             out["currency"]    = (_clean_currency(df["Source currency"])
                                   if "Source currency" in df.columns
                                   else pd.Series([""] * len(df)))
 
         else:  # generic
             out = pd.DataFrame()
+            names = {c: str(c).lower().replace("_", " ") for c in df.columns}
+            balance = [c for c in names if _BALANCE_HEADER.search(names[c])]
+            currencies = _currency_columns(df, names)
+            dates = [c for c in names
+                     if _DATE_HEADER.search(names[c]) and c not in currencies]
+            numbers = {c: _to_numeric_locale(df[c]) for c in names
+                       if c not in balance and c not in dates}
+            # Columns that can hold money: no balance, no "Value date", no
+            # column with only text such as D/C flags, and for debit/credit
+            # no "Credit account" or "Svrha uplate" either.
+            money = [c for c in numbers
+                     if numbers[c].notna().any() or df[c].isna().all()]
+            sided = [c for c in money if not _NOT_MONEY_HEADER.search(names[c])]
+            debits = [c for c in sided if _DEBIT_HEADER.search(names[c])]
+            credits = [c for c in sided if _CREDIT_HEADER.search(names[c])]
+            debit_col = next((c for c in debits if c not in credits), None)
+            credit_col = next((c for c in credits if c not in debits), None)
+            plain = [c for c in money if c not in debits and c not in credits
+                     and _AMOUNT_HEADER.search(names[c])]
+
+            single = plain or debits or credits
+
+            if (debit_col is not None and credit_col is not None
+                    and (numbers[debit_col].notna().any()
+                         or numbers[credit_col].notna().any())):
+                dot_decimal = _dot_is_decimal(
+                    [df[debit_col], df[credit_col]], [df[c] for c in balance], bank_format)
+                debit = _to_numeric_locale(df[debit_col], dot_decimal)
+                credit = _to_numeric_locale(df[credit_col], dot_decimal)
+                # Some banks already write the debits with a minus. The
+                # majority decides, because a reversal has the other sign.
+                if (debit > 0).sum() >= (debit < 0).sum():
+                    debit = -debit
+                # An empty cell counts as 0; two empty cells stay empty.
+                amount = credit.add(debit, fill_value=0)
+                has_debit = _has_amount_text(df[debit_col])
+                has_credit = _has_amount_text(df[credit_col])
+                has_amount = has_debit | has_credit
+                # "€5,00" beside "0,00" is an unread amount and not 0.
+                amount = amount.mask((amount == 0) & (
+                    (has_debit & debit.isna()) | (has_credit & credit.isna())))
+                sign_known = True
+                amount_cols = [debit_col, credit_col]
+            elif single:
+                amount_col = next((c for c in single if numbers[c].notna().any()),
+                                  single[0])
+                amount = _to_numeric_locale(df[amount_col], _dot_is_decimal(
+                    [df[amount_col]], [df[c] for c in balance], bank_format))
+                has_amount = _has_amount_text(df[amount_col])
+                sign_known = amount_col in credits and amount_col not in debits
+                amount_cols = [amount_col]
+            else:
+                raise ImportFileInvalid({
+                    "code": "IMPORT_FILE_INVALID",
+                    "message": "Could not find an amount column with numbers. The file needs "
+                               "a column such as Amount, or separate columns "
+                               "such as Debit and Credit.",
+                    "details": None})
+
             date_col = next((c for c in df.columns if "date" in c.lower()),
-                            df.columns[0] if df.shape[1] else None)
+                            dates[0] if dates else df.columns[0])
             desc_col = next((c for c in df.columns
                              if any(x in c.lower() for x in ["desc", "payee", "merchant",
-                                                             "name", "detail"])),
-                            df.columns[1] if df.shape[1] > 1 else None)
-            amt_col = next((c for c in df.columns
-                            if any(a in c.lower() for a in ("amount", "value", "debit",
-                                                            "credit", "sum", "total",
-                                                            "bedrag", "betrag",
-                                                            "iznos", "kwota", "montant"))),
-                           df.columns[-1] if df.shape[1] else None)
-            cur_col = next((c for c in df.columns if "currency" in c.lower()), None)
-            out["date"] = (_parse_date_series(df[date_col])
-                           if date_col else pd.Series(dtype=object))
+                                                             "name", "detail"])), None)
+            if desc_col is None:
+                # The second column, unless it is a date, a balance or an amount.
+                used = {date_col, *dates, *balance, *debits, *credits, *plain, *currencies}
+                desc_col = next((c for c in df.columns[1:] if c not in used),
+                                next((c for c in df.columns if c not in used),
+                                     df.columns[1] if df.shape[1] > 1 else None))
+            out["date"] = _parse_date_series(df[date_col])
             out["description"] = (df[desc_col].fillna("").astype(str)
                                   if desc_col else pd.Series(dtype=object))
-            out["amount"] = (_to_numeric_locale(df[amt_col])
-                             if amt_col else pd.Series(dtype=object))
-            out["currency"] = (_clean_currency(df[cur_col]) if cur_col
-                               else pd.Series([""] * len(df)))
+            out["amount"] = amount
+            header_codes = currencies_in(" ".join(names[c] for c in amount_cols))
+            if len(header_codes) == 1:
+                out["currency"] = header_codes.pop()
+                currency_source = "text"
+            elif currencies and (
+                    _CURRENCY_NAME.fullmatch(names[currencies[0]].strip())
+                    or all(_clean_currency(df[c]).equals(_clean_currency(df[currencies[0]]))
+                           for c in currencies)):
+                out["currency"] = _clean_currency(df[currencies[0]])
+            else:  # no column, or several that do not agree
+                out["currency"] = ""
 
-        return _sanitize_normalized_frame(out)
+        out["has_amount"] = has_amount
+        clean = _sanitize_normalized_frame(out)
+        unreadable = int(has_amount.sum() - clean["has_amount"].sum())
+        clean = clean.drop(columns="has_amount")
+        clean.attrs["unreadable"] = unreadable
+        clean.attrs["sign_known"] = sign_known
+        clean.attrs["currency_source"] = currency_source
+        return clean
     except ImportCommandError:
         raise
     except Exception as e:
@@ -408,6 +670,17 @@ def _to_eur_amount(amount: float, currency, rates: dict) -> float:
     return float("nan")
 
 
+def _rates_by_day(latest: dict):
+    """The rates of a day over the latest rates. Many rows share a day, so
+    each day is read once."""
+    from services.day_rates import rates_of_day
+
+    @lru_cache(maxsize=None)
+    def rates(day) -> dict:
+        return {**latest, **rates_of_day(day)}
+    return rates
+
+
 # ── Dup keys, row validation, suggestions ─────────────────────────────────────
 
 def _norm_desc(description) -> str:
@@ -433,19 +706,30 @@ def _as_date(value):
     return None
 
 
-def _dup_key(date_value, description, amount_eur):
-    """Canonical duplicate key:
-    (date, whitespace-normalized lowercased description, amount_eur@2dp)."""
+def _dup_key(date_value, description, amount, currency):
+    """Canonical duplicate key: (date, whitespace-normalized lowercased
+    description, original amount@2dp, original currency). The EUR value is not
+    part of it, because it changes with the exchange rate (NJO-135)."""
     d = _as_date(date_value)
     if d is None:
         return None
     try:
-        ae = float(amount_eur)
+        value = float(amount)
     except (TypeError, ValueError):
         return None
-    if not math.isfinite(ae):
+    if not math.isfinite(value):
         return None
-    return (d, _norm_desc(description), round(ae, 2))
+    cur = _clean_nan_text(currency).strip().upper() or "EUR"
+    return (d, _norm_desc(description), round(value, 2), cur)
+
+
+def _take_tracked(tracked: Counter, key) -> bool:
+    """True when a tracked expense matches this file row. Each expense matches
+    one row only, so equal rows are counted and not merged."""
+    if key is None or tracked[key] <= 0:
+        return False
+    tracked[key] -= 1
+    return True
 
 
 def _clean_nan_text(value) -> str:
@@ -482,9 +766,10 @@ def _category_issue(cat: str, sub: str, taxonomy: dict) -> str | None:
     return None
 
 
-def _prepare_row(raw: dict, statement_currency: str | None, rates: dict,
+def _prepare_row(raw: dict, statement_currency: str | None, rates,
                  taxonomy: dict):
     """Validate one reviewed row; returns (prepared_dict, issue_or_None).
+    ``rates`` gives the rates of a day (_rates_by_day).
 
     Mirrors legacy _save_edited_row: first failing
     check wins, amount_eur is always recomputed here (never trusted)."""
@@ -520,7 +805,7 @@ def _prepare_row(raw: dict, statement_currency: str | None, rates: dict,
     if d is None:
         return None, "date is missing or invalid"
 
-    ae = _to_eur_amount(row_amount, row_currency, rates)
+    ae = _to_eur_amount(row_amount, row_currency, rates(d))
     if math.isnan(ae):
         return None, f"no exchange rate for {row_currency}"
     if not (ae > 0):
@@ -602,7 +887,8 @@ def suggest_category(user_id: int, description: str) -> dict:
 # ── Statement parsing (preview) ────────────
 
 def _read_csv_dataframe(content: bytes):
-    """Delimiter-sniffing CSV reader."""
+    """Delimiter-sniffing CSV reader. Every cell stays text, because pandas
+    would read the thousands in "2.350" as 2.35 (NJO-145)."""
     import pandas as pd
     sniff_sep = ","
     try:
@@ -614,13 +900,13 @@ def _read_csv_dataframe(content: bytes):
         sniff_sep = ","
     try:
         if sniff_sep == ";":
-            return pd.read_csv(io.BytesIO(content), sep=";", engine="python")
+            return pd.read_csv(io.BytesIO(content), sep=";", engine="python", dtype=str)
         if sniff_sep == "\t":
-            return pd.read_csv(io.BytesIO(content), sep="\t", engine="python")
+            return pd.read_csv(io.BytesIO(content), sep="\t", engine="python", dtype=str)
         try:
-            return pd.read_csv(io.BytesIO(content), sep=None, engine="python")
+            return pd.read_csv(io.BytesIO(content), sep=None, engine="python", dtype=str)
         except Exception:
-            return pd.read_csv(io.BytesIO(content))
+            return pd.read_csv(io.BytesIO(content), dtype=str)
     except ImportCommandError:
         raise
     except Exception as e:
@@ -632,7 +918,10 @@ def _read_csv_dataframe(content: bytes):
 def _parse_statement(user_id: int, filename: str, content: bytes,
                      statement_currency, invert_sign: bool) -> dict:
     """Parse an uploaded statement into the review pipeline. Pure: no writes."""
+    from domain.money import MAX_AMOUNT, SUPPORTED_CURRENCIES
+
     name = str(filename or "").lower()
+    above_amount_limit = 0
     if len(content or b"") > MAX_UPLOAD_BYTES:
         raise ImportTooLarge({
             "code": "IMPORT_TOO_LARGE",
@@ -642,6 +931,8 @@ def _parse_statement(user_id: int, filename: str, content: bytes,
         from pdf_import import extract_transactions_from_pdf
         normalised = _sanitize_normalized_frame(
             extract_transactions_from_pdf(content or b""))
+        normalised["currency"] = normalised.attrs.get("statement_currency") or ""
+        normalised.attrs["currency_source"] = "text"
         bank_fmt = "pdf"
         if normalised is None or normalised.empty:
             raise ImportFileInvalid({
@@ -649,6 +940,9 @@ def _parse_statement(user_id: int, filename: str, content: bytes,
                 "message": "Couldn't find transactions in this PDF. Check the "
                            "statement layout or export a CSV instead.",
                 "details": None})
+        # Sync and expense entry cap the original amount as well as its EUR
+        # value. The EUR limit is checked independently during row preparation.
+        above_amount_limit = int(normalised["amount"].abs().gt(MAX_AMOUNT).sum())
     elif name.endswith((".csv", ".txt")):
         raw = _read_csv_dataframe(content or b"")
         bank_fmt = detect_bank_format(raw)
@@ -664,47 +958,57 @@ def _parse_statement(user_id: int, filename: str, content: bytes,
             "message": "Unsupported statement type — upload a CSV or PDF export.",
             "details": None})
 
-    # Debit selection with the legacy invert toggle.
-    has_both_signs = bool((normalised["amount"] < 0).any()
-                          and (normalised["amount"] > 0).any())
-    expenses_only = normalised[
-        normalised["amount"] > 0 if invert_sign else normalised["amount"] < 0].copy()
-    expenses_only["amount"] = expenses_only["amount"].abs()
-    if expenses_only.empty:
-        expenses_only = normalised[
-            normalised["amount"] < 0 if invert_sign else normalised["amount"] > 0].copy()
-    if expenses_only.empty:
+    # Debit selection with the legacy invert toggle. The other rows are
+    # incoming payments, which are only counted.
+    sign_known = invert_sign or normalised.attrs.get("sign_known", False)
+    negative = normalised[normalised["amount"] < 0]
+    positive = normalised[normalised["amount"] > 0]
+    expenses_only, incoming = (positive, negative) if invert_sign else (negative, positive)
+    if expenses_only.empty and not sign_known:
+        # Unsigned expenses can appear alongside explicit PDF credit rows.
+        is_credit = incoming.index.isin(normalised.attrs.get("credit_rows", ()))
+        expenses_only = incoming[~is_credit]
+        incoming = incoming[is_credit]
+    expenses_only = expenses_only.assign(amount=expenses_only["amount"].abs())
+    incoming = incoming.assign(amount=incoming["amount"].abs())
+    if above_amount_limit:
+        # Large debits help identify incoming rows before they are omitted.
+        expenses_only = expenses_only.loc[expenses_only["amount"] <= MAX_AMOUNT]
+        incoming = incoming.loc[incoming["amount"] <= MAX_AMOUNT]
+    if expenses_only.empty and incoming.empty and not above_amount_limit:
         raise ImportFileInvalid({
             "code": "IMPORT_FILE_INVALID",
             "message": "No importable rows found.", "details": None})
 
-    # Statement currency: explicit value wins, else the legacy inference;
-    # blanks are filled with it.
+    # A currency in a cell belongs to its row. The user's choice fills empty
+    # cells and replaces a currency that was only read from the text.
     import db as db_module
-    from domain.money import SUPPORTED_CURRENCIES
     settings = db_module.get_settings(int(user_id)) or {}
-    default_cur = settings.get("default_currency", "EUR")
-    if default_cur not in SUPPORTED_CURRENCIES:
-        default_cur = "EUR"
     stmt_cur = str(statement_currency or "").strip().upper() or None
-    if stmt_cur is None:
-        if bank_fmt == "pdf":
-            inferred = "EUR"
+    currency_source = normalised.attrs["currency_source"]
+    cells = {*expenses_only["currency"], *incoming["currency"]}
+    codes = cells - {""}
+    if stmt_cur and (currency_source == "text" or "" in cells):
+        if currency_source == "text":
+            expenses_only["currency"] = incoming["currency"] = stmt_cur
+        currency_source = "user"
+    elif stmt_cur is None:
+        if len(codes) == 1 and codes <= SUPPORTED_CURRENCIES.keys():
+            stmt_cur = next(iter(codes))
         else:
-            codes = [str(c).strip().upper() for c in expenses_only["currency"].dropna()
-                     if str(c).strip()]
-            inferred = codes[0] if len(set(codes)) == 1 else default_cur
-            if inferred not in SUPPORTED_CURRENCIES:
-                inferred = default_cur
-        stmt_cur = inferred
-    if bank_fmt == "pdf":
-        expenses_only["currency"] = stmt_cur
-    else:
-        expenses_only["currency"] = (expenses_only["currency"]
-                                     .fillna(stmt_cur).replace("", stmt_cur))
+            if "" in cells:
+                currency_source = "unknown"
+            stmt_cur = settings.get("default_currency", "EUR")
+            if stmt_cur not in SUPPORTED_CURRENCIES:
+                stmt_cur = "EUR"
+    for frame in (expenses_only, incoming):
+        frame["currency"] = frame["currency"].replace("", stmt_cur)
 
-    return {"format": bank_fmt, "frame": expenses_only,
-            "statement_currency": stmt_cur, "invert_sign": bool(invert_sign),
+    return {"format": bank_fmt, "frame": expenses_only, "incoming": incoming,
+            "statement_currency": stmt_cur, "currency_source": currency_source,
+            "invert_sign": bool(invert_sign),
+            "unreadable": normalised.attrs.get("unreadable", 0),
+            "above_amount_limit": above_amount_limit,
             "settings": settings}
 
 
@@ -714,27 +1018,26 @@ def preview_bank_import(user_id: int, filename: str, content_bytes: bytes,
     never writes (legacy preview)."""
     import db as db_module
     from domain.money import get_rates
+    from services.day_rates import uses_latest_rate
 
     parsed = _parse_statement(user_id, filename, content_bytes,
                               statement_currency, invert_sign)
     expenses_only = parsed["frame"]
-    rates = get_rates(parsed["settings"])
+    latest = get_rates(parsed["settings"])
+    rates = _rates_by_day(latest)
+    no_day_rate = lru_cache(maxsize=None)(uses_latest_rate)
 
     user_exp = db_module.get_expenses(int(user_id))
     suggestions = _suggest_rows(list(expenses_only["description"]),
                                 user_exp, user_id)
 
-    existing_keys = set()
+    tracked: Counter = Counter()
     if user_exp is not None and not user_exp.empty:
-        for d, desc, ae in zip(user_exp["date"], user_exp["description"],
-                               user_exp["amount_eur"]):
-            key = _dup_key(d, desc, ae)
-            if key is not None:
-                existing_keys.add(key)
+        tracked.update(map(_dup_key, user_exp["date"], user_exp["description"],
+                           user_exp["amount"], user_exp["currency"]))
 
     taxonomy = db_module.known_taxonomy(user_id)
     rows: list[dict] = []
-    seen_keys: set = set()
     for (idx, df_row), suggestion in zip(expenses_only.iterrows(), suggestions):
         prepared, issue = _prepare_row(
             {"date": df_row["date"], "description": df_row["description"],
@@ -746,21 +1049,21 @@ def preview_bank_import(user_id: int, filename: str, content_bytes: bytes,
         if prepared is not None:
             amount_eur = prepared["amount_eur"]
         elif issue and issue.startswith("amount exceeds"):
-            amount_eur = round(_to_eur_amount(float(df_row["amount"]),
-                                              df_row["currency"], rates), 4)
+            amount_eur = round(_to_eur_amount(
+                float(df_row["amount"]), df_row["currency"],
+                rates(_as_date(df_row["date"]))), 4)
         issues = [issue] if issue else []
-        duplicate = False
-        key = _dup_key(df_row["date"], df_row["description"], amount_eur) \
-            if amount_eur is not None else None
-        if key is not None:
-            duplicate = key in existing_keys or key in seen_keys
-            seen_keys.add(key)
+        duplicate = amount_eur is not None and _take_tracked(
+            tracked, _dup_key(df_row["date"], df_row["description"],
+                              df_row["amount"], df_row["currency"]))
         rows.append({
             "date": _as_date(df_row["date"]),
             "description": _clean_nan_text(df_row["description"]),
             "amount": float(df_row["amount"]),
             "currency": str(df_row["currency"]),
             "amount_eur": amount_eur,
+            "latest_rate": prepared is not None and no_day_rate(
+                prepared["currency"], prepared["date"]),
             "category": suggestion["category"],
             "subcategory": suggestion["subcategory"],
             "suggestion": suggestion,
@@ -775,15 +1078,22 @@ def preview_bank_import(user_id: int, filename: str, content_bytes: bytes,
         str(r["currency"]).strip().upper() for r in rows
         if str(r["currency"]).strip()
         and str(r["currency"]).strip().upper() != "EUR"
-        and str(r["currency"]).strip().upper() not in rates})
+        and str(r["currency"]).strip().upper() not in latest})
+    incoming = parsed["incoming"]
     return {
         "format": parsed["format"],
         "statement_currency": parsed["statement_currency"],
+        "currency_source": parsed["currency_source"],
         "invert_sign": parsed["invert_sign"],
         "unknown_currencies": unknown_currencies,
         "rows": rows,
+        "incoming_totals": [
+            {"currency": str(currency), "amount": round(float(amount), 2)}
+            for currency, amount in incoming.groupby("currency")["amount"].sum().items()],
         "counts": {"total": total, "importable": total - invalid - duplicate_count,
-                   "duplicate": duplicate_count, "invalid": invalid},
+                   "duplicate": duplicate_count, "invalid": invalid,
+                   "unreadable": parsed["unreadable"], "incoming": len(incoming),
+                   "above_amount_limit": parsed["above_amount_limit"]},
     }
 
 
@@ -881,7 +1191,7 @@ def _telemetry_write_row(prepared: dict, suggestion: dict) -> dict:
 
 
 def apply_bank_import(user_id: int, rows, idempotency_key=None,
-                      statement_currency=None) -> dict:
+                      statement_currency=None, skipped_duplicates=None) -> dict:
     """Import reviewed rows: one transaction, claim-first durable idempotency,
     audit CREATE per row, ONE revision bump when anything was imported.
 
@@ -890,9 +1200,12 @@ def apply_bank_import(user_id: int, rows, idempotency_key=None,
     and the loop continues; a row that raises during its write is counted in
     ``failed`` and rolled back to its SAVEPOINT only — the batch is NOT
     rolled back. amount_eur is recomputed server-side (never trusted from the
-    client) and every duplicate key is re-checked against the ledger and the
-    batch. With an Idempotency-Key an exact retry replays the stored response;
-    key reuse with a different payload raises commands.IdempotencyConflict.
+    client) and every duplicate key is re-checked against the ledger.
+    ``skipped_duplicates`` are the file rows that the preview marked as
+    duplicates and the user left out: each uses up one tracked expense, so an
+    equal row that the preview offered is still imported. With an
+    Idempotency-Key an exact retry replays the stored response; key reuse
+    with a different payload raises commands.IdempotencyConflict.
 
     5E-0 decision — NOT migrated onto idempotency.run_idempotent: that
     scaffold is the SEPARATE_TXN lifecycle; this command is CALLER_TXN
@@ -905,11 +1218,14 @@ def apply_bank_import(user_id: int, rows, idempotency_key=None,
     from db import (Expense, _add_expense_in_session, get_engine,
                     get_settings, log_audit)
     from domain.money import get_rates
+    from services.day_rates import uses_latest_rate
     from sqlalchemy.orm import sessionmaker
 
     clean_rows = [_normalize_apply_row(r, statement_currency) for r in (rows or [])]
+    skipped = list(skipped_duplicates or [])
     request_hash = _request_hash({"rows": clean_rows,
-                                  "statement_currency": statement_currency})
+                                  "statement_currency": statement_currency,
+                                  "skipped_duplicates": skipped})
     session = sessionmaker(bind=get_engine(), expire_on_commit=False)()
     try:
         marker, replay = _engine().claim_on_session(
@@ -921,7 +1237,8 @@ def apply_bank_import(user_id: int, rows, idempotency_key=None,
             return dict(replay)
 
         import db as db_module
-        rates = get_rates(get_settings(int(user_id)) or {})
+        rates = _rates_by_day(get_rates(get_settings(int(user_id)) or {}))
+        no_day_rate = lru_cache(maxsize=None)(uses_latest_rate)
         stmt_cur = (str(statement_currency).strip().upper() or None) \
             if statement_currency else None
 
@@ -943,17 +1260,18 @@ def apply_bank_import(user_id: int, rows, idempotency_key=None,
                 and not connection.connection.driver_connection.in_transaction):
             connection.exec_driver_sql("BEGIN IMMEDIATE")
 
-        existing_keys = set()
-        for d, desc, ae in session.query(
-                Expense.date, Expense.description, Expense.amount_eur).filter(
+        tracked = Counter(
+            _dup_key(*expense) for expense in session.query(
+                Expense.date, Expense.description, Expense.amount,
+                Expense.currency).filter(
                 Expense.user_id == int(user_id),
-                Expense.is_deleted.isnot(True)).all():
-            key = _dup_key(d, desc, ae)
-            if key is not None:
-                existing_keys.add(key)
-        seen_keys: set = set()
+                Expense.is_deleted.isnot(True)))
+        for row in skipped:
+            _take_tracked(tracked, _dup_key(row["date"], row["description"],
+                                            row["amount"], row["currency"]))
 
         imported = 0
+        with_latest_rate = 0
         skipped_duplicate = 0
         skipped_invalid = sum(1 for _, issue in prepared_rows if issue is not None)
         failed = 0
@@ -961,9 +1279,9 @@ def apply_bank_import(user_id: int, rows, idempotency_key=None,
         feedback_events: list[dict] = []
 
         for prepared, suggestion in zip(candidates, suggestions):
-            key = _dup_key(prepared["date"], prepared["description"],
-                           prepared["amount_eur"])
-            if key is not None and (key in existing_keys or key in seen_keys):
+            if _take_tracked(tracked, _dup_key(
+                    prepared["date"], prepared["description"],
+                    prepared["amount"], prepared["currency"])):
                 skipped_duplicate += 1
                 continue
             write_row = _telemetry_write_row(prepared, suggestion)
@@ -977,10 +1295,8 @@ def apply_bank_import(user_id: int, rows, idempotency_key=None,
             except Exception:
                 failed += 1
                 continue
-            if key is not None:
-                existing_keys.add(key)
-                seen_keys.add(key)
             imported += 1
+            with_latest_rate += no_day_rate(prepared["currency"], prepared["date"])
             affected.append(str(obj.id))
             if write_row.get("suggest_source") and write_row.get("suggest_category"):
                 feedback_events.append({
@@ -1002,6 +1318,9 @@ def apply_bank_import(user_id: int, rows, idempotency_key=None,
             "revision": revision,
             "affected_ids": affected[:10],
             "message": (f"Successfully imported {imported} expenses."
+                        + (f" {with_latest_rate} of them use the latest exchange "
+                           "rate, because there is no rate for their day."
+                           if with_latest_rate else "")
                         if imported else
                         f"No expenses could be imported "
                         f"({skipped_duplicate + skipped_invalid} skipped, "

@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import os
 import sys
+import time
 from datetime import timedelta
 from pathlib import Path
 
@@ -51,13 +52,17 @@ def build_document() -> dict:
 
     def scrub(value, key=""):
         if isinstance(value, dict):
+            if value.get("status") == "updated" and value["base"]:
+                value = {**value, "base": "<ts>"}  # the time of the edit, not a cursor
             return {k: scrub(v, k) for k, v in value.items()}
         if isinstance(value, list):
             return [scrub(v, key) for v in value]
-        if key in ("cursor", "since", "base") and value not in (None, NOTHING_STORED):
+        if key in ("cursor", "since", "base") and value not in (None, NOTHING_STORED, "<ts>"):
             return tokens.setdefault(value, f"<cursor {len(tokens) + 1}>")
         if key in ("created_at", "updated_at"):
             return "<ts>"
+        if key == "deleted_at" and value and not value.startswith("2026-02-01"):
+            return "<ts>"  # a deletion on the PC, at the current time
         if key == "user_id":
             return "<uid>"
         return value
@@ -101,15 +106,44 @@ def build_document() -> dict:
         sync("a protected name is rejected", "A", {"revision": 1})
         db.update_expense(uid, "m-1", {"notes": "PC note"})
         sync("PC edit reaches phone A", "A")
+        # The user of phone B edits the notes during this sync, so the edit waits
+        # while the cursor passes the PC edit (NJO-123).
+        base = cursors["B"]
+        sync("PC edit reaches phone B during an edit", "B")
+        sync("waiting edit conflicts", "B", {"notes": "B note"}, base=base)
+        [waiting] = client.get("/api/v2/conflicts", headers=headers["B"]).json()["conflicts"]
+        client.post(f"/api/v2/conflicts/{waiting['id']}/resolve",
+                    headers=headers["B"], json={"choice": "server"})
+        sync("phone B after Keep PC", "B")
         deletion = {"is_deleted": True, "deleted_at": "2026-02-01T10:00:00.000Z"}
         sync("deletion, response lost", "A", deletion, lost=True)
         sync("repeated deletion", "A", deletion)
         sync("tombstone reaches phone B", "B")
         sync("nothing left for phone A", "A")
         sync("nothing left for phone B", "B")
+        # The PC gives the entry the value that phone B is typing, and deletes it (NJO-156).
+        sync("second entry", "A", CREATE, rid="m-2")
+        sync("second entry reaches phone B", "B")
+        db.update_expense(uid, "m-2", {"notes": "Same"})
+        db.soft_delete_expense(uid, "m-2")
+        base = cursors["B"]
+        sync("PC deletion reaches phone B during an edit", "B")
+        sync("waiting edit of a deleted entry", "B", {"notes": "Same"}, rid="m-2", base=base)
+        sync("PC deletion reaches phone A", "A")
+        # The PC accepts the edit, but the phone does not hear it. The user edits the entry
+        # again during the next sync, after a change on the PC (NJO-168).
+        sync("third entry", "A", CREATE, rid="m-3")
+        base = cursors["A"]
+        time.sleep(0.05)  # the clock of Windows can stand still for 16 ms
+        sync("third entry edited, response lost", "A", {"notes": "A note"}, rid="m-3", lost=True)
+        db.update_expense(uid, "m-3", {"description": "From the PC"})
+        sync("retry during another edit", "A", {"notes": "A note"}, rid="m-3")
+        sync("the other edit conflicts", "A", {"description": "From A", "notes": "A note"},
+             rid="m-3", base=base)
+        sync("last deletion", "A", deletion, rid="m-3")
     db.delete_user_account(uid)
     for conflict in conflicts:
-        conflict["id"] = "<id>"
+        conflict.update(id="<id>", revision="<revision>")
     return {"meta": {"source": "api.py /api/v2/sync + /api/v2/conflicts"},
             "conflicts": scrub(conflicts), "steps": steps}
 

@@ -2,11 +2,12 @@
 Tests for loan/portfolio math (finance.py).
 """
 
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
 from finance import (
+    _next_due,
     annuity_payment,
     calculate_early_repayment_surcharge,
     derive_hourly_rate,
@@ -163,7 +164,7 @@ def test_schedule_early_payment_booked_exactly_once_across_snapshots():
 
 def test_schedule_payment_day_clamped_in_february():
     # 31st payment day: February due dates clamp to 28
-    s = loan_schedule(1200, 0, 12, date(2025, 1, 31), 31,
+    s = loan_schedule(1200, 0, 12, date(2025, 1, 30), 31,
                       [(date(2025, 2, 28), 100.0)], asof=date(2025, 2, 28))
     # the February payment (due 28 Feb) is recognized
     assert s["remaining_balance"] == 1100.0
@@ -172,7 +173,7 @@ def test_schedule_payment_day_clamped_in_february():
 
 def test_schedule_ignores_future_payments():
     # March payment hasn't happened yet as of Feb 1 -> not counted
-    s = loan_schedule(1200, 0, 12, date(2025, 1, 10), 10,
+    s = loan_schedule(1200, 0, 12, date(2025, 1, 2), 10,
                       [(date(2025, 3, 10), 100.0)], asof=date(2025, 2, 1))
     assert s["remaining_balance"] == 1200.0
     assert s["months_paid"] == 1  # January's due date has passed (unpaid)
@@ -185,7 +186,7 @@ def test_schedule_applies_payments_made_off_due_day():
         (date(2025, 1, 15), 100.0),   # 5 days after the Jan 10 due
         (date(2025, 2, 3), 100.0),    # before the Feb 10 due, same month
     ]
-    s = loan_schedule(1200, 0, 12, date(2025, 1, 10), 10, payments,
+    s = loan_schedule(1200, 0, 12, date(2025, 1, 2), 10, payments,
                       asof=date(2025, 2, 15))
     assert s["remaining_balance"] == 1000.0
     assert s["months_paid"] == 2
@@ -203,6 +204,125 @@ def test_first_due_never_precedes_loan_start():
     s0 = loan_schedule(1200, 0, 12, date(2025, 1, 31), 1, [],
                        asof=date(2025, 1, 31))
     assert s0["months_paid"] == 0
+
+
+@pytest.mark.parametrize("start", [date(2026, 12, 1), date(2027, 2, 28),
+                                   date(2028, 2, 29), date(2026, 4, 30)])
+def test_new_loan_owes_exactly_its_principal_on_the_start_date(start):
+    """NJO-189: no interest on the first day, for each payment day. The
+    29th to 31st count as the last day of a shorter start month."""
+    for payment_day in range(1, 32):
+        s = loan_schedule(5000, 5, 24, start, payment_day, [], asof=start)
+        assert s["remaining_balance"] == 5000.0, payment_day
+        assert s["months_paid"] == 0
+        assert s["remaining_months"] == 24
+
+
+def test_loan_that_starts_on_its_payment_day_is_first_due_one_month_later():
+    start = date(2026, 12, 1)
+    before = loan_schedule(5000, 5, 24, start, 1, [], asof=date(2026, 12, 31))
+    assert before["remaining_balance"] == 5000.0
+    assert before["payoff_date"] == date(2028, 12, 1)
+    first = loan_schedule(5000, 5, 24, start, 1, [], asof=date(2027, 1, 1))
+    assert first["remaining_balance"] == 5020.83
+    assert first["months_paid"] == 1
+    # 24 payments from that day on finish the loan, with nothing left over
+    monthly = annuity_payment(5000, 5, 24)
+    payments = [(date(2027 + k // 12, k % 12 + 1, 1), monthly) for k in range(24)]
+    last = loan_schedule(5000, 5, 24, start, 1, payments, asof=date(2028, 12, 1))
+    assert (last["remaining_balance"], last["payoff_date"]) == (0.0, date(2028, 12, 1))
+
+
+@pytest.mark.parametrize("rate", [0, 0.5, 5, 7.9, 12])
+@pytest.mark.parametrize("term", [1, 3, 12, 24, 60, 360])
+def test_loan_paid_on_time_in_whole_cents_ends_on_its_planned_date(rate, term):
+    """NJO-190: neither the floating-point remainder nor the payments in whole
+    cents may add a month."""
+    start = date(2026, 1, 10)
+    dues = [_next_due(start, 10, k) for k in range(term)]
+    for principal in (5000, 12345.67, 100000):
+        s = loan_schedule(principal, rate, term, start, 10, [], asof=start)
+        assert (s["remaining_months"], s["payoff_date"]) == (term, dues[-1])
+        payments = [(due, s["monthly_payment"]) for due in dues[:-1]]
+        for paid in {1, 2, 3, term // 2, term - 2, term - 1} & set(range(1, term)):
+            s = loan_schedule(principal, rate, term, start, 10, payments[:paid],
+                              asof=dues[paid - 1])
+            assert (s["remaining_months"], s["payoff_date"]) == (
+                term - paid, dues[-1]), (principal, paid)
+        # The last payment includes the cents that the rounding left over.
+        last = loan_schedule(principal, rate, term, start, 10, payments,
+                             asof=dues[-1])["next_payment"]
+        s = loan_schedule(principal, rate, term, start, 10,
+                          [*payments, (dues[-1], last)], asof=dues[-1])
+        assert (s["remaining_balance"], s["payoff_date"]) == (0.0, dues[-1])
+
+
+def test_missed_or_too_small_payment_still_adds_a_month():
+    start = date(2026, 1, 10)
+    dues = [_next_due(start, 10, k) for k in range(6)]
+    monthly = loan_schedule(10000, 5, 24, start, 10, [], asof=start)["monthly_payment"]
+    for first in (0.0, monthly - 1):
+        payments = [(dues[0], first)] + [(due, monthly) for due in dues[1:]]
+        s = loan_schedule(10000, 5, 24, start, 10, payments, asof=dues[-1])
+        assert s["remaining_months"] > 24 - 6
+        assert s["payoff_date"] > _next_due(start, 10, 23)
+    # Without interest, one missed payment is exactly one more month.
+    payments = [(due, 33.33) for due in dues[1:]]
+    s = loan_schedule(1000, 0, 30, start, 10, payments, asof=dues[-1])
+    assert s["remaining_months"] == 25
+
+
+@pytest.mark.parametrize("rate", [0, 0.5, 5, 7.9, 12])
+@pytest.mark.parametrize("term", [1, 3, 12, 60, 360])
+def test_open_payment_on_the_due_day_changes_no_month(rate, term):
+    """NJO-192: the payment of today is not missed yet. It is from tomorrow."""
+    start = date(2026, 1, 31)
+    dues = [_next_due(start, 31, k) for k in range(term + 2)]
+    monthly = annuity_payment(5000, rate, term)
+    payments = [(due, round(monthly, 2)) for due in dues]
+    same = ("remaining_months", "payoff_date", "next_payment",
+            "next_payment_interest", "next_payment_principal")
+    for paid in {0, 1, term // 2, term - 1} & set(range(term)):
+        before, today, late = (
+            loan_schedule(5000, rate, term, start, 31, payments[:paid],
+                          asof=dues[paid] + timedelta(days=days))
+            for days in (-1, 0, 1))
+        assert before["payoff_date"] == dues[term - 1]
+        assert {key: today[key] for key in same} == pytest.approx(
+            {key: before[key] for key in same}, abs=0.011), paid
+        # The interest of the month is in the balance from today on.
+        assert today["remaining_balance"] == before["payoff_amount"]
+        assert late["remaining_balance"] == today["remaining_balance"]
+        assert late["payoff_date"] > dues[term - 1]
+
+
+@pytest.mark.parametrize("rate", [0, 5, 12])
+@pytest.mark.parametrize("days", [-9, -1, 0, 1, 15])
+def test_form_amount_closes_the_loan_around_the_last_due_day(rate, days):
+    start = date(2026, 1, 10)
+    dues = [_next_due(start, 10, k) for k in range(12)]
+    payments = [(due, round(annuity_payment(5000, rate, 12), 2))
+                for due in dues[:-1]]
+    day = dues[-1] + timedelta(days=days)
+    last = loan_schedule(5000, rate, 12, start, 10, payments, asof=day)
+    assert last["next_payment"] == last["payoff_amount"]
+    done = loan_schedule(5000, rate, 12, start, 10,
+                         [*payments, (day, last["next_payment"])], asof=day)
+    assert (done["remaining_balance"], done["payoff_date"]) == (0.0, dues[-1])
+
+
+@pytest.mark.parametrize("day", [date(2026, 7, 9), date(2026, 7, 10)])
+def test_last_form_amount_includes_exact_half_cents(day):
+    """60.51 / 6 = 10.085, so each payment of 10.08 leaves half a cent."""
+    payments = [(date(2026, month, 10), 10.08) for month in range(2, 7)]
+    s = loan_schedule(60.51, 0, 6, date(2026, 1, 10), 10, payments, asof=day)
+    assert (s["next_payment"], s["remaining_months"]) == (10.11, 1)
+
+
+def test_second_payment_in_a_month_books_no_more_interest():
+    s = loan_schedule(5000, 5, 12, date(2026, 1, 10), 10,
+                      [(date(2026, 2, 3), 428.04)], asof=date(2026, 2, 4))
+    assert s["payoff_amount"] == s["remaining_balance"]
 
 
 def test_first_due_in_start_month_when_day_not_passed():
@@ -224,9 +344,9 @@ def test_zero_interest_remaining_months_uses_ceil():
 
 
 def test_february_clamp_uses_first_due_anchor():
-    """31st payment day with a Dec 31 start: first due is Dec 31, February
+    """31st payment day with a Dec 30 start: first due is Dec 31, February
     clamps to Feb 28 the following year."""
-    s = loan_schedule(1200, 0, 12, date(2024, 12, 31), 31,
+    s = loan_schedule(1200, 0, 12, date(2024, 12, 30), 31,
                       [(date(2025, 2, 28), 100.0)], asof=date(2025, 2, 28))
     assert s["months_paid"] == 3
     assert s["remaining_balance"] == 1100.0
@@ -350,3 +470,11 @@ def test_portfolio_metrics():
     assert m["gain"] == 0.0
     assert m["gain_pct"] == 0.0
     assert m["live_count"] == 2
+
+
+def test_portfolio_metrics_uses_the_cost_without_a_price():
+    m = portfolio_metrics([
+        {"quantity": 2, "last_price_eur": 50.0, "cost_eur": 80.0},
+        {"quantity": 1, "last_price_eur": 0.0, "cost_eur": 120.0},
+    ])
+    assert (m["value"], m["gain"], m["live_count"]) == (220.0, 20.0, 1)

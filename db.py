@@ -22,7 +22,7 @@ import pandas as pd
 from sqlalchemy import (
     create_engine, Column, Integer, String, Float, Boolean, JSON,
     DateTime, Date, ForeignKey, Text, event, UniqueConstraint, CheckConstraint,
-    text, func, or_
+    text, func, or_, select, update
 )
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import (
@@ -191,6 +191,9 @@ def _migrate_plaintext_to_encrypted():
             con.execute(f"ATTACH DATABASE '{tmp_plain}' AS plaintext KEY ''")
             try:
                 con.execute("SELECT sqlcipher_export('main', 'plaintext')")
+                # The export does not copy the schema number.
+                number = con.execute("PRAGMA plaintext.user_version").fetchone()[0]
+                con.execute(f"PRAGMA main.user_version = {number}")
             finally:
                 con.execute("DETACH DATABASE plaintext")
             table_count = con.execute(
@@ -305,7 +308,16 @@ def get_engine():
             @event.listens_for(_engine, "connect")
             def _on_connect(dbapi_conn, _):
                 _keyed_pragmas(dbapi_conn)
+        event.listen(_engine, "commit", _before_commit)
     return _engine
+
+
+def _before_commit(conn):
+    """The clock can be set back while the app runs. The next sync can come after the old,
+    wrong time, so the transaction of a change also drops the cursors that hide it (NJO-186)."""
+    # Before the migration, `devices` can lack columns. SQLite opens no transaction to read.
+    if _MIGRATED and getattr(conn.connection.dbapi_connection, "in_transaction", True):
+        _forget_future_cursors(conn)
 
 
 def _get_session_factory():
@@ -755,6 +767,7 @@ class Device(Base):
     paired_over_https = Column(Boolean, default=False)  # else the token was sent in plain text
     created_at   = Column(DateTime, default=_utcnow)
     last_sync_at = Column(DateTime, nullable=True)
+    issued_cursors = Column(Text, nullable=True)  # the last ones, separated by spaces
 
 
 class UserMilestone(Base):
@@ -802,6 +815,15 @@ class SyncExtraFields(Base):
     record_id  = Column(String, primary_key=True)
     user_id    = Column(Integer, ForeignKey("users.id"), nullable=False, index=True)
     fields     = Column(JSON, nullable=False)
+
+
+class DailyRate(Base):
+    """Official exchange rate of one day, 1 EUR = rate. The same for all users
+    (services/day_rates.py)."""
+    __tablename__ = "daily_rates"
+    day      = Column(Date, primary_key=True)
+    currency = Column(String, primary_key=True)
+    rate     = Column(Float, nullable=False)
 
 
 class UserSettings(Base):
@@ -853,6 +875,7 @@ class UserSettings(Base):
     ai_provider          = Column(String, default="none")     # none | local | api
     ai_local_model       = Column(String, nullable=True)      # GGUF file path
     ai_local_gpu_layers  = Column(Integer, default=-1)        # -1 = all to GPU
+    ai_local_context     = Column(Integer, default=4096)      # llm.LOCAL_CONTEXT_SIZES
     ai_api_base          = Column(String, nullable=True)      # OpenAI-compatible
     ai_api_model         = Column(String, nullable=True)
     ai_api_key_enc       = Column(String, nullable=True)      # Fernet-encrypted
@@ -991,19 +1014,26 @@ class UserTaxonomy(Base):
 
 _MIGRATED = False
 
+# Stored in the SQLite file as PRAGMA user_version. 0 = made before the number existed,
+# 1 = the old category names are repaired.
+SCHEMA_NUMBER = 1
 
-def init_db(force_migrate: bool = False):
+
+def init_db(force_migrate: bool = False, *, repair_future_cursors: bool = True):
     """Create missing tables and run additive migrations.
 
     Migrations only run ONCE per process by default (they issue DELETE/UPDATE
     loops otherwise); pass force_migrate=True when a test has re-seeded
-    legacy data and needs the migration re-applied.
+    legacy data and needs the migration re-applied. Sync requests defer cursor
+    repair until after validating the device token.
     """
     global _MIGRATED
     engine = get_engine()
     Base.metadata.create_all(engine)
     if force_migrate or not _MIGRATED:
         _migrate(engine)
+        if repair_future_cursors:
+            forget_future_cursors()
         _MIGRATED = True
 
 
@@ -1033,7 +1063,11 @@ def _derive_ai_api_kind(engine):
 
 
 def _migrate(engine):
-    """Lightweight additive migrations for installs created before new columns."""
+    """Lightweight additive migrations for installs created before new columns.
+
+    Every step runs at each start. _repair_old_category_names stops by itself after
+    the first time; the comment at each other step says why it may run again."""
+    # Each _add_missing_columns below may run again: it adds only columns that are missing.
     _add_missing_columns(engine, "user_settings", {
         "currency_rates": "JSON",
         "rates_updated_at": "TIMESTAMP",
@@ -1063,6 +1097,7 @@ def _migrate(engine):
         "ai_provider": "VARCHAR DEFAULT 'none'",
         "ai_local_model": "VARCHAR",
         "ai_local_gpu_layers": "INTEGER DEFAULT -1",
+        "ai_local_context": "INTEGER DEFAULT 4096",
         "ai_api_base": "VARCHAR",
         "ai_api_model": "VARCHAR",
         "ai_api_key_enc": "VARCHAR",
@@ -1077,19 +1112,23 @@ def _migrate(engine):
         "auto_alloc_rules": "JSON",
         "tax_model": "JSON",
     })
+    # May run again: fills only an empty ai_api_kind.
     _derive_ai_api_kind(engine)
     _add_missing_columns(engine, "households", {
         "owner_id": "INTEGER",
         "share_prefs": "JSON",
         "membership_revision": "INTEGER DEFAULT 0",
     })
+    # May run again: stops when the foreign key exists.
     _ensure_sqlite_household_owner_fk(engine)
+    # May run again: fills only empty revisions.
     _backfill_household_membership_revisions(engine)
+    # May run again: a column that is already NOT NULL stays as it is.
     _ensure_household_membership_revision_not_null(engine)
     from sqlalchemy import text as _text21
     with engine.begin() as _conn21:
         # Legacy households: the lowest member id becomes the owner (the
-        # creator pattern predates the column). Idempotent — NULLs only.
+        # creator pattern predates the column). May run again: fills only an empty owner.
         _conn21.execute(_text21(
             "UPDATE households SET owner_id = ("
             " SELECT MIN(u.id) FROM users u WHERE u.household_id = households.id)"
@@ -1146,10 +1185,15 @@ def _migrate(engine):
         "deleted_at": "TIMESTAMP",
         "revision": "INTEGER DEFAULT 0",
     })
+    # May run again: fills only empty revisions.
     _backfill_trip_revisions(engine)
+    # May run again: stops when the column is already NOT NULL.
     _ensure_trip_revision_not_null(engine)
+    # May run again: stops when the foreign key exists.
     _ensure_expense_trip_fk(engine)
+    # May run again: puts the same constraints back.
     _ensure_postgres_trip_constraints(engine)
+    # May run again: adds the foreign key only when it is missing.
     _ensure_postgres_household_owner_fk(engine)
     _add_missing_columns(engine, "ml_feedback_events", {
         "suggestion_type": "VARCHAR",
@@ -1187,7 +1231,7 @@ def _migrate(engine):
     })
     # The real last-edit time of older rows is unknown. Stamp them with the
     # upgrade time, so an offline edit made before it conflicts instead of
-    # silently overwriting a PC change.
+    # silently overwriting a PC change. May run again: fills only an empty updated_at.
     with engine.begin() as conn:
         for model in (Loan, Holding):
             conn.execute(model.__table__.update()
@@ -1207,14 +1251,20 @@ def _migrate(engine):
     _add_missing_columns(engine, "devices", {
         "token_expires_at": "TIMESTAMP",
         "paired_over_https": "BOOLEAN DEFAULT FALSE",
+        "issued_cursors": "TEXT",
     })
+    # May run again: fills only an empty is_deleted.
     _backfill_soft_delete_nulls(engine)
-    _migrate_taxonomy(engine)
-    _migrate_settings_taxonomy()
+    _repair_old_category_names(engine)
+    # May run again: the unique index leaves no double budgets to delete.
     _enforce_budget_scopes(engine)
+    # May run again: creates the index only when it is missing.
     _enforce_pairing_code_uniqueness(engine)
+    # May run again: the unique index leaves no double badges to delete.
     _enforce_milestone_uniqueness(engine)
+    # May run again: creates the indexes only when they are missing.
     _enforce_idempotency_indexes(engine)
+    # May run again: the unique index leaves no second default dashboard to reset.
     _enforce_foundation_indexes(engine)
 
 
@@ -1614,54 +1664,60 @@ def _backfill_soft_delete_nulls(engine):
             conn.execute(text(f"UPDATE {table} SET is_deleted=COALESCE(is_deleted,0) WHERE is_deleted IS NULL"))
 
 
-def _migrate_taxonomy(engine):
-    """Idempotent taxonomy rewrite: only rows whose category/subcategory pair
-    IS an old name are rewritten, so re-runs naturally match nothing."""
-    from sqlalchemy import inspect, text
+def _repair_old_category_names(engine):
+    """Rewrite the category names of the first versions, once for each file.
+
+    A name like "Personal" can also be an own category of the user, so a second run
+    would change the user's data (NJO-193). The desktop app and the sync API start
+    together: the write lock and the number in one transaction let only one of them
+    do the repair. PostgreSQL has no such number, so the repair does not run there."""
+    if engine.dialect.name != "sqlite":
+        return
+    with engine.begin() as conn:
+        conn.exec_driver_sql("BEGIN IMMEDIATE")
+        if conn.exec_driver_sql("PRAGMA user_version").scalar() >= SCHEMA_NUMBER:
+            return
+        _migrate_taxonomy(conn)
+        _migrate_settings_taxonomy(conn)
+        conn.exec_driver_sql(f"PRAGMA user_version = {SCHEMA_NUMBER}")
+
+
+def _migrate_taxonomy(conn):
+    """Rewrite the rows whose category/subcategory pair is an old name."""
     from utils import TAXONOMY_MIGRATION, CATEGORY_RENAMES
 
-    insp = inspect(engine)
-    tables = set(insp.get_table_names())
-
     # Expenses and recurring carry (category, subcategory); rewrite in place.
-    for table in ("expenses", "recurring"):
-        if table not in tables:
-            continue
-        with engine.begin() as conn:
-            for old_cat, old_sub, new_cat, new_sub in TAXONOMY_MIGRATION:
-                if (old_cat, old_sub) == (new_cat, new_sub):
-                    continue  # identity mapping — no-op
-                conn.execute(text(
-                    f"UPDATE {table} SET category=:nc, subcategory=:ns "
-                    f"WHERE category=:oc AND subcategory=:os"),
-                    {"nc": new_cat, "ns": new_sub, "oc": old_cat, "os": old_sub})
+    # The update of an expense also sets its updated_at (onupdate), so the next
+    # sync sends it to a phone that synced before.
+    for table in (Expense.__table__, Recurring.__table__):
+        for old_cat, old_sub, new_cat, new_sub in TAXONOMY_MIGRATION:
+            if (old_cat, old_sub) == (new_cat, new_sub):
+                continue  # identity mapping — no-op
+            conn.execute(table.update()
+                         .where(table.c.category == old_cat, table.c.subcategory == old_sub)
+                         .values(category=new_cat, subcategory=new_sub))
 
     # Budgets: two old scopes can collapse into one new scope (e.g. a
     # whole-category "Food & Dining" row and a "Food & Dining › Groceries"
     # row both become "Groceries › Groceries"). Merge by summing so the
     # unique scope constraint is never violated.
-    if "budgets" in tables:
-        _migrate_budgets_taxonomy(engine)
+    _migrate_budgets_taxonomy(conn)
 
     # big_purchases stores only a category.
-    if "big_purchases" in tables:
-        with engine.begin() as conn:
-            for old_cat, new_cat in CATEGORY_RENAMES.items():
-                if old_cat != new_cat:
-                    conn.execute(text(
-                        "UPDATE big_purchases SET category=:nc WHERE category=:oc"),
-                        {"nc": new_cat, "oc": old_cat})
+    for old_cat, new_cat in CATEGORY_RENAMES.items():
+        if old_cat != new_cat:
+            conn.execute(text(
+                "UPDATE big_purchases SET category=:nc WHERE category=:oc"),
+                {"nc": new_cat, "oc": old_cat})
 
 
-def _migrate_budgets_taxonomy(engine):
+def _migrate_budgets_taxonomy(conn):
     """Rewrite budget scopes, merging rows whose remapped scopes collide."""
-    from sqlalchemy import text
     from utils import remap_category_subcategory
 
-    with engine.begin() as conn:
-        rows = [dict(r) for r in conn.execute(text(
-            "SELECT id, user_id, year, month, category, subcategory, budgeted_eur "
-            "FROM budgets")).mappings()]
+    rows = [dict(r) for r in conn.execute(text(
+        "SELECT id, user_id, year, month, category, subcategory, budgeted_eur "
+        "FROM budgets")).mappings()]
 
     # Fast path: nothing to do when no scope actually changes.
     if not any(remap_category_subcategory(r["category"], r["subcategory"])
@@ -1678,32 +1734,32 @@ def _migrate_budgets_taxonomy(engine):
         scopes[key]["ids"].append(r["id"])
         scopes[key]["total"] += float(r["budgeted_eur"]) if pd.notna(r["budgeted_eur"]) else 0.0
 
-    with engine.begin() as conn:
-        for (uid, yr, mo, nc, ns), g in scopes.items():
-            keep = max(g["ids"])  # newest row survives, matching dedupe semantics
-            for rid in g["ids"]:
-                if rid != keep:
-                    conn.execute(text("DELETE FROM budgets WHERE id=:id"),
-                                 {"id": rid})
-            conn.execute(text(
-                "UPDATE budgets SET category=:nc, subcategory=:ns, "
-                "budgeted_eur=:v WHERE id=:id"),
-                {"nc": nc, "ns": ns, "v": g["total"], "id": keep})
+    for (uid, yr, mo, nc, ns), g in scopes.items():
+        keep = max(g["ids"])  # newest row survives, matching dedupe semantics
+        for rid in g["ids"]:
+            if rid != keep:
+                conn.execute(text("DELETE FROM budgets WHERE id=:id"),
+                             {"id": rid})
+        conn.execute(text(
+            "UPDATE budgets SET category=:nc, subcategory=:ns, "
+            "budgeted_eur=:v WHERE id=:id"),
+            {"nc": nc, "ns": ns, "v": g["total"], "id": keep})
 
 
-def _migrate_settings_taxonomy():
+def _migrate_settings_taxonomy(conn):
     """Rewrite user_settings fun/travel category pools to the new taxonomy."""
     from utils import remap_fun_categories, remap_travel_categories
-    with get_session() as s:
-        for obj in s.query(UserSettings).all():
-            if isinstance(obj.fun_categories, list):
-                new_fc = remap_fun_categories(obj.fun_categories)
-                if new_fc != obj.fun_categories:
-                    obj.fun_categories = new_fc
-            if isinstance(obj.travel_categories, list):
-                new_tc = remap_travel_categories(obj.travel_categories)
-                if new_tc != obj.travel_categories:
-                    obj.travel_categories = new_tc
+    table = UserSettings.__table__
+    for row in conn.execute(select(
+            table.c.user_id, table.c.fun_categories, table.c.travel_categories)).all():
+        changed = {}
+        if isinstance(row.fun_categories, list):
+            changed["fun_categories"] = remap_fun_categories(row.fun_categories)
+        if isinstance(row.travel_categories, list):
+            changed["travel_categories"] = remap_travel_categories(row.travel_categories)
+        if changed:
+            conn.execute(table.update().where(table.c.user_id == row.user_id)
+                         .values(**changed))
 
 
 def _enforce_pairing_code_uniqueness(engine):
@@ -2252,6 +2308,17 @@ def add_missing_ml_training_rows(user_id, name, version, training_rows):
             row.training_rows = training_rows
 
 
+def is_ml_dataset_discarded(user_id, name, dataset_fingerprint):
+    """Whether the user discarded a version trained on this data (NJO-162).
+    The audit entry of the discard is the only record of it."""
+    with get_session() as s:
+        entries = s.query(AuditLog.details).filter_by(
+            user_id=user_id, table_name="ml_models", action="DELETE").filter(
+            AuditLog.record_id.startswith(f"{name}:v", autoescape=True)).all()
+    return any(json.loads(details).get("dataset_fingerprint") == dataset_fingerprint
+               for (details,) in entries)
+
+
 def list_ml_models(user_id, name=None):
     from ml.registry import ModelInfo
     from ml.artifacts import validate_ml_identity
@@ -2391,6 +2458,7 @@ def discard_ml_model_version(user_id, name, version, expected_revision=None):
         log_audit(s, user_id, "DELETE", "ml_models", f"{name}:v{version}",
                   {"action": "discard_candidate", "version": version,
                    "revision": row.revision,
+                   "dataset_fingerprint": row.dataset_fingerprint,
                    "metrics": dict(row.metrics or {})})
     if removed_artifact:
         try:
@@ -3678,6 +3746,8 @@ def get_holdings(user_id):
                                         Holding.deleted_at.is_(None))
                 .order_by(Holding.symbol.asc()).all())
     df = _to_df(rows, _HOLD_COLS)
+    # A frame holds NULL as nan, which is not an empty currency.
+    df["currency"] = df["currency"].fillna("EUR")
     return _parse_dates(df, ["last_price_date", "created_at"])
 
 
@@ -3763,28 +3833,33 @@ def get_holding_lots(user_id, holding_id):
     return _parse_dates(df, ["lot_date", "created_at"])
 
 
-def ensure_holding_lots_backfilled(user_id, session=None):
-    """#15 lazy migration: every legacy holding without lots gets exactly one
-    initial lot carrying its full remaining basis. Safe to call often."""
+def ensure_holding_lots_backfilled(user_id, session=None, holding_id=None):
+    """#15 lazy migration: units of a holding that no lot covers get one lot with the
+    rest of the cost. That is the whole holding from an older version, also if the user
+    bought more of it later (NJO-179). Safe to call often."""
     with (nullcontext(session) if session else get_session()) as s:
-        holdings = (s.query(Holding)
-                    .filter(Holding.user_id == user_id,
-                            Holding.quantity > 1e-9).all())
+        holdings = s.query(Holding).filter(Holding.user_id == user_id,
+                                           Holding.quantity > 1e-9)
+        if holding_id is not None:
+            holdings = holdings.filter(Holding.id == holding_id)
         created = 0
-        for h in holdings:
-            has_lot = (s.query(HoldingLot.id)
-                       .filter(HoldingLot.holding_id == h.id).first())
-            if has_lot:
+        for h in holdings.all():
+            lots = s.query(HoldingLot).filter(HoldingLot.holding_id == h.id).all()
+            quantity = round(float(h.quantity) - sum(float(lot.quantity) for lot in lots), 8)
+            if lots and quantity <= 1e-6:  # the smallest quantity that a sale can have
                 continue
-            rate_buy = (float(h.cost_eur) > 0 and float(h.cost_total) > 0
-                        and round(float(h.cost_total) / float(h.cost_eur), 6)
-                        or 1.0)
-            lot_date = h.created_at.date() if h.created_at else date.today()
+            cost_total, cost_eur = (
+                max(0.0, round(float(getattr(h, name) or 0.0)
+                               - sum(float(getattr(lot, name) or 0.0) for lot in lots), 6))
+                for name in ("cost_total", "cost_eur"))
+            rate_buy = (round(cost_total / cost_eur, 6)
+                        if cost_eur > 0 and cost_total > 0 else 1.0)
             s.add(HoldingLot(
-                user_id=user_id, holding_id=h.id, lot_date=lot_date,
-                quantity=float(h.quantity or 0.0),
-                cost_total=float(h.cost_total or 0.0),
-                cost_eur=float(h.cost_eur or 0.0), rate_at_buy=rate_buy))
+                user_id=user_id, holding_id=h.id,
+                lot_date=h.created_at.date() if h.created_at else date.today(),
+                quantity=quantity, cost_total=cost_total, cost_eur=cost_eur,
+                rate_at_buy=rate_buy,
+                created_at=h.created_at or _utcnow()))  # before a buy of the same day
             log_audit(s, user_id, "CREATE", "holding_lots", str(h.id),
                       {"backfill": True})
             created += 1
@@ -3893,6 +3968,7 @@ _SETTINGS_DEFAULTS = {
     "gh_retention_days": 14, "gh_last_backup_at": None,
     "gh_last_status": None, "gh_last_error": None,
     "ai_provider": "none", "ai_local_model": None, "ai_local_gpu_layers": -1,
+    "ai_local_context": 4096,
     "ai_api_base": None, "ai_api_model": None, "ai_api_key_enc": None,
     "ui_layout": {},
     # C1: user-editable one-tap presets; None/[] => built-in defaults.
@@ -4785,6 +4861,45 @@ def get_devices(user_id):
                  "token_expires_at": d.token_expires_at} for d in rows]
 
 
+def device_cursor_state(session, user_id, device_id):
+    """The device's last cursor and the cursors issued to all the user's paired phones."""
+    rows = session.query(Device.id, Device.last_sync_at, Device.issued_cursors).filter(
+        Device.user_id == user_id, Device.token_hash.isnot(None)).all()
+    last_sync = next((_naive_utc(last) for row_id, last, _issued in rows
+                      if row_id == device_id), None)
+    cursors = ({last for _row_id, last, _issued in rows if last}
+               | {datetime.fromisoformat(c) for _row_id, _last, issued in rows
+                  for c in (issued or "").split()})
+    return last_sync, cursors
+
+
+def forget_future_cursors(*, session=None):
+    """Drop the sync cursors that are later than the time of this PC.
+
+    A clock that ran ahead gave them: on the PC that the data comes from, or here before
+    it was corrected. A change that this PC makes now gets an earlier time, so such a
+    cursor would hide it (NJO-177). The phone then gets every row again."""
+    with (nullcontext(session) if session is not None else get_session()) as s:
+        _forget_future_cursors(s.connection())
+
+
+def _forget_future_cursors(conn):
+    devices = conn.execute(
+        select(Device.id, Device.last_sync_at, Device.issued_cursors)
+        .where(Device.last_sync_at.isnot(None))).all()
+    now = _utcnow().replace(tzinfo=None)  # after the read, so later than our own cursors
+    for dev in devices:
+        issued = (dev.issued_cursors or "").split()
+        kept = [c for c in issued if datetime.fromisoformat(c) <= now]
+        last = _naive_utc(dev.last_sync_at)
+        if last > now:
+            last = max(map(datetime.fromisoformat, kept), default=None)
+        elif len(kept) == len(issued):
+            continue
+        conn.execute(update(Device).where(Device.id == dev.id).values(
+            last_sync_at=last, issued_cursors=" ".join(kept)))
+
+
 def device_by_token(token):
     """Resolve a device (and its user) from a raw token. Returns dict or None.
 
@@ -4814,12 +4929,21 @@ def new_sync_cursor(device_id):
         return _utcnow().replace(tzinfo=None)
 
 
+CURSORS_KEPT = 200  # for each phone; an edit rarely waits over more than one sync
+
+
 def touch_device_sync(device_id, synced_at=None):
     with get_session() as s:
         dev = s.query(Device).filter(Device.id == device_id).first()
         if dev:
+            issued = (dev.issued_cursors or "").split()
+            last = dev.last_sync_at and _naive_utc(dev.last_sync_at).isoformat()
+            if last and last not in issued:  # from a PC version without issued_cursors
+                issued.append(last)
             dev.last_sync_at = (_naive_utc(synced_at) if synced_at is not None
                                 else _utcnow())
+            dev.issued_cursors = " ".join(
+                [*issued, _naive_utc(dev.last_sync_at).isoformat()][-CURSORS_KEPT:])
             # Sliding window: an actively syncing device stays valid.
             dev.token_expires_at = _utcnow() + timedelta(days=TOKEN_LIFETIME_DAYS)
 
@@ -5115,7 +5239,7 @@ def _apply_record_fields_in_session(session, user_id, table_name, record_id,
     return True
 
 
-def resolve_sync_conflict_atomic(user_id, conflict_id, choice, session=None):
+def resolve_sync_conflict_atomic(user_id, conflict_id, choice, session=None, check=None):
     """Claim and resolve one conflict, including an optional device write.
 
     The unresolved conditional update is the claim. No record write occurs
@@ -5123,6 +5247,8 @@ def resolve_sync_conflict_atomic(user_id, conflict_id, choice, session=None):
     Returns None for an unknown/cross-user conflict and a ``resolved=False``
     result when another caller already claimed it. A caller that passes
     ``session`` owns the transaction and the data-revision bump.
+    ``check(session, conflict)`` can refuse the device write by raising: nobody
+    can change the record between it and the write.
     """
     with (nullcontext(session) if session is not None else get_session()) as s:
         claimed = (s.query(SyncConflict)
@@ -5149,9 +5275,13 @@ def resolve_sync_conflict_atomic(user_id, conflict_id, choice, session=None):
 
         applied = False
         if choice == "device":
+            if check is not None:
+                check(s, existing)
             device_value = existing.device_value or {}
             if isinstance(device_value, dict) and device_value and existing.record_id:
                 import sync_core
+                device_value = sync_core.with_currency(
+                    existing.table_name, device_value, existing.server_value or {})
                 try:
                     rates = sync_core._get_user_rates(user_id)
                 except Exception:
@@ -5168,6 +5298,17 @@ def resolve_sync_conflict_atomic(user_id, conflict_id, choice, session=None):
                     # or scope data; the transaction context rolls back the
                     # claim when this error escapes.
                     raise ValueError("; ".join(errors))
+                target = (s.query(_SYNC_MODELS[existing.table_name])
+                          .filter_by(id=record_id, user_id=user_id).first())
+                if target is not None:  # raises, so that the conflict stays open
+                    sync_core.check_managed_entry(
+                        s, existing.table_name, target, clean)
+                    # The device value can leave out the currency or the day
+                    # of the record, and validate_fields does not know them.
+                    sync_core._recompute_derived_eur(
+                        existing.table_name, clean, rates, existing=target)
+                    if existing.table_name == "holdings":
+                        sync_core.scale_holding_lots(s, target, clean)
                 try:
                     applied = _apply_record_fields_in_session(
                         s, user_id, existing.table_name, record_id, clean)

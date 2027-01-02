@@ -73,9 +73,9 @@ def test_validate_holding_symbol_required(test_user):
     clean, errs2 = validate_fields("holdings", {
         "symbol": "vwce.de", "quantity": 10.0, "cost_total": 2000.0,
         "currency": "USD", "last_price_date": "2026-01-15T10:30:00",
-    }, rates={"EUR": 1.0})
+    }, rates={"EUR": 1.0, "USD": 1.25})
     assert errs2 == []
-    assert clean["cost_eur"] == pytest.approx(2000.0)
+    assert clean["cost_eur"] == pytest.approx(1600.0)
     assert isinstance(clean["last_price_date"], datetime)
 
 

@@ -120,7 +120,8 @@ describe('PlanPage', () => {
       const heading = screen.getByRole('heading', { name, level: 2 });
       expect(link).toHaveAttribute('href', `/plan#${heading.id.replace('-heading', '')}`);
     }
-    expect(screen.getByRole('heading', { name: 'Savings progress' })).toHaveFocus();
+    // The focus moves in an effect, which can run just after the page is there.
+    await waitFor(() => expect(screen.getByRole('heading', { name: 'Savings progress' })).toHaveFocus());
     expect(await screen.findByText('Not available, because the savings data could not load.')).toBeInTheDocument();
   });
 

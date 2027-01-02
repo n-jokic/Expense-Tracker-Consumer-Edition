@@ -102,7 +102,7 @@ def test_an_unreadable_email_does_not_stop_the_others(activity, poll):
         "6": ORDER}
     if poll == "legacy":
         candidates, _ = mail_poller.poll_for_candidates(activity.user_id)
-        assert [item["amount_eur"] for item in candidates] == [24.9] * 3
+        assert [item["amount"] for item in candidates] == [24.9] * 3
         return
     response = activity.send("POST", "/email/fetch")
     assert response.status_code == 200, response.text
@@ -130,7 +130,7 @@ def test_inbox_problems_have_a_clear_error(activity):
 
 def test_the_legacy_poll_still_marks_emails_as_read(activity):
     candidates, status = mail_poller.poll_for_candidates(activity.user_id)
-    assert [item["amount_eur"] for item in candidates] == [24.9]
+    assert [item["amount"] for item in candidates] == [24.9]
     assert "2 new email" in status
     assert FakeImap.seen == {"41", "42"}
 

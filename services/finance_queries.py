@@ -31,10 +31,13 @@ import pandas as pd
 
 import db
 import finance as fin
+from domain.merchant import normalize_merchant
 from domain.money import (
     NEAR_LIMIT_THRESHOLD,
     SAVINGS_GOAL_PCT,
     SAVINGS_TARGET_PCT,
+    SUPPORTED_CURRENCIES,
+    find_rate,
     get_rates,
     to_eur,
 )
@@ -397,8 +400,9 @@ def build_narrative_stats(expenses_df: pd.DataFrame, settings: dict,
                           year: int, month: int) -> dict:
     mom = month_over_month(expenses_df, "amount_eur", year, month)
     stats = {"spent_eur": round(mom["current"], 2),
-             "prev_spent_eur": round(mom["previous"], 2),
-             "change_pct": round(mom["change_pct"], 1)}
+             "prev_spent_eur": round(mom["previous"], 2)}
+    if mom["previous"] > 0:  # else there is no percentage, as on Insights
+        stats["change_pct"] = round(mom["change_pct"], 1)
     top = top_category_this_month(expenses_df, year, month)
     if top:
         stats["top_category"] = f"{top[0]} ({top[1]:.2f} EUR)"
@@ -646,17 +650,38 @@ def get_recurring_monthly_total(user_id: int) -> float:
 
 
 def budget_runway(user_id: int, period_start: date, total_budget_eur: float | None = None) -> dict:
-    """Budget depletion estimate using the user's configured monthly budgets."""
-    budgets = get_budget_vs_actual(user_id, period_start.year, period_start.month)
-    total = float(total_budget_eur) if total_budget_eur is not None else sum(
-        row["budgeted_eur"] for row in budgets.values())
-    return {"total_budget_eur": total, "period_start": period_start.isoformat(),
-            "days_remaining": days_until_budget_depleted(db.get_expenses(user_id), total, period_start),
+    """How long a budget lasts at the average spending since ``period_start``.
+
+    The budget is ``total_budget_eur``, else the overall monthly budget, else
+    the category budgets. Those count only the spending in their categories."""
+    budgets = db.get_budgets(user_id)
+    if not budgets.empty:
+        budgets = budgets[(budgets["year"] == period_start.year)
+                          & (budgets["month"] == period_start.month)]
+    by_category = _effective_category_budgets(budgets)
+    overall = float(total_budget_eur if total_budget_eur is not None
+                    else db.get_settings(user_id).get("monthly_budget") or 0.0)
+    expenses = _in_month(db.get_expenses(user_id), period_start,
+                         date.today() + timedelta(days=1))
+    total, spent = budget_total_and_spent(by_category, expenses, overall)
+    if not expenses.empty and not overall > 0:
+        expenses = expenses[expenses["category"].isin(list(by_category))]
+    return {"total_budget_eur": round(total, 2), "spent_eur": round(spent, 2),
+            "remaining_eur": round(total - spent, 2),
+            "period_start": period_start.isoformat(),
+            "days_remaining": days_until_budget_depleted(expenses, total, period_start),
             "depleted": False}
 
 
-def project_savings_goal(user_id: int, goal_name: str) -> dict:
-    return savings_projection(db.get_savings(user_id), goal_name)
+def project_savings_goals(user_id: int, goal_name: str = "") -> list[dict]:
+    """The projection of one goal, or of every goal without a name."""
+    savings = db.get_savings(user_id)
+    if savings.empty:
+        return []
+    wanted = goal_name.strip().casefold()
+    return [{"goal_name": name, **savings_projection(savings, name)}
+            for name in savings["goal_name"].dropna().unique()
+            if not wanted or name.strip().casefold() == wanted]
 
 
 def recurring_costs(user_id: int, limit: int = 100) -> dict:
@@ -678,7 +703,8 @@ def subscription_changes(user_id: int, limit: int = 100) -> list[dict]:
     if df is None or df.empty:
         return []
     rows = []
-    for _, row in df.head(limit).iterrows():
+    # A missing value (NaN) becomes null, because the rows go out as JSON.
+    for _, row in df.astype(object).where(df.notna(), None).head(limit).iterrows():
         item = row.to_dict()
         for key, value in item.items():
             if hasattr(value, "isoformat"):
@@ -697,6 +723,7 @@ def anomalies(user_id: int, multiplier: float = 2.0, limit: int = 100) -> list[d
     import forecasting as fc
 
     flagged = fc.detect_anomalies(db.get_expenses(user_id))
+    flagged = flagged.astype(object).where(flagged.notna(), None)
     rows = []
     for _, row in flagged.head(limit).iterrows():
         item = {k: row[k] for k in
@@ -761,9 +788,12 @@ def forecast_depth(user_id: int, salary_day: int = 10,
     # Anchor on the latest salary entry (forecast.py:41-58).
     latest_salary = None
     settings = db.get_settings(user_id) or {}
-    salary_eur = to_eur(float(settings.get("salary_amount") or 0.0),
-                        settings.get("salary_currency") or "EUR",
-                        get_rates(settings))
+    # Without a rate for the salary, the latest salary entry is used below.
+    rates = get_rates(settings)
+    salary_currency = settings.get("salary_currency") or "EUR"
+    salary_eur = (to_eur(float(settings.get("salary_amount") or 0.0),
+                         salary_currency, rates)
+                  if find_rate(salary_currency, rates) else 0.0)
     income = db.get_income(user_id)
     if income is not None and not income.empty:
         salary_rows = income
@@ -856,16 +886,26 @@ def subscriptions(user_id: int, limit: int = 6) -> list[dict]:
 
     Serializes forecasting.detect_subscriptions (cadence-aware M6 detection):
     the fields the legacy watch renders (description, months_seen,
-    avg_gap_days, median amount, price-change narrative) plus category,
-    cadence and the amount-change stat. The legacy "Add"-to-recurring ACTION
-    (insights.py:539-558) is a recurring-template mutation and is deliberately
-    NOT part of this read-only surface. Rows arrive sorted by most recent
+    avg_gap_days, amount, price-change narrative) plus category, cadence, the
+    amount-change stat, the price now in the currency of the payments (in
+    euros when the app has no rate for it), its average per month, because a
+    recurring bill counts every month (NJO-172), and the active recurring bills
+    of the same merchant (NJO-169). The legacy "Add"-to-recurring
+    ACTION (insights.py:539-558) is a recurring-template mutation and is
+    deliberately NOT part of this read-only surface. Rows arrive sorted by most recent
     charge (the detector's order) and are capped by ``limit``.
     """
     import forecasting as fc
     frame = fc.detect_subscriptions(db.get_expenses(user_id))
     if frame is None or frame.empty:
         return []
+    # The active recurring bills of each merchant, by the key of the detector.
+    bills: dict[str, list[dict]] = {}
+    templates = db.get_recurring(user_id)
+    for bill in templates.astype(object).where(templates.notna(), None).to_dict("records"):
+        if bill["active"]:
+            name = str(bill["description"] or "")
+            bills.setdefault(normalize_merchant(name) or name.strip().lower(), []).append(bill)
     rows = []
     for _, row in frame.head(max(1, min(int(limit), 100))).iterrows():
         narrative = row.get("price_change_narrative")
@@ -873,10 +913,34 @@ def subscriptions(user_id: int, limit: int = 6) -> list[dict]:
         # None into NaN (truthy, unlike None) — without this guard the wire
         # serves the literal string "nan" for no-price-change rows.
         has_narrative = narrative is not None and not pd.isna(narrative)
+        price, currency = row["new_median"], str(row["price_currency"]).strip()
+        if currency not in SUPPORTED_CURRENCIES:
+            # A recurring bill needs a rate, and an old row can have none.
+            price, currency = row["amount_eur"], "EUR"
+        price = round(float(price or 0.0), 2)
+        amount_eur = round(float(row.get("amount_eur") or 0.0), 2)
+        monthly_price = round(price * fc.PAYMENTS_A_YEAR[row["cadence"]] / 12, 2)
+        # From the rounded price, as in the bill
+        monthly_eur = round(float(row.get("amount_eur") or 0.0) * monthly_price / price, 2) if price else 0.0
         rows.append({
             "description": str(row.get("description") or "")[:240],
             "category": str(row.get("category") or "")[:80],
-            "amount_eur": round(float(row.get("amount_eur") or 0.0), 2),
+            "amount_eur": amount_eur,
+            "bills": [{
+                "id": str(bill["id"]), "description": bill["description"] or "",
+                "category": bill["category"] or "", "due_day": bill["due_day"],
+                "start_month": bill["start_month"],
+                "amount": bill["amount"], "currency": bill["currency"] or "EUR",
+                "amount_eur": bill["amount_eur"],
+                # In two currencies, the value in euros is all there is to compare.
+                "same_price": bill["amount"] == monthly_price
+                if (bill["currency"] or "EUR") == currency
+                else round(float(bill["amount_eur"] or 0.0), 2) == monthly_eur,
+            } for bill in bills.get(row["merchant_key"], [])],
+            "price": price,
+            "price_currency": currency,
+            "monthly_price": monthly_price,
+            "monthly_eur": monthly_eur,
             "months_seen": max(int(row.get("months_seen") or 0), 0),
             "avg_gap_days": round(float(row.get("avg_gap_days") or 0.0), 1),
             "cadence": str(row.get("cadence") or ""),
@@ -938,32 +1002,34 @@ def get_portfolio_metrics(user_id: int) -> dict:
     if df.empty:
         return fin.portfolio_metrics([])
     # Need rates to convert last_price -> last_price_eur
-    # Reuse utils.get_rates on the user's settings.
-    from utils import get_rates  # keep near call site to limit import coupling
     rates = get_rates(db.get_settings(user_id))
     holdings = []
     for _, h in df.iterrows():
-        cur = str(h.get("currency") or "EUR")
-        price = float(h.get("last_price") or 0.0)
-        price_eur = price
-        if cur != "EUR" and price > 0:
-            r = rates.get(cur, 1.0) or 1.0
-            price_eur = price / r
+        rate = find_rate(h.get("currency"), rates)
+        # Without a rate the holding counts at cost, as without a price.
+        price_eur = float(h.get("last_price") or 0.0) / rate if rate else 0.0
         holdings.append({"quantity": float(h.get("quantity") or 0.0),
                          "last_price_eur": price_eur,
                          "cost_eur": float(h.get("cost_eur") or 0.0)})
     return fin.portfolio_metrics(holdings)
 
 
-def get_net_worth(user_id: int, asof: date | None = None) -> dict:
-    asof = asof or date.today()
+def get_net_worth(user_id: int) -> dict:
+    """Unallocated cash + savings + portfolio - debt, all of today.
+
+    There is no date argument, because the cash, the savings balances and the
+    prices are only known for today. The cash can be negative (expenses without
+    a recorded income) and then lowers the net worth.
+    """
+    cash = unallocated_funds_eur(user_id)
     sv_summary = get_savings_summary(user_id)
-    locked = get_locked_savings(user_id, asof)
+    locked = get_locked_savings(user_id)
     portfolio = get_portfolio_metrics(user_id)
-    debt = get_debt_summary(user_id, asof)
+    debt = get_debt_summary(user_id)
     savings_val = sv_summary["total_balance_eur"] + locked
-    net = savings_val + portfolio["value"] - debt["total_debt_eur"]
-    return {"savings_eur": round(savings_val, 2),
+    net = cash + savings_val + portfolio["value"] - debt["total_debt_eur"]
+    return {"unallocated_eur": cash,
+            "savings_eur": round(savings_val, 2),
             "locked_eur": round(locked, 2),
             "portfolio_eur": round(portfolio["value"], 2),
             "debt_eur": debt["total_debt_eur"],

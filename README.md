@@ -354,8 +354,8 @@ each action with its evidence.
   category/subcategory, editable later like any expense). You can change the
   buttons and their amounts.
 - **Last 7 days**: a mini sparkline of daily spending right under the KPIs.
-- **Net worth strip**: today's savings balances + portfolio value − total
-  debt, so the whole financial picture is one glance away.
+- **Net worth strip**: today's unallocated cash + savings balances + portfolio
+  value − total debt, so the whole financial picture is one glance away.
 - **Budget alerts & progress bars** for the current month, including the
   "near limit" (≥ 85 %) and "exceeded" states.
 - **🎈 Fun money**: a guilt-free monthly allowance across categories you pick;
@@ -475,19 +475,26 @@ require confirmation dialogs. Every change is written to the **audit log**.
   statements** (pdfplumber extracts both tables and free text).
 - Locale-aware number parsing (e.g. `1.234,56`, Serbian dot-thousands
   `1.234` = 1234, and signed/comma-thousands forms like `-1.234` or `1,234`
-  = ∓1234 — identical to the PDF parser), day-first date parsing with an
+  = ∓1234 — identical to the PDF parser). In a CSV whose other amounts use a
+  dot for decimals (`12.50`), `12.345` means 12.345; a file that gives reasons
+  for both meanings is rejected. Day-first date parsing with an
   ambiguity heuristic (so `05/02/2025` is 5 February, never May 2), and
   debit/credit detection — statements whose bank exports debits as POSITIVE
   amounts get an "inverted sign convention" checkbox.
 - The **generic** CSV format detects the amount column by common names
   (`Amount`, `Value`, `Debit/Credit`, `Sum/Total`, plus localized ones like
-  `Betrag`, `Iznos`, `Bedrag`), falling back to the last column only for
-  truly unknown schemas.
+  `Betrag`, `Iznos`, `Bedrag`), and combines separate debit and
+  credit columns. It never uses a balance column, and it rejects a file in
+  which it finds no amount column.
+- Incoming payments are not imported. The review shows their number and their
+  sum for each currency.
 - **Auto-categorisation**: your learned classifier first (see ML section),
   then a keyword map as fallback.
 - A review editor lets you correct categories and untick rows before import;
-  the EUR value is recalculated from what you edited, and duplicates (both
-  against the database and within the same upload) are skipped.
+  the EUR value is recalculated from what you edited, and duplicates are
+  skipped. A row is a duplicate when the app already has an expense with the
+  same date, description, original amount and currency. Equal rows are
+  counted: with two equal rows in the file and one in the app, one is imported.
 
 ### Plan — budgets & commitments
 
@@ -514,6 +521,8 @@ require confirmation dialogs. Every change is written to the **audit log**.
 - A monthly checklist shows every due template; **"Log now"** opens a popover
   prefilled with the expected amount so you can record the **actual** amount
   (which may differ).
+- A template with the monthly average of a weekly, quarterly or yearly payment
+  (from **Insights**) counts every month, but there is nothing to log for it.
 - **Fully editable**: description, expected amount, currency, due day, start
   month, and notes can all be changed later — **editing a template never
   rewrites expenses already logged**. Past entries keep the amounts and
@@ -846,6 +855,9 @@ templates — nothing else changes. Configure it in
 3. In the app: Settings → Notifications → AI assistant → provider **Local
    Gemma model**. **GPU layers**: `-1` puts everything on the GPU (2 GB VRAM
    is plenty for the 1B model); `0` runs on CPU (a few seconds per summary).
+   **Context size** is how much the model can read at once. `4096` tokens are
+   enough for most Ask questions. A larger value reads more results, but needs
+   more memory.
 4. Press **Test summary** to verify.
 
 GGUF model weights are never included in the installer.
@@ -1035,18 +1047,24 @@ are local to your data, degrade gracefully, and never block the UI.
   import and receipt OCR, learned **from your own labelled expenses only**.
 - **Algorithm:** TF-IDF features (words, 2-word groups, and groups of 3 to 5
   characters) fed to a multinomial Logistic Regression.
-- **Training:** on demand, from your expense descriptions and the categories
-  you (or the app) assigned. It needs at least 10 rows across at least 2
+- **Training:** in the background, a minute after the app starts and then every
+  hour when no version has the current data yet, from your expense descriptions and the categories
+  you (or the app) assigned. A bank import preview or a suggestion never trains
+  a new version. It needs at least 10 rows across at least 2
   categories; below that it stays silent and the keyword map is used.
 - **Per-user isolation:** one model per account — training data never leaks
   between users.
 - **Freshness:** the model is cached per
   `(user, model version, dataset fingerprint)`. Any correction, addition, or
-  deletion of an expense changes the fingerprint and trains a new candidate.
+  deletion of an expense changes the fingerprint, and the next training makes a
+  new candidate.
   The active version keeps the expenses it was trained on in the database, so it
-  gives the same suggestions until you activate another version. Account deletion
-  clears the cache. A version activated before this was added can need one more
-  activation of the newest candidate.
+  gives the same suggestions until you activate another version. After an app
+  start it is trained again from them, by the background job or by the first
+  suggestion, whichever comes first. Account deletion
+  clears the cache. A version activated before this was added can have no such
+  expenses: after a change it can stop answering. The keyword rules then choose,
+  and the ML tab says so and what you can do.
 - **Precedence:** classifier → keyword map → manual review. You always see and
   can change the suggestion before anything is saved.
 - **Telemetry (measurement-first):** every suggestion records its source
@@ -1059,7 +1077,7 @@ are local to your data, degrade gracefully, and never block the UI.
 The categorizer follows a **candidate → review → active** lifecycle, and the
 ML tab shows exactly one of these states:
 
-- **Empty**: no model yet — the tab explains that training starts
+- **Empty**: no usable model yet — the tab explains that training starts
   automatically once enough labelled expenses exist and that keyword rules
   handle suggestions until then.
 - **Candidate awaiting review**: an evaluated version exists but is not live.
@@ -1068,9 +1086,12 @@ ML tab shows exactly one of these states:
 - **Active**: the live version with its metrics; if your data changed since
   it was trained, the tab says so ("your data changed since training"). A new
   automatic training run registers a **new candidate**. Until you activate it,
-  the active version keeps giving suggestions. **Deactivate** turns suggestions off
+  the active version keeps giving suggestions (the exception is a version from
+  before its expenses were stored, see Freshness). **Deactivate** turns suggestions off
   without deleting anything; **Discard** removes one non-active candidate
-  only. Every activate/deactivate/discard is audited.
+  only, and it does not come back until you add or delete an expense or change
+  a description or category. Every
+  activate/deactivate/discard is audited.
 
 ### 4. Monthly spending-pattern clustering (KMeans)
 
@@ -1096,8 +1117,8 @@ ML tab shows exactly one of these states:
 
 - **No cloud processing, no cross-user training, no LLM "financial advice".**
   All models train on the server from your data alone.
-- Everything is **server-side and lazy**: models train only when there is
-  enough data, run quickly on one machine, and fall back to transparent
+- Everything is **server-side**: models train only when there is
+  enough data, run on one machine, and fall back to transparent
   rule-based behaviour otherwise.
 - Receipt images are processed in memory and never stored.
 
@@ -1116,9 +1137,21 @@ the stored rates are older than 3 days. If the network is unavailable, the last
 known rates are kept untouched — you can also refresh manually or edit rates by
 hand in Settings → Currency.
 
+**Rates of earlier days:** an expense with an earlier date is converted with the
+rate of that day, or of the last earlier day that has one (at most 14 days
+earlier). The app loads these rates in the background from 2015 on: the official
+rates of the ECB and, for RSD and BAM, of the National Bank of Serbia, both
+through frankfurter.dev. Only dates and currency codes are sent. Without a rate
+for the day, the app uses the latest rate and says so. The EUR value of a stored
+expense changes only when you change its date, amount or currency. A buy
+or sale of a holding uses the rate of its day in the same way, and an imported
+trade the rate of its file. Income, savings and loans still use the latest rate.
+
 **Rate validation:** zero, negative, and non-finite rates are rejected at
 entry and ignored if found in stored settings — a zero rate can never be
-silently interpreted as a 1:1 conversion.
+silently interpreted as a 1:1 conversion. The same holds for a currency without
+a rate: a new entry is refused, and an old one is marked "no rate" next to its
+original amount; a holding then counts at its cost. Settings names the currencies that use a built-in rate.
 
 ## Security notes
 
@@ -1176,7 +1209,7 @@ api.py, sync_core.py    # phone sync API (port 8502) and sync protocol v4
 protocol/               # API contracts and golden files shared by PC and phone
 services/               # all writes and shared reads (atomic, audited)
 domain/                 # money, periods, categories, validation, API errors
-infra/, ui/             # export helpers; money and date formatting
+ui/                     # money and date formatting
 db.py                   # models, migrations, backups
 crypto.py               # master key: SQLCipher key + Fernet field encryption
 finance.py              # loan amortization + portfolio math
@@ -1220,6 +1253,16 @@ The browser tests use the Python in `.venv`; set `E2E_PYTHON` to use another
 one. Use Node 26.7.0 as CI does: with Node 22 one phone test differs in the last
 digit. The latest results are in
 [IMPLEMENTATION_STATUS.md](./IMPLEMENTATION_STATUS.md).
+
+When a browser test fails on GitHub, the page of that run keeps its trace for 7 days
+(`browser-test-traces-1`). Unpack it and open each `trace.zip` with
+`npx playwright show-trace`.
+
+A pull request that changes the packaging, the launcher, the reading of documents or the
+Excel export also builds the Windows package on GitHub (the list is in
+`.github/workflows/package.yml`): `build_exe.bat`, then
+`tools\package_check.py` reads a statement and a receipt and exports a workbook with
+the built program. After a build you can run that script on your PC too.
 
 Run pytest scoped to the `tests` directory — a bare `pytest` from the repo
 root fails on sandbox/temp directories.

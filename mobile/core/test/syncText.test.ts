@@ -8,7 +8,7 @@ import { describeChange, syncAction, syncResult, syncStatus, type Ledger, type S
 
 const now = Date.parse("2026-12-29T12:00:00Z");
 const synced: SyncFacts = {
-  paired: true, busy: false, pending: 0, rejected: 0, conflicts: 0, error: null, lastSyncAt: "2026-12-29T11:00:00Z",
+  paired: true, busy: false, pending: 0, rejected: 0, conflicts: 0, error: null, unreachable: false, lastSyncAt: "2026-12-29T11:00:00Z",
 };
 const status = (change: Partial<SyncFacts>) => syncStatus({ ...synced, ...change }, now);
 
@@ -24,6 +24,13 @@ test("each sync state has its own title", () => {
     [{ pending: 1, rejected: 1 }, "1 entry not accepted by the PC", "danger"],
     [{ conflicts: 2 }, "2 entries need your choice", "danger"],
     [{ error: "Cannot reach the PC" }, "Sync problem", "danger"],
+    [{ unreachable: true }, "PC not reachable", "neutral"],
+    [{ unreachable: true, pending: 2 }, "PC not reachable", "neutral"],
+    [{ unreachable: true, busy: true }, "Connecting to the PC…", "muted"],
+    [{ unreachable: true, lastSyncAt: "2026-12-28T11:00:00Z" }, "No sync for more than a day", "warning"],
+    [{ unreachable: true, lastSyncAt: null }, "No sync yet", "warning"],
+    [{ unreachable: true, conflicts: 1 }, "1 entry needs your choice", "danger"],
+    [{ unreachable: true, error: "The PC has another certificate" }, "Sync problem", "danger"],
   ];
   for (const [change, title, tone] of states) {
     const shown = status(change);
@@ -36,6 +43,11 @@ test("a problem does not hide the other facts, and a refused entry is not counte
   const { title, detail } = status({ error: "offline", pending: 3, rejected: 1, conflicts: 1 });
   assert.equal(title, "Sync problem");
   assert.match(detail, /^1 entry needs your choice · 1 entry not accepted by the PC · 2 changes not sent to the PC · Last sync /);
+});
+
+test("without the PC, the line still tells the changes that wait and the last sync", () => {
+  assert.match(status({ unreachable: true, pending: 2 }).detail, /^2 changes not sent to the PC · Last sync /);
+  assert.match(status({ unreachable: true, pending: 2, lastSyncAt: "2026-12-28T11:00:00Z" }).detail, /PC not reachable · Last sync /);
 });
 
 test("a problem before the first pairing says that nothing is on the PC", () => {

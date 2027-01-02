@@ -9,6 +9,7 @@ built bundle's contents when a build exists.
 
 import importlib.util
 import os
+import sys
 
 import pytest
 
@@ -41,6 +42,12 @@ def test_smoke_requires_the_desktop_pages(launcher, monkeypatch, tmp_path):
         launcher._smoke_check()
 
 
+def test_work_smoke_reads_a_statement_and_a_receipt_and_exports_a_workbook():
+    """The Windows package check runs the same with the built program."""
+    from tools import package_check
+    package_check.check([sys.executable, os.path.join(REPO, "launcher.py")])
+
+
 def test_bundled_first_party_packages_present():
     """When a PyInstaller build exists, every first-party package must be
     shipped as loose files (many imports happen inside functions)."""
@@ -48,7 +55,7 @@ def test_bundled_first_party_packages_present():
     if not os.path.isdir(internal):
         pytest.skip("no PyInstaller build present (run ExpenseTracker.spec)")
     for entry in ("api.py", "server", "desktop_ui/dist", "services", "ai", "ingestion", "ml",
-                  "domain", "ui", "infra"):
+                  "domain", "ui"):
         assert os.path.exists(os.path.join(internal, entry)), \
             f"packaged bundle is missing {entry}"
     # spot-check modules landed by this contract

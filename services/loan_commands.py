@@ -7,7 +7,7 @@ from __future__ import annotations
 from datetime import date
 
 import finance as fin
-from domain.money import MAX_SAVINGS_TARGET
+from domain.money import MAX_SAVINGS_TARGET, find_rate
 from services import commands
 from services.plan_commands import (PlanCommandError, PlanOutcome,
                                     check_revision, converted_eur, rejected,
@@ -76,7 +76,7 @@ def list_loans(user_id: int, today: date | None = None) -> list[dict]:
             principal_eur = float(loan.principal_eur or 0.0)
             remaining = sched["remaining_balance"]
             currency = loan.currency or "EUR"
-            rate = 1.0 if currency == "EUR" else float(rates.get(currency) or 1.0)
+            rate = find_rate(currency, rates)
             repaid = 1 - remaining / principal_eur if principal_eur > 0 else 0.0
             items.append({
                 "id": loan.id, "name": loan.name or "",
@@ -93,10 +93,13 @@ def list_loans(user_id: int, today: date | None = None) -> list[dict]:
                     float(loan.early_repayment_surcharge_value or 0.0),
                 "monthly_payment_eur": sched["monthly_payment"],
                 "remaining_eur": remaining,
-                # Both in the loan currency, to fill in the payment forms.
-                "remaining": round(remaining * rate, 2),
-                "expected_payment": round(
-                    min(sched["monthly_payment"], remaining) * rate, 2),
+                # In the loan currency. The last two fill in the payment forms.
+                # None without a rate.
+                "remaining": round(remaining * rate, 2) if rate else None,
+                "payoff_amount": round(sched["payoff_amount"] * rate, 2)
+                if rate else None,
+                "expected_payment": round(sched["next_payment"] * rate, 2)
+                if rate else None,
                 "remaining_months": sched["remaining_months"],
                 "payoff_date": sched["payoff_date"],
                 "interest_paid_eur": sched["total_interest_paid"],

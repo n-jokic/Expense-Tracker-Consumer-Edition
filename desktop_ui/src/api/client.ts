@@ -178,6 +178,8 @@ export type HistoryExpense = {
 // Order email candidates. `uid` names the unread email of a fetched one.
 export type EmailCandidate = {
   description: string; amount: number; category: string; subcategory: string; date: string | null;
+  /** null: the email does not name the currency clearly. */
+  currency: string | null;
   confidence: number; source_email: string | null; uid: string | null;
 };
 export type FetchedEmails = { candidates: EmailCandidate[]; checked: number; uids_without_candidates: string[] };
@@ -293,14 +295,15 @@ export type RecurringInput = {
 };
 export type RecurringTemplate = RecurringInput & {
   id: string; amount_eur: number; due_date: string | null; sort_order: number;
-  state: 'due' | 'overdue' | 'logged' | 'upcoming' | 'inactive';
+  // 'average': the average per month of a weekly, quarterly or yearly payment (NJO-178).
+  state: 'due' | 'overdue' | 'logged' | 'average' | 'upcoming' | 'inactive';
   revision: string;
 };
 export type RecurringResponse = {
   items: RecurringTemplate[]; order_revision: string;
   collapsed_groups: string[]; layout_revision: string;
 };
-// Plan loans (NJO-13). `remaining` and `expected_payment` are in the loan currency.
+// Plan loans (NJO-13). `remaining`, `payoff_amount` and `expected_payment` are in the loan currency.
 export type FeeType = 'fixed' | 'percent';
 export type LoanInput = {
   name: string; principal: number; currency: string; annual_rate: number;
@@ -311,8 +314,8 @@ export type LoanInput = {
 export type LoanItem = Omit<LoanInput, 'start_date'> & {
   id: string; start_date: string | null; principal_eur: number;
   status: 'active' | 'paid_off';
-  monthly_payment_eur: number; remaining_eur: number; remaining: number;
-  expected_payment: number; remaining_months: number; payoff_date: string | null;
+  monthly_payment_eur: number; remaining_eur: number; remaining: number | null;
+  payoff_amount: number | null; expected_payment: number | null; remaining_months: number; payoff_date: string | null;
   interest_paid_eur: number; next_interest_eur: number; next_principal_eur: number;
   total_cost_eur: number; repaid_ratio: number; overdue: boolean;
   payments: Array<{ id: string; date: string; amount_eur: number; surcharge_eur: number; type: string }>;
@@ -333,7 +336,7 @@ export type PurchaseInput = {
 };
 export type PurchaseItem = Omit<PurchaseInput, 'funding_source' | 'new_goal_name' | 'new_goal_target_eur'> & {
   id: string; funding_source: 'unallocated' | 'savings_goal' | null;
-  price_eur: number; buy_price_eur: number; funding_summary: string;
+  price_eur: number; buy_price_eur: number | null; funding_summary: string;
   work_hours: number | null; quadrant: string | null; revision: string;
 };
 export type PurchasesResponse = {
@@ -464,6 +467,14 @@ export type InsightsResponse = {
   // Subscription watch. "Add" sends a row to POST /plan/recurring.
   subscriptions: Array<{
     description: string; category: string; amount_eur: number;
+    price: number; price_currency: string;
+    // The average per month, for a recurring bill (NJO-172).
+    monthly_price: number; monthly_eur: number;
+    // Active recurring bills of the same merchant (NJO-169).
+    bills: Array<{
+      id: string; description: string; category: string; due_day: number | null; start_month: string | null;
+      amount: number; currency: string; amount_eur: number; same_price: boolean;
+    }>;
     months_seen: number; avg_gap_days: number; cadence: string;
     amount_change_pct: number; price_change_narrative: string | null;
     last_date: string;
@@ -475,14 +486,14 @@ export type InsightsResponse = {
 // value_eur (quantity * last_price converted to EUR, the legacy portfolio
 // Value column) so the page derives Gain = value_eur - cost_eur.
 export type WealthResponse = {
-  as_of: string; net_worth_eur: number; savings_eur: number; locked_eur: number; portfolio_eur: number; debt_eur: number;
+  as_of: string; net_worth_eur: number; unallocated_eur: number; savings_eur: number; locked_eur: number; portfolio_eur: number; debt_eur: number;
   holdings: Array<{ id: string; symbol: string; name: string; quantity: number; currency: string; cost_eur: number; last_price: number; last_price_date: string | null; value_eur: number }>;
 };
 // GET /portfolio: open holdings with their lots, all trades and value per day.
 export type PortfolioHolding = {
   id: string; symbol: string; name: string; quantity: number; currency: string;
-  cost_eur: number; last_price: number; last_price_date: string | null; value_eur: number;
-  basis_rate: number; revision: string;
+  cost_eur: number; last_price: number; last_price_date: string | null; value_eur: number; no_rate: boolean;
+  latest_rate: number | null; revision: string;
   lots: Array<{ date: string | null; quantity: number; cost_eur: number; rate: number }>;
 };
 export type PortfolioResponse = {
@@ -547,7 +558,7 @@ export type SettingsView = {
   salary_day: number | null; bill_reminder_days: number | null;
   agent_confirm_threshold_eur: number | null;
   rates: Record<string, number>;
-  rates_updated_at: string | null;
+  rates_updated_at: string | null; default_rates: string[];
   revision: string;
 };
 export type SettingsUpdateInput = {
@@ -572,6 +583,7 @@ export type AiSettingsView = {
   ai_api_model: string | null;
   ai_local_model: string | null;
   ai_local_gpu_layers: number | null;
+  ai_local_context: number | null;
   api_key_set: boolean;
   ai_local_runtime_ready: boolean | null;
   ai_local_runtime_diagnostic: string | null;
@@ -581,7 +593,7 @@ export type AiSettingsUpdateInput = {
   ai_provider?: 'none' | 'local' | 'api';
   ai_api_kind?: 'openai_compatible' | 'anthropic' | 'gemini';
   ai_api_base?: string; ai_api_model?: string;
-  ai_local_model?: string; ai_local_gpu_layers?: number;
+  ai_local_model?: string; ai_local_gpu_layers?: number; ai_local_context?: number;
   ai_api_key?: string;
 };
 export type AiTestSummaryResponse = {
@@ -737,17 +749,28 @@ export type ImportPreviewRow = {
   date: string; description: string; amount: number; currency: string;
   amount_eur: number | null; category: string; subcategory: string;
   suggestion: ImportSuggestion; duplicate: boolean; issues: string[];
+  /** No exchange rate for the day of the row: amount_eur uses the latest one. */
+  latest_rate: boolean;
 };
-export type ImportCounts = { total: number; importable: number; duplicate: number; invalid: number };
+export type ImportCounts = {
+  total: number; importable: number; duplicate: number; invalid: number; unreadable: number; incoming: number;
+  above_amount_limit?: number;
+};
 export type ImportParseResponse = {
   format: string; statement_currency: string; invert_sign: boolean;
+  /** unknown: statement_currency is only a proposal that the user has to confirm. */
+  currency_source: 'column' | 'text' | 'user' | 'unknown';
   unknown_currencies: string[]; rows: ImportPreviewRow[]; counts: ImportCounts;
+  incoming_totals: { currency: string; amount: number }[];
 };
 export type ImportApplyRow = {
   date: string; description?: string; amount: number;
   currency?: string | null; category?: string | null; subcategory?: string | null;
 };
-export type ImportApplyRequest = { rows: ImportApplyRow[]; statement_currency?: string | null };
+export type ImportApplyRequest = {
+  rows: ImportApplyRow[]; statement_currency?: string | null;
+  skipped_duplicates?: Pick<ImportPreviewRow, 'date' | 'description' | 'amount' | 'currency'>[];
+};
 export type ImportSummary = { imported: number; skipped_duplicate: number; skipped_invalid: number; failed: number };
 export type ImportApplyResponse = {
   changed: boolean; revision: number | null; affected_ids: string[];
@@ -1207,11 +1230,7 @@ export function createApiClient(baseUrl = '') {
       post<{ summary: string | null; message: string | null }>('/api/web/v1/insights/summary', {}, csrfToken),
     cycleForecast: (method: ForecastMethod) =>
       get<InsightsResponse['forecast_depth']>('/api/web/v1/insights/cycle?method=' + method),
-    wealth: (asOf?: string, limit = 50) => {
-      const params = new URLSearchParams({ limit: String(limit) });
-      if (asOf) params.set('as_of', asOf);
-      return get<WealthResponse>('/api/web/v1/wealth?' + params.toString());
-    },
+    wealth: (limit = 50) => get<WealthResponse>('/api/web/v1/wealth?limit=' + limit),
     household: () => get<HouseholdResponse>('/api/web/v1/household'),
     createHousehold: (body: HouseholdCreateInput, csrfToken: string, idempotencyKey?: string) =>
       post<HouseholdMutationResponse>('/api/web/v1/household', body, csrfToken, idempotencyKey),

@@ -79,7 +79,7 @@ class RecurringTemplate(BaseModel):
     start_month: str | None
     notes: str
     active: bool
-    state: str  # due | overdue | logged | upcoming | inactive
+    state: str  # due | overdue | logged | average | upcoming | inactive
     sort_order: int
     revision: str
 
@@ -166,8 +166,9 @@ class LoanItem(BaseModel):
     early_repayment_surcharge_value: float
     monthly_payment_eur: float
     remaining_eur: float
-    remaining: float
-    expected_payment: float
+    remaining: float | None
+    payoff_amount: float | None
+    expected_payment: float | None
     remaining_months: int
     payoff_date: _iso_date | None
     interest_paid_eur: float
@@ -224,7 +225,7 @@ class PurchaseItem(BaseModel):
     price: float
     currency: str
     price_eur: float
-    buy_price_eur: float
+    buy_price_eur: float | None
     usage_hours: float
     importance: int
     status: str

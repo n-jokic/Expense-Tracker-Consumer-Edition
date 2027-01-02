@@ -14,7 +14,8 @@ import pytest
 
 from services import bank_import_commands
 from services.bank_import_commands import (
-    apply_bank_import, detect_bank_format, normalize_bank_csv, categorize_expense,
+    ImportFileInvalid, apply_bank_import, detect_bank_format, normalize_bank_csv, categorize_expense,
+    KEYWORD_MAP,
     _clean_currency, _to_eur_amount, _to_numeric_locale,
 )
 from pdf_import import _parse_amount_token
@@ -116,6 +117,30 @@ def test_categorize_known_keyword():
     assert categorize_expense("tax payment") == ("Fees & Taxes", "Taxes & Fees")
     assert categorize_expense("zara") == ("Shopping", "Clothing & Accessories")
     assert categorize_expense("rent") == ("Housing & Utilities", "Rent / Mortgage")
+
+
+@pytest.mark.parametrize("description", [
+    "TAXI BEOGRAD", "CURRENT ACCOUNT FEE", "DIGITAL OCEAN", "LAS VEGAS HOTEL",
+    "WATERSTONES BOOKS", "STEAMBOAT TOUR", "GAŠA PEKARA", "GAS\u030cA PEKARA",
+])
+def test_categorize_ignores_a_keyword_inside_a_longer_word(description):
+    assert categorize_expense(description) == ("Other", "Miscellaneous")
+
+
+@pytest.mark.parametrize("description, subcategory", [
+    ("NIS PETROL 123", "Fuel"), ("NETFLIX.COM", "Streaming Services"),
+    ("LIDL0183", "Groceries"), ("H&M 0123", "Clothing & Accessories"),
+    ("credit card payment", "Credit Card"), ("BP#123", "Fuel"),
+    ("DIGITAL OCEAN DIGI MOBIL", "Internet & Phone"),  # the second place counts
+    ("MCDONALDS 45", "Restaurants & Takeaway"), ("Otplata kredita", "Loan Repayment"),
+])
+def test_categorize_matches_whole_words_next_to_digits_and_symbols(description, subcategory):
+    assert categorize_expense(description)[1] == subcategory
+
+
+def test_categorize_finds_every_keyword_of_the_map():
+    for keyword, result in KEYWORD_MAP.items():
+        assert categorize_expense(f"POS {keyword.upper()} 12") == result, keyword
 
 
 def test_categorize_unknown_falls_back_to_other():
@@ -233,12 +258,70 @@ def test_edited_amount_and_currency_drive_eur(test_user):
     assert df.iloc[0]["currency"] == "RSD"
 
 
-def test_duplicate_row_within_upload_skipped(test_user):
-    row = _row()
-    summary = _save(test_user, row, row)
-    assert summary["imported"] == 1
-    assert summary["skipped_duplicate"] == 1
-    assert len(get_expenses(test_user)) == 1
+TICKETS = ("Date,Description,Amount,Currency\n"
+           "2026-12-01,Bus ticket,-1.00,EUR\n"
+           "2026-12-01,Coffee,-2.50,EUR\n"
+           "2026-12-01,Bus ticket,-1.00,EUR\n")
+
+
+def _import_file(user_id, text, currency=None, tick=(), untick=()):
+    """Preview a file and import it as the Import page does. ``tick`` and
+    ``untick`` are the row numbers that the user changes in the review."""
+    preview = bank_import_commands.preview_bank_import(
+        user_id, "statement.csv", text.encode(), statement_currency=currency)
+    fields = ("date", "description", "amount", "currency")
+    rows, left_out = [], []
+    for i, row in enumerate(preview["rows"]):
+        if i in tick or (not row["duplicate"] and i not in untick):
+            rows.append({k: row[k] for k in (*fields, "category", "subcategory")})
+        elif row["duplicate"]:
+            left_out.append({k: row[k] for k in fields})
+    summary = apply_bank_import(
+        user_id, rows, statement_currency=preview["statement_currency"],
+        skipped_duplicates=left_out)["summary"]
+    return preview["counts"], summary
+
+
+@pytest.mark.parametrize("tracked, imported", [(0, 2), (1, 1), (2, 0), (3, 0)])
+def test_equal_rows_are_counted(test_user, tracked, imported):
+    ticket = _row(date=date(2026, 12, 1), description="bus  TICKET", amount=1, currency="EUR")
+    assert _save(test_user, *[ticket] * tracked)["imported"] == tracked
+    counts, summary = _import_file(test_user, TICKETS)
+    assert counts["importable"] == summary["imported"] == imported + 1  # + the coffee
+    assert counts["duplicate"] == 2 - imported
+    assert len(get_expenses(test_user)) == tracked + imported + 1
+    counts, summary = _import_file(test_user, TICKETS)
+    assert counts["importable"] == summary["imported"] == 0
+
+
+def test_removed_and_added_rows_keep_the_count(test_user):
+    assert _import_file(test_user, TICKETS, untick=(0,))[1]["imported"] == 2
+    # One ticket is tracked now, so the file offers only the other one.
+    counts, _ = _import_file(test_user, TICKETS, untick=(2,))
+    assert counts["duplicate"] == 2 and counts["importable"] == 1
+    # A duplicate that the user ticks is skipped, the other ticket is imported.
+    _, summary = _import_file(test_user, TICKETS, tick=(0,))
+    assert (summary["imported"], summary["skipped_duplicate"]) == (1, 1)
+    assert len(get_expenses(test_user)) == 3
+
+
+@pytest.mark.parametrize("currency_column", [True, False])
+def test_new_rate_adds_no_rows(test_user, currency_column):
+    lines = [f"2026-12-{i:02d},Shop {i},-{i}.37" for i in range(1, 21)]
+    text = ("Date,Description,Amount,Currency\n" + "".join(f"{x},USD\n" for x in lines)
+            if currency_column else
+            "Date,Description,Amount\n" + "".join(f"{x}\n" for x in lines))
+    currency = None if currency_column else "USD"
+    for rate, new in ((1.10, 20), (1.10, 0), (1.105, 0), (1.18, 0)):
+        save_settings(test_user, {"currency_rates": {"USD": rate}})
+        counts, summary = _import_file(test_user, text, currency)
+        assert counts["importable"] == summary["imported"] == new
+    assert len(get_expenses(test_user)) == 20
+
+
+def test_same_number_in_another_currency_is_no_duplicate(test_user):
+    assert _save(test_user, _row(currency="USD"), _row(currency="EUR"))["imported"] == 2
+    assert _save(test_user, _row(currency="usd"), _row(currency=""))["skipped_duplicate"] == 2
 
 
 def test_nan_amount_skipped(test_user):
@@ -406,13 +489,282 @@ def test_generic_csv_currency_not_selected_as_amount():
     assert out.iloc[0]["amount"] == 10.00
 
 
-def test_generic_csv_falls_back_to_last_column_for_unknown_schema():
-    """Truly unknown schemas still fall back to the last column (unchanged)."""
+def test_generic_csv_without_amount_column_is_rejected():
+    """The last column is never guessed as the amount."""
     df = pd.DataFrame({
         "Date": ["2025-01-01", "2025-01-02"],
         "Payee": ["Lidl", "Shell"],
         "Stuff": ["10.00", "20.00"],
     })
-    out = normalize_bank_csv(df, "generic")
-    assert len(out) == 2
-    assert out.iloc[0]["amount"] == 10.00
+    with pytest.raises(ImportFileInvalid, match="amount column"):
+        normalize_bank_csv(df, "generic")
+
+
+# ── NJO-133: balance column, separate debit and credit columns ────────────────
+
+def _read(text):
+    df = bank_import_commands._read_csv_dataframe(text.encode("utf-8"))
+    return normalize_bank_csv(df, detect_bank_format(df))
+
+
+def test_balance_is_not_the_amount():
+    out = _read("Datum;Opis;Isplata;Uplata;Stanje\n"
+                "01.12.2026;LIDL SRBIJA;2.350,40;;97.649,60\n"
+                "02.12.2026;PLATA;;90.000,00;187.649,60\n")
+    assert out["amount"].tolist() == [-2350.40, 90000.0]
+    assert out["description"].tolist() == ["LIDL SRBIJA", "PLATA"]
+
+
+@pytest.mark.parametrize("header", [
+    "Datum;Opis;Isplata;Uplata;Stanje",
+    "Datum;Opis;Duguje;Potražuje;Saldo",
+    "Datum;Opis;Zaduženje;Odobrenje;Stanje",
+    "Датум;Опис;Исплата;Уплата;Стање",
+    "Date;Description;Debit;Credit;Balance",
+    "Date;Description;Debit Amount;Credit Amount;Running balance",
+    "Date;Description;Paid out;Paid in;Balance",
+    "date;description;money_out;money_in;running_balance",
+    "Date;Description;Withdrawals;Deposits;Balance",
+    "Buchungstag;Verwendungszweck;Soll;Haben;Saldo",
+    "Buchungstag;Verwendungszweck;Belastung;Gutschrift;Kontostand",
+    "Datum;Text;Ausgang;Eingang;Saldo",
+    "Datum;Opis;Isplata sa računa;Uplata na račun;Stanje",
+])
+@pytest.mark.parametrize("empty", ["", "0,00"])
+@pytest.mark.parametrize("order", [(0, 1, 2, 3, 4), (0, 1, 3, 2, 4),
+                                   (4, 0, 1, 2, 3), (0, 4, 1, 2, 3)])
+def test_debit_and_credit_columns(header, empty, order):
+    lines = [header.split(";"),
+             ["01.12.2026", "Shop", "2.350,40", empty, "97.649,60"],
+             ["02.12.2026", "Salary", empty, "90.000,00", "187.649,60"]]
+    out = _read("\n".join(";".join(line[i] for i in order) for line in lines))
+    assert out["amount"].tolist() == [-2350.40, 90000.0]
+    assert out["description"].tolist() == ["Shop", "Salary"]
+    assert out["date"].tolist() == [date(2026, 12, 1), date(2026, 12, 2)]
+
+
+def test_debits_that_already_have_a_minus_stay_negative():
+    out = _read("Date;Description;Debit;Credit\n"
+                "2026-12-01;Shop;-12,50;\n2026-12-02;Salary;;900,00\n")
+    assert out["amount"].tolist() == [-12.5, 900.0]
+
+
+@pytest.mark.parametrize("sign", [1, -1])
+def test_reversed_debit_has_the_other_sign(sign):
+    out = _read("Date;Description;Debit;Credit\n"
+                f"2026-12-01;Shop;{sign * 10};\n2026-12-02;Cafe;{sign * 20};\n"
+                f"2026-12-03;Refund;{sign * -5};\n")
+    assert out["amount"].tolist() == [-10.0, -20.0, 5.0]
+
+
+def test_row_without_debit_and_credit_is_dropped():
+    out = _read("Date;Description;Debit;Credit;Balance\n"
+                "2026-12-01;Opening balance;;;500,00\n"
+                "2026-12-02;Shop;12,50;;487,50\n")
+    assert out["amount"].tolist() == [-12.5]
+
+
+@pytest.mark.parametrize("header", [
+    "Stanje;Datum;Opis;Iznos", "Datum;Saldo;Opis;Betrag",
+    "Date;Total balance;Description;Amount",
+    "Date;Value date;Description;Amount",
+    "Datum;Svrha uplate;Račun zaduženja;Iznos",
+    "Date;Debit account;Credit account;Amount",
+    "Date;Description;Debit/Credit;Amount",
+])
+def test_other_columns_are_not_the_amount(header):
+    names = header.split(";")
+    row = ["01.12.2026" if n in ("Datum", "Date", "Value date")
+           else "-12,50" if n in ("Iznos", "Betrag", "Amount")
+           else "777,00" for n in names]
+    out = _read(header + "\n" + ";".join(row) + "\n")
+    assert out["amount"].tolist() == [-12.5]
+
+
+@pytest.mark.parametrize("text, amounts", [
+    # The layout of a DKB export: "Umsatztyp" holds text, not an amount.
+    ("Buchungsdatum;Wertstellung;Status;Zahlungspflichtige*r;Zahlungsempfänger*in;"
+     "Verwendungszweck;Umsatztyp;Betrag (€);Kundenreferenz\n"
+     "01.12.26;01.12.26;Gebucht;A;Shop;Einkauf;Ausgang;-12,50;\n", [-12.5]),
+    ("Date;Description;Amount;Debit;Credit\n"
+     "2026-12-01;Shop;-12,50;D;\n2026-12-02;Refund;50,00;;C\n", [-12.5, 50.0]),
+    ("Date;Description;Amount;Debit;Credit\n2026-12-01;Shop;-12,50;;\n", [-12.5]),
+    ("Date;Description;Debit currency;Credit currency;Amount\n"
+     "2026-12-01;Shop;EUR;EUR;-12,50\n", [-12.5]),
+    ("Datum;Name;Lastschrifttyp;Gutschriftsart;Betrag\n"
+     "01.12.2026;Shop;Basis;Keine;-12,50\n", [-12.5]),
+    ("Datum;Name;Umsatz;Betrag\n01.12.2026;Shop;;-12,50\n", [-12.5]),
+    ("Date;Description;Debit;Credit limit\n2026-12-01;Shop;12,50;1000\n", [12.5]),
+    ("Datum;Opis;Isplata;Uplata;Stanje\n01.12.2026;Shop;12,50;;500,00\n", [-12.5]),
+])
+def test_amount_columns_must_hold_numbers(text, amounts):
+    assert _read(text)["amount"].tolist() == amounts
+
+
+def test_file_with_only_a_header_has_no_rows():
+    assert _read("Date;Description;Amount\n").empty
+
+
+@pytest.mark.parametrize("balance", ["Stanje", "Saldo", "Balance", "Running balance"])
+def test_file_with_only_a_balance_is_rejected(balance):
+    with pytest.raises(ImportFileInvalid, match="amount column"):
+        _read(f"Date;Description;{balance}\n2026-12-01;Shop;500,00\n")
+
+
+def test_single_debit_column_keeps_its_values():
+    out = _read("Datum;Opis;Isplata;Stanje\n01.12.2026;Shop;12,50;500,00\n")
+    assert out["amount"].tolist() == [12.5]
+
+
+# ── NJO-145: a dot for thousands when no amount has decimals ──────────────────
+
+@pytest.mark.parametrize("text, amounts", [
+    ("Datum;Opis;Iznos\n01.12.2026;A;-2.350\n", [-2350.0]),
+    ("Datum;Opis;Isplata;Uplata\n01.12.2026;A;2.350;\n02.12.2026;B;;90.000\n",
+     [-2350.0, 90000.0]),
+    ("Datum;Opis;Iznos;Stanje\n01.12.2026;A;-2.350;97.649,60\n", [-2350.0]),
+    ("Datum,Opis,Iznos\n01.12.2026,A,-2.350\n", [-2350.0]),
+    ("Datum\tOpis\tIznos\n01.12.2026\tA\t-2.350\n", [-2350.0]),
+])
+def test_dot_thousands_without_decimals(text, amounts):
+    assert _read(text)["amount"].tolist() == amounts
+
+
+@pytest.mark.parametrize("amount, value", [
+    ("12.50", 12.5), ("-10", -10.0), ("1,234.56", 1234.56), ("1.234,56", 1234.56),
+    ("12.5", 12.5), ("0.125", 0.125), ("1234.567", 1234.567), ("1.234.567", 1234567.0),
+])
+def test_clear_amounts_are_read_as_written(amount, value):
+    out = _read(f"Date;Description;Amount\n2026-12-01;A;{amount}\n")
+    assert out["amount"].tolist() == [value]
+
+
+@pytest.mark.parametrize("other, value", [
+    ("-12.50", -12.345), ("-1,234.56", -12.345), ("-1234.500", -12.345),
+    ("-12,50", -12345.0), ("-1.234,56", -12345.0), ("-1.234.567", -12345.0),
+    ("-10", -12345.0),
+])
+def test_other_amounts_decide_what_three_digits_after_a_dot_mean(other, value):
+    out = _read(f"Date;Description;Amount\n2026-12-01;A;-12.345\n2026-12-02;B;{other}\n")
+    assert out["amount"].iloc[0] == value
+
+
+@pytest.mark.parametrize("text", [
+    "Date;Description;Amount\n2026-12-01;A;-12.345\n2026-12-02;B;-12.50\n2026-12-03;C;-12,50\n",
+    "Date;Description;Amount;Balance\n2026-12-01;A;-12.345;500.00\n",
+    "Date;Description;Amount;Balance\n2026-12-01;A;-12.345;500,00\n2026-12-02;B;-12.50;487,50\n",
+])
+def test_unclear_thousands_are_rejected(text):
+    with pytest.raises(ImportFileInvalid, match="-12.345 is not clear"):
+        _read(text)
+
+
+@pytest.mark.parametrize("header, row", [
+    ("Started Date,Description,Amount,Currency", "2026-12-01,A,{},EUR"),
+    ("Date,Payee,Amount (EUR)", "2026-12-01,A,{}"),
+    ("Date,Description,Source amount (after fees),Source currency", "2026-12-01,A,{},EUR"),
+])
+def test_known_banks_use_a_dot_for_decimals(header, row):
+    for amount, value in (("-12.50", -12.5), ("-10", -10.0), ("-12.345", -12.345)):
+        assert _read(f"{header}\n{row.format(amount)}\n")["amount"].tolist() == [value]
+
+
+def test_empty_cells_stay_empty_and_numbers_in_text_stay_as_written():
+    out = _read("Date;Description;Amount;Currency\n2026-12-01;;-1.50;\n"
+                ";No date;-2.50;EUR\n2026-12-03;No amount;;EUR\n2026-12-04;0042;-3.50;usd\n")
+    assert out["description"].tolist() == ["", "0042"]
+    assert out["currency"].tolist() == ["", "USD"]
+    assert out["amount"].tolist() == [-1.5, -3.5]
+
+
+# ── NJO-146: other ways to write an amount, and rows that cannot be read ──────
+
+@pytest.mark.parametrize("amount, value", [
+    ("1 234,56", 1234.56), ("1 234.56", 1234.56), ("-1 234 567,5", -1234567.5),
+    ("1\u00a0234,56", 1234.56), ("1\u202f234", 1234.0),
+    ("\u221212,50", -12.5), ("\u2013 1 234,56", -1234.56),
+    ("(12.50)", -12.5), ("(1 234,56)", -1234.56), ("12,50-", -12.5),
+    ("1.234,56 \u2212", -1234.56),
+])
+def test_spaces_long_minus_brackets_and_minus_at_the_end(amount, value):
+    out = _read(f"Date;Description;Amount\n2026-12-01;A;{amount}\n2026-12-02;B;2\n")
+    assert out["amount"].tolist() == [value, 2.0]
+    assert out.attrs["unreadable"] == 0
+
+
+@pytest.mark.parametrize("amount", [
+    "€12.50", "12.50 EUR", "$12.50", "12 34,56", "1 234,567", "(-12.50)", "12,-", "abc", "inf",
+])
+def test_other_amounts_are_counted_and_not_guessed(amount):
+    out = _read(f"Date;Description;Amount\n2026-12-01;A;{amount}\n2026-12-02;B;2,00\n")
+    assert out["amount"].tolist() == [2.0]
+    assert out.attrs["unreadable"] == 1
+
+
+@pytest.mark.parametrize("header, row", [
+    ("Started Date,Description,Amount,Currency", "{},A,{},EUR"),
+    ("Date,Payee,Amount (EUR)", "{},A,{}"),
+    ("Date,Description,Source amount (after fees),Source currency", "{},A,{},EUR"),
+    ("Date,Description,Amount", "{},A,{}"),
+])
+def test_unreadable_dates_and_amounts_are_counted_and_empty_amounts_are_not(header, row):
+    cells = [("2026-12-01", "-2.00"), ("soon", "-3.00"), ("", "-4.00"), ("2026-12-02", "x"),
+             ("soon", "x"), ("2026-12-03", ""), ("soon", ""), ("2026-12-04", "-")]
+    out = _read("\n".join([header, *(row.format(*cell) for cell in cells)]))
+    assert out["amount"].tolist() == [-2.0]
+    assert out.attrs["unreadable"] == 4
+
+
+def test_unreadable_debit_or_credit_is_counted_once():
+    out = _read("Date;Description;Debit;Credit\n2026-12-01;Shop;12,50;0,00\n"
+                "2026-12-02;Sign;€5,00;0,00\n2026-12-03;Both;€5,00;x\n"
+                "2026-12-04;Empty;;\n2026-12-05;Dash;-;900,00\n2026-12-06;Zero;0,00;0,00\n")
+    assert out["amount"].tolist() == [-12.5, 900.0, 0.0]
+    assert out.attrs["unreadable"] == 2
+
+
+def test_an_amount_with_spaces_shows_what_a_dot_means():
+    out = _read("Date;Description;Amount\n2026-12-01;A;-12.345\n2026-12-02;B;-1 234.56\n")
+    assert out["amount"].tolist() == [-12.345, -1234.56]
+
+
+# ── NJO-139: incoming payments are counted and never shown as expenses ────────
+
+SIGNED = "Date;Description;Amount;Currency\n"
+COLUMNS = "Datum;Opis;Isplata;Uplata\n"
+
+
+@pytest.mark.parametrize("text, invert, shown, incoming", [
+    (SIGNED + "2026-12-01;Shop;-5,00;EUR\n2026-12-02;Salary;90.000,00;RSD\n"
+     "2026-12-03;Refund;1,25;EUR\n2026-12-04;Refund;1,25;\n", False,
+     [5.0], {"EUR": 2.5, "RSD": 90000.0}),
+    (SIGNED + "2026-12-01;Shop;5,00;EUR\n2026-12-02;Salary;-90,00;EUR\n", True,
+     [5.0], {"EUR": 90.0}),
+    # Only one sign and no known direction: a list of expenses.
+    (SIGNED + "2026-12-01;Shop;5,00;EUR\n", False, [5.0], {}),
+    (SIGNED + "2026-12-01;Shop;-5,00;EUR\n", False, [5.0], {}),
+    # "Invert amounts" says that a minus is an incoming payment.
+    (SIGNED + "2026-12-01;Shop;5,00;EUR\n", True, [5.0], {}),
+    (SIGNED + "2026-12-01;Salary;-5,00;RSD\n", True, [], {"RSD": 5.0}),
+    # The columns or the bank format tell the direction.
+    (COLUMNS + "01.12.2026;Plata;;90.000,00\n", False, [], {"EUR": 90000.0}),
+    (COLUMNS + "01.12.2026;Plata;-;90.000,00\n", False, [], {"EUR": 90000.0}),
+    (COLUMNS + "01.12.2026;Plata;;90.000,00\n", True, [90000.0], {}),
+    (COLUMNS + "01.12.2026;Shop;5,00;\n", False, [5.0], {}),
+    ("Datum;Opis;Uplata\n01.12.2026;Plata;90.000,00\n", False, [], {"EUR": 90000.0}),
+    ("Started Date,Description,Amount,Currency\n2026-12-01,Top-up,50.00,EUR\n",
+     False, [], {"EUR": 50.0}),
+])
+def test_incoming_payments_are_counted(test_user, text, invert, shown, incoming):
+    preview = bank_import_commands.preview_bank_import(
+        test_user, "statement.csv", text.encode(), invert_sign=invert)
+    assert [row["amount"] for row in preview["rows"]] == shown
+    assert {t["currency"]: t["amount"] for t in preview["incoming_totals"]} == incoming
+    counts = preview["counts"]
+    assert counts["total"] + counts["incoming"] == len(text.splitlines()) - 1
+
+
+def test_file_with_only_zero_amounts_is_rejected(test_user):
+    with pytest.raises(ImportFileInvalid, match="No importable rows"):
+        bank_import_commands.preview_bank_import(
+            test_user, "statement.csv", (COLUMNS + "01.12.2026;Plata;0,00;0,00\n").encode())

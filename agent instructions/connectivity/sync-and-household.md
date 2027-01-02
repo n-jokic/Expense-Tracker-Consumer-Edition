@@ -42,6 +42,7 @@ class Device(Base):  # devices
     token_expires_at datetime | None
     created_at       datetime (utcnow)
     last_sync_at     datetime | None  # cursor — updated by touch_device_sync when the last snapshot page is sent
+    issued_cursors   str | None       # last 200 cursors given to this phone; only these and an entry's own updated_at count as `base`
 
 class SyncConflict(Base):  # sync_conflicts
     id           PK int autoincrement
@@ -109,7 +110,7 @@ Phone                          API /api/v2/sync (Bearer token)              sync
   | Authorization: Bearer <token>                                             |
   |──> _auth(header) → device_by_token → dev {id, user_id, last_sync_at}     |
   |    init_db()                                                              |
-  |    since = client cursor, never later than dev.last_sync_at              |
+  |    since = client cursor if this PC issued it, else everything           |
   |    result = apply_changes(user_id, changes, dev.last_sync_at) ──────>    |
   |            // a change can carry an earlier `base` cursor                 |
   |            for ch in changes[:MAX_CHANGES]:                               |
@@ -122,7 +123,7 @@ Phone                          API /api/v2/sync (Bearer token)              sync
   |              if not found → create_record (uuid remap if the id belongs to another user)
   |    _bump_after_sync(user_id, result) → bump_data_revision(include_household=True) if applied|conflicts
   |    on the last page: store the cursor for the device and return it       |
-  |    snapshot(user_id, since) → the 9 tables of SYNC_MODELS, rows changed after since minus SNAPSHOT_OVERLAP (10 s); loans, holdings and dashboards always in full; SNAPSHOT_LIMIT per table and page
+  |    snapshot(user_id, since) → the 9 tables of SYNC_MODELS, rows changed after since minus SNAPSHOT_OVERLAP (10 s), and the row of each new conflict; loans, holdings and dashboards always in full; SNAPSHOT_LIMIT per table and page
   |<── {applied:[{id,table,status,(new_id)}], conflicts:[{id,table}], failed:[{id,table,error}], snapshot, truncated, snapshot_page, cursor}
   | Phone merges snapshot, records new_ids for remapped creates               |
 ```
@@ -200,7 +201,7 @@ Errors use the shared shape `{"error": {"code", "message", "details"}}` (`domain
 | Boundary | Untrusted → Trusted | Threat | Mitigation |
 |---|---|---|---|
 | Internet → `/api/pair` | Anonymous IP can try codes | Brute-force enumeration of 6-char codes | Per-IP 5/10min limit, in-memory (+ capped at 1000 IPs). Short codes still brute-forceable locally — codes are random, not sequential. |
-| Internet → `/api/v2/sync` | Bearer token holder | Stolen token, forged `since` to skip conflict detection | Token hashed at rest; server-issued cursor (`dev.last_sync_at`) — a client `since` later than the stored cursor has no effect. `parse_since` naive-UTC normalisation avoids tz oracle. |
+| Internet → `/api/v2/sync` | Bearer token holder | Stolen token, forged `since` to skip conflict detection | Token hashed at rest; server-issued cursor (`dev.last_sync_at`) — a client `since` that this PC did not issue gives a complete snapshot and does not count for the conflict check. `parse_since` naive-UTC normalisation avoids tz oracle. |
 | Sync changes → DB rows | Arbitrary JSON fields | Mass assignment, column injection, cross-account read/update | Whitelist (`FIELD_SCHEMAS`) + `RESERVED_FIELDS` reject; unknown fields are stored apart from the columns, with size and depth caps; record lookup scoped to `(id, user_id)`; missing foreign row → `create_record` with id-remap (see below). |
 | Cross-account id probing | Attacker guesses another user's uuid | Existence oracle via error vs remap | `create_record` checks `existing = query(id==rid).first()`; if exists AND `user_id != caller` → fresh uuid, returns `new_id` to caller, never reveals existence nor crashes. Update path scopes to `user_id` — B cannot edit A's row (`tests/test_sync.py::test_cross_user_ids_*`). |
 | String bombs / NaN | Huge strings, `NaN/Inf` floats | DB bloat, JSON breakage | `STR_MAX 500`, `math.isfinite` reject. |

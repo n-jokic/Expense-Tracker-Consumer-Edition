@@ -2,6 +2,8 @@
 
 from datetime import date, datetime, timezone
 
+from unittest.mock import ANY
+
 import pytest
 from fastapi.testclient import TestClient
 from sqlalchemy import text
@@ -63,7 +65,8 @@ def test_edit_of_existing_row_syncs(user, phone, table, fields, edit, key, updat
     sync = phone()
     sync((table, "r1", fields))
     result = sync((table, "r1", edit))
-    assert result["applied"] == [{"id": "r1", "table": table, "status": "updated"}]
+    assert result["applied"] == [{"id": "r1", "table": table, "status": "updated",
+                                  "base": ANY}]
     assert _row(result, table, "r1")[key] == edit[key]
 
 

@@ -1,6 +1,6 @@
 import { expect, test, type Page } from '@playwright/test';
 
-// Where the keyboard goes after Add, Edit, Save and Cancel (NJO-89).
+// Where the keyboard goes after Add, Edit, Save and Cancel (NJO-89), and Delete (NJO-122).
 // Must stay in sync with the constants in tools/e2e_server.py.
 const STARTUP_SECRET = 'e2e-secret';
 const USERNAME = 'e2e_activity_user';
@@ -157,4 +157,114 @@ test('Edit, Cancel and Save keep the keyboard at the row', async ({ page }) => {
     });
     expect(response.ok(), await response.text()).toBeTruthy();
   }
+});
+
+test('Delete and the Add expense button keep the keyboard on the page', async ({ page }) => {
+  const name = `E2E focus ${Date.now()}`;
+  await signIn(page);
+  const { csrf_token: csrf } = await (await page.request.get('/api/web/v1/session')).json() as { csrf_token: string };
+  for (const date of ['2025-03-05', '2025-03-04', '2025-03-03', '2025-03-02', '2025-03-01']) {
+    const response = await page.request.post('/api/web/v1/activity/expenses', {
+      headers: { 'X-CSRF-Token': csrf, 'Idempotency-Key': crypto.randomUUID() },
+      data: { description: name, amount: 5, currency: 'EUR', category: 'Other', subcategory: '', date, notes: '', recurring: false, reject_duplicate: false },
+    });
+    expect(response.ok(), await response.text()).toBeTruthy();
+  }
+  // Two rows per page, so that the last row of a page has a next row.
+  await page.route(/\/activity\/history\?(?!.*deleted=true)/, (route) => {
+    const url = new URL(route.request().url());
+    url.searchParams.set('limit', '2');
+    return route.continue({ url: url.href });
+  });
+  await page.getByRole('link', { name: 'Activity', exact: true }).click();
+  await page.getByLabel('Search descriptions').fill(name);
+  await page.getByLabel('Search descriptions').press('Enter');
+  const list = page.getByLabel('Expense list');
+  const pager = page.getByRole('navigation', { name: 'History pages' });
+  const button = (action: string, date: string) =>
+    list.getByRole('button', { name: `${action} ${name}, ${date}, €5.00`, exact: true });
+  await expect(pager).toContainText('1–2 of 5');
+
+  // A failed delete stays on the button.
+  await page.route('**/activity/expenses/*', (route) => route.abort(), { times: 1 });
+  await button('Delete', '2025-03-05').press('Enter');
+  await expect(page.getByRole('alert')).toBeVisible();
+  await expect(button('Delete', '2025-03-05')).toBeFocused();
+
+  // The next row, also when it comes from the next page.
+  await page.keyboard.press('Enter');
+  await expect(pager).toContainText('1–2 of 4');
+  await expect(button('Edit', '2025-03-04')).toBeFocused();
+  await button('Delete', '2025-03-03').press('Enter');
+  await expect(pager).toContainText('1–2 of 3');
+  await expect(button('Edit', '2025-03-02')).toBeFocused();
+
+  // During a slow delete the user can move on: the focus stays there.
+  let release = () => {};
+  let held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route('**/activity/expenses/*', async (route) => { await held; await route.continue(); }, { times: 1 });
+  await button('Delete', '2025-03-04').press('Enter');
+  await expect(button('Delete', '2025-03-04')).toBeDisabled();
+  await page.locator('#expense-notes').focus();
+  release();
+  await expect(pager).toContainText('1–2 of 2');
+  await expect(page.locator('#expense-notes')).toBeFocused();
+
+  // There is no next row after the last one: the history title gets the focus.
+  await button('Delete', '2025-03-01').press('Enter');
+  await expect(pager).toContainText('1–1 of 1');
+  await expect(page.getByRole('heading', { name: 'Expense history' })).toBeFocused();
+
+  // Add: a failure stays on the button, a success goes to the next entry.
+  const description = page.locator('#expense-description');
+  const amount = page.locator('#expense-amount');
+  const form = page.getByRole('form', { name: 'Add expense' });
+  const add = form.getByRole('button', { name: 'Add expense' });
+  await description.fill(name);
+  await amount.fill('6');
+  await page.route('**/activity/expenses', (route) => route.abort(), { times: 1 });
+  await add.press('Enter');
+  await expect(form.getByRole('alert')).toBeVisible();
+  await expect(add).toBeFocused();
+  await page.keyboard.press('Enter');
+  await expect(description).toHaveValue('');
+  await expect(description).toBeFocused();
+
+  // The same expense again: the warning stays, then "Add it anyway" saves it.
+  await description.fill(name);
+  await amount.fill('6');
+  await add.press('Enter');
+  await expect(form.getByRole('alert')).toBeVisible();
+  await expect(add).toBeFocused();
+  await form.getByRole('button', { name: 'Add it anyway' }).press('Enter');
+  await expect(description).toHaveValue('');
+  await expect(description).toBeFocused();
+
+  // Enter in a field keeps that field, and a slow save does not take the focus back.
+  await description.fill(name);
+  await amount.fill('7');
+  await amount.press('Enter');
+  await expect(description).toHaveValue('');
+  await expect(add).toHaveText('Add expense');
+  await expect(amount).toBeFocused();
+  await description.fill(name);
+  await amount.fill('8');
+  held = new Promise<void>((resolve) => { release = resolve; });
+  await page.route('**/activity/expenses', async (route) => { await held; await route.continue(); }, { times: 1 });
+  await add.press('Enter');
+  await expect(form.getByRole('button', { name: 'Saving…' })).toBeDisabled();
+  await page.getByLabel('Search descriptions').focus();
+  release();
+  await expect(description).toHaveValue('');
+  await expect(add).toHaveText('Add expense');
+  await expect(page.getByLabel('Search descriptions')).toBeFocused();
+
+  // Other tests share this user and need few expenses.
+  const { items } = await (await page.request.get('/api/web/v1/activity/history', { params: { search: name } })).json() as {
+    items: Array<{ id: string; revision: string }> };
+  const response = await page.request.post('/api/web/v1/activity/expenses/trash', {
+    headers: { 'X-CSRF-Token': csrf, 'Idempotency-Key': crypto.randomUUID() },
+    data: { items: items.map(({ id, revision }) => ({ id, revision })) },
+  });
+  expect(response.ok(), await response.text()).toBeTruthy();
 });

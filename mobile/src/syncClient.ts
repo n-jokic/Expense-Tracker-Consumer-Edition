@@ -3,6 +3,7 @@
  * primitives in core/sync.ts; token persistence is the store's job.
  * Transport policy lives in mobile/sync-transport.md.
  */
+import type { AppliedEntry } from "../core/src/conversion.ts";
 import { parseBootstrap, summarizeSyncResult, type BootstrapJson, type ChangeInput, type RejectedEntry } from "../core/src/sync.ts";
 
 export const PROTOCOL_VERSION = 4;
@@ -21,9 +22,12 @@ export function setPinnedRequest(request: PinnedRequest | null): void {
   pinnedRequest = request;
 }
 
-function cannotReach(address: string, error: unknown): Error {
+/** No answer from the PC. Every other error is a problem that a better connection does not solve. */
+export class CannotReachPc extends Error {}
+
+function cannotReach(address: string, error: unknown): CannotReachPc {
   const detail = error instanceof Error ? error.message : String(error);
-  return new Error(`Cannot reach the PC at ${address}. The phone and the PC must be in the same network: ` +
+  return new CannotReachPc(`Cannot reach the PC at ${address}. The phone and the PC must be in the same network: ` +
     `turn on Wi-Fi, turn off mobile data and any VPN, and check that the PC app is running. (${detail})`);
 }
 
@@ -118,8 +122,11 @@ export type ConflictJson = {
   table_name: string;
   record_id: string;
   device_value: Record<string, unknown> | null;
+  /** The entry as the PC had it when it sent this list. An older PC sends it as it was at the conflict. */
   server_value: Record<string, unknown> | null;
   created_at: string;
+  /** Names both versions. An older PC sends none. */
+  revision?: string;
 };
 
 export async function listConflicts(
@@ -137,24 +144,33 @@ export async function listConflicts(
   return Array.isArray(json.conflicts) ? json.conflicts : [];
 }
 
-/** `resolved` is false if the choice was already made elsewhere, for example on the PC. */
+/** `conflict` is the one that the user saw. `resolved` is false if the choice was already made
+ *  elsewhere, for example on the PC. `changed`: the PC changed the entry after the user saw it, so
+ *  it saved nothing and the conflict is still open. */
 export async function resolveConflict(
   baseUrl: string,
   token: string,
-  conflictId: number,
+  conflict: Pick<ConflictJson, "id" | "revision">,
   choice: "device" | "server",
-): Promise<{ resolved: boolean; applied: boolean }> {
+): Promise<{ resolved: boolean; applied: boolean; changed?: boolean }> {
   const res = await send(
     baseUrl,
-    `/api/v2/conflicts/${conflictId}/resolve`,
+    `/api/v2/conflicts/${conflict.id}/resolve`,
     {
       method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      headers: {
+        "Content-Type": "application/json", Authorization: `Bearer ${token}`,
+        ...(conflict.revision ? {
+          "If-Match": conflict.revision,
+          "Idempotency-Key": `phone-conflict:${conflict.id}:${choice}:${conflict.revision}`,
+        } : {}),
+      },
       body: JSON.stringify({ choice }),
     },
   );
   if (!res.ok) {
     const e = await readError(res);
+    if (e.code === "CONFLICT_CHANGED") return { resolved: false, applied: false, changed: true };
     if (e.code === "CONFLICT_ALREADY_RESOLVED" || e.code === "CONFLICT_NOT_FOUND") return { resolved: false, applied: false };
     throw new Error(`resolve failed (${res.status}) ${e.code}: ${e.message}`);
   }
@@ -168,7 +184,7 @@ export type PushOutcome = {
   failedIds: string[];
   failedEntries: RejectedEntry[];
   /** Raw applied entries for precise outbox acks. */
-  appliedEntries: Array<{ table: string; id: string }>;
+  appliedEntries: AppliedEntry[];
   /** Entries the server stored as conflicts; they are acked too. */
   conflictEntries: Array<{ table: string; id: string }>;
   /** Server-side id remaps (create collided with another user's id). */
@@ -217,7 +233,7 @@ export async function pushChanges(
   const appliedEntries = rawApplied
     .map((a) => a as Record<string, unknown>)
     .filter((a) => typeof a.table === "string" && typeof a.id === "string")
-    .map((a) => ({ table: a.table as string, id: a.id as string }));
+    .map((a) => ({ table: a.table as string, id: a.id as string, latestRate: a.latest_rate === true, ...(a.base === undefined ? {} : { base: a.base as string | null }) }));
   const conflictEntries = (Array.isArray(json.conflicts) ? json.conflicts : [])
     .map((c) => c as Record<string, unknown>)
     .filter((c) => typeof c.table === "string" && typeof c.id === "string")
@@ -298,20 +314,27 @@ export type AskOutcome = {
   toolCalls: Array<{ tool: string; result: Record<string, unknown> }>;
 };
 
-/** Deterministic ask over /api/v2/ask (r33). */
+/** Deterministic ask over /api/v2/ask (r33). The error texts are for the user. */
 export async function askQuestion(
   baseUrl: string,
   token: string,
   question: string,
+  timeoutMs = 30_000,
 ): Promise<AskOutcome> {
-  const res = await send(baseUrl, "/api/v2/ask", {
+  // The native request cannot be stopped, so a late answer is only ignored.
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<never>((_, reject) => {
+    timer = setTimeout(() => reject(new Error(`The PC gave no answer in ${timeoutMs / 1000} seconds. Ask again, or check that the PC app is running`)), timeoutMs);
+  });
+  const res = await Promise.race([timeout, send(baseUrl, "/api/v2/ask", {
     method: "POST",
     headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
     body: JSON.stringify({ question }),
-  });
+  })]).finally(() => clearTimeout(timer));
+  if (res.status === 401) throw new Error("The PC does not accept this phone any more. Pair it again with a new QR code");
   if (!res.ok) {
     const e = await readError(res);
-    throw new Error(`ask failed (${res.status}) ${e.code}: ${e.message}`);
+    throw new Error(`The PC could not answer this question (${res.status} ${e.code}: ${e.message})`);
   }
   const j = (await res.json()) as Record<string, unknown>;
   return {

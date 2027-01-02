@@ -56,7 +56,7 @@ export function LoansSection({ client, csrfToken, bootstrap, debt, onChanged }: 
       day: String(loan.payment_day), feeType: loan.early_repayment_surcharge_type,
       feeValue: String(loan.early_repayment_surcharge_value), notes: loan.notes,
     } : emptyTerms());
-    setAmount(loan ? String(kind === 'early' ? loan.remaining : loan.expected_payment) : '');
+    setAmount(String((kind === 'early' ? loan?.payoff_amount : loan?.expected_payment) ?? ''));
     setDate(todayIso());
     setSaveFee(false);
   }
@@ -130,7 +130,8 @@ export function LoansSection({ client, csrfToken, bootstrap, debt, onChanged }: 
         {' '}{Math.round(loan.repaid_ratio * 100)}% repaid
         {loan.overdue && <strong> · Payment overdue</strong>}
         <p>
-          Remaining {fromRecord(loan.remaining_eur, loan.remaining, loan.currency)}
+          Remaining {loan.remaining === null ? `${fromEur(loan.remaining_eur)} (no rate for ${loan.currency})`
+            : fromRecord(loan.remaining_eur, loan.remaining, loan.currency)}
           {' · '}{loan.annual_rate}% · {loan.term_months} months · payment day {loan.payment_day}
         </p>
         {loan.status === 'active' && (
@@ -257,6 +258,9 @@ export function LoansSection({ client, csrfToken, bootstrap, debt, onChanged }: 
           )}
           {form.kind === 'early' && (
             <>
+              {form.loan && form.loan.payoff_amount !== form.loan.remaining && (
+                <p>To close the loan today, repay {form.loan.payoff_amount?.toFixed(2)} {terms.currency}. This includes the interest of this month.</p>
+              )}
               {feeFields}
               <label>
                 <input type="checkbox" checked={saveFee} onChange={(event) => setSaveFee(event.target.checked)} />

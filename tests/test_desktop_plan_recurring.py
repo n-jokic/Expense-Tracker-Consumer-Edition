@@ -1,11 +1,12 @@
 """NJO-13 — recurring templates on the desktop Plan page."""
 
-from datetime import date
+from datetime import date, timedelta
 
 import pytest
 
 import db
 from plan_client import PlanClient, code, new_user, signed_in
+from services import alert_emails, finance_queries
 
 URL = "/api/web/v1/plan/recurring"
 TODAY = date.today()
@@ -42,6 +43,192 @@ def test_create_converts_with_the_user_rate_and_prevents_a_duplicate(plan):
     again = plan.send("POST", "", _body(item))
     assert again.json()["changed"] is False
     assert len(plan.items()) == 1
+
+
+@pytest.mark.parametrize("last, currency, bill", [
+    (13.0, "EUR", (13.0, "EUR")),
+    (12.0, "USD", (12.0, "USD")),
+    (12.0, "XXX", (9.6, "EUR")),                         # an old row without a rate
+    (12.0, "USD ", (12.0, "USD")),
+])
+def test_a_subscription_from_insights_is_added_with_its_price_now(plan, last, currency, bill):
+    db.save_settings(plan.user_id, {"currency_rates": {"USD": 1.25}})
+    rate = 1.0 if currency == "EUR" else 0.8
+    for month in range(1, 7):
+        amount = 10.0 if month < 6 else last
+        db.add_expense(plan.user_id, {
+            "date": date(2026, month, 5), "category": "Groceries", "description": "Netflix",
+            "amount": amount, "currency": currency, "amount_eur": amount * rate})
+    row, = finance_queries.subscriptions(plan.user_id)
+    body = {"description": row["description"], "category": row["category"],
+            "amount": row["price"], "currency": row["price_currency"]}
+    item = plan.add(**body)
+    assert (item["amount"], item["currency"]) == bill
+    assert row["amount_eur"] == item["amount_eur"]       # the list shows the same value
+    # A new exchange rate does not make a second bill of the same price.
+    db.save_settings(plan.user_id, {"currency_rates": {"USD": 1.3}})
+    assert plan.send("POST", "", body).json()["changed"] is False
+
+
+@pytest.mark.parametrize("days, cadence, price, a_year", [
+    (7, "weekly", 10.0, 520.0), (91, "quarterly", 30.0, 120.0), (365, "annual", 120.0, 120.0),
+])
+def test_a_bill_of_another_cadence_counts_the_right_amount_over_a_year(plan, days, cadence, price, a_year):
+    db.save_settings(plan.user_id, {"currency_rates": {"USD": 1.25}})
+    for index in range(4):
+        db.add_expense(plan.user_id, {
+            "date": date(2026, 6, 5) - timedelta(days=days * index), "category": "Groceries",
+            "description": "Netflix", "amount": price, "currency": "USD", "amount_eur": price * 0.8})
+    row, = finance_queries.subscriptions(plan.user_id)
+    assert (row["cadence"], row["price"], row["amount_eur"]) == (cadence, price, price * 0.8)
+    wrong = plan.add(description="Netflix", amount=price, currency="USD")      # saved before NJO-172
+    row, = finance_queries.subscriptions(plan.user_id)
+    assert [bill["same_price"] for bill in row["bills"]] == [False]
+    changed = plan.send("PATCH", f"/{wrong['id']}", _body(
+        wrong, amount=row["monthly_price"], currency=row["price_currency"]), rev=wrong["revision"])
+    assert changed.status_code == 200, changed.text
+    row, = finance_queries.subscriptions(plan.user_id)
+    assert [bill["same_price"] for bill in row["bills"]] == [True]
+    assert round(finance_queries.get_recurring_monthly_total(plan.user_id), 2) == row["monthly_eur"]
+    assert row["monthly_price"] * 12 == pytest.approx(a_year, abs=0.06)         # rounded to cents
+
+
+def test_the_euros_of_an_average_are_those_of_the_bill(plan):
+    rate = 117.19
+    db.save_settings(plan.user_id, {"currency_rates": {"RSD": rate}})
+    for index in range(4):
+        db.add_expense(plan.user_id, {
+            "date": date(2026, 6, 5) - timedelta(days=7 * index), "category": "Groceries",
+            "description": "Netflix", "amount": 100.0, "currency": "RSD", "amount_eur": 100 / rate})
+    row, = finance_queries.subscriptions(plan.user_id)
+    bill = plan.add(description="Netflix", amount=row["monthly_price"], currency="RSD")
+    assert (row["monthly_price"], row["monthly_eur"]) == (433.33, 3.7)
+    assert round(bill["amount_eur"], 2) == 3.7
+
+
+@pytest.mark.parametrize("from_the_bill", [0, 1, 3, 4])      # payments logged from a bill with the full price
+@pytest.mark.parametrize("days, price, average", [(7, 10.0, 43.33), (91, 30.0, 10.0), (365, 120.0, 10.0)])
+def test_a_logged_average_is_not_a_payment_of_the_subscription(plan, days, price, average, from_the_bill):
+    bill = plan.add(description="Netflix", amount=price)
+
+    def expense(ago, amount, template):
+        db.add_expense(plan.user_id, {
+            "date": TODAY - timedelta(days=ago), "category": "Groceries", "description": "Netflix",
+            "amount": amount, "currency": "EUR", "amount_eur": amount, "rec_template_id": template})
+
+    for index in range(4):
+        expense(5 + days * index, price, bill["id"] if index < from_the_bill else None)
+    before, = finance_queries.subscriptions(plan.user_id)
+    assert (before["price"], before["monthly_price"]) == (price, average)
+    changed = plan.send("PATCH", f"/{bill['id']}", _body(bill, amount=average), rev=bill["revision"])
+    assert changed.status_code == 200, changed.text
+    for ago in (0, 3, 33):
+        expense(ago, average, bill["id"])
+        after, = finance_queries.subscriptions(plan.user_id)
+        named, = after.pop("bills")
+        assert named["same_price"] is True
+        assert after == {key: value for key, value in before.items() if key != "bills"}
+
+
+@pytest.mark.parametrize("amount, logged", [(12.5, True), (10.0, False)])
+def test_only_a_logged_amount_near_the_average_is_left_out(plan, amount, logged):
+    bill = plan.add(description="Netflix", amount=10.0)          # the average of 30.00 each quarter
+    for index in range(1, 6):
+        db.add_expense(plan.user_id, {
+            "date": TODAY - timedelta(days=91 * index), "category": "Groceries", "description": "Netflix",
+            "amount": 30.0, "currency": "EUR", "amount_eur": 30.0,
+            "rec_template_id": bill["id"] if index == 5 else None})
+    db.add_expense(plan.user_id, {
+        "date": TODAY, "category": "Groceries", "description": "Netflix", "amount": amount,
+        "currency": "EUR", "amount_eur": amount, "rec_template_id": bill["id"] if logged else None})
+    row, = finance_queries.subscriptions(plan.user_id)
+    assert (row["months_seen"], row["price"], row["last_date"]) == (6, amount, TODAY)
+
+
+@pytest.mark.parametrize("monthly, yearly, yearly_is_logged", [(2.99, 99.0, False), (50.0, 250.0, True)])
+def test_a_yearly_fee_of_the_same_payee_does_not_hide_the_monthly_payment(
+        plan, monthly, yearly, yearly_is_logged):
+    bill = plan.add(description="Netflix", amount=monthly)
+    for index in range(29):
+        yearly_now = index % 12 == 3
+        amounts = [monthly] if not yearly_now else [yearly] if yearly_is_logged else [monthly, yearly]
+        for amount in amounts:
+            db.add_expense(plan.user_id, {
+                "date": TODAY - timedelta(days=round(30.4 * index)), "category": "Groceries",
+                "description": "Netflix", "amount": amount, "currency": "EUR", "amount_eur": amount,
+                "rec_template_id": bill["id"] if amount == monthly or yearly_is_logged else None})
+    row, = finance_queries.subscriptions(plan.user_id)
+    assert (row["cadence"], row["price"]) == ("monthly", monthly)
+    assert [named["same_price"] for named in row["bills"]] == [True]
+
+
+def test_a_logged_monthly_payment_is_a_payment_of_the_subscription(plan):
+    bill = plan.add(description="Netflix", amount=10.0)
+    for index in range(1, 7):
+        amount, template = (10.0, None) if index < 5 else (3.33, bill["id"])     # 1/3, but the rest is monthly
+        db.add_expense(plan.user_id, {
+            "date": TODAY - timedelta(days=30 * index), "category": "Groceries", "description": "Netflix",
+            "amount": amount, "currency": "EUR", "amount_eur": amount, "rec_template_id": template})
+    plan.send("POST", f"/{bill['id']}/log", {"amount": 13.0, "date": TODAY.isoformat()}, rev=bill["revision"])
+    row, = finance_queries.subscriptions(plan.user_id)
+    assert (row["months_seen"], row["price"], row["last_date"]) == (7, 13.0, TODAY)
+
+
+@pytest.mark.parametrize("sentence", [      # as InsightsPage.tsx writes it
+    "Average of 10.00 EUR each week.", "Average of 1300.50 RSD every 3 months.", "Average of 120.00 EUR each year."])
+def test_a_bill_with_an_average_does_not_ask_to_be_logged(plan, sentence):
+    plan.add(description="Gym", amount=30.0, due_day=TODAY.day, notes="Average gym each year.")
+    bill = plan.add(description="Netflix", amount=10.0, due_day=TODAY.day)
+    db.add_expense(plan.user_id, {                       # the payment itself
+        "date": TODAY, "category": "Groceries", "description": "Netflix",
+        "amount": 120.0, "currency": "EUR", "amount_eur": 120.0})
+    assert bill["state"] == "due"
+
+    def home():
+        body = plan.client.get("/api/web/v1/home/overview").json()
+        month = body["month_plan"]
+        return month["reserve_eur"], month["unpaid_bills"], [due["name"] for due in body["upcoming_bills"]]
+
+    def emails():
+        settings = {**db.get_settings(plan.user_id), "bill_reminder_days": 0}
+        return [mail.subject for mail in alert_emails.due_emails(plan.user_id, settings, TODAY)]
+
+    assert home() == (40.0, 2, ["Gym", "Netflix"])
+    assert emails() == ["Bill Reminder: Gym", "Bill Reminder: Netflix"]
+    changed = plan.send("PATCH", f"/{bill['id']}", _body(
+        bill, notes=f"Detected from your spending. {sentence}"), rev=bill["revision"])
+    assert changed.status_code == 200, changed.text
+    assert (plan.item("Netflix")["state"], plan.item("Gym")["state"]) == ("average", "due")
+    assert home() == (30.0, 1, ["Gym"])
+    assert emails() == ["Bill Reminder: Gym"]
+    # It still counts in the monthly total and in the fixed costs.
+    assert finance_queries.get_recurring_monthly_total(plan.user_id) == 40.0
+    assert plan.client.get("/api/web/v1/home/overview").json()["bill_count"] == 2
+
+
+def test_insights_name_the_bills_of_a_subscription(plan):
+    for month in range(1, 7):
+        db.add_expense(plan.user_id, {
+            "date": date(2026, month, 5), "category": "Groceries", "description": "NETFLIX #12",
+            "amount": 10.0 if month < 6 else 13.0, "currency": "EUR",
+            "amount_eur": 10.0 if month < 6 else 13.0})
+
+    def bills():
+        row, = finance_queries.subscriptions(plan.user_id)
+        return [(bill["description"], bill["amount"], bill["same_price"]) for bill in row["bills"]]
+
+    assert bills() == []
+    old = plan.add(description="Netflix", amount=10.0)
+    plan.add(description="Netflix kids", amount=5.0)     # another subscription
+    removed = plan.add(description="netflix", amount=8.0)
+    plan.send("DELETE", f"/{removed['id']}", rev=removed["revision"])
+    assert bills() == [("Netflix", 10.0, False)]
+    changed = plan.send("PATCH", f"/{old['id']}", _body(old, amount=13.0), rev=old["revision"])
+    assert changed.status_code == 200, changed.text
+    assert bills() == [("Netflix", 13.0, True)]
+    with signed_in("plan_recurring_other", URL, Plan) as other:
+        other.add(description="Netflix", amount=9.0)
+        assert bills() == [("Netflix", 13.0, True)]
 
 
 @pytest.mark.parametrize("fields, expected", [

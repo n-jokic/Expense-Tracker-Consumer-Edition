@@ -316,7 +316,7 @@ def calculate_early_repayment_surcharge(amount, mode, value):
 ### 10.1 Due-date clamping — `_first_due` / `_next_due`
 ```python
 def _first_due(start, payment_day):
-    if payment_day >= start.day: anchor = start
+    if min(payment_day, monthrange(start.year,start.month)[1]) > start.day: anchor = start
     else: anchor = date(next_month(start.year,start.month),1)  # never phantom month
     return date(anchor.year, anchor.month, min(payment_day, monthrange(...)[1]))
 def _next_due(start, payment_day, k):
@@ -325,6 +325,7 @@ def _next_due(start, payment_day, k):
     return date(year, month, min(payment_day, monthrange(year,month)[1]))
 ```
 - `payment_day=31` in February clamps to 28/29; `loan start Jan 31 + payment_day 1` ⇒ first due **Feb 1** (not Jan), preventing a phantom accrual month before the loan existed.
+- A loan that starts on its payment day is first due **one month later**, so its debt on the start day is its principal (NJO-189).
 - `_next_due` indexes from `first_due + k months` where each month clamps independently.
 
 ### 10.2 `loan_schedule(principal, annual_rate_pct, term_months, start_date, payment_day, payments, asof=None) -> dict`
@@ -352,24 +353,28 @@ while bal>0.005 and k<=max(cur_k,0) and k<1200:
 - **Interest booking rule:** a month's interest is booked when **either** its due date has passed **or** a payment is applied to it (whichever first). This fixes the "burst payments before first due accrue zero interest" regression: every applied payment books one month's interest immediately, even before the due day. Correctness guard: early payments are idempotent across snapshots — a Jan 20 payment for a Jan 25 due books 12€ interest both `asof=Jan 21` and `asof=Jan 26` (single booking test in `test_finance`).
 
 **Analytic tail (remaining balance >0):**
-- Zero rate: `remaining_months = ceil(bal/monthly)`
-- Non-zero rate with `monthly <= bal*r` (payment doesn't cover interest): `remaining_months=0` (no finite payoff)
-- Otherwise: `ceil(-log(1 - bal*r/monthly) / log(1+r))`; clamp to ≥1.
-- Payoff date: `_next_due(start, payment_day, next_idx + remaining-1)` where `next_idx` is the next unpaid month slot (checks if current due's payment already landed).
+- Open month (NJO-192): the payment of the current month is open up to and **on** its due date, and missed from the next day (the same rule as `_is_overdue`). On the due date its interest is already in `bal`, so the formulas use `base = bal/(1+r)` and `settled = months_paid - 1`, and give the same months, payoff date and next interest as the day before. Otherwise `base = bal` and `settled = months_paid`.
+- Zero rate: `x(bal) = bal/monthly`
+- Non-zero rate with `monthly <= base*r` (payment doesn't cover interest): `remaining_months=0` (no finite payoff)
+- Otherwise: `x(bal) = -log(1 - bal*r/monthly) / log(1+r)`
+- Rounding (NJO-190): payments are whole cents, so up to `rounding = 0.005 * ((1+r)**settled - 1)/r` (`0.005*settled` at zero rate), `+ 1e-6` for the floating-point remainder, of the balance can be left over. It goes into the last payment and adds no month: `exact = ceil(x(base) - 1e-5)`, `least = ceil(x(base - rounding) - 1e-5)`, `remaining_months = max(least, min(exact, term_months - settled), 1)`. The `1e-5` absorbs the floating-point remainder. A missed or too small payment leaves more than `rounding`, so it still adds a month.
+- Payoff date: `_next_due(start, payment_day, next_idx + remaining-1)` where `next_idx` is the current month while its payment is open, else the next month.
 
 **Returns (all rounded to 2dp unless date):**
 ```python
 {
   "monthly_payment": annuity(principal,rate,term),
   "remaining_balance": bal,
+  "payoff_amount": base*growth,   # closes the loan today; growth = 1+r while the month is open (the payment books its interest), else 1; prefills "Early repayment"
   "remaining_months": ...,
   "payoff_date": date | None,
   "total_interest_paid": interest_paid + surcharge_paid,
   "scheduled_interest_paid": interest_paid,
   "total_surcharge_paid": surcharge_paid,
   "total_interest_remaining": monthly*remaining - bal,   # None when the loan never pays off
-  "next_payment_interest": min(max(bal*r,0), monthly),
-  "next_payment_principal": min(max(monthly-next_interest,0), bal),
+  "next_payment": payoff_amount if (base - rounding)*growth <= monthly else monthly,   # the last payment closes the loan; prefills "Log payment"
+  "next_payment_interest": min(max(base*r,0), monthly),
+  "next_payment_principal": min(max(monthly-next_interest,0), base),
   "months_paid": int,
   "total_cost": principal + total_interest + interest_remaining,
 }
@@ -405,7 +410,7 @@ class HoldingLot(Base):                  # open FIFO lots: lot_date, quantity, c
 class PortfolioTransaction(Base):        # one row per buy or sell, with fees, tax, basis and dedupe_key
 ```
 - **avg_cost** is not stored as a column — derived as `cost_total / quantity` (or `cost_eur / quantity`).
-- Write: `services/portfolio_commands.py`. `record_portfolio_buy` adds the transaction and a lot, `sell_holding_units` sells the oldest lots first (FIFO). Quantity and cost follow from these; the page has no direct edit. `services/portfolio_import.py` previews a broker CSV (generic or IBKR) and imports all accepted trades in one transaction.
+- Write: `services/portfolio_commands.py`. `record_portfolio_buy` adds the transaction and a lot, `sell_holding_units` sells the oldest lots first (FIFO). Units that no lot covers (a holding from an older version) get one lot with the rest of the cost at the first sale. A sale in another currency uses the exchange rate of the sale day (`services/day_rates.py`), or the latest rate if that day has none; the sold lots keep the EUR cost that their buys had, so the gain holds the currency gain. A buy on the page uses the rate of its day in the same way; an imported trade uses the rate of its file. Quantity and cost follow from these; the page has no direct edit. `services/portfolio_import.py` previews a broker CSV (generic or IBKR) and imports all accepted trades in one transaction.
 - `delete_holding` is a soft delete.
 - **Desktop app:** `PortfolioSection`, routes `/portfolio*` in `server/desktop/portfolio.py`, service `services/portfolio_actions.py`.
 

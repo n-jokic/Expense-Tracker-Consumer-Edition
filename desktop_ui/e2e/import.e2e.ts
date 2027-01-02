@@ -39,7 +39,8 @@ type ImportParseResponse = {
   unknown_currencies: string[];
   rows: Array<{ date: string; description: string; amount: number; currency: string;
     amount_eur: number | null; duplicate: boolean; issues: string[] }>;
-  counts: { total: number; importable: number; duplicate: number; invalid: number };
+  counts: { total: number; importable: number; duplicate: number; invalid: number; unreadable: number; incoming: number; above_amount_limit: number };
+  incoming_totals: Array<{ currency: string; amount: number }>;
 };
 type ImportApplyResponse = {
   changed: boolean;
@@ -76,9 +77,11 @@ test('import vertical slice: parse CSV, duplicate flag, apply with idempotency, 
   const newDescription = `E2E import hardware store ${Date.now()}`;
   const csv = [
     'Date,Description,Amount,Currency',
-    `${DUPLICATE_ROW.date},${DUPLICATE_ROW.description},${DUPLICATE_ROW.amount},${DUPLICATE_ROW.currency}`,
-    `${NEW_ROW.date},${newDescription},${NEW_ROW.amount},${NEW_ROW.currency}`,
-    `${UNKNOWN_CURRENCY_ROW.date},${UNKNOWN_CURRENCY_ROW.description},${UNKNOWN_CURRENCY_ROW.amount},${UNKNOWN_CURRENCY_ROW.currency}`,
+    `${DUPLICATE_ROW.date},${DUPLICATE_ROW.description},-${DUPLICATE_ROW.amount},${DUPLICATE_ROW.currency}`,
+    `${NEW_ROW.date},${newDescription},-${NEW_ROW.amount},${NEW_ROW.currency}`,
+    `${UNKNOWN_CURRENCY_ROW.date},${UNKNOWN_CURRENCY_ROW.description},-${UNKNOWN_CURRENCY_ROW.amount},${UNKNOWN_CURRENCY_ROW.currency}`,
+    '2026-02-05,E2E import unreadable amount,€7.00,EUR',
+    '2026-02-06,E2E import salary,90000,RSD',
   ].join('\n');
 
   // ── Boot the real shell via the startup-secret exchange, then sign in ──────
@@ -106,7 +109,11 @@ test('import vertical slice: parse CSV, duplicate flag, apply with idempotency, 
   const parseResponse = await parseResponsePromise;
   expect(parseResponse.ok(), 'import parse should succeed').toBeTruthy();
   const parsed = await parseResponse.json() as ImportParseResponse;
-  expect(parsed.counts).toEqual({ total: 3, importable: 1, duplicate: 1, invalid: 1 });
+  expect(parsed.counts).toEqual({
+    total: 3, importable: 1, duplicate: 1, invalid: 1,
+    unreadable: 1, incoming: 1, above_amount_limit: 0,
+  });
+  expect(parsed.incoming_totals).toEqual([{ currency: 'RSD', amount: 90000 }]);
   expect(parsed.statement_currency).toBe('EUR');
   expect(parsed.unknown_currencies).toEqual(['XYZ']);
   expect(parsed.rows[0].duplicate, 'row A must be flagged as a duplicate of the seeded expense').toBe(true);
@@ -116,6 +123,8 @@ test('import vertical slice: parse CSV, duplicate flag, apply with idempotency, 
   // ── Review table: duplicate badge, auto-un-included row, currency warning ──
   const review = page.locator('section[aria-label="Statement review"]');
   await expect(review.getByText('1 importable · 1 duplicate · 1 invalid')).toBeVisible();
+  await expect(review.getByText(/^1 row of the file is not in this list/)).toBeVisible();
+  await expect(review.getByText('1 incoming payment (90,000 RSD) is not imported.')).toBeVisible();
   await expect(review.getByText(/Unknown currency: XYZ\./)).toBeVisible();
   const duplicateRow = review.locator('tbody tr').nth(0);
   await expect(duplicateRow.locator('.duplicate-badge')).toHaveText('Duplicate');
@@ -183,4 +192,27 @@ test('import vertical slice: parse CSV, duplicate flag, apply with idempotency, 
   await expect(page.locator('#expense-subcategory')).toHaveValue('Groceries');
   const addForm = page.locator('form[aria-label="Add expense"]');
   await expect(addForm.getByText('Suggested Groceries / Groceries via keywords')).toBeVisible();
+});
+
+test('a file without a currency is not imported before the user confirms one', async ({ page }) => {
+  await page.goto(`/#startup_secret=${STARTUP_SECRET}`);
+  await page.locator('input[autocomplete="username"]').fill(USERNAME);
+  await page.locator('input[type="password"]').fill(PASSWORD);
+  await page.getByRole('button', { name: 'Sign in' }).click();
+  await expect(page.getByRole('heading', { name: 'Home', level: 1 })).toBeVisible();
+  await page.getByRole('link', { name: 'Activity', exact: true }).click();
+  await page.getByRole('link', { name: 'Import' }).click();
+  await page.locator('#import-file').setInputFiles({
+    name: 'izvod.csv', mimeType: 'text/csv',
+    buffer: Buffer.from('Datum;Opis;Isplata;Uplata;Stanje\n15.01.2026;MAXI BEOGRAD;2.350,40;;97.649,60\n', 'utf8'),
+  });
+  await page.getByRole('button', { name: 'Parse file' }).click();
+
+  const importButton = page.getByRole('button', { name: 'Import 1 selected row' });
+  await expect(importButton).toBeDisabled();
+  await expect(page.getByLabel('Amount for row 1')).toBeDisabled();
+  await page.getByLabel('Currency of this file').selectOption('RSD');
+  await page.getByRole('button', { name: 'Use RSD' }).click();
+  await expect(importButton).toBeEnabled();
+  await expect(page.getByLabel('Currency for row 1')).toHaveValue('RSD');
 });

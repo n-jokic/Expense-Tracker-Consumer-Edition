@@ -17,7 +17,16 @@ type ImportRowState = {
   include: boolean;
 };
 
+/** For example "90,000 RSD and 12.50 EUR". */
+function totalsText(totals: ImportParseResponse['incoming_totals']): string {
+  return totals.map(({ currency, amount }) => `${amount.toLocaleString('en-US', {
+    minimumFractionDigits: Number.isInteger(amount) ? 0 : 2, maximumFractionDigits: 2,
+  })} ${currency}`).join(' and ');
+}
+
 const CONFLICT_HINT = 'The operation may have already succeeded — check the Activity list before retrying.';
+
+const PDF_AMOUNT_LIMIT = 1_000_000;
 
 function errorMessage(reason: unknown, fallback: string): string {
   const message = reason instanceof Error ? reason.message : fallback;
@@ -37,6 +46,7 @@ export function ImportPage({ client, live, csrfToken }: {
   const [preview, setPreview] = useState<ImportParseResponse | null>(null);
   const [rows, setRows] = useState<ImportRowState[]>([]);
   const [summary, setSummary] = useState<ImportApplyResponse | null>(null);
+  const [confirmedCurrency, setConfirmedCurrency] = useState('');
   const [error, setError] = useState<string | null>(null);
   const [parsing, setParsing] = useState(false);
   const [applying, setApplying] = useState(false);
@@ -59,7 +69,14 @@ export function ImportPage({ client, live, csrfToken }: {
 
   const includedRows = rows.filter((row) => row.include);
   const incomplete = includedRows.some((row) => row.date < '1900' || !Number(row.amount));
+  // The file does not name its currency: the user has to confirm it first.
+  const unknownCurrency = preview?.currency_source === 'unknown';
   const currencies = Object.keys(bootstrap.rates).sort();
+  const latestRateRows = rows.filter((row) => row.row.latest_rate).length;
+  const aboveAmountLimit = preview?.counts.above_amount_limit ?? 0;
+  const exceedsPdfAmountLimit = (row: ImportRowState) =>
+    preview?.format === 'pdf' && Number(row.amount) > PDF_AMOUNT_LIMIT;
+  const hasOversizedEdit = includedRows.some(exceedsPdfAmountLimit);
 
   function categoryOptions(current: string): string[] {
     const categories = bootstrap?.taxonomy.categories ?? [];
@@ -71,15 +88,16 @@ export function ImportPage({ client, live, csrfToken }: {
     return !current || subcategories.includes(current) ? subcategories : [...subcategories, current];
   }
 
-  async function parseStatement(event: FormEvent) {
+  async function parseStatement(event: FormEvent, currency = statementCurrency) {
     event.preventDefault();
     if (!file) return;
     setParsing(true);
     setError(null);
     setSummary(null);
     try {
-      const result = await client.parseImport(file, statementCurrency || undefined, invertSign, csrfToken ?? undefined);
+      const result = await client.parseImport(file, currency || undefined, invertSign, csrfToken ?? undefined);
       setPreview(result);
+      setConfirmedCurrency(result.statement_currency);
       setRows(result.rows.map((row) => ({
         row,
         date: row.date,
@@ -117,7 +135,7 @@ export function ImportPage({ client, live, csrfToken }: {
 
   async function applyStatement(event: FormEvent) {
     event.preventDefault();
-    if (!csrfToken || includedRows.length === 0) return;
+    if (!csrfToken || includedRows.length === 0 || hasOversizedEdit || unknownCurrency) return;
     setApplying(true);
     setError(null);
     const scope = 'import-apply';
@@ -132,6 +150,9 @@ export function ImportPage({ client, live, csrfToken }: {
           subcategory: subcategory || null,
         })),
         statement_currency: preview?.statement_currency || statementCurrency || null,
+        // Without these the server cannot tell a second equal purchase from the tracked one.
+        skipped_duplicates: rows.filter((row) => row.row.duplicate && !row.include)
+          .map(({ row: { date, description, amount, currency } }) => ({ date, description, amount, currency })),
       }, csrfToken, operationKeys.key(scope)));
       setSummary(result);
     } catch (reason) {
@@ -173,7 +194,7 @@ export function ImportPage({ client, live, csrfToken }: {
           <li>Wise: website → Statement → CSV</li>
           <li>Any other bank: a CSV with the columns Date, Description and Amount, or a PDF statement</li>
         </ul>
-        <p className="muted">Only expenses are imported, credits are skipped. If your bank writes expenses as positive amounts next to negative credits, select Invert amounts. Amounts are converted to EUR with your rates when you import.</p>
+        <p className="muted">Only expenses are imported, credits are skipped. If your bank writes expenses as positive amounts next to negative credits, select Invert amounts. Amounts are converted to EUR with the exchange rate of their day when you import.</p>
       </details>
       {error && <ErrorState message={error} />}
       {summary && (
@@ -193,9 +214,43 @@ export function ImportPage({ client, live, csrfToken }: {
           <p className="muted">
             {preview.counts.importable} importable · {preview.counts.duplicate} duplicate · {preview.counts.invalid} invalid
           </p>
+          {preview.counts.incoming > 0 && (
+            <p>{preview.counts.incoming === 1 ? '1 incoming payment' : `${preview.counts.incoming} incoming payments`}{unknownCurrency ? '' : ` (${totalsText(preview.incoming_totals)})`} {preview.counts.incoming === 1 ? 'is' : 'are'} not imported.</p>
+          )}
+          {latestRateRows > 0 && (
+            <p className="muted">{latestRateRows === 1 ? '1 row has' : `${latestRateRows} rows have`} no exchange rate for the day of the expense. The latest rate is used.</p>
+          )}
+          {preview.counts.unreadable > 0 && (
+            <ErrorState message={`${preview.counts.unreadable === 1
+              ? '1 row of the file is not in this list, because its'
+              : `${preview.counts.unreadable} rows of the file are not in this list, because their`
+            } date or amount could not be read. Check the file and add missing expenses by hand.`} />
+          )}
+          {aboveAmountLimit > 0 && (
+            <ErrorState message={(
+              aboveAmountLimit === 1 ? '1 row was' : `${aboveAmountLimit} rows were`
+            ) + ' left out because the amount limit is 1,000,000 in the statement currency.'} />
+          )}
           {preview.unknown_currencies.length > 0 && (
             <ErrorState message={`Unknown currency: ${preview.unknown_currencies.join(', ')}. Those rows have no euro value yet — check them before importing.`} />
           )}
+          {rows.length === 0 ? (
+            <EmptyState message={preview.counts.incoming > 0
+              ? 'This file has no expenses to import. If these payments are expenses, change Invert amounts and parse the file again.'
+              : 'This file has no expenses to import.'} />
+          ) : (<>
+          {unknownCurrency && (
+            <form className="inline-form" aria-label="Confirm currency" onSubmit={(event) => parseStatement(event, confirmedCurrency)}>
+              <p role="status">The file does not say clearly which currency it uses. Confirm the currency before you import.</p>
+              <label htmlFor="import-confirm-currency">Currency of this file</label>
+              <select id="import-confirm-currency" value={confirmedCurrency} disabled={parsing}
+                      onChange={(event) => setConfirmedCurrency(event.target.value)}>
+                {currencies.map((currency) => <option key={currency} value={currency}>{currency}</option>)}
+              </select>
+              <button type="submit" disabled={parsing}>{parsing ? 'Parsing…' : `Use ${confirmedCurrency}`}</button>
+            </form>
+          )}
+          <fieldset className="import-rows" disabled={unknownCurrency}>
           <div className="table-scroll">
             <table aria-label="Import preview" className="import-table">
               <thead>
@@ -258,15 +313,19 @@ export function ImportPage({ client, live, csrfToken }: {
                     </td>
                     <td>
                       <input type="number" step="0.01" aria-label={`Amount for row ${index + 1}`} value={row.amount}
+                             max={preview.format === 'pdf' ? PDF_AMOUNT_LIMIT : undefined}
                              onChange={(event) => setRow(index, { amount: event.target.value })} />
                       <select aria-label={`Currency for row ${index + 1}`} value={row.currency}
                               onChange={(event) => setRow(index, { currency: event.target.value })}>
                         {(currencies.includes(row.currency) ? currencies : [row.currency, ...currencies]).map((currency) => <option key={currency} value={currency}>{currency}</option>)}
                       </select>
                     </td>
-                    <td>{edited ? 'on import' : row.row.amount_eur === null ? '—' : `€${row.row.amount_eur.toFixed(2)}`}</td>
+                    <td>{edited ? 'on import' : unknownCurrency || row.row.amount_eur === null ? '—' : `€${row.row.amount_eur.toFixed(2)}`}</td>
                     <td>
-                      {edited && <span className="muted">Checked again on import</span>}
+                      {exceedsPdfAmountLimit(row)
+                        ? <span>Amount exceeds the 1,000,000 limit.</span>
+                        : edited && <span className="muted">Checked again on import</span>}
+                      {!edited && row.row.latest_rate && <span className="muted">Latest exchange rate</span>}
                       {!edited && row.row.duplicate && <span className="duplicate-badge">Duplicate</span>}
                       {!edited && row.row.issues.length > 0 && (
                         <ul className="import-issues">
@@ -280,12 +339,14 @@ export function ImportPage({ client, live, csrfToken }: {
               </tbody>
             </table>
           </div>
+          </fieldset>
           <form className="inline-form" aria-label="Apply import" onSubmit={applyStatement}>
-            <button type="submit" disabled={!csrfToken || applying || includedRows.length === 0 || incomplete}>
+            <button type="submit" disabled={!csrfToken || applying || includedRows.length === 0 || incomplete || hasOversizedEdit || unknownCurrency}>
               {applying ? 'Importing…' : `Import ${includedRows.length} selected row${includedRows.length === 1 ? '' : 's'}`}
             </button>
             {incomplete && <p className="muted">Every selected row needs a date (1900 or later) and an amount.</p>}
           </form>
+          </>)}
         </section>
       )}
     </main>

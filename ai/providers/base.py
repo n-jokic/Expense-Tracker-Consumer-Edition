@@ -56,12 +56,16 @@ class GenerationRequest:
     # turns). Providers may map this to their native structured-output mode;
     # it is never set for prose composition requests.
     wants_json: bool = False
+    # The exact form of that JSON as a llama.cpp grammar, for the local model.
+    json_grammar: str | None = None
 
 
 @dataclass
 class GenerationResult:
     text: str | None
     diagnostic: str = ""
+    too_long: bool = False  # the prompt does not fit into max_context
+    load_failed: bool = False  # the local model could not be loaded
 
 
 @runtime_checkable

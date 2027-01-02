@@ -10,6 +10,17 @@
 
 Legend: `verified` (runtime evidence) · `partial` (gaps listed) · `unverified` · `missing`
 
+## Phone conflict retry (2027-01-02)
+
+The sync conflict service owns the choice, data revision and replay response in
+one transaction. A phone retries a choice with the same key for the conflict
+revision it saw. Earlier clients can omit the key and continue using the
+existing last-sync fallback when they also omit the revision.
+
+Windows verification on the slice based on 76962ebe passed 83 focused Python
+checks covering phone and desktop conflict resolution and golden fixtures.
+Mobile typecheck and all 230 core and parity tests passed.
+
 ## UI redesign verification (2026-12-29, integrated with restore/main at eb8c4c1)
 
 The desktop shell, Home, Activity, Plan, Wealth, Insights and Settings share
@@ -33,6 +44,14 @@ outside this visual check. No sync or persistence changes.
 Desktop and emulator captures are in [docs/ui-redesign](docs/ui-redesign).
 The integration preserves the upstream period labels, Settings focus behavior,
 mobile currency handling and navigation from Insights to Activity.
+
+## Sync cursor authorization (2027-01-02)
+
+The sync service repairs future cursors after device authentication and reads
+the corrected last and issued cursors before accepting edits or paging a
+snapshot. Windows verification passed 175 API, sync, protocol and golden
+checks, including invalid tokens on cold and warm starts and legacy sync
+after a clock correction.
 
 ## Current state (2026-12-29, commit b31247f)
 
@@ -196,12 +215,12 @@ or G2 are from the reviews of September and October 2026.
 |---|---|---|
 | Dashboard (KPIs, attention, recent, charts) | Home route `/` | KPIs/attention/recent + charts (5B); periods, household view, one-tap logging and saved charts @NJO-14 |
 | Log expense | Activity route `/activity` | near-full (5A, NJO-44: coverage table below) |
-| Bank import view | Import route `/import` (5A e2e-proven); date, amount and currency can be edited in the review, and the format help is shown @NJO-14 | ✅ |
+| Bank import view | Import route `/import` (5A e2e-proven); date, amount and currency can be edited in the review, and the format help is shown @NJO-14. PDF review reports rows omitted by the original-currency amount limit @NJO-150 | ✅ |
 | Budgets | Plan route `/plan` (5C mutations) | all actions @NJO-46 (coverage table below) |
 | Savings | Plan route savings section (5D complete incl. verified rework) + terms & interest (5E complete: open/settle/archive/restore + monthly interest post; PlanPage term section; terms e2e) | goal, entry and term edits, trash, projections and charts @NJO-14 (coverage table below) |
 | Recurring/loans/big purchases | Plan route | all actions @NJO-13 (coverage tables below) |
 | Travel | `/travel` | all actions @NJO-45 (coverage table below) |
-| Portfolio+terms / Insights+forecast / Household / Settings+AI | respective routes | Portfolio+terms = wealth @G1 (Option A), portfolio actions @NJO-14 (coverage table below); Insights @G6, all forecast actions @NJO-47 and the rest of the insights page @NJO-52 (coverage tables below); Household = full mutations @G2 (share prefs owner-only household-level, join-switch pinned; CAS waived decision 9); Settings = currency/rates/display-name @G3 (secrets-safe allowlist; If-Match since NJO-10, see #54), the AI assistant settings (Wave 8-B @4149759) and the other tabs of the legacy page @NJO-14 (coverage tables below); ML versions (Wave 8-A @cda111f): activate or discard any version from the history @NJO-14 |
+| Portfolio+terms / Insights+forecast / Household / Settings+AI | respective routes | Portfolio+terms = wealth @G1 (Option A), portfolio actions @NJO-14 (coverage table below), a holding without an exchange rate counts at cost and is marked @NJO-143; Insights @G6, all forecast actions @NJO-47 and the rest of the insights page @NJO-52 (coverage tables below); Household = full mutations @G2 (share prefs owner-only household-level, join-switch pinned; CAS waived decision 9); Settings = currency/rates/display-name @G3 (secrets-safe allowlist; If-Match since NJO-10, see #54), names the built-in rates in use @NJO-143, the AI assistant settings (Wave 8-B @4149759) and the other tabs of the legacy page @NJO-14 (coverage tables below); ML versions (Wave 8-A @cda111f): activate or discard any version from the history @NJO-14 |
 | ask, audit_log, rewards, log_income | ask @NJO-11 (`/ask`: read-only answers, budget proposals with idempotent, revision-checked apply; charts, saving a chart to Home, chat history and changes that the model offers and the user confirms @NJO-14, see below); audit_log @G4 (GET /audit-log + AuditLogPage); rewards @G5 (GET /rewards + RewardsPage; writes @NJO-14); log_income @NJO-12 (`/income`: log, edit, delete, undo, fixed salary, raises, income cards, auto-allocation rules; idempotent and revision-checked; totals compared with the legacy page in `tests/test_desktop_income.py`; xlsx export and type filter @NJO-14; phone sync of income rows checked through the sync API, not on a physical phone) | audit_log ✅; rewards ✅ (Optionals #55); ask ✅; log_income ✅, a physical phone is not proven |
 | Dashboards (new 2.0 capability) | `/dashboards` full CRUD | never a deletion basis |
 
@@ -217,7 +236,7 @@ proven: a real API key and a real local model.
 | Model file and GPU layers, or address, model and key | yes. The key is write-only |
 | Test summary, with a notice of what is sent | yes |
 | See the model versions with their metrics | yes |
-| Activate, deactivate, discard a version | yes, revision-checked @NJO-9. An activated version keeps serving after new expenses @NJO-62 |
+| Activate, deactivate, discard a version | yes, revision-checked @NJO-9. An activated version keeps serving after new expenses @NJO-62. A version is tested on the newest 20 % of the expenses; when it is untested or never reaches 95 % correct, the keywords choose and the page says so @NJO-141. New versions are trained by the daily jobs, no longer by a bank import preview or a suggestion @NJO-142. A discarded version does not come back until the expenses change @NJO-162. When an active version from before NJO-62 cannot answer any more, the page says so and what the user can do @NJO-167. The page suggests only a version that can answer @NJO-170, and Home uses the same rule (`ml_commands.categorizer_state`) @NJO-173 |
 
 ### Household, bank import and audit log pages
 
@@ -226,7 +245,7 @@ Checked against the code on 2026-12-28 (NJO-16).
 | Legacy action | Desktop | Evidence |
 |---|---|---|
 | Household: create, join, leave, remove a member, new invite code, sharing settings | yes (G2) | `tests/test_desktop_household.py`, `HouseholdPage.test.tsx`. No browser run |
-| Import: CSV and PDF, statement currency, inverted signs, review, skip duplicates | yes (5A, NJO-14) | `tests/test_desktop_activity_import.py`, `ImportPage.test.tsx`, `desktop_ui/e2e/import.e2e.ts` (CSV) |
+| Import: CSV and PDF, statement currency, inverted signs, review, skip duplicates | yes (5A, NJO-14); the review says how many CSV rows could not be read (NJO-146) and how many incoming payments are left out (NJO-139). PDF previews use debit and credit headers, including Isplata and Uplata, to leave out incoming payments even when there are no expenses (NJO-153). Zero placeholders can precede a nonzero debit or credit (NJO-155). Borderless PDF tables preserve space-grouped amounts and signs (NJO-151). The currency comes from the file; when the file does not name it clearly, nothing is imported before the user confirms one (NJO-194) | `tests/test_pdf_import.py`, `tests/test_desktop_activity_import.py`, `ImportPage.test.tsx`, `desktop_ui/e2e/import.e2e.ts` (CSV) |
 | Audit log: list, only changes by the agent | yes (G4), and a filter by action | `tests/test_desktop_audit_log.py`, `AuditLogPage.test.tsx`. No browser run |
 
 ### NJO-13: action coverage of the recurring, loan and big purchase pages
@@ -326,7 +345,7 @@ provider, not with a real key.
 | AI summary of the month | yes, after a click on a button, with a notice of what the provider gets (legacy: sent each time the page opens) |
 | Anomaly scan with severity and reasons | yes. The multiple of the category median is part of the reasons |
 | Subscription watch, add one to the recurring bills | yes |
-| Month-over-month by category | yes. Insights and Ask show one percentage, rounded once to one decimal, and none when the earlier total is not above zero (NJO-84, `tests/test_ask_without_ai.py`) |
+| Month-over-month by category | yes. Insights and Ask show one percentage, rounded once to one decimal, and none when the earlier total is not above zero (NJO-84, `tests/test_ask_without_ai.py`). The AI summary gets the percentage by the same rule (NJO-116, `tests/test_service_smoke.py`), and so does MCP `get_insights` (NJO-131, `tests/test_mcp.py`) |
 
 ### NJO-47: action coverage of the forecast page
 
@@ -437,7 +456,7 @@ run `desktop_ui/e2e/home.e2e.ts`.
 |---|---|
 | Month, quarter, year or custom period | yes, for all numbers and charts |
 | Household view | yes. Totals, categories and the largest expenses; personal numbers stay hidden |
-| Income, expenses with the change, saved, after goal funding, savings rate, fixed costs, debt, net worth | yes. Net worth also counts locked term deposits, as on the Wealth page; the legacy dashboard leaves them out |
+| Income, expenses with the change, saved, after goal funding, savings rate, fixed costs, debt, net worth | yes. Net worth also counts locked term deposits and unallocated cash (NJO-136), as on the Wealth page; the legacy dashboard leaves them out |
 | Budget alerts and progress | yes, over or close to the budget, and the budget chart |
 | Upcoming bills, allocation, plan of this month, fun money | yes |
 | One-tap logging, change the amount once, edit the buttons | yes. Changed: the legacy page allows one entry a day with the same text and amount. Here a second tap logs a second entry, and a lost reply never logs twice |
@@ -460,8 +479,20 @@ screens were checked in a browser with invented data. Nikita installed the
 Android build on 2026-12-28 and reported that it works.
 Since NJO-85 the expense form on the phone shows the day it will save: the local
 day in the current month, and a day that the user must choose in another month.
-Income and savings moves still get the UTC day. Checked in a browser simulation
-with a real PC sync API, not on a phone (NJO-18).
+Since NJO-114 the forms for income and savings moves have the same date field.
+Checked in a browser simulation with a real PC sync API, not on a phone (NJO-18).
+Since NJO-126 the edit sheet on the phone also shows and changes the day of an
+expense, an income entry and a savings move. Only a changed day is sent. The day of a
+move between a goal and its term deposit is fixed, as on the PC. A new month of an
+expense that pays a recurring bill also moves the payment of that bill, as on the PC,
+and the sheet says so. The income and savings lists in Activity are sorted by day.
+Checked in a browser simulation with a real PC sync API, not on a phone (NJO-18).
+Since NJO-130 the phone knows which savings and income entries the PC app wrote itself
+(interest, term deposits, planned purchases, investment sales). Their day and amount are
+read-only on the phone, and they cannot be deleted there; such an income entry is
+completely read-only, as on the PC. The sync API refuses these changes too: it records a
+conflict in which only the version of the PC can be kept. Checked in a browser
+simulation with a real PC sync API, not on a phone (NJO-18).
 Since NJO-86 the phone finds expenses in its own ledger, offline: a search in the
 note and category, a category filter, and one month or all months. A tap on an
 expense on Home or Activity opens the edit sheet over that screen. There is no
@@ -497,10 +528,79 @@ its encrypted database, so they stay after a restart or a lock, also offline. A
 choice on the phone also starts a sync, so the phone shows the chosen
 version at once. Checked in a browser simulation with a real PC sync API, not on a
 phone (NJO-18).
+Since NJO-123 the PC sends its version of an entry again with every new conflict, so
+"Keep PC" leaves the phone and the PC the same, also for an edit that waited while the
+phone got the change of the PC (more than 500 waiting edits, or an edit made during a
+sync). Checked with the phone's sync code and the real sync API, not on a phone (NJO-18).
+Since NJO-156 an entry that was deleted on the PC also leaves a phone that had a waiting
+edit with the same values, and an edit of a deleted entry with other values is a
+conflict. Checked in the same way.
+Since NJO-159 the conflict card on the phone shows the entry as the PC has it now, and
+"Keep mine" is refused if the PC changed the entry after the card. An installed phone app
+from before that is protected too, by the time of its last sync. Checked with the phone's
+sync code and the real sync API, not on a phone (NJO-18).
+Since NJO-157 an edit that the phone made after a new pairing, but before the first sync, no
+longer replaces a PC change without a conflict. It happened with one edit, not only with
+more than 500. Checked in the same way.
+Since NJO-158 an edit that the PC refuses, for example of the amount of a monthly interest
+entry, gives a second phone no conflict any more. Checked in the same way.
+Since NJO-160 "Keep mine" with an amount that came without a currency keeps the currency
+of the entry, and the EUR value is the one of the same edit without a conflict. Checked
+with the real sync API for expenses, income, savings, savings accounts, loans, holdings and trips.
+Since NJO-168 an edit that the user makes during a sync no longer replaces a PC change without
+a conflict, if the answer of the sync before was lost. It needs the new phone app and the new
+PC app. Checked with the phone's sync code and the real sync API, not on a phone (NJO-18).
+Since NJO-171 the PC knows which sync times it gave to a phone. So an edit of a phone that
+moves between two PCs with a copy of the same data does not replace a PC change without a
+conflict, and the phone gets every row again. The installed phone app gets this with the PC
+update. Since NJO-177 this also holds if the clock of the old PC ran ahead, and since NJO-186
+if the clock of this PC is set back while the app runs. Checked with the real sync API, not on
+a phone (NJO-18).
+Since NJO-165 a sync change of only the currency also gives the entry a new EUR value, for
+every synced kind with an amount. The phone app never sends such a change.
+Since NJO-174 "Keep mine" on an income entry or a loan no longer brings back an old budget,
+hourly rate or early repayment fee that the phone did not send. Checked with the real sync API.
+Since NJO-175 an automatic price refresh no longer refuses "Keep mine" of a holding, and since
+NJO-176 "Keep mine" says that nothing was saved if the PC no longer has the entry. Both work
+with an installed phone app. Checked with the real sync API, not on a phone (NJO-18).
+Since NJO-118 the conflict card on the phone lists only the fields that the phone sent
+and that are different on the PC, with readable names. Before, it listed up to 20
+database columns, and the two buttons came after them. An amount is shown with its
+currency. The text says if the entry was deleted on the phone or on the PC, and names an
+entry that is no longer on the phone. Checked with conflicts of the real sync code and by
+rendering the screen to text, not in a browser and not on a phone (NJO-18).
+Since NJO-144 the local AI model answers the JSON steps of Ask at temperature 0 and with a
+grammar of the tools. It can only write a tool call in the right form or say that it is
+ready to answer; only an answer that reaches the length limit is cut off. Its context
+size is a setting (4096 tokens by default, before always 2048). A step that does not fit
+leaves out the chat history, then answers from the results it has, then says that the
+question is too long. Checked with llama.cpp 0.3.34 and small models with random weights
+and real tokenizers, which shows the form but not if the right tool is chosen: no trained
+model could be downloaded there. `python -m qa.eval_local_model model.gguf` measures that.
 Since NJO-110 the edit sheet on the phone has the visible labels and the amount
 rules of the entry form. A wrong amount is not saved, and the sheet stays open and
 says why. An amount that the user did not change keeps its exact stored value.
 Checked in a browser simulation with a real PC sync API, not on a phone (NJO-18).
+Since NJO-112 an edit or a deletion on the phone and its queued change for the PC are
+stored together or not at all. If the save fails, the sheet stays open and says why.
+Checked in a browser simulation with a real PC sync API, not on a phone (NJO-18).
+Since NJO-115 the edit sheet on the phone follows an entry that gets another id in a
+sync. If a sync removed the entry because it was deleted on the PC, Save and Delete say
+so, and the typed text stays until the user closes the sheet. Checked in a browser
+simulation with a real PC sync API, not on a phone (NJO-18).
+Since NJO-120 a sync also updates the open edit sheet on the phone. A field that the
+user did not change shows the new value of the PC. If the PC changed a field that the
+user is changing too, the first Save shows the value of the PC, and only a second Save
+replaces it. Checked in a browser simulation with a real PC sync API, not on a phone
+(NJO-18).
+Since NJO-117 the paired phone also syncs by itself after an app start and after an
+unlock. Before, it did so only when the user came back to an app without the biometric
+lock. Checked in a browser simulation with a real PC sync API, not on a phone (NJO-18).
+Since NJO-132 such a sync that cannot reach the PC is not shown as a problem: the phone
+says "PC not reachable" in a neutral colour. The warning after more than a day without a
+sync stays, and so does an earlier real problem, for example a refused token. A failed
+"Sync now" still shows the full error. Checked in a browser simulation with a real PC
+sync API, not on a phone (NJO-18).
 Since NJO-94 Plan on the phone shows the category budgets of every month that has
 one, read-only and offline, with the budgets of subcategories. It has different
 texts for no pairing, no data yet, a PC app that sends no budgets and an empty
@@ -531,6 +631,48 @@ rules of the PC, checked against states recorded from the PC code
 (`protocol/golden/recurring.json`, `mobile/core/test/recurringBills.test.ts`). A bill
 that was removed on the PC is left out. Logging and changing a bill stay on the PC.
 Checked in a browser simulation with a real PC sync API, not on a phone (NJO-18).
+Since NJO-181 the phone also stores the notes of a bill, so a bill with the average of
+another payment shows "Monthly average, nothing to log", as on the PC. After the app
+update the next sync brings the notes, because every sync has all bills. The sync
+contract did not change. Not checked on a phone (NJO-18).
+Since NJO-108 Plan on the phone shows the trips of the PC, read-only and offline: the
+envelope, what is spent and left, the dates and the pace, with the participants and the
+packing checklist in the details. All travel spending of the year is a separate panel.
+Which expenses belong to a trip follows the PC, checked against answers recorded from the
+Travel page (`protocol/golden/travel.json`, `mobile/core/test/trips.test.ts`). A trip that
+was deleted on the PC leaves the phone, and its expenses stay without the link. Planning a
+trip, the weather and the savings gap stay on the PC. Checked in a browser simulation with
+a real PC sync API, not on a phone (NJO-18).
+Since NJO-104 Insights on the phone opens "Ask the PC", which sends a question to the
+existing `POST /api/v2/ask` of the paired PC and shows the last answer with its source,
+period and currency (always EUR). It is read-only: no part of the app calls
+`/api/v2/ask/apply`, and a budget request only names the place on the PC. The PC answers
+without an AI model, so other questions are left to Ask on the PC. Offline, no answer in
+30 seconds and an ended pairing have their own texts. The answer is never stored. Checked
+in `mobile/core/test/askText.test.ts` and in a browser simulation with a real PC sync
+API, not on a phone (NJO-18).
+Since NJO-127 every question that the PC answers without an AI model gets a sentence, also
+budget runway, savings progress, unusual expenses and price changes, which gave raw JSON
+(`tests/test_ask_without_ai.py`). The budget runway counts the same budget and spending as
+the Home page: the overall budget, or the category budgets with only their own spending.
+Since NJO-128 a price change of a regular payment is found from the first payment with the
+new price, in Ask and in the subscription list on Insights, with its date and in the
+currency of the payments. A bill that varies counts only when it changes by more than
+5 times its usual step (`forecasting._price_changes`, `tests/test_forecasting.py`).
+Since NJO-166 the subscription list shows the price now, and "Add" makes a recurring bill
+of it in the currency of the payments. Without a change it is the median of the last 15.
+Since NJO-169 the list names the active recurring bills of the same merchant. With another
+price, the user can update that bill or add another one; with the same price, neither.
+Since NJO-172 a weekly, quarterly or yearly payment gives a recurring bill of its average per
+month (52, 4 or 1 payments a year / 12), because a bill counts every month. The page shows
+that amount before the user adds the bill. A bill with the full price of such a payment is
+not changed by the app; the list offers to update it. An average that the user logs from the
+bill is not a payment of the subscription (`forecasting._own_payments`).
+Since NJO-178 the notes of such a bill have the sentence "Average of 120.00 EUR each year."
+By this sentence (`domain/periods.AVERAGE_NOTE`) Plan shows the bill as "Monthly average,
+nothing to log", and Home and the bill emails leave it out of what is still to pay. It still
+counts in the monthly total. Without the sentence it is a normal bill. The phone uses the
+same sentence since NJO-181.
 
 ### NJO-14: action coverage of the savings page
 
@@ -576,13 +718,13 @@ If-Match.
 
 | Legacy action (`app_pages/portfolio.py`) | Desktop |
 |---|---|
-| Record a buy with the total paid | yes |
-| Sell units, oldest first, with withheld tax | yes. Two equal sales on one day both count; legacy ignores the second. Both apps ask before a sale at a price more than 10 % away from the last quote (NJO-43). As in legacy, the average exchange rate of the buys converts the proceeds |
+| Record a buy with the total paid | yes. Since NJO-183 with the exchange rate of its day |
+| Sell units, oldest first, with withheld tax | yes. Two equal sales on one day both count; legacy ignores the second. Both apps ask before a sale at a price more than 10 % away from the last quote (NJO-43). Since NJO-183 the exchange rate of the sale day converts the proceeds; before, the average rate of the buys did |
 | Remove a holding | yes, after a confirmation |
 | Import a generic or IBKR file: preview, template, all or nothing | yes. The template download in the packaged app is not checked yet |
 | Refresh prices | yes, on request and once a day at sign-in. A refresh on request saves the quotes together and names the symbols without a quote. Tests use fake quotes; the live price services were not reached |
 | Totals, gain in EUR and %, open lots, trade list | yes |
-| Charts: allocation, value over time | yes. A symbol that is removed and bought again starts a new history |
+| Charts: allocation, value over time | yes. A symbol that is removed and bought again starts a new history. A day without a price uses the last known price and the quantity of that day. A sold holding stays in the history until its sale day, a removed one does not. A holding without any price counts at its cost in the totals, and the page names it (NJO-134) |
 | Values in the display currency | yes, see "NJO-59: display currency" |
 
 ### NJO-59: display currency
@@ -626,7 +768,7 @@ If-Match (428 without it, 409 when stale).
 | Restore a trashed expense | yes, newest deletion first |
 | Scan a receipt | yes (5A) |
 | Download expenses.xlsx | yes, the `expenses` file of the Settings export. It also holds the trashed rows, marked in `is_deleted` |
-| Paste an order email and book or discard each item | yes, with a currency per item; legacy books every amount as EUR |
+| Paste an order email and book or discard each item | yes, with the currency of the email; without a clear one the user has to choose it (NJO-194). Legacy books every amount as EUR |
 | Fetch unseen emails from the inbox | yes. An email is marked as read only after each of its items is booked or discarded, or if it has none; legacy marks it at once and can lose it |
 
 In a window of 992 px or less (the default is 960), the main fields are one row
@@ -637,6 +779,20 @@ Keyboard focus (NJO-89, `desktop_ui/e2e/activity-focus.e2e.ts`): the "Add
 expense" link of the menu goes to Description; other navigation, Back and a
 refresh do not move the focus. Edit goes to the first field. Save and Cancel go
 back to the row, or to the next row or the history title if the row is gone.
+Delete goes to the Edit button of the next row, or to the history title (NJO-122).
+The "Add expense" button goes to Description after a save. After a failure the
+focus stays on the button. A focus that the user moved during a save stays there.
+
+Paging (NJO-101): when the last row of the last page goes away, the list shows the
+page before it and stays there when the list grows again. The history and the trash
+have separate pages.
+
+Undo of a list change (NJO-113, `desktop_ui/e2e/activity-compact.e2e.ts`): the bar
+and its error stay at the top of the window while the list scrolls. The bar is
+narrow and leaves the checkbox and the buttons of the rows free.
+The error of a failed edit, delete, restore or "Move to trash" is in the same place
+and names the change, for example "Delete failed: …" (NJO-129). An older Undo next to
+it then reads "Undo previous change". The next change, Undo or Cancel removes the error.
 
 ### NJO-90: dates and budgets behind the desktop totals
 

@@ -126,20 +126,18 @@ Returns the raw line (preserving case).
 ```python
 KEYWORD_MAP: dict[str, tuple[str,str]] = {
   "lidl": ("Groceries","Groceries"),
-  # ... about 100 entries ...
+  # ... about 150 entries ...
   "interest": ("Loans & Debt","Interest"),
 }
 def categorize_expense(description: str) -> tuple[str,str]:
-  desc_lower = description.lower()
-  for keyword, (cat,subcat) in KEYWORD_MAP.items():  # insertion order
-    if keyword in desc_lower:   # lowercase substring containment
-      return cat, subcat
+  # NFC, lowercase; insertion order; the first keyword with no letter
+  # directly before or after it wins
   return "Other","Miscellaneous"
 ```
 
-* **Key** is a lowercase substring (single or multi-word like `"burger king"`, `"bolt food"`, `"world class"`, `"amazon prime"`), matched via `in` — not word-boundary.
+* **Key** is a lowercase word or several words (`"burger king"`, `"bolt food"`, `"world class"`, `"amazon prime"`), matched as whole words: a letter directly before or after it means no match, digits and symbols are allowed (`LIDL0183`, `NETFLIX.COM`). Plural forms, other endings and one-word names (`"taxes"`, `"kredita"`, `"glovoapp"`) need their own entry.
+* **Phone twin**: `mobile/core/src/bankImport.ts` holds the same map and rule. After a change, edit both and run `tools/bankimport_fixtures.py`.
 * **Order matters**: first matching keyword wins (dict insertion order). Shadowing example: `"bolt"` before `"bolt food"` would shadow — current map puts `"bolt food"` first in its block, so Food Delivery wins over Taxi/Uber when the description is `bolt food`. Be careful when adding.
-* **Snippet**: `"bp "` has a trailing space to avoid matching words containing "bp".
 * **Coverage** (categories): Groceries, Dining Out (Restaurants & Takeaway / Food Delivery / Coffee & Snacks), Transport (Taxi/Uber, Fuel, Public Transit, Parking), Housing & Utilities (Rent, Electricity, Gas, Water, Internet, Phone), Health (Gym, Pharmacy, Doctor, Dental), Entertainment (Streaming, Cinema, Concerts, Hobbies), Shopping (Clothing, Haircut), Subscriptions & Software, Fees & Taxes, Loans & Debt.
 * **Default fallback**: `("Other","Miscellaneous")` — not a separate "Groceries default"; every unknown merchant maps to Other. The forecasting fallback chain's final fallback is therefore Other, verified in `categorize_expense`.
 * Pure function — safe to call from any thread, no I/O.
@@ -161,7 +159,7 @@ def categorize_expense(description: str) -> tuple[str,str]:
 | Min rows (global) | `len(expenses_df) >= 10` **and** `category.nunique() >= 2` **and** `len(df) >= 10` after dropping NA descriptions/categories |
 | Min rows (sub) | `len(df) >= 8`, `subcategory.nunique() >= 2`, and ≥ 8 non-empty subcategories after filtering |
 | Version | `CATEGORIZER_MODEL_VERSION = 4` — bump when training pipeline changes to invalidate all cached models |
-| Thresholds | `CATEGORY_CONFIDENCE = 0.5`, `SUBCATEGORY_CONFIDENCE = 0.4`; the active version can raise the category threshold with its `auto_threshold` metric |
+| Thresholds | `CATEGORY_CONFIDENCE = 0.5`, `SUBCATEGORY_CONFIDENCE = 0.4`; the active version can raise the category threshold with its `auto_threshold` metric (see 7.4) |
 
 `_CategorizerModel.train(df)`:
 * Ensures `subcategory` column exists (`assign(subcategory="")` if missing).
@@ -191,13 +189,14 @@ def _dataset_fingerprint(expenses_df) -> str:
 
 @st.cache_resource(max_entries=8)
 def get_categorizer(user_id=None, model_version=CATEGORIZER_MODEL_VERSION, fingerprint="") -> _CategorizerModel:
-  return _CategorizerModel()  # trained on demand by _active_categorizer
+  return _CategorizerModel()  # trained by _active_categorizer or train_candidate
 ```
 
 * Fingerprint is over **(description, category, subcategory)** triples, lowercased+stripped, sorted, MD5-hashed, prefixed with row count. Any addition, deletion, or correction (category **or** subcategory) changes the hash.
 * `@st.cache_resource` keys on **all three args** (`user_id`, `model_version`, `fingerprint`): different users never share training data; bumping `CATEGORIZER_MODEL_VERSION` discards all cached models.
-* Train-on-demand: `_active_categorizer` gets the cached model for the current expenses, and if `model.clf is None or model.trained_fingerprint != fp`, calls `model.train` and stamps `model.trained_fingerprint = fp`.
-* **A new model does not serve suggestions by itself.** For a signed-in user, `_active_categorizer` registers each newly trained model as a candidate version in `ml_models` (`ml/registry.py`), together with the rows it was trained on. Suggestions come only from the version that the user activated in Settings. When the expenses changed since the activation, that version is trained again from its stored rows. Without an active version, the keyword map decides.
+* A cached model is ready when `model.trained_fingerprint == fp`. The stamp is set after the training, and a lock lets requests wait for one training of the active version instead of using a half-trained model.
+* **A new model does not serve suggestions by itself.** `train_candidate` registers it as a candidate version in `ml_models` (`ml/registry.py`), together with the rows it was trained on. It runs in the daily jobs (`services/daily_jobs.py`), a minute after the app starts and then every hour when the expenses changed, never in a request (NJO-142). Suggestions only read: they come from the version that the user activated in Settings, trained once per app start from its stored rows. Without an active version, the keyword map decides.
+* **Test of a version (`_categorizer_metrics`, NJO-141).** The labelled rows are sorted by date; a model is trained on the older 80 % and tested on the newest 20 %. `test_rows` is the size of the test, 0 when there was none (under 12 labelled rows, one category in the older rows, or an error). `auto_threshold` is stored only when some confidence reached 95 % correct. A version with `test_rows` and without `auto_threshold` can be activated, but the keyword map decides (`categorizer_doubt`) and Settings gives the reason. A version from before NJO-141 has no `test_rows` and keeps its stored threshold: its training rows have no dates, so it cannot be tested again.
 * `clear_categorizers()` → `get_categorizer.clear()` (drops all 8 entries). Called on logout and on account deletion.
 
 ### 7.5 Fallback chain — `suggest_category_and_subcategory`
@@ -206,7 +205,7 @@ def get_categorizer(user_id=None, model_version=CATEGORIZER_MODEL_VERSION, finge
 kw_cat, kw_sub = categorize_expense(text)
 
 model, threshold = _active_categorizer(expenses_df, user_id)
-if model is None or model.clf is None:   # no active version, or not trained
+if model is None or model.clf is None:   # no active version, no passed test, or not trained
   return kw_cat, kw_sub, 0.0, 0.0
 
 cat, cat_conf = model.predict(text)
@@ -271,6 +270,7 @@ Bank import carries its own telemetry per row (`_suggest_source/conf/cat/sub...`
 | `tests/test_ocr_extraction.py`, `tests/test_ocr_extractors_v2.py`, `tests/test_ocr_documents.py` | field extractors, confidence and line items |
 | `tests/test_ml_registry_feedback.py`, `tests/test_desktop_ml.py` | versions per user, explicit activation, suggestions of the active version after new expenses |
 | `tests/test_desktop_activity_receipts.py` | desktop receipt routes |
+| `tests/test_categorizer_background.py` | a preview or suggestion neither trains a candidate nor writes, the training job, overlapping runs, app closed or account deleted during the training |
 | `tests/test_categorizer_cache.py` | fingerprint changes on category edit / subcategory edit / row delete, edited labels retrain immediately (no stale cache), cache keyed by `(user_id, version, fingerprint)` with isolation, `clear_categorizers` drops all models |
 
 ## 11. When Changing Categorization or OCR

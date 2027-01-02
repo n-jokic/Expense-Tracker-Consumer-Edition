@@ -121,6 +121,25 @@
   font-size: 0.875rem;
 }
 
+/* Stays on screen when the changed row is far down in the list. It is narrow, so
+   that the checkbox and the buttons of the row behind it stay free. */
+.activity-page .list-feedback {
+  position: sticky;
+  top: 0.5rem;
+  z-index: 1;
+  display: grid;
+  gap: 0.4rem;
+  width: fit-content;
+  max-width: calc(100% - 13rem);
+  margin-inline: auto;
+}
+
+.activity-page .list-feedback .state-card { margin: 0; padding: 0.55rem 0.75rem; }
+
+/* The keyboard focus does not stop behind it. */
+.list-feedback + .history-panel :is(input, select, button, summary) { scroll-margin-top: 4rem; }
+.list-feedback:has([role="alert"]) + .history-panel :is(input, select, button, summary) { scroll-margin-top: 9rem; }
+
 .activity-page .undo-bar {
   padding: 0.55rem 0.75rem;
   border: 1px solid color-mix(in srgb, var(--good) 22%, var(--border));

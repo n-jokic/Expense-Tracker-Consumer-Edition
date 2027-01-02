@@ -8,7 +8,8 @@ from datetime import date
 import pandas as pd
 
 from domain.money import MAX_AMOUNT
-from domain.periods import due_date_for, unlogged_templates
+from domain.periods import AVERAGE_NOTE, due_date_for, unlogged_templates
+from services.day_rates import latest_rate_note, rates_of_day
 from services.idempotency import canonical_request_hash
 from services.plan_commands import (PlanCommandError, PlanOutcome,
                                     check_category, check_revision,
@@ -85,6 +86,8 @@ def list_recurring(user_id: int, today: date | None = None) -> dict:
                 state = "upcoming"
             elif row.id not in unlogged:
                 state = "logged"
+            elif AVERAGE_NOTE.search(row.notes or ""):      # NJO-178
+                state = "average"
             else:
                 state = "overdue" if due and due < today else "due"
             items.append({
@@ -137,8 +140,10 @@ def save_template(user_id: int, fields: dict, *, template_id: str | None = None,
             for other in _templates(session, user_id):
                 if (other.description == values["description"]
                         and other.category == values["category"]
-                        and round(other.amount_eur or 0.0, 2)
-                        == round(values["amount_eur"], 2) and other.active):
+                        and ((other.amount, other.currency)
+                             == (values["amount"], values["currency"])
+                             or round(other.amount_eur or 0.0, 2)
+                             == round(values["amount_eur"], 2)) and other.active):
                     return False, (other.id,), "This template already exists."
             row = db_module.Recurring(user_id=int(user_id), **values)
             session.add(row)
@@ -197,13 +202,17 @@ def log_template(user_id: int, template_id: str, *, amount: float,
             "subcategory": row.subcategory or "",
             "description": row.description, "amount": amount,
             "currency": row.currency,
-            "amount_eur": converted_eur(amount, row.currency, rates, MAX_AMOUNT),
+            "amount_eur": converted_eur(
+                amount, row.currency, {**rates, **rates_of_day(entry_date)},
+                MAX_AMOUNT),
             "recurring": True, "rec_template_id": row.id,
             "notes": row.notes or ""}
         saved = db_module._add_expense_in_session(session, int(user_id), expense)
         db_module.log_audit(session, int(user_id), "CREATE", "expenses",
                             saved.id, expense)
-        return True, (saved.id,), f"{row.description} logged."
+        note = latest_rate_note(row.currency, entry_date)
+        return True, (saved.id,), " ".join(
+            filter(None, (f"{row.description} logged.", note)))
 
     return run_plan_command(
         user_id, "plan.recurring_log",

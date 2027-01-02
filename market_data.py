@@ -113,7 +113,7 @@ def refresh_prices_if_due(user_id: int) -> tuple[int, bool]:
         return 0, False
 
     from db import get_settings as _db_get_settings
-    from utils import get_rates
+    from utils import find_rate, get_rates
     settings = _db_get_settings(user_id) or {}
     rates = get_rates(settings)
     updated = 0
@@ -130,8 +130,9 @@ def refresh_prices_if_due(user_id: int) -> tuple[int, bool]:
         # if the user later edits the quantity or the rates change.
         cur = str(h.get("currency") or "EUR").upper()
         qty = float(h.get("quantity") or 0.0)
-        rate = float(rates.get(cur, 1.0) or 1.0)
-        add_holding_price(str(h["id"]), price, quantity=qty, rate=rate)
+        rate = find_rate(cur, rates)
+        if rate is not None:
+            add_holding_price(str(h["id"]), price, quantity=qty, rate=rate)
         updated += 1
     return updated, updated > 0
 

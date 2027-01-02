@@ -39,7 +39,7 @@ const settingsData: SettingsView = {
   travel_budget: 300, travel_categories: null, salary_day: 27,
   bill_reminder_days: 3, agent_confirm_threshold_eur: 50,
   rates: { EUR: 1, USD: 1.08, RSD: 117 },
-  rates_updated_at: null, revision: 'rev-1',
+  rates_updated_at: null, default_rates: ['USD', 'RSD'], revision: 'rev-1',
 };
 
 // Pinned GET /ml/models shape (Wave 8-A, legacy tab_ml as data): one group
@@ -85,7 +85,7 @@ function mutationResult(message: string) {
 // — the stored key only ever appears as the api_key_set boolean.
 const aiData: AiSettingsView = {
   ai_provider: 'none', ai_api_kind: null, ai_api_base: null, ai_api_model: null,
-  ai_local_model: null, ai_local_gpu_layers: -1,
+  ai_local_model: null, ai_local_gpu_layers: -1, ai_local_context: 4096,
   api_key_set: false, ai_local_runtime_ready: null, ai_local_runtime_diagnostic: null,
   revision: 'ai-rev-1',
 };
@@ -168,6 +168,19 @@ describe('SettingsPage', () => {
     expect(screen.getByLabelText('1 EUR = ? USD')).toHaveValue(1.08);
     expect(screen.getByLabelText('1 EUR = ? RSD')).toHaveValue(117);
     expect(screen.getByRole('button', { name: 'Save settings' })).toBeDisabled();
+  });
+
+  it.each([
+    [null, ['USD', 'RSD'], 'Rates never fetched from the live API — using built-in defaults.'],
+    [null, ['USD'], 'Rates never fetched from the live API. Built-in default rates are in use for USD.'],
+    ['2026-09-05T12:00:00', ['RSD'],
+      'Rates last updated from the live API: 2026-09-05T12:00:00. Built-in default rates are in use for RSD.'],
+    ['2026-09-05T12:00:00', [], 'Rates last updated from the live API: 2026-09-05T12:00:00'],
+  ])('says how old the rates are (%s) and which are built in (%s)', async (updated, defaults, text) => {
+    render(<SettingsPage client={baseClient({
+      settings: vi.fn().mockResolvedValue({ ...settingsData, rates_updated_at: updated, default_rates: defaults }),
+    })} live />);
+    expect(await screen.findByText(text)).toBeInTheDocument();
   });
 
   it('saves ONLY the changed fields through the pinned PATCH body', async () => {
@@ -269,6 +282,21 @@ describe('SettingsPage', () => {
       .toBeInTheDocument();
   });
 
+  it('shows how a version was tested', async () => {
+    const [group] = mlData.models;
+    const candidate = (metrics: Record<string, number>) => baseClient({
+      mlModels: vi.fn().mockResolvedValue({
+        ...mlData, models: [{ ...group, candidate: { ...group.candidate!, metrics } }],
+      }),
+    });
+    const { unmount } = render(<SettingsPage client={candidate({ accuracy: 0.5, test_rows: 1 })} live />);
+    expect(await screen.findByText('accuracy 50% · tested on your newest expense · not good enough yet · trained on 43 rows'))
+      .toBeInTheDocument();
+    unmount();
+    render(<SettingsPage client={candidate({ test_rows: 0 })} live />);
+    expect(await screen.findByText('not tested · trained on 43 rows')).toBeInTheDocument();
+  });
+
   it('offers only the legacy actions per state and pins their call shapes', async () => {
     const activateMlModel = vi.fn().mockResolvedValue(
       mutationResult('expense_categorizer v2 activated.'));
@@ -338,7 +366,7 @@ describe('SettingsPage', () => {
       .toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Deactivate' })).not.toBeInTheDocument();
     expect(screen.queryByRole('button', { name: 'Activate' })).not.toBeInTheDocument();
-    expect(screen.getByText(/No trained model yet/)).toBeInTheDocument();
+    expect(screen.getByText(/No trained model/)).toBeInTheDocument();
   });
 
   it('surfaces the exact discard guard message when the server rejects', async () => {
@@ -416,11 +444,11 @@ describe('SettingsPage', () => {
     expect(screen.getByText('API key: set')).toBeInTheDocument();
   });
 
-  it('shows the saved runtime diagnostic and GPU layers for the local provider', async () => {
+  it('shows the saved runtime diagnostic, GPU layers and context size for the local provider', async () => {
     const client = baseClient({
       aiSettings: vi.fn().mockResolvedValue({
         ...aiData, ai_provider: 'local', ai_local_model: 'Z:\\nope.gguf',
-        ai_local_gpu_layers: 27,
+        ai_local_gpu_layers: 27, ai_local_context: 8192,
         ai_local_runtime_ready: false,
         ai_local_runtime_diagnostic: 'GGUF model file does not exist: Z:\\nope.gguf',
       }),
@@ -430,6 +458,7 @@ describe('SettingsPage', () => {
                      { target: { value: 'local' } });
     expect(screen.getByLabelText('GGUF model file path')).toHaveValue('Z:\\nope.gguf');
     expect(screen.getByLabelText('GPU layers (-1 = all to GPU, 0 = CPU)')).toHaveValue(27);
+    expect(screen.getByLabelText('Context size (tokens)')).toHaveValue('8192');
     expect(screen.getByText(
       'Runtime missing — GGUF model file does not exist: Z:\\nope.gguf')).toBeInTheDocument();
     // the key line belongs to the api branch only
@@ -503,7 +532,7 @@ describe('SettingsPage', () => {
       .toBeInTheDocument();
   });
 
-  it('pins the local-provider save call shape (path + GPU layers only)', async () => {
+  it('pins the local-provider save call shape (path, GPU layers and context size only)', async () => {
     const updateAiSettings = vi.fn().mockResolvedValue(mutationResult('AI settings saved.'));
     const client = baseClient({ updateAiSettings });
     render(<SettingsPage client={client} live />);
@@ -513,10 +542,12 @@ describe('SettingsPage', () => {
                      { target: { value: 'C:\\models\\gemma.gguf' } });
     fireEvent.change(screen.getByLabelText('GPU layers (-1 = all to GPU, 0 = CPU)'),
                      { target: { value: '0' } });
+    expect(screen.getByLabelText('Context size (tokens)')).toHaveValue('4096');
+    fireEvent.change(screen.getByLabelText('Context size (tokens)'), { target: { value: '16384' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save AI settings' }));
     await waitFor(() => expect(updateAiSettings).toHaveBeenCalledExactlyOnceWith({
       ai_provider: 'local', ai_local_model: 'C:\\models\\gemma.gguf',
-      ai_local_gpu_layers: 0,
+      ai_local_gpu_layers: 0, ai_local_context: 16384,
     }, 'csrf-token', 'ai-rev-1', expect.any(String)));
     // the api branch fields never travel for the local provider
     const sent = updateAiSettings.mock.calls[0][0] as Record<string, unknown>;

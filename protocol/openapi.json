@@ -558,7 +558,7 @@
     },
     "/api/v2/bootstrap": {
       "get": {
-        "description": "One-shot pull for a freshly paired phone (Sync v4).\n\nReturns everything a client needs before its first delta sync: an\nexplicit non-secret settings subset, the CANONICAL rates\nJSON (same engine as desktop money math), the effective per-user\ntaxonomy (honoring renames/deletes), and the current data revision so\nthe client can detect divergence. Read-only; requires a valid token.",
+        "description": "One-shot pull for a freshly paired phone (Sync v4).\n\nReturns everything a client needs before its first delta sync: an\nexplicit non-secret settings subset, the CANONICAL rates\nJSON (same engine as desktop money math), the effective per-user\ntaxonomy (honoring renames/deletes), the category budgets (read-only on\nthe phone: their integer ids cannot sync), and the current data revision so\nthe client can detect divergence. Read-only; requires a valid token.",
         "operationId": "bootstrap_api_v2_bootstrap_get",
         "parameters": [
           {
@@ -623,7 +623,7 @@
     },
     "/api/v2/conflicts": {
       "get": {
-        "description": "Unresolved sync conflicts for this device's user (newest first),\ncapped at 100. Additive Sync v4 surface: until now only the desktop\nSettings UI could see these.",
+        "description": "Unresolved sync conflicts for this device's user (newest first),\ncapped at 100. Additive Sync v4 surface: until now only the desktop\nSettings UI could see these. ``server_value`` of an open conflict is the\nrecord as it is now, and ``revision`` identifies both versions.",
         "operationId": "list_conflicts_api_v2_conflicts_get",
         "parameters": [
           {
@@ -698,7 +698,7 @@
     },
     "/api/v2/conflicts/{conflict_id}/resolve": {
       "post": {
-        "description": "Resolve one conflict. choice=\"device\" writes the device value into\nthe server record first; choice=\"server\" keeps the PC version. Both\nmark the conflict resolved. Cross-user ids resolve to 404.",
+        "description": "Resolve one conflict. choice=\"device\" writes the device value into\nthe server record first; choice=\"server\" keeps the PC version. Both\nmark the conflict resolved. Cross-user ids resolve to 404.\n\nIf-Match is the ``revision`` of the conflict that the user saw. If the\nrecord changed since then, choice=\"device\" is a 409 and writes nothing.\nIf the device value cannot be written, for example because the record is\ngone, it is a 422 and the conflict stays open.\nOlder phones send no revision: their last sync decides.\nIdempotency-Key makes a retry return the first successful result.",
         "operationId": "resolve_conflict_api_v2_conflicts__conflict_id__resolve_post",
         "parameters": [
           {
@@ -710,6 +710,38 @@
               "minimum": 0,
               "title": "Conflict Id",
               "type": "integer"
+            }
+          },
+          {
+            "in": "header",
+            "name": "If-Match",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "If-Match"
+            }
+          },
+          {
+            "in": "header",
+            "name": "Idempotency-Key",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Idempotency-Key"
             }
           },
           {
@@ -747,6 +779,16 @@
               }
             },
             "description": "Successful Response"
+          },
+          "400": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            },
+            "description": "Bad Request"
           },
           "401": {
             "content": {

@@ -1,8 +1,8 @@
 """
-Tests for the automatic taxonomy migration (db._migrate_taxonomy /
-_migrate_settings_taxonomy): old (category, subcategory) pairs rewrite to the
-new taxonomy exactly once, re-runs are no-ops, and user_settings fun/travel
-pools are remapped.
+Tests for the repair of old category names (db._repair_old_category_names):
+old (category, subcategory) pairs rewrite to the new taxonomy, and user_settings
+fun/travel pools are remapped. tests/test_schema_number.py checks that it runs
+only once for each file.
 """
 
 from datetime import date
@@ -10,7 +10,7 @@ from datetime import date
 import pytest
 
 from db import (
-    init_db, create_user, delete_user_account, username_exists,
+    get_engine, init_db, create_user, delete_user_account, username_exists,
     get_user_by_username, add_expense, get_expenses, add_recurring,
     get_recurring, add_big_purchase, get_big_purchases,
     save_settings, get_settings,
@@ -30,6 +30,12 @@ def user():
                       "Taxonomy Tester")
     yield uid
     delete_user_account(uid)
+
+
+def _start_with_an_old_file():
+    with get_engine().begin() as conn:
+        conn.exec_driver_sql("PRAGMA user_version = 0")
+    init_db(force_migrate=True)
 
 
 # (old_cat, old_sub, expected_cat, expected_sub)
@@ -68,7 +74,7 @@ def test_migration_maps_pairs_exactly(user):
     for i, (oc, os_, _ec, _es) in enumerate(CASES):
         _add_old_expense(user, f"old-{i}", oc, os_)
 
-    init_db(force_migrate=True)  # run the taxonomy migration
+    _start_with_an_old_file()
 
     df = get_expenses(user)
     by_desc = {r["description"]: (r["category"], r["subcategory"])
@@ -79,13 +85,13 @@ def test_migration_maps_pairs_exactly(user):
 
 def test_migration_is_idempotent(user):
     _add_old_expense(user, "grocery-run", "Food & Dining", "Groceries")
-    init_db(force_migrate=True)
+    _start_with_an_old_file()
     df1 = get_expenses(user)
     assert len(df1) == 1
     assert df1.iloc[0]["category"] == "Groceries"
     assert df1.iloc[0]["subcategory"] == "Groceries"
 
-    init_db(force_migrate=True)  # second run must be a no-op
+    _start_with_an_old_file()  # the new names stay
     df2 = get_expenses(user)
     assert len(df2) == 1
     assert df2.iloc[0]["category"] == "Groceries"
@@ -103,7 +109,7 @@ def test_migration_rewrites_settings_fun_travel_categories(user):
             "Transport › Fuel",
         ],
     })
-    init_db(force_migrate=True)
+    _start_with_an_old_file()
     s = get_settings(user)
     assert s["fun_categories"] == ["Entertainment", "Dining Out", "Housing"]
     assert s["travel_categories"] == ["Travel", "Transport › Fuel"]
@@ -121,7 +127,7 @@ def test_migration_rewrites_recurring_and_big_purchases(user):
         "status": "wishlist", "notes": "",
     })
 
-    init_db(force_migrate=True)
+    _start_with_an_old_file()
 
     rec = get_recurring(user)
     assert rec.iloc[0]["category"] == "Dining Out"

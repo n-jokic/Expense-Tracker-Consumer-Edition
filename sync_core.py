@@ -11,7 +11,7 @@ v2 security model:
 - `since` is the device's server-recorded last_sync_at (issued by the
   server) — the client cannot pass null/future timestamps to bypass conflict
   detection. A client can only name an EARLIER cursor: the one it had stored
-  when the user made the edit (`base`).
+  when the user made the edit (`base`), or say that it had none.
 - Compare-and-update runs in ONE database session (no TOCTOU window).
 - Record existence checks are scoped to the user (no cross-account oracle).
 - Business invariants (>0, <=MAX_AMOUNT / MAX_SAVINGS_TARGET, enum checks)
@@ -24,11 +24,19 @@ v2 security model:
 Conflict rule (simple and reviewable): if a record was edited on the server
 AFTER the version the device edited (`base`, else its last sync) AND the device wants to write different values,
 the change is NOT applied — it is recorded in sync_conflicts for manual
-resolution in Settings → Sync. Re-sending a change whose conflict is still
+resolution in Settings → Sync. If the device had no cursor, that version is unknown,
+and every edit of the record after its creation counts. Re-sending a change whose conflict is still
 unresolved returns the same conflict, also after the device cursor advanced.
 
-Loans and holdings: deletion wins. An edit of a deleted row is a conflict,
-and deleting a deleted row succeeds without changing it.
+Deletion wins. An edit of a deleted row is a conflict, also if the device edited
+after the deletion: it can still show the row. If the row has the same values, the
+device gets the deleted row again instead. For loans and holdings each edit of a
+deleted row is a conflict, and deleting it again succeeds without changing it.
+Dashboards keep an edit of a deleted row.
+
+Savings and income entries that another money flow wrote (for example interest
+or a term deposit): a change that the PC pages refuse is always a conflict, and
+only the version of the PC can be kept (check_managed_entry).
 """
 
 import json
@@ -46,6 +54,8 @@ from db import (
     Budget, Recurring, Trip, Dashboard, User,
     SyncConflict, SyncExtraFields, add_sync_conflict, log_audit, get_settings, _utcnow,
     TAXONOMY_RESERVED_CATEGORY, known_taxonomy,
+    bump_data_revision, device_cursor_state, forget_future_cursors,
+    new_sync_cursor, touch_device_sync,
 )
 from utils import (
     CATEGORIES, remap_category_subcategory,
@@ -58,6 +68,8 @@ from domain.dashboard_definition import (
     validate_dashboard_definition,
 )
 from domain.dashboard_identity import canonical_dashboard_id, dashboard_id_matches
+from services.day_rates import rates_of_day, uses_latest_rate
+from services.portfolio_commands import scale_holding_lots
 
 SYNC_MODELS = {"expenses": Expense, "income": Income, "savings": Savings,
                "savings_accounts": SavingsAccount,
@@ -358,6 +370,17 @@ _DERIVED_PAIRS = {
 }
 
 
+def with_currency(table: str, device: dict, server: dict) -> dict:
+    """The device's side of a conflict. An amount that it sent without a currency is in
+    the currency that the server row had at that time (``server``; empty means EUR), also
+    if the row gets another one while the conflict is open."""
+    currency = "envelope_currency" if table == "trips" else "currency"
+    if (currency not in device and currency in server
+            and any(device.get(base) is not None for base, _eur in _DERIVED_PAIRS.get(table, ()))):
+        return {**device, currency: server[currency] or "EUR"}
+    return device
+
+
 def _reject_isolated_derived_eur(table: str, clean: dict) -> None:
     """Reject CREATE payloads carrying derived *_eur values without their
     base amount/currency (QA-01). The server computes *_eur itself; an
@@ -377,40 +400,48 @@ def _recompute_derived_eur(table: str, clean: dict, rates: dict, existing=None) 
     falls back to existing record's values for isolated *_eur updates.
     """
     try:
+        currency = "envelope_currency" if table == "trips" else "currency"
+        old = getattr(existing, currency, None) or "EUR"
+        new = clean.get(currency) or "EUR"
+        new_currency = existing is not None and currency in clean and new != old
         if existing is None:
             _reject_isolated_derived_eur(table, clean)
-        elif table in ("income", "loans") and clean.get("currency"):
-            # Amounts that share the row's currency but were not sent must keep
-            # their value when the currency changes, not just their number.
-            old, new = existing.currency or "EUR", clean["currency"]
-            shared = ("budgeted", "rate")
+        elif table in ("income", "loans") and new_currency:
+            # Amounts that share the row's currency but were not sent with another one
+            # must keep their value, not just their number. A new currency without any
+            # amount corrects the currency: then all of them keep their number.
+            shared = ("budgeted", "actual", "rate")
             if table == "loans":
                 fee_type = clean.get("early_repayment_surcharge_type",
                                      existing.early_repayment_surcharge_type)
-                shared = () if fee_type == "percent" else ("early_repayment_surcharge_value",)
+                shared = ("principal",) if fee_type == "percent" else (
+                    "principal", "early_repayment_surcharge_value")
+            some_sent = bool(clean.keys() & set(shared))
             for k in shared:
-                if old != new and k not in clean and getattr(existing, k):
+                if some_sent and k not in clean and getattr(existing, k):
                     clean[k] = round(to_display(
                         to_eur(getattr(existing, k), old, rates), new, rates), 4)
         if table == "expenses":
-            # amount -> amount_eur
+            # amount -> amount_eur, with the rate of the expense's own day
+            if not {"amount", "currency", "date", "amount_eur"} & clean.keys():
+                return
             amt = clean.get("amount")
-            if amt is None and existing is not None and "amount_eur" in clean:
-                amt = getattr(existing, "amount", None)
-            cur = clean.get("currency")
-            if cur is None and existing is not None:
-                cur = getattr(existing, "currency", "EUR")
-            elif cur is None:
-                cur = "EUR"
-            # Recompute whenever base or derived or currency is being written
-            if ("amount" in clean or "currency" in clean or "amount_eur" in clean) and amt is not None:
-                clean["amount_eur"] = to_eur(float(amt), cur, rates)
-                # A repeated change must not give the same amount a new value
-                # when the rate changed meanwhile, or conflict with itself.
-                if (existing is not None and "amount" in clean and existing.amount_eur
-                        and float(amt) == existing.amount
-                        and cur == (existing.currency or "EUR")):
-                    clean["amount_eur"] = existing.amount_eur
+            if amt is None and existing is not None:
+                amt = existing.amount
+            if amt is None:
+                return
+            cur = clean.get("currency") or getattr(existing, "currency", None) or "EUR"
+            day = clean.get("date") or getattr(existing, "date", None)
+            # A repeated change must not give the same expense a new value
+            # when the rate changed meanwhile, or conflict with itself.
+            if (existing is not None and existing.amount_eur
+                    and float(amt) == existing.amount
+                    and cur == (existing.currency or "EUR")
+                    and (day == existing.date or cur == "EUR")):
+                clean["amount_eur"] = existing.amount_eur
+                return
+            clean["amount_eur"] = to_eur(
+                float(amt), cur, {**rates, **rates_of_day(day)})
         elif table == "income":
             cur = clean.get("currency")
             if cur is None and existing is not None:
@@ -419,7 +450,7 @@ def _recompute_derived_eur(table: str, clean: dict, rates: dict, existing=None) 
                 cur = "EUR"
             for base, eur in (("budgeted", "budgeted_eur"), ("actual", "actual_eur")):
                 bval = clean.get(base)
-                if bval is None and existing is not None and eur in clean:
+                if bval is None and existing is not None and (eur in clean or new_currency):
                     bval = getattr(existing, base, None)
                 if (base in clean or "currency" in clean or eur in clean) and bval is not None:
                     clean[eur] = to_eur(float(bval), cur, rates)
@@ -432,7 +463,7 @@ def _recompute_derived_eur(table: str, clean: dict, rates: dict, existing=None) 
             elif cur is None:
                 cur = "EUR"
             dep = clean.get("deposited")
-            if dep is None and existing is not None and "deposited_eur" in clean:
+            if dep is None and existing is not None and ("deposited_eur" in clean or new_currency):
                 dep = getattr(existing, "deposited", None)
             if ("deposited" in clean or "currency" in clean or "deposited_eur" in clean) and dep is not None:
                 clean["deposited_eur"] = to_eur(float(dep), cur, rates)
@@ -445,7 +476,7 @@ def _recompute_derived_eur(table: str, clean: dict, rates: dict, existing=None) 
             elif cur is None:
                 cur = "EUR"
             amt = clean.get("amount")
-            if amt is None and existing is not None and "amount_eur" in clean:
+            if amt is None and existing is not None and ("amount_eur" in clean or new_currency):
                 amt = getattr(existing, "amount", None)
             if ("amount" in clean or "currency" in clean or "amount_eur" in clean) and amt is not None:
                 clean["amount_eur"] = to_eur(float(amt), cur, rates)
@@ -456,7 +487,7 @@ def _recompute_derived_eur(table: str, clean: dict, rates: dict, existing=None) 
             elif cur is None:
                 cur = "EUR"
             p = clean.get("principal")
-            if p is None and existing is not None and "principal_eur" in clean:
+            if p is None and existing is not None and ("principal_eur" in clean or new_currency):
                 p = getattr(existing, "principal", None)
             if ("principal" in clean or "currency" in clean or "principal_eur" in clean) and p is not None:
                 clean["principal_eur"] = to_eur(float(p), cur, rates)
@@ -467,10 +498,13 @@ def _recompute_derived_eur(table: str, clean: dict, rates: dict, existing=None) 
             elif cur is None:
                 cur = "EUR"
             ct = clean.get("cost_total")
-            if ct is None and existing is not None and "cost_eur" in clean:
+            if ct is None and existing is not None and ("cost_eur" in clean or new_currency):
                 ct = getattr(existing, "cost_total", None)
             if ("cost_total" in clean or "currency" in clean or "cost_eur" in clean) and ct is not None:
-                clean["cost_eur"] = to_eur(float(ct), cur, rates)
+                # The same cost again keeps its value from the days of the buys.
+                same = (existing is not None and existing.cost_eur
+                        and float(ct) == existing.cost_total and cur == old)
+                clean["cost_eur"] = existing.cost_eur if same else to_eur(float(ct), cur, rates)
         elif table == "recurring":
             # Mirrors the income/expenses treatment: the template's amount
             # converts through the user's rate table, never client trust.
@@ -480,7 +514,7 @@ def _recompute_derived_eur(table: str, clean: dict, rates: dict, existing=None) 
             elif cur is None:
                 cur = "EUR"
             amt = clean.get("amount")
-            if amt is None and existing is not None and "amount_eur" in clean:
+            if amt is None and existing is not None and ("amount_eur" in clean or new_currency):
                 amt = getattr(existing, "amount", None)
             if ("amount" in clean or "currency" in clean or "amount_eur" in clean) and amt is not None:
                 clean["amount_eur"] = to_eur(float(amt), cur, rates)
@@ -491,13 +525,12 @@ def _recompute_derived_eur(table: str, clean: dict, rates: dict, existing=None) 
             # nullable, so a base-less envelope write (legacy row with a NULL
             # base) hits the same 'amt is not None' guard as every other pair
             # and keeps the client value only when nothing can be recomputed.
-            cur = clean.get("envelope_currency")
-            if cur is None and existing is not None:
-                cur = getattr(existing, "envelope_currency", None)
-            if cur is None:
-                cur = "EUR"
+            # A sent null is stored: no amount, and EUR like an empty currency.
+            cur = clean.get("envelope_currency",
+                            getattr(existing, "envelope_currency", None)) or "EUR"
             amt = clean.get("envelope_amount")
-            if amt is None and existing is not None and "envelope_eur" in clean:
+            if ("envelope_amount" not in clean and existing is not None
+                    and ("envelope_eur" in clean or new_currency)):
                 amt = getattr(existing, "envelope_amount", None)
             if ("envelope_amount" in clean or "envelope_currency" in clean
                     or "envelope_eur" in clean) and amt is not None:
@@ -554,7 +587,9 @@ def validate_fields(table: str, fields: dict, rates: dict | None = None,
                     errors.append(f"{k} too long")
                     continue
                 # Currency enum validation
-                if k == "currency":
+                if k == "envelope_currency" and not s.strip():
+                    clean[k] = ""  # means EUR, as for the readers
+                elif k in ("currency", "envelope_currency"):
                     cur = s.strip().upper()
                     if cur not in SUPPORTED_CURRENCIES:
                         errors.append(f"unknown currency {cur}")
@@ -985,8 +1020,41 @@ def _dashboard_owned_by_other_user(user_id, record_id):
                 and int(dashboard.household_id) == int(household_id))
 
 
-def _apply_update(user_id, table, record_id, clean, since, extra=None):
-    """Read-compare-write in ONE session/transaction (atomic). Returns
+class ManagedEntryError(ValueError):
+    """A change of an entry that another money flow on the PC owns."""
+
+
+def check_managed_entry(session, table: str, obj, clean: dict) -> None:
+    """Keep the rules of the desktop pages: the money, the day and the deletion
+    of a savings entry, and everything of an income entry, belong to the flow
+    that wrote it. Raise for such a change. Equal values are removed from
+    ``clean``, so that a new exchange rate does not change the EUR value."""
+    if table == "savings":
+        from services.commands import _system_leg_owner
+        owner = _system_leg_owner(session, obj.user_id, obj)
+        owned = {"date", "deposited", "deposited_eur", "currency", "interest_rate"}
+        if owner == "term deposit":
+            owned.add("notes")  # it identifies the term deposit
+    elif table == "income":
+        from services.income_commands import _owned_by_other_flow
+        owner = "interest or investment" if _owned_by_other_flow(obj) else None
+        owned = set(FIELD_SCHEMAS["income"]) - {"is_deleted", "deleted_at"}
+    else:
+        return
+    if owner is None:
+        return
+    deleted = not obj.is_deleted and (clean.get("is_deleted") or clean.get("deleted_at"))
+    sent = {k: clean.pop(k) for k in owned & clean.keys()}
+    if deleted or fields_differ(_serialize(obj), {
+            k: v for k, v in sent.items() if not k.endswith("_eur")}):
+        raise ManagedEntryError(
+            f"This entry belongs to the {owner} flow of the PC app, so it "
+            "cannot be changed or deleted here. Keep the version of the PC.")
+
+
+def _apply_update(user_id, table, record_id, clean, since, extra=None, had_cursor=True):
+    """Read-compare-write in ONE session/transaction (atomic). Without
+    had_cursor, the version that the device edited is unknown. Returns
     None when the record does not exist for this user, {"updated": True}
     on success, or {"conflict": ..., "server": ...} when a conflict is
     detected and the change is NOT applied."""
@@ -1010,6 +1078,7 @@ def _apply_update(user_id, table, record_id, clean, since, extra=None):
         if obj is None:
             return None
         # Server-side EUR recompute using user's rates and existing values
+        sent_names = list(clean)
         try:
             rates = _get_user_rates(user_id)
             # Ensure clean is not mutated unexpectedly for caller; work on copy then assign back
@@ -1020,9 +1089,12 @@ def _apply_update(user_id, table, record_id, clean, since, extra=None):
         server_record = {**_extra_fields(s, table, [obj.id]).get(obj.id, {}),
                          **_serialize(obj)}
 
-        def conflict(**result):
-            return {"conflict": json_safe({**clean, **extra}),
-                    "server": json_safe(server_record), **result}
+        def conflict():
+            # Without what was calculated here from this version of the row, for example
+            # its budget in a new currency: "Keep mine" calculates it from the newest one.
+            sent = {**{k: clean[k] for k in sent_names if k in clean}, **extra}
+            return {"conflict": json_safe(sent),
+                    "server": json_safe(server_record)}
 
         # A device retries a change when the response was lost. Its cursor has
         # already advanced, so the timestamp check below would let it through.
@@ -1039,7 +1111,9 @@ def _apply_update(user_id, table, record_id, clean, since, extra=None):
         sent = base_fields(json_safe({**clean, **extra}))
         known = [base_fields(c.device_value) for c in open_conflicts]
         if any(k and k.items() <= sent.items() for k in known):
-            return conflict(recorded=sent in known)
+            result = conflict()  # a PC from before NJO-174 recorded the calculated fields too
+            result["recorded"] = sent in known or base_fields(result["conflict"]) in known
+            return result
         if table in ("loans", "holdings") and obj.deleted_at is not None:
             if clean.get("deleted_at") is not None:
                 store_extra_fields(s, table, obj, extra)
@@ -1060,6 +1134,17 @@ def _apply_update(user_id, table, record_id, clean, since, extra=None):
                 and clean.get("deleted_at") is None
                 and "deleted_at" in clean):
             return conflict()
+        # Dashboards are always sent in full, and a deleted one can take an edit.
+        deleted = table != "dashboards" and bool(
+            getattr(obj, "is_deleted", False) or getattr(obj, "deleted_at", None))
+        if (deleted and not clean.get("is_deleted") and clean.get("deleted_at") is None
+                and fields_differ(server_record, {**clean, **extra})):
+            return conflict()
+        refused = conflict()  # before the check removes fields from clean
+        try:
+            check_managed_entry(s, table, obj, clean)
+        except ManagedEntryError:
+            return refused  # the device gets the row again, like every conflict
         if table == "dashboards":
             try:
                 _normalize_dashboard_fields(s, user_id, clean, existing=obj)
@@ -1068,12 +1153,24 @@ def _apply_update(user_id, table, record_id, clean, since, extra=None):
             if obj.deleted_at is not None or clean.get("deleted_at") is not None:
                 clean["is_default"] = False
         server_updated = _norm_dt(getattr(obj, "updated_at", None))
-        changed_on_server = (since is not None and server_updated is not None
-                             and server_updated > since)
+        # The device has the row, so it saw it at its creation or later. A new row
+        # gets both times one after the other.
+        created = _norm_dt(getattr(obj, "created_at", None)) or datetime.min
+        after_creation = created + timedelta(seconds=1)
+        if not had_cursor and since != server_updated:  # equal: the edit of this phone (base)
+            since = min(since or after_creation, after_creation)
+            # The entry was created on another PC whose clock is ahead (NJO-171).
+            if server_updated is not None and server_updated < created - timedelta(seconds=1):
+                since = datetime.min
+        changed_on_server = server_updated is not None and server_updated > since
         if changed_on_server and fields_differ(server_record, {**clean, **extra}):
             return conflict()
         if table == "dashboards" and clean.get("is_default") is True:
             _demote_dashboard_defaults(s, user_id, exclude_id=obj.id)
+        if table == "expenses":
+            money_before = (obj.amount, obj.currency, obj.date)
+        if table == "holdings":
+            scale_holding_lots(s, obj, clean)
         for k, v in clean.items():
             if k in PROTECTED or not hasattr(obj, k):
                 continue
@@ -1090,18 +1187,59 @@ def _apply_update(user_id, table, record_id, clean, since, extra=None):
             obj.updated_at = _utcnow()
         log_audit(s, user_id, "UPDATE", table, record_id,
                   {**clean, "via": "sync"})
-    return {"updated": True}
+        result = {"updated": True, "deleted": deleted}
+        if server_updated is not None:
+            # The base for an edit that the user makes during this sync. If the row had
+            # changed before, with the same values, the device still shows the old version:
+            # its own new row, or the one of the base that it already has (None). An edit
+            # without a new value does not change updated_at.
+            s.flush()
+            base = (max(_norm_dt(obj.updated_at), since if had_cursor else datetime.min)
+                    if not changed_on_server
+                    else after_creation if created > since else None)
+            result["base"] = base and base.isoformat()
+        if (table == "expenses" and money_before != (obj.amount, obj.currency, obj.date)
+                and uses_latest_rate(obj.currency, obj.date)):
+            result["latest_rate"] = True
+    return result
+
+
+def prepare_device_sync(user_id: int, device_id: str) -> tuple[datetime | None, set[datetime]]:
+    """Repair future cursors for the PC, then read the authenticated device's current state."""
+    with get_session() as session:
+        forget_future_cursors(session=session)
+        return device_cursor_state(session, user_id, device_id)
+
+
+def apply_device_changes(user_id: int, changes: list, last_sync: datetime | None) -> dict:
+    """Apply a phone's changes and invalidate cached desktop readers when data changed."""
+    result = apply_changes(user_id, changes, last_sync)
+    if result.get("applied") or result.get("conflicts"):
+        bump_data_revision(user_id, include_household=True)
+    return result
+
+
+def start_device_snapshot(device_id: str) -> datetime:
+    """Reserve the time used to bound the outgoing snapshot."""
+    return new_sync_cursor(device_id)
+
+
+def complete_device_snapshot(device_id: str, cursor: datetime) -> None:
+    """Record the issued cursor and refresh pairing expiry after the last page."""
+    touch_device_sync(device_id, cursor)
 
 
 def apply_changes(user_id: int, changes: list, since=None) -> dict:
     """Apply a device's changes (validated, atomically, conflict-checked).
 
     since = the device's server-recorded last_sync_at (datetime or ISO). A
-    change can carry an earlier ``base`` cursor.
-    Returns {"applied": [...], "conflicts": [...], "failed": [...]}.
+    change can carry an earlier ``base`` cursor. Its ``had_cursor`` is False if the
+    device had no cursor of this server when the user made the edit.
+    Returns {"applied": [...], "conflicts": [...], "failed": [...]} and "resend",
+    the rows that the device must get again (see snapshot_page).
     """
     since = parse_since(since)
-    applied, conflicts, failed = [], [], []
+    applied, conflicts, failed, resend = [], [], [], []
     # Fetch rates once for this user's sync batch (PATTERN-01)
     try:
         rates = _get_user_rates(user_id)
@@ -1147,7 +1285,8 @@ def apply_changes(user_id: int, changes: list, since=None) -> dict:
                                "error": "dashboard is owned by another household member"})
                 continue
             res = _apply_update(user_id, table, rid, clean,
-                                earlier_cursor(ch.get("base"), since), extra)
+                                earlier_cursor(ch.get("base"), since), extra,
+                                had_cursor=ch.get("had_cursor", since is not None))
         except ValueError as exc:
             failed.append({"id": rid, "table": table, "error": str(exc)})
             continue
@@ -1167,21 +1306,32 @@ def apply_changes(user_id: int, changes: list, since=None) -> dict:
             entry = {"id": rid, "table": table, "status": "created"}
             if final_id != rid:
                 entry["new_id"] = final_id  # id remapped for this client
+            if table == "expenses" and clean.get("amount") is not None and uses_latest_rate(
+                    clean.get("currency") or "EUR", clean.get("date")):
+                entry["latest_rate"] = True  # no rate of that day
             applied.append(entry)
         elif "conflict" in res:
             if not res.get("recorded"):
                 add_sync_conflict(user_id, table, rid,
                                   res["conflict"], res["server"])
             conflicts.append({"id": rid, "table": table})
+            resend.append({"id": rid, "table": table})
         elif "error" in res:
             failed.append({"id": rid, "table": table, "error": res["error"]})
         else:
-            applied.append({"id": rid, "table": table, "status": "updated"})
-    return {"applied": applied, "conflicts": conflicts, "failed": failed}
+            entry = {"id": rid, "table": table, "status": "updated"}
+            if "base" in res:
+                entry["base"] = res["base"]
+            if res.get("latest_rate"):
+                entry["latest_rate"] = True
+            applied.append(entry)
+            if res.get("deleted"):
+                resend.append({"id": rid, "table": table})
+    return {"applied": applied, "conflicts": conflicts, "failed": failed, "resend": resend}
 
 
 def snapshot_page(user_id: int, since=None, limit: int = SNAPSHOT_LIMIT,
-                  after=None, until=None):
+                  after=None, until=None, resend=()):
     """One stable keyset page plus the next per-table cursor.
 
     ``until`` freezes timestamped membership. Rows changed after that instant
@@ -1189,6 +1339,11 @@ def snapshot_page(user_id: int, since=None, limit: int = SNAPSHOT_LIMIT,
     advanced to ``until``, never to the end of a multi-request transfer.
 
     Rows from just before ``since`` are sent again (SNAPSHOT_OVERLAP).
+
+    The rows of ``resend`` (from apply_changes: conflicts, and accepted edits of deleted
+    rows) are sent even if they did not change after ``since``: the device can show its
+    own version, because its cursor passed the server's change while the edit waited
+    (NJO-123, NJO-156). ``updated_at`` stays, so the edits of other devices do not conflict.
 
     Loans, holdings and dashboards are always sent in full, so a device that
     lost a response still receives every row and deletion.
@@ -1217,10 +1372,12 @@ def snapshot_page(user_id: int, since=None, limit: int = SNAPSHOT_LIMIT,
             else:
                 qq = (s.query(model).filter(model.user_id == user_id)
                       .order_by(id_col.asc()))
+            again = id_col.in_([r["id"] for r in resend if r["table"] == table])
             if since is not None and has_stamp:
-                qq = qq.filter(stamp_col > since - SNAPSHOT_OVERLAP)
+                qq = qq.filter(or_(stamp_col > since - SNAPSHOT_OVERLAP, again))
             if until is not None and has_stamp:
-                qq = qq.filter(stamp_col <= until)
+                # A row of a PC whose clock ran ahead can be later than ``until`` (NJO-177).
+                qq = qq.filter(or_(stamp_col <= until, again))
             if after.get(table) is not None:
                 qq = qq.filter(id_col > after[table])
             rows = qq.limit(limit + 1).all()

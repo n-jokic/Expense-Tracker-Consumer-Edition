@@ -51,8 +51,9 @@ test('travel: set the budget, plan a trip, see pacing, savings gap and weather',
   await expect(page.getByText(/An expense inside two trips counts once here/)).toBeVisible();
   // Another period changes only the total of all travel.
   await page.getByLabel('Travel period').selectOption('Custom');
-  await page.getByLabel('Through').fill(day(-1));
+  // From first: on the first of a month the period starts today, so Through cannot be earlier yet.
   await page.getByLabel('From').fill(day(-1));
+  await page.getByLabel('Through').fill(day(-1));
   await expect(allSpent).toContainText('€0.00');
   await expect(page.getByText('All trips: €300.00 spent of €1,200.00 in envelopes')).toBeVisible();
   await page.getByRole('button', { name: 'Details for Now' }).click();

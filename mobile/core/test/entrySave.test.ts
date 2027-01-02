@@ -3,8 +3,8 @@ import test from "node:test";
 import assert from "node:assert/strict";
 
 import { Outbox } from "../src/outbox.ts";
-import { expenseToFields } from "../src/pushmap.ts";
-import { saveNewEntry, saveOutbox } from "../../src/entrySave.ts";
+import { deletionFields, expenseToFields } from "../src/pushmap.ts";
+import { saveChange, saveNewEntry, saveOutbox } from "../../src/entrySave.ts";
 import { makeSyncStateStore } from "../../src/persist.ts";
 import { initializeEncryptedDatabase, serializeDatabase, SQLiteKV, SQLiteStore } from "../../src/sqliteStore.ts";
 
@@ -55,4 +55,41 @@ test("a sync that writes during a save keeps its rows and the queued entry", asy
   assert.equal(phone.outbox.size, 0);
   await Promise.all([failed, good, synced, syncQueue]);
   assert.deepEqual([await phone.rows(), await phone.queued()], [["good", "from-pc"], ["good"]]);
+});
+
+for (const [step, table] of [["entry", "expenses"], ["queue", "kv"]]) {
+  test(`if the ${step} of an edit or a deletion cannot be stored, the old entry stays and nothing is queued`, async () => {
+    const phone = await openPhone();
+    await phone.store.addExpense({ ...lunch, id: "e1" });
+    const edit = () => saveChange(phone.db, phone.outbox, "c1", "expenses", "e1", { description: "Dinner" },
+      (s) => s.updateExpense({ ...lunch, id: "e1", description: "Dinner" }));
+    const remove = () => saveChange(phone.db, phone.outbox, "c2", "expenses", "e1", deletionFields("2026-12-29T10:00:00.000Z"), (s) => s.deleteExpense("e1"));
+    const stored = async () => (await phone.store.listExpenses()).map((e) => e.description);
+    for (const event of ["INSERT", "UPDATE", "DELETE"]) {
+      phone.file.exec(`CREATE TRIGGER fail_${event} BEFORE ${event} ON ${table} BEGIN SELECT RAISE(ABORT, 'disk is full'); END`);
+    }
+    await assert.rejects(edit(), /disk is full/);
+    await assert.rejects(remove(), /disk is full/);
+    assert.equal(phone.outbox.size, 0);
+    assert.deepEqual([await stored(), await phone.queued()], [["Lunch"], []]);
+
+    for (const event of ["INSERT", "UPDATE", "DELETE"]) phone.file.exec(`DROP TRIGGER fail_${event}`);
+    await edit();
+    assert.deepEqual([await stored(), await phone.queued()], [["Dinner"], ["e1"]]);
+    await remove();
+    assert.deepEqual([await stored(), await phone.queued()], [[], ["e1"]]);
+    assert.deepEqual(phone.outbox.toJSON(), [{ table: "expenses", id: "e1", base: "c1",
+      fields: { description: "Dinner", ...deletionFields("2026-12-29T10:00:00.000Z") } }]);
+  });
+}
+
+test("an edit of an entry that gets another id in a sync is refused and not stored twice", async () => {
+  const phone = await openPhone();
+  await phone.store.addExpense({ ...lunch, id: "e1" });
+  const synced = phone.store.remapSyncedId("expenses", "e1", "pc1");
+  await assert.rejects(saveChange(phone.db, phone.outbox, "c1", "expenses", "e1", { description: "Dinner" },
+    (s) => s.updateExpense({ ...lunch, id: "e1", description: "Dinner" })), /A sync has just changed this entry/);
+  await synced;
+  assert.equal(phone.outbox.size, 0);
+  assert.deepEqual([await phone.rows(), await phone.queued()], [["pc1"], []]);
 });

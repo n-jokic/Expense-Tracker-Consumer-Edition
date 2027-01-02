@@ -84,6 +84,8 @@ export type SyncState = {
 
 export const SYNC_TOKEN_KEY = "sync.v3.token";
 export const BOOTSTRAP_KEY = "sync.v3.bootstrap";
+/** "1" after a new pairing, and after an app update that can store rows which the PC sent before. */
+export const COMPLETE_SYNC_KEY = "sync.v3.complete";
 
 export function makeBootstrapStore(kv: KV) {
   return {
@@ -133,10 +135,11 @@ export function makeSyncStateStore(kv: KV) {
     async saveConflicts(conflicts: ConflictJson[]): Promise<void> {
       await kv.set(K("conflicts"), JSON.stringify(conflicts));
     },
-    /** A new pairing starts without a cursor, so its first sync is complete. The ids of
-     *  the conflicts belong to the PC of the old pairing. */
+    /** The first sync of a new pairing is complete. The cursor stays: it is the `base` of
+     *  edits of the entries that the phone already has. The ids of the conflicts belong to
+     *  the PC of the old pairing. */
     async saveToken(url: string, token: string): Promise<void> {
-      await kv.set(K("cursor"), "");
+      await kv.set(COMPLETE_SYNC_KEY, "1");
       await kv.set(K("conflicts"), "");
       await kv.set(K("url"), url);
       await kv.set(SYNC_TOKEN_KEY, token);
@@ -144,8 +147,13 @@ export function makeSyncStateStore(kv: KV) {
     async saveOutbox(ob: Outbox): Promise<void> {
       await kv.set(K("outbox"), JSON.stringify(ob.toJSON()));
     },
+    async needsCompleteSync(): Promise<boolean> {
+      return await kv.get(COMPLETE_SYNC_KEY) === "1";
+    },
+    /** The snapshot of this cursor is stored. A sync that had to be complete was complete. */
     async saveCursor(cursor: string): Promise<void> {
       await kv.set(K("cursor"), cursor);
+      await kv.set(COMPLETE_SYNC_KEY, "");
     },
     async saveLastSuccess(at: string): Promise<void> {
       await kv.set(K("last_success_at"), at);

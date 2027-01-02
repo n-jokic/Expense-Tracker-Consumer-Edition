@@ -34,10 +34,11 @@ from domain.errors import validation_error as _validation_error
 JAN1 = date(2026, 1, 1)
 TODAY = date.today()
 
-_WEALTH_FIELDS = {"as_of", "net_worth_eur", "savings_eur", "locked_eur",
+_WEALTH_FIELDS = {"as_of", "net_worth_eur", "unallocated_eur", "savings_eur", "locked_eur",
                   "portfolio_eur", "debt_eur", "holdings"}
 _HOLDING_FIELDS = {"id", "symbol", "name", "quantity", "currency",
-                   "cost_eur", "last_price", "last_price_date", "value_eur"}
+                   "cost_eur", "last_price", "last_price_date", "value_eur",
+                   "no_rate"}
 
 
 def _user(suffix: str) -> int:
@@ -116,8 +117,7 @@ def test_wealth_kpi_parity_with_get_net_worth_and_shape():
             "status": "active",
         })
         with _client(user_id) as client:
-            response = client.get("/api/web/v1/wealth",
-                                  params={"as_of": TODAY.isoformat()})
+            response = client.get("/api/web/v1/wealth")
         assert response.status_code == 200
         body = response.json()
 
@@ -127,8 +127,8 @@ def test_wealth_kpi_parity_with_get_net_worth_and_shape():
         assert body["as_of"] == TODAY.isoformat()
 
         # every KPI is byte-identical to the canonical read the page mirrors
-        expected = fq.get_net_worth(user_id, TODAY)
-        for key in ("net_worth_eur", "savings_eur", "locked_eur",
+        expected = fq.get_net_worth(user_id)
+        for key in ("net_worth_eur", "unallocated_eur", "savings_eur", "locked_eur",
                     "portfolio_eur", "debt_eur"):
             assert body[key] == pytest.approx(expected[key], abs=0.005), key
         assert body["debt_eur"] > 0.0            # the loan is on the sheet
@@ -136,6 +136,47 @@ def test_wealth_kpi_parity_with_get_net_worth_and_shape():
 
         assert len(body["holdings"]) == 1
         assert set(body["holdings"][0]) == _HOLDING_FIELDS
+    finally:
+        db.delete_user_account(user_id)
+
+
+# ── Cash in the net worth (NJO-136) ──────────────────────────────────────────
+
+def test_net_worth_includes_cash_and_only_real_changes_move_it():
+    from services import home_queries
+
+    db.init_db()
+    user_id = _user("cash")
+
+    def check(net_worth, cash):
+        with _client(user_id) as client:
+            body = client.get("/api/web/v1/wealth").json()
+        assert body["net_worth_eur"] == pytest.approx(net_worth, abs=0.005)
+        assert body["unallocated_eur"] == pytest.approx(cash, abs=0.005)
+        # the parts on the page add up to the total
+        assert body["unallocated_eur"] + body["savings_eur"] + body["portfolio_eur"] \
+            - body["debt_eur"] == pytest.approx(net_worth, abs=0.005)
+        home = home_queries.overview(user_id, fq.Period(TODAY.replace(day=1), TODAY + timedelta(days=1)))
+        assert home["net_worth_eur"] == body["net_worth_eur"]
+
+    try:
+        db.add_expense(user_id, {
+            "date": TODAY, "category": "Food", "subcategory": "", "description": "Lunch",
+            "amount": 50.0, "currency": "EUR", "amount_eur": 50.0, "notes": ""})
+        check(-50, cash=-50)  # expenses without an income: not hidden
+        _income(user_id, 10050.0, d=TODAY)
+        check(10000, cash=10000)
+        db.add_loan(user_id, {
+            "name": "Car loan", "principal": 5000.0, "principal_eur": 5000.0,
+            "annual_rate": 5.0, "start_date": TODAY, "term_months": 12, "status": "active",
+            "payment_day": TODAY.day})
+        check(10000, cash=15000)
+        cmd.deposit_to_goal(user_id, "Car", 3000.0, entry_date=TODAY)
+        check(10000, cash=12000)
+        _open_term(user_id, amount=1000.0, start=TODAY, maturity=TODAY + timedelta(days=365))
+        check(10000, cash=12000)  # from the goal, not from the cash
+        record_portfolio_buy(user_id, symbol="VWCE", quantity=10.0, price=130.0, trade_date=TODAY)
+        check(10000, cash=10700)
     finally:
         db.delete_user_account(user_id)
 

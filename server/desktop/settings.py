@@ -96,6 +96,8 @@ class SettingsResponse(BaseModel):
     # 1 EUR = X) — what the legacy currency form seeds its editor from.
     rates: dict[str, float] = Field(default_factory=dict)
     rates_updated_at: datetime | None = None
+    # The currencies whose effective rate is the built-in one.
+    default_rates: list[str]
     revision: str
 
 
@@ -141,6 +143,7 @@ class AiSettingsView(BaseModel):
     ai_api_model: str | None = None
     ai_local_model: str | None = None
     ai_local_gpu_layers: int | None = None
+    ai_local_context: int | None = None
     api_key_set: bool = False
     ai_local_runtime_ready: bool | None = None
     ai_local_runtime_diagnostic: str | None = None
@@ -168,6 +171,7 @@ class AiSettingsUpdateRequest(BaseModel):
         strip_whitespace=True, max_length=500)] = None
     ai_local_gpu_layers: Annotated[int | None, Field(
         ge=-1, le=999)] = None
+    ai_local_context: Literal[2048, 4096, 8192, 16384, 32768] | None = None
     ai_api_key: str | None = None
 
 
@@ -293,6 +297,7 @@ def register_settings_routes(
                 ai_api_base=body.ai_api_base, ai_api_model=body.ai_api_model,
                 ai_local_model=body.ai_local_model,
                 ai_local_gpu_layers=body.ai_local_gpu_layers,
+                ai_local_context=body.ai_local_context,
                 ai_api_key=body.ai_api_key, if_match=if_match,
                 idempotency_key=idempotency_key)
         except settings_commands.SettingsCommandError as exc:

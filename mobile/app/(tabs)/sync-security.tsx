@@ -4,7 +4,7 @@ import { Modal, ScrollView, StyleSheet, Text, TextInput, View } from "react-nati
 import { SafeAreaView } from "react-native-safe-area-context";
 
 import { useApp } from "../../src/AppProvider";
-import { formatConflictFields } from "../../src/conflictPresentation";
+import { describeConflict } from "../../src/conflictPresentation";
 import { useDisplayMoney } from "../../src/CurrencyWarning";
 import { useEditSheet } from "../../src/editSheet";
 import { parsePairingPayload } from "../../src/pairing";
@@ -53,8 +53,8 @@ export default function SyncSecurityScreen() {
         </View>
         <Text accessibilityRole="header" style={[styles.title, { color: colors.text }]}>PC sync</Text>
         <View style={styles.state}>
-          <View style={[styles.dot, { backgroundColor: status.tone === "muted" ? colors.teal : colors[status.tone] }]} />
-          <Text style={[styles.subtitle, { flex: 1, color: status.tone === "muted" ? colors.text : colors[status.tone] }]}>{status.title}</Text>
+          <View style={[styles.dot, { backgroundColor: status.dotColor }]} />
+          <Text style={[styles.subtitle, { flex: 1, color: status.titleColor }]}>{status.title}</Text>
         </View>
         {status.detail !== "" && (syncToken || status.tone !== "muted") && <Text style={[styles.detail, { color: colors.muted }]}>{status.detail}</Text>}
         {syncError && <Text style={{ color: colors.danger }}>{syncError}</Text>}
@@ -64,10 +64,7 @@ export default function SyncSecurityScreen() {
           <>
             <Button kind="primary" title={syncBusy ? "Syncing…" : "Sync now"} disabled={syncBusy} onPress={() => { void sync(); }} />
             <Text style={{ color: colors.muted }}>
-              {syncAction(pending.length)}{" "}
-              {biometricEnabled
-                ? "With the biometric lock on, the app syncs only when you tap this button or choose a version."
-                : "The app also does this by itself when you come back to it."}
+              {syncAction(pending.length)} The app also does this by itself when you open or unlock it.
             </Text>
           </>
         )}
@@ -99,15 +96,13 @@ export default function SyncSecurityScreen() {
         )}
 
         {conflicts.map((conflict) => {
-          const fields = formatConflictFields(conflict.device_value, conflict.server_value);
+          const { text, note, fields, more } = describeConflict(conflict, ledger, shown);
           return (
           <View key={String(conflict.id)} style={[styles.conflict, { borderColor: colors.warning }]}>
-            <Text style={{ color: colors.text }}>
-              {describeChange({ table: conflict.table_name, id: conflict.record_id, fields: conflict.device_value ?? {} }, ledger, shown).text} was changed on the phone and on the PC. Choose the version to keep.
-            </Text>
+            <Text style={{ color: colors.text }}>{text}</Text>
             {fields.map((field, index) => (
-              <View key={`${field.key}-${index}`} style={[styles.conflictField, { borderColor: colors.border }]}>
-                <Text style={[styles.conflictFieldName, { color: colors.text }]}>{field.key}</Text>
+              <View key={`${field.name}-${index}`} style={[styles.conflictField, { borderColor: colors.border }]}>
+                <Text style={[styles.conflictFieldName, { color: colors.text }]}>{field.name}</Text>
                 <Text style={[styles.conflictValue, { color: colors.text }]}>
                   <Text style={{ color: colors.muted }}>Device: </Text>{field.device}
                 </Text>
@@ -116,21 +111,20 @@ export default function SyncSecurityScreen() {
                 </Text>
               </View>
             ))}
-            {fields.length === 0 && (
-              <Text style={{ color: colors.muted }}>No field values available to compare.</Text>
-            )}
+            {more > 0 && <Text style={{ color: colors.muted }}>and {more} more {more === 1 ? "field" : "fields"}</Text>}
+            {note && <Text style={{ color: colors.muted }}>{note}</Text>}
             <View style={styles.actions}>
               <Button
                 title="Keep mine"
                 accessibilityLabel="Keep mine (Device value)"
                 disabled={syncBusy}
-                onPress={() => { void resolveConflict(conflict.id, "device"); }}
+                onPress={() => { void resolveConflict(conflict, "device"); }}
               />
               <Button
                 title="Keep PC"
                 accessibilityLabel="Keep PC value"
                 disabled={syncBusy}
-                onPress={() => { void resolveConflict(conflict.id, "server"); }}
+                onPress={() => { void resolveConflict(conflict, "server"); }}
               />
             </View>
           </View>

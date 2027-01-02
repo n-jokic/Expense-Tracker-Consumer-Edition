@@ -145,6 +145,33 @@ def test_insights_with_budget(test_user):
     assert out["days_until_budget_depleted"] is not None
 
 
+@pytest.mark.parametrize("previous, change", [
+    (40.0, {"change_pct": 25.0, "trend": "up"}),
+    (50.0, {"change_pct": 0.0, "trend": "same"}),
+    (0.0, {"trend": "up"}),
+    (-10.0, {"trend": "up"}),  # more refunds than expenses
+])
+def test_insights_have_a_change_only_after_a_positive_month(test_user, previous, change):
+    from db import add_income
+
+    today = date.today()
+    last_month = today.replace(day=1) - timedelta(days=1)
+    for day, amount in ((last_month, previous), (today, 50.0)):
+        db_add_expense(test_user, {"date": day, "category": "Groceries",
+                                   "description": "shop", "amount": amount,
+                                   "currency": "EUR", "amount_eur": amount})
+        add_income(test_user, {"date": day, "source": "Salary",
+                               "income_type": "Salary", "budgeted": amount,
+                               "actual": amount, "currency": "EUR",
+                               "budgeted_eur": amount, "actual_eur": amount,
+                               "notes": ""})
+    out = run(mcp._get_insights_impl())
+
+    expected = {"current": 50.0, "previous": previous, **change}
+    assert out["spending_mom"] == expected
+    assert out["income_mom"] == expected
+
+
 def test_insights_includes_narrative_with_provider(test_user, monkeypatch):
     import llm
 
@@ -308,6 +335,20 @@ def test_ask_data_tool(test_user, monkeypatch):
     monkeypatch.setattr(advisor, "orchestrate", lambda *args, **kwargs: {"error": "No route"})
     res = run(mcp._ask_data_impl("how much did I spend?"))
     assert res == {"ok": False, "error": "No route"}
+
+
+def test_ask_data_error_shows_no_path_and_no_key(test_user, monkeypatch):
+    from types import SimpleNamespace
+    import ai.orchestrator as advisor
+    monkeypatch.setattr(mcp, "_USER_ID", test_user)
+    monkeypatch.setattr(advisor, "_get_provider", lambda _settings: SimpleNamespace(
+        generate=lambda _req: SimpleNamespace(
+            text=None, too_long=False, load_failed=False,
+            diagnostic="Local model generation failed: C:\\Users\\Someone\\model.gguf "
+                       "api_key=sk-test-key-1234567890")))
+    res = run(mcp._ask_data_impl("What mindset should I have about money?"))
+    assert res["ok"] is False and res["error"].startswith("Local model generation failed")
+    assert "Someone" not in res["error"] and "sk-test" not in res["error"]
 
 
 def test_ask_data_cannot_write(test_user, monkeypatch):

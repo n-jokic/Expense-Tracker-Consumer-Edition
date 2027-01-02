@@ -720,12 +720,13 @@
           ],
           "sale_income_rows": [
             {
-              "actual_eur": 202.5,
-              "budgeted_eur": 202.5
+              "actual_eur": 271.73,
+              "budgeted_eur": 271.73
             }
           ]
         },
         "input": {
+          "fx": 1.04,
           "holding": {
             "cost_eur": 1800.0,
             "cost_total": 2000.0,
@@ -775,12 +776,13 @@
           ],
           "sale_income_rows": [
             {
-              "actual_eur": 79.51,
-              "budgeted_eur": 79.51
+              "actual_eur": 103.07,
+              "budgeted_eur": 103.07
             }
           ]
         },
         "input": {
+          "fx": 1.04,
           "holding": {
             "cost_eur": 990.0,
             "cost_total": 1100.0,
@@ -807,6 +809,7 @@
       {
         "expect_error_prefix": "cannot sell 999.0",
         "input": {
+          "fx": 1.04,
           "holding": {
             "cost_eur": 990.0,
             "cost_total": 1100.0,
@@ -1451,9 +1454,47 @@
       {
         "amount": 55.55,
         "currency": "XYZ",
-        "expect": 55.55,
+        "expect_error_prefix": "No exchange rate for XYZ",
         "rates": {
           "EUR": 1.0
+        }
+      },
+      {
+        "amount": 10000.0,
+        "currency": "JPY",
+        "expect_error_prefix": "No exchange rate for JPY",
+        "rates": {
+          "BAM": 1.9558,
+          "BGN": 1.9558,
+          "CHF": 0.94,
+          "CZK": 25.0,
+          "EUR": 1.0,
+          "GBP": 0.85,
+          "HRK": 7.5345,
+          "HUF": 400.0,
+          "PLN": 4.3,
+          "RON": 5.0,
+          "RSD": 117.0,
+          "USD": 1.08
+        }
+      },
+      {
+        "amount": 55.55,
+        "currency": "",
+        "expect": 55.55,
+        "rates": {
+          "BAM": 1.9558,
+          "BGN": 1.9558,
+          "CHF": 0.94,
+          "CZK": 25.0,
+          "EUR": 1.0,
+          "GBP": 0.85,
+          "HRK": 7.5345,
+          "HUF": 400.0,
+          "PLN": 4.3,
+          "RON": 5.0,
+          "RSD": 117.0,
+          "USD": 1.08
         }
       },
       {

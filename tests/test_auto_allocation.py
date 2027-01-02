@@ -107,6 +107,21 @@ def test_loan_target_moves_real_money_capped(user):
     assert round(float(pays.iloc[0]["amount_eur"]), 2) == 100.0
 
 
+def test_loan_target_closes_the_loan_with_its_interest(user):
+    """NJO-192: the cap includes the interest that the payment books."""
+    _income(user, 1000)
+    loan_id = db.add_loan(user, {
+        "name": "Car", "principal": 50.0, "currency": "EUR",
+        "principal_eur": 50.0, "annual_rate": 12.0, "start_date": D1,
+        "term_months": 24, "payment_day": 1, "status": "active", "notes": "",
+    })
+    _set_rules(user, {"enabled": True,
+                      "targets": [{"type": "loan", "ref": loan_id, "pct": 10}]})
+    s = apply_auto_allocations(user, income_amount_eur=1000.0, income_date=D1)
+    assert [a["amount_eur"] for a in s["applied"]] == [50.5]
+    assert list(db.get_loans(user)["status"]) == ["paid_off"]
+
+
 def test_pro_rata_scaling_when_pool_tight(user):
     uid = user
     _income(uid, 550)

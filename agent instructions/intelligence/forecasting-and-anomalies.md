@@ -168,8 +168,8 @@ def detect_subscriptions(expenses_df, min_months: int = 3) -> DataFrame
 | Group gate | `len(grp) < min_months` skip |
 | Cadence | Each gap in days falls in a bucket of `_CADENCE_RANGES`: weekly 5–9, monthly 25–35, quarterly 80–100, annual 340–390. One bucket must hold at least 60% of the gaps, or the average gap must fall in a bucket that has at least one gap |
 | Regularity | The largest gap must not exceed `_CADENCE_MAX_GAP` (weekly 15, monthly 60, quarterly 120, annual 500). The average gap must be in the range of the bucket, unless 80% of the gaps are |
-| Amount drift | Median of the first half against the median of the second half (at least 2 charges in each half); a rise of 10% or more sets `price_change_narrative` |
-| Output columns | `description` (most frequent original text), `merchant_key`, `category`, `amount_eur` (median), `old_median`, `new_median`, `months_seen` (number of charges), `avg_gap_days` (1 dec), `cadence`, `amount_change_pct`, `price_change_narrative`, `last_date` |
+| Price change (NJO-128) | `_price_changes` finds the changes in the last 12 charges with a date and an amount above 0, in their own currency (in euros when they have more than one). `u` is the usual step between two charges (median, without the tested step). A step above `max(1% of the old price, 5u)` counts when the old and the new price also differ by more than that, the latest charge is still on that side of the old price, and it is not one odd charge. The docstring defines the old and the new price. A fixed price has `u = 0`, so one charge is enough; a bill that varies (`u` above 1%) needs 6 charges, 3 of them before the change. The newest change gives `old_median` and `new_median`. The newest rise of 10% or more sets `price_change_narrative`, also when a smaller change came after it |
+| Output columns | `description` (most frequent original text), `merchant_key`, `category`, `amount_eur` (the price now in euros, `new_median` at the rate of the last charge), `old_median` and `new_median` (in `price_currency`, equal without a change), `price_currency`, `price_changed_on` (first charge with the new price, missing without a change), `months_seen` (number of charges), `avg_gap_days` (1 dec), `cadence`, `amount_change_pct`, `price_change_narrative`, `last_date` |
 | Sort | `last_date desc` |
 
 ---
@@ -205,13 +205,13 @@ def get_categorizer(user_id, model_version, fingerprint) -> _CategorizerModel: .
 - **Fingerprint:** `len(df) + "|" + md5(sorted((desc|cat|subcat).lower().strip()))`. Any addition, deletion, or correction (category or subcategory edit) changes the fingerprint and forces a fresh model. `subcategory` missing -> filled with `""`.
 - `clear_categorizers()` calls `get_categorizer.clear()` (e.g. on account deletion).
 
-**Registry gate:** with a `user_id`, `_active_categorizer` trains and registers a candidate (`ml/registry.py`, table `ml_models`), but it predicts only from the version that the user activated. When the expenses changed after the activation, that version is trained again from the rows stored with it (`ml_models.training_rows`) and keeps serving. The keyword map answers when no version is active, or when an active version has no stored rows and the expenses changed. The user activates models in Settings (Streamlit: ML tab; desktop: `server/desktop/ml.py`). Without a `user_id` the trained model answers directly.
+**Registry gate:** with a `user_id`, `_active_categorizer` only reads (NJO-142): it predicts from the version that the user activated, trained once per app start from the rows stored with it (`ml_models.training_rows`). `train_candidate` trains and registers a candidate (`ml/registry.py`, table `ml_models`) when the expenses changed. Only `services/daily_jobs.py` calls it, a minute after the app starts and then every hour, because it takes seconds. It makes no candidate for expenses whose version the user discarded: the audit entry of the discard holds the fingerprint (`db.is_ml_dataset_discarded`, NJO-162). The keyword map answers when no version is active, when the active version did not pass its test on the newest 20 % of the expenses (`categorizer_doubt`, NJO-141), or when an active version has no stored rows and the expenses changed. The user activates models in Settings (Streamlit: ML tab; desktop: `server/desktop/ml.py`). Without a `user_id` the trained model answers directly.
 
 ### 5.3 Suggestion pipeline
 
 ```python
 suggest_category(df, text, min_confidence=0.5, user_id) -> (cat|None, conf)
-# trains on demand if clf is None or fingerprint mismatch
+# with a user_id: the active version; without: trained on demand
 ```
 
 ```python

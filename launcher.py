@@ -1,17 +1,16 @@
 """Safe Windows launcher for Expense Tracker."""
 import ctypes
-import filecmp
 import json
 import os
 import re
 import secrets
-import shutil
 import socket
 import ssl
 import subprocess
 import sys
 import tempfile
 import time
+import traceback
 import urllib.request
 import urllib.parse
 import threading
@@ -302,21 +301,9 @@ def _project_dir() -> str:
     return os.path.dirname(os.path.abspath(__file__))
 
 
-def _copy_tree_verified(source: str, destination: str) -> None:
-    for root, _, files in os.walk(source):
-        target = os.path.join(destination, os.path.relpath(root, source)); os.makedirs(target, exist_ok=True)
-        for name in files:
-            src, dst = os.path.join(root, name), os.path.join(target, name)
-            if not os.path.exists(dst): shutil.copy2(src, dst)
-            if not filecmp.cmp(src, dst, shallow=False): raise OSError(f"Could not verify migrated file: {name}")
-
-
-def _prepare_state(project_dir: str) -> str:
+def _prepare_state() -> str:
     state = _state_dir()
-    if os.path.isdir(state) and os.listdir(state): return state
     os.makedirs(state, exist_ok=True)
-    for legacy in (os.path.join(project_dir, "data"), os.path.join(os.path.dirname(sys.executable), "data")):
-        if os.path.isdir(legacy): _copy_tree_verified(legacy, state); break
     return state
 
 
@@ -469,7 +456,7 @@ def _run_desktop(*, supervise: bool = True) -> None:
         )
         if not guard_acquired:
             return
-        state = _prepare_state(project)
+        state = _prepare_state()
         secret = secrets.token_urlsafe(32)
         # This process makes the pairing QR code, the child serves the API:
         # both must use one certificate.
@@ -570,6 +557,33 @@ def _ocr_smoke_check() -> None:
     import onnxruntime  # noqa: F401
     from ingestion.receipt.rapidocr_engine import _get_rapid_engine
     if _get_rapid_engine() is None: raise RuntimeError("RapidOCR engine failed to initialize")
+
+
+def _work_smoke_check(folder: str) -> None:
+    """Work with the code of this copy, for tools/package_check.py: read statement.pdf and
+    receipt.jpg of the folder, save its expenses.json, and export them to expenses.xlsx."""
+    def path(name: str) -> str: return os.path.join(folder, name)
+    os.environ.pop("DATABASE_URL", None)
+    os.environ.update(EXPENSE_TRACKER_DATA_DIR=folder, DB_PATH=path("check.db"), BACKUP_DIR=path("backups"))
+    try:
+        import db
+        from ingestion.receipt.service import analyze_receipt
+        from services import commands, data_commands
+        from services.bank_import_commands import preview_bank_import
+        db.init_db()
+        user = db.create_user("package_check", "package_check@example.com", "x", "Package Check")
+        with open(path("statement.pdf"), "rb") as pdf, open(path("receipt.jpg"), "rb") as image:
+            statement = preview_bank_import(user, "statement.pdf", pdf.read(), statement_currency="RSD")
+            receipt = analyze_receipt(image.read(), user_id=user, default_currency="RSD")
+        with open(path("expenses.json"), encoding="utf-8") as stream:
+            for expense in json.load(stream): commands.add_expense(user, **expense)
+        with open(path("expenses.xlsx"), "wb") as book: book.write(data_commands.export_xlsx(user, "expenses"))
+        with open(path("answers.json"), "w", encoding="utf-8") as stream:
+            json.dump({"statement": statement, "receipt": receipt}, stream, default=str)
+    except Exception:
+        # The packaged program has no console, and it would show a window and wait.
+        with open(path("error.txt"), "w", encoding="utf-8") as stream: stream.write(traceback.format_exc())
+        raise SystemExit(1) from None
 
 
 def _database_smoke_check(state: str) -> None:
@@ -679,6 +693,7 @@ def main() -> None:
     if len(sys.argv) == 2 and sys.argv[1] == "--smoke": _smoke_check(); return
     if len(sys.argv) == 3 and sys.argv[1] == "--db-smoke": _database_smoke_check(sys.argv[2]); return
     if len(sys.argv) == 2 and sys.argv[1] == "--ocr-smoke": _ocr_smoke_check(); return
+    if len(sys.argv) == 3 and sys.argv[1] == "--work-smoke": _work_smoke_check(sys.argv[2]); return
     try: _run_desktop()
     except Exception as exc: _fail(str(exc))
 

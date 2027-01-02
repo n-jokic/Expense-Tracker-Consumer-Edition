@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { AccessibilityInfo, Alert, KeyboardAvoidingView, Modal, ScrollView, StyleSheet, Text, TextInput, View } from "react-native";
 import { SafeAreaView } from "react-native-safe-area-context";
 
@@ -8,93 +8,152 @@ import { changedFields, deletionFields, expenseToFields, holdingDeletionFields,
 import { estimateEur, isEstimated, originalAmount } from "../core/src/conversion";
 import { formatAmount } from "../core/src/displayMoney";
 import { SUPPORTED_CURRENCIES } from "../core/src/money";
-import { dayLabel, parseDate } from "../core/src/periods";
+import { dayLabel, monthLabel, parseDate } from "../core/src/periods";
 import { useApp } from "./AppProvider";
 import { CategoryPicker, SubcategoryPicker } from "./CategoryPicker";
-import { FORMS, MAX_TEXT, readAmount, readEditedAmount } from "./entryDraft";
+import { DatePicker } from "./DatePicker";
+import { DATED, FORMS, MAX_TEXT, readAmount, readEditedAmount } from "./entryDraft";
+import { takeNewer, type Shown } from "./newerValues";
 import type { Expense } from "./store";
 import { useThemeColors } from "./theme";
 import { Button } from "./ui";
+
+const TABLES = { expense: "expenses", income: "income", savings: "savings", account: "savings_accounts", loan: "loans", holding: "holdings" };
+const NOT_YET = "Not saved yet.";
 
 /** The sheet that edits or deletes one stored record. It opens over the current
  *  screen, so that screen keeps its position and its filters. */
 export function useEditSheet() {
   const colors = useThemeColors();
-  const { store, expenses, incomes, savings, accounts, loans, holdings, refreshLedger, queue, bootstrap, pending } = useApp();
+  const { store, expenses, incomes, savings, accounts, loans, holdings, refreshLedger, saveChange, newIds, bootstrap, pending } = useApp();
   const categories = bootstrap?.taxonomy.categories ?? [];
   const [editing, setEditing] = useState<
-    { kind: "expense" | "income" | "savings" | "account" | "loan" | "holding"; id: string } | null
+    { kind: keyof typeof TABLES; id: string } | null
   >(null);
   const [editAmount, setEditAmount] = useState("");
-  /** The amount as it was when the sheet opened. */
-  const [openedAmount, setOpenedAmount] = useState(0);
+  /** The stored values that the user has seen: from when the sheet opened, or from the last sync since then. */
+  const [shown, setShown] = useState<Shown | null>(null);
+  const openedAmount = shown?.amount ?? 0;
+  /** Values of the PC that a save would replace, and that the user has not seen yet. */
+  const [newer, setNewer] = useState<Record<string, string>>({});
   const [amountError, setAmountError] = useState<string>();
+  const [saveError, setSaveError] = useState<string>();
+  const savingRef = useRef(false);
   const [editCurrency, setEditCurrency] = useState("EUR");
+  const [editDate, setEditDate] = useState("");
   const [editLabel, setEditLabel] = useState(""); // category / source / goal
-  /** The expense as it was when the sheet opened. A sync can change the stored one. */
+  /** The stored expense behind `shown`. */
   const [opened, setOpened] = useState<Expense | null>(null);
   const [editSubcategory, setEditSubcategory] = useState("");
   const [editDescription, setEditDescription] = useState("");
   const [editNotes, setEditNotes] = useState("");
 
-  const openEditor = (
-    kind: "expense" | "income" | "savings" | "account" | "loan" | "holding",
-    id: string,
-  ) => {
-    const showAmount = (amount: number) => {
-      setEditAmount(String(amount));
-      setOpenedAmount(amount);
-      setAmountError(undefined);
-    };
+  /** The values of a stored entry that the sheet shows. */
+  const readStored = (kind: keyof typeof TABLES, id: string): { values: Shown; expense?: Expense } | undefined => {
+    const values = (amount: number, label: string, date = ""): Shown => ({ amount, label, date: date.slice(0, 10), currency: "EUR", subcategory: "", description: "", notes: "" });
     if (kind === "expense") {
       const e = expenses.find((x) => x.id === id);
-      if (!e) return;
-      showAmount(e.amount ?? e.amountEur);
-      setEditCurrency(e.currency);
-      setEditLabel(e.category);
-      setEditSubcategory(e.subcategory ?? "");
-      setEditDescription(e.description);
-      setEditNotes(e.notes ?? "");
-      setOpened(e);
+      return e && { expense: e, values: { amount: e.amount ?? e.amountEur, date: e.createdAt.slice(0, 10), currency: e.currency, label: e.category,
+        subcategory: e.subcategory ?? "", description: e.description, notes: e.notes ?? "" } };
     } else if (kind === "income") {
       const i = incomes.find((x) => x.id === id);
-      if (!i) return;
-      showAmount(i.amountEur);
-      setEditLabel(i.source);
+      return i && { values: values(i.amountEur, i.source, i.createdAt) };
     } else if (kind === "savings") {
       const s = savings.find((x) => x.id === id);
-      if (!s) return;
-      showAmount(s.amountEur);
-      setEditLabel(s.goalName);
+      return s && { values: values(s.amountEur, s.goalName, s.createdAt) };
     } else if (kind === "account") {
       const a = accounts.find((x) => x.id === id);
-      if (!a) return;
-      showAmount(a.amountEur);
-      setEditLabel(a.goalName);
+      return a && { values: values(a.amountEur, a.goalName) };
     } else if (kind === "loan") {
       const l = loans.find((x) => x.id === id);
-      if (!l) return;
-      showAmount(l.principalEur);
-      setEditLabel(l.name);
-    } else if (kind === "holding") {
-      const h = holdings.find((x) => x.id === id);
-      if (!h) return;
-      showAmount(h.costEur);
-      setEditLabel(h.symbol);
+      return l && { values: values(l.principalEur, l.name) };
     }
+    const h = holdings.find((x) => x.id === id);
+    return h && { values: values(h.costEur, h.symbol) };
+  };
+  const show = (stored: NonNullable<ReturnType<typeof readStored>>, inputs: Omit<Shown, "amount"> & { amount: string }) => {
+    setShown(stored.values);
+    setOpened(stored.expense ?? null);
+    setEditAmount(inputs.amount);
+    setEditDate(inputs.date);
+    setEditCurrency(inputs.currency);
+    setEditLabel(inputs.label);
+    setEditSubcategory(inputs.subcategory);
+    setEditDescription(inputs.description);
+    setEditNotes(inputs.notes);
+  };
+
+  const openEditor = (kind: keyof typeof TABLES, id: string) => {
+    const stored = readStored(kind, id);
+    if (!stored) return;
+    show(stored, { ...stored.values, amount: String(stored.values.amount) });
+    setNewer({});
+    setAmountError(undefined);
+    setSaveError(undefined);
     setEditing({ kind, id });
   };
 
   const kind = editing?.kind ?? "expense";
+  // A sync can give the open entry another id, or remove it. Then this is the new id, or undefined.
+  const stored: { id: string }[] = { expense: expenses, income: incomes, savings, account: accounts, loan: loans, holding: holdings }[kind];
+  const id = editing ? [editing.id, newIds[`${TABLES[kind]}:${editing.id}`]].find((x) => stored.some((entry) => entry.id === x)) : undefined;
+  const labelName = kind === "expense" ? "Expense category" : FORMS[kind].text;
+
+  // Runs when a sync brings new values for the open entry.
+  useEffect(() => {
+    const current = id === undefined ? undefined : readStored(kind, id);
+    if (!current || !shown) return;
+    const result = takeNewer(shown, current.values, { amount: editAmount, date: editDate, currency: editCurrency, label: editLabel,
+      subcategory: editSubcategory, description: editDescription, notes: editNotes }, labelName.replace(" (optional)", ""), newer);
+    show(current, result.typed);
+    setNewer(result.newer);
+    // The question can name an older value of the PC.
+    if (Object.keys(result.newer).length) setSaveError((error) => error?.startsWith(NOT_YET) ? undefined : error);
+  }, [id, expenses, incomes, savings, accounts, loans, holdings]);
+
+  // The PC refuses another amount or day for an entry that it manages, and its deletion. It also
+  // refuses another name for such an income entry. Before the first sync after an app update the
+  // phone knows only the moves of term deposits.
+  const move = kind === "savings" ? savings.find((x) => x.id === id) : undefined;
+  const managed = kind === "income" ? incomes.find((x) => x.id === id)?.managedBy : move?.managedBy ?? (move?.termTransfer ? "term deposit" : null);
+  const readOnly = Boolean(managed) && kind === "income";
+
   const newCurrency = kind === "expense" && opened?.amount != null && editCurrency !== opened.currency;
   // With a new currency the amount is sent again, so it must be one that the PC accepts.
-  const typed = newCurrency ? readAmount(editAmount, kind) : readEditedAmount(editAmount, openedAmount, kind);
+  const typed = managed ? { amount: openedAmount } : newCurrency ? readAmount(editAmount, kind) : readEditedAmount(editAmount, openedAmount, kind);
   // Amount and currency change together, or both stay as they are stored.
   const newMoney = opened?.amount != null && (newCurrency || typed.amount !== opened.amount);
   const conversion = estimateEur(bootstrap, typed.amount ?? 0, editCurrency, parseDate("today"));
 
+  /** The sheet stays open until the end, so that a failed save cannot look like a good one. */
+  const close = () => { if (!savingRef.current) setEditing(null); };
+  const showError = (text: string) => {
+    setSaveError(text);
+    AccessibilityInfo.announceForAccessibility(text);
+  };
+  const change = (failed: string, ...entry: Parameters<typeof saveChange>) => {
+    savingRef.current = true;
+    saveChange(...entry).then(() => {
+      setEditing(null);
+      void refreshLedger();
+    }, (e: unknown) => {
+      showError(`${failed} (${e instanceof Error ? e.message : String(e)})`);
+      void refreshLedger(); // if a sync changed the entry, the next try finds it
+    }).finally(() => { savingRef.current = false; });
+  };
+
   const saveEdit = () => {
-    if (!editing || !store) return;
+    if (!editing || !store || savingRef.current) return;
+    setSaveError(undefined);
+    if (!id) {
+      showError("Not saved. This entry was deleted on the PC, and a sync removed it from this phone. Your text stays here until you close this sheet.");
+      return;
+    }
+    if (Object.keys(newer).length) { // the next Save replaces what the user has now seen
+      showError(`${NOT_YET} The PC changed this entry while you edited it. On the PC now: ${Object.entries(newer).map(([name, value]) => `${name}: ${value}`).join("; ")}. Save again to replace this with your change, or cancel to keep it.`);
+      setNewer({});
+      return;
+    }
     const { amount, error } = typed;
     if (amount === undefined) { // the sheet stays open and shows why
       setAmountError(error);
@@ -104,14 +163,18 @@ export function useEditSheet() {
     // An input the user did not touch must keep its exact stored value.
     const amountOr = (old: number) => amount === openedAmount ? old : amount;
     const labelOr = (old: string, fallback: string) => editLabel === old ? old : editLabel.trim() || fallback;
-    const queueEdit = (table: string, id: string, before: Record<string, unknown>, after: Record<string, unknown>) => {
+    // The stored day can be a full timestamp, so it changes only with the day.
+    const dayOr = (old: string) => managed || editDate === shown?.date ? old : editDate;
+    const failed = "Not saved, and not sent to the PC. Your change is still here, so you can try again.";
+    const saveFields = (table: string, id: string, before: Record<string, unknown>, after: Record<string, unknown>,
+                        write: Parameters<typeof saveChange>[3]) => {
       const fields = changedFields(table, before, after);
-      if (Object.keys(fields).length) queue(table, id, fields);
+      if (Object.keys(fields).length) change(failed, table, id, fields, write);
+      else setEditing(null);
     };
     if (editing.kind === "expense") {
-      const e = expenses.find((x) => x.id === editing.id);
+      const e = expenses.find((x) => x.id === id);
       if (!e || !opened) return;
-      // Compared with what the user saw, so that a value that a sync brought meanwhile stays.
       if (newMoney && conversion.eur === null) { // the sheet stays open and shows why
         AccessibilityInfo.announceForAccessibility(`Not saved. ${conversion.text}`);
         return;
@@ -119,74 +182,62 @@ export function useEditSheet() {
       const moved = editLabel !== opened.category || editSubcategory !== (opened.subcategory ?? "");
       const ue = {
         ...e, ...(newMoney && conversion.eur !== null ? { amount, currency: editCurrency, amountEur: conversion.eur } : {}),
-        category: moved ? editLabel.trim() : e.category, subcategory: moved ? editSubcategory : e.subcategory,
+        createdAt: dayOr(e.createdAt), category: moved ? editLabel.trim() : e.category, subcategory: moved ? editSubcategory : e.subcategory,
         description: editDescription === opened.description ? e.description : editDescription.trim(),
         notes: editNotes === (opened.notes ?? "") ? e.notes : editNotes.trim(),
       };
-      queueEdit("expenses", e.id, expenseToFields(e), expenseToFields(ue));
-      void store.updateExpense(ue).then(refreshLedger);
+      saveFields("expenses", e.id, expenseToFields(e), expenseToFields(ue), (s) => s.updateExpense(ue));
     } else if (editing.kind === "income") {
-      const i = incomes.find((x) => x.id === editing.id);
+      const i = incomes.find((x) => x.id === id);
       if (!i) return;
-      const ui = { ...i, amountEur: amountOr(i.amountEur), source: labelOr(i.source, "Income") };
-      queueEdit("income", i.id, incomeToFields(i), incomeToFields(ui));
-      void store.updateIncome(ui).then(refreshLedger);
+      const ui = { ...i, amountEur: amountOr(i.amountEur), source: labelOr(i.source, "Income"), createdAt: dayOr(i.createdAt) };
+      saveFields("income", i.id, incomeToFields(i), incomeToFields(ui), (s) => s.updateIncome(ui));
     } else if (editing.kind === "savings") {
-      const s = savings.find((x) => x.id === editing.id);
+      const s = savings.find((x) => x.id === id);
       if (!s) return;
-      const us = { ...s, amountEur: amountOr(s.amountEur), goalName: labelOr(s.goalName, "Goal") };
-      queueEdit("savings", s.id, savingsEntryToFields(s), savingsEntryToFields(us));
-      void store.updateSavings(us).then(refreshLedger);
+      const us = { ...s, amountEur: amountOr(s.amountEur), goalName: labelOr(s.goalName, "Goal"), createdAt: dayOr(s.createdAt) };
+      saveFields("savings", s.id, savingsEntryToFields(s), savingsEntryToFields(us), (s) => s.updateSavings(us));
     } else if (editing.kind === "account") {
-      const a = accounts.find((x) => x.id === editing.id);
+      const a = accounts.find((x) => x.id === id);
       if (!a) return;
       const ua = { ...a, amountEur: amountOr(a.amountEur), goalName: labelOr(a.goalName, "Deposit") };
-      queueEdit("savings_accounts", a.id, termAccountToFields(a), termAccountToFields(ua));
-      void store.updateAccount(ua).then(refreshLedger);
+      saveFields("savings_accounts", a.id, termAccountToFields(a), termAccountToFields(ua), (s) => s.updateAccount(ua));
     } else if (editing.kind === "loan") {
-      const l = loans.find((x) => x.id === editing.id);
+      const l = loans.find((x) => x.id === id);
       if (!l) return;
       const ul = { ...l, principalEur: amountOr(l.principalEur), name: labelOr(l.name, "Loan") };
-      queueEdit("loans", l.id, loanToFields(l), loanToFields(ul));
-      void store.updateLoan(ul).then(refreshLedger);
+      saveFields("loans", l.id, loanToFields(l), loanToFields(ul), (s) => s.updateLoan(ul));
     } else if (editing.kind === "holding") {
-      const h = holdings.find((x) => x.id === editing.id);
+      const h = holdings.find((x) => x.id === id);
       if (!h) return;
       const updated = {
         ...h,
         symbol: editLabel.trim().toUpperCase() || "ASSET",
       };
-      queue("holdings", h.id, { symbol: updated.symbol });
-      void store.updateHolding(updated).then(refreshLedger);
+      change(failed, "holdings", h.id, { symbol: updated.symbol }, (s) => s.updateHolding(updated));
     }
-    setEditing(null);
   };
 
   const deleteRow = () => {
-    if (!editing || !store) return;
-    // Every deletion is queued for the PC before the local row is removed.
-    if (editing.kind === "expense" || editing.kind === "income" ||
-        editing.kind === "savings" || editing.kind === "account") {
-      const table = editing.kind === "expense" ? "expenses"
-        : editing.kind === "income" ? "income"
-        : editing.kind === "savings" ? "savings" : "savings_accounts";
-      queue(table, editing.id, deletionFields(new Date().toISOString()));
+    if (!editing || !store || savingRef.current) return;
+    setSaveError(undefined);
+    const failed = "Not deleted, and not sent to the PC. You can try again.";
+    if (!id) {
+      showError("This entry is already deleted. It was deleted on the PC, and a sync removed it from this phone.");
+      return;
     }
-    if (editing.kind === "expense") void store.deleteExpense(editing.id).then(refreshLedger);
-    else if (editing.kind === "income") void store.deleteIncome(editing.id).then(refreshLedger);
-    else if (editing.kind === "savings") void store.deleteSavings(editing.id).then(refreshLedger);
+    const now = new Date().toISOString();
+    if (editing.kind === "expense") change(failed, "expenses", id, deletionFields(now), (s) => s.deleteExpense(id));
+    else if (editing.kind === "income") change(failed, "income", id, deletionFields(now), (s) => s.deleteIncome(id));
+    else if (editing.kind === "savings") change(failed, "savings", id, deletionFields(now), (s) => s.deleteSavings(id));
+    else if (editing.kind === "account") change(failed, "savings_accounts", id, deletionFields(now), (s) => s.deleteAccount(id));
     else if (editing.kind === "loan") {
-      const l = loans.find((x) => x.id === editing.id);
-      if (l) queue("loans", l.id, loanDeletionFields(l.name, new Date().toISOString()));
-      void store.deleteLoan(editing.id).then(refreshLedger);
+      const l = loans.find((x) => x.id === id);
+      if (l) change(failed, "loans", id, loanDeletionFields(l.name, now), (s) => s.deleteLoan(id));
+    } else {
+      const h = holdings.find((x) => x.id === id);
+      if (h) change(failed, "holdings", id, holdingDeletionFields(h.symbol, now), (s) => s.deleteHolding(id));
     }
-    else if (editing.kind === "holding") {
-      const h = holdings.find((x) => x.id === editing.id);
-      if (h) queue("holdings", h.id, holdingDeletionFields(h.symbol, new Date().toISOString()));
-      void store.deleteHolding(editing.id).then(refreshLedger);
-    }
-    else void store.deleteAccount(editing.id).then(refreshLedger);
-    setEditing(null);
   };
   const confirmDelete = () => {
     if (!editing) return;
@@ -213,30 +264,46 @@ export function useEditSheet() {
     if (opened.currency === "EUR") return null;
     const estimated = pending.some((change) => change.id === opened.id && isEstimated(change));
     return estimated ? `Value: about ${value}, estimated by this phone. The PC calculates the final value at the sync.`
-      : `Value on the PC: ${value}. It stays the same when you change only other fields.`;
+      : editDate !== shown?.date ? `Value on the PC: ${value}. The PC can change it at the sync, because the rate of the new day can be different.`
+      : `Value on the PC: ${value}. It stays the same when you change only the category or the text.`;
   };
   const note = valueNote();
   const missingRate = newMoney && conversion.eur === null;
-  const editedDay = editing?.kind === "expense" ? expenses.find((x) => x.id === editing.id)?.createdAt.slice(0, 10) : undefined;
+  const newMonth = shown && editDate.slice(0, 7) !== shown.date.slice(0, 7);
+  const dayNote = newMonth && !managed ? `This ${DATED[kind]} moves from ${monthLabel(shown.date)} to ${monthLabel(editDate)}.${
+      kind === "expense" && opened?.recTemplateId ? " It pays a recurring bill, so the bill then counts as paid in the new month." : ""}` : null;
   const amountLabel = kind === "expense" ? `Amount (${editCurrency})` : FORMS[kind].amount;
-  const labelName = kind === "expense" ? "Expense category" : FORMS[kind].text;
   const editTitle = kind === "savings" ? "savings move" : kind === "account" ? "term account" : kind;
   const editSheet = (
-    <Modal visible={editing !== null} transparent animationType="slide" onRequestClose={() => setEditing(null)}>
+    <Modal visible={editing !== null} transparent animationType="slide" onRequestClose={close}>
       <KeyboardAvoidingView behavior="padding" style={st.sheetWrap}>
         <SafeAreaView edges={["bottom", "left", "right"]} accessibilityViewIsModal style={[st.sheet, { backgroundColor: colors.surface }]}>
           {/* The buttons stay visible when the fields need more space than the screen has. */}
           <ScrollView style={st.scroll} contentContainerStyle={st.content} keyboardShouldPersistTaps="handled">
             <View style={st.field}>
-              <Text accessibilityRole="header" style={[st.h1, { color: colors.text }]}>Edit {editTitle}</Text>
-              {editedDay && <Text style={[st.date, { color: colors.muted }]}>{dayLabel(editedDay)}</Text>}
+              <Text accessibilityRole="header" style={[st.h1, { color: colors.text }]}>{readOnly ? "Income" : `Edit ${editTitle}`}</Text>
             </View>
+            {managed && (
+              <Text style={{ color: colors.muted }}>
+                The PC app made this entry ({managed}). {readOnly ? "You cannot change or delete it on this phone." : "On this phone you can change only its goal name."}
+              </Text>
+            )}
+            {DATED[kind] && editDate !== "" && (
+              <View style={st.field}>
+                <Text style={[st.label, { color: colors.text }]}>Date</Text>
+                {managed ? <Text style={{ color: colors.text }}>{dayLabel(shown?.date ?? editDate)}</Text> : (
+                  <DatePicker label={`Edit ${editTitle} date`} value={editDate} month={editDate.slice(0, 7)} today={parseDate("today")}
+                              invalid={false} onChange={setEditDate} />
+                )}
+                {dayNote && <Text style={{ color: colors.muted }}>{dayNote}</Text>}
+              </View>
+            )}
             {editing?.kind === "holding" ? (
               <Text style={{ color: colors.muted }}>Edit quantity and cost basis on desktop to preserve the original position and currency.</Text>
             ) : editing?.kind === "expense" && opened?.amount == null ? null : (
               <View style={st.field}>
                 <Text style={[st.label, { color: colors.text }]}>{amountLabel}</Text>
-                <TextInput
+                {managed ? <Text style={[st.amount, { color: colors.text }]}>{formatAmount(openedAmount, "EUR")}</Text> : <TextInput
                   accessibilityLabel={amountLabel}
                   accessibilityHint={amountError}
                   style={[st.input, st.amount, { borderColor: amountError ? colors.danger : colors.border, color: colors.text, backgroundColor: colors.field }]}
@@ -244,7 +311,7 @@ export function useEditSheet() {
                   keyboardType={kind === "savings" ? "numeric" : "decimal-pad"}
                   value={editAmount}
                   onChangeText={(text) => { setEditAmount(text); setAmountError(undefined); }}
-                />
+                />}
               </View>
             )}
             {editing?.kind === "expense" && opened?.amount != null && (
@@ -256,11 +323,11 @@ export function useEditSheet() {
             )}
             {note && <Text style={{ color: missingRate ? colors.danger : colors.muted }}>{note}</Text>}
             <View style={st.field}>
-              <Text style={[st.label, { color: colors.text }]}>{labelName}</Text>
+              <Text style={[st.label, { color: colors.text }]}>{readOnly ? labelName.replace(" (optional)", "") : labelName}</Text>
               {editing?.kind === "expense" && categories.length > 0 ? (
                 <CategoryPicker label="Edit expense category" value={editLabel} categories={categories}
                                 onChange={(category) => { if (category !== editLabel) setEditSubcategory(""); setEditLabel(category); }} />
-              ) : <TextInput
+              ) : readOnly ? <Text style={{ color: colors.text }}>{shown?.label}</Text> : <TextInput
                 accessibilityLabel={labelName}
                 style={[st.input, { borderColor: colors.border, color: colors.text, backgroundColor: colors.field }]}
                 value={editLabel}
@@ -305,11 +372,12 @@ export function useEditSheet() {
           </ScrollView>
           <View style={[st.footer, { borderTopColor: colors.border }]}>
             {amountError && <Text style={{ color: colors.danger }}>{amountError}</Text>}
+            {saveError && <Text style={{ color: colors.danger }}>{saveError}</Text>}
             <View style={st.actions}>
-              <Button title="Delete" kind="danger" onPress={confirmDelete} />
+              {!managed && <Button title="Delete" kind="danger" onPress={confirmDelete} />}
               <View style={st.mainActions}>
-                <Button title="Cancel" onPress={() => setEditing(null)} />
-                <Button kind="primary" title="Save" onPress={saveEdit} />
+                <Button title={readOnly ? "Close" : "Cancel"} onPress={close} />
+                {!readOnly && <Button kind="primary" title="Save" onPress={saveEdit} />}
               </View>
             </View>
           </View>
@@ -322,7 +390,6 @@ export function useEditSheet() {
 
 const st = StyleSheet.create({
   h1: { fontSize: 21, fontWeight: "700" },
-  date: { fontSize: 14 },
   field: { gap: 4 },
   label: { fontSize: 13, fontWeight: "600" },
   input: {

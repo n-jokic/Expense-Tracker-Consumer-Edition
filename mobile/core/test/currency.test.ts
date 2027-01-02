@@ -94,6 +94,8 @@ test("100 USD offline, a restart, a label edit and the value of the PC", async (
   assert.equal(correctedEstimates(sent, done, [], { expenses: [{ ...snapshot.expenses[0], amount_eur: 80 }] }), "");
   assert.match(correctedEstimates(sent, done, [{ table: "expenses", from: "e1", to: "e2" }],
     { expenses: [{ ...snapshot.expenses[0], id: "e2" }] }), /€90\.91/);
+  assert.equal(correctedEstimates(sent, [{ ...done[0], latestRate: true }], [], { expenses: [] }),
+    "The PC has no exchange rate for the day of 1 expense, so it used its latest rate.");
 });
 
 test("an amount edit made during a sync stays in its currency", async () => {

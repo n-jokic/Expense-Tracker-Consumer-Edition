@@ -104,6 +104,7 @@
   background: var(--field);
 }
 
+.wealth-composition [data-asset="cash"] { --asset-color: var(--chart-5); }
 .wealth-composition [data-asset="liquid"] { --asset-color: var(--chart-2); }
 .wealth-composition [data-asset="locked"] { --asset-color: var(--chart-1); }
 .wealth-composition [data-asset="portfolio"] { --asset-color: var(--chart-4); }

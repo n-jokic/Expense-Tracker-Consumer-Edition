@@ -14,8 +14,10 @@ too few rows -> no anomalies, untrained classifier -> keyword-map fallback.
 """
 
 import math
+import threading
 from dataclasses import dataclass
 from functools import lru_cache
+from statistics import median, median_low
 import pandas as pd
 
 MIN_HISTORY_MONTHS = 6
@@ -780,86 +782,137 @@ class _CategorizerModel:
 CATEGORIZER_MODEL_VERSION = 4
 
 # Confidence thresholds for the combined suggestion pipeline.
-# Derive from evaluation: Auto-apply ≥ threshold giving ≥95% precision,
-# suggest-only below that. Current 0.5 is the fallback.
+# A tested version can raise the category value to the confidence that gave
+# ≥95% precision (`auto_threshold`).
 CATEGORY_CONFIDENCE    = 0.5
 SUBCATEGORY_CONFIDENCE = 0.4
 
-
-def suggest_threshold_for_precision(y_true, y_prob, target_precision: float = 0.95) -> float:
-    """Return threshold achieving ≥ target_precision if possible (helper for M2)."""
-    try:
-        from sklearn.metrics import precision_recall_curve
-        precisions, _recalls, thresholds = precision_recall_curve(y_true, y_prob)
-        for prec, thr in zip(precisions[:-1], thresholds):
-            if prec >= target_precision:
-                return float(thr)
-    except Exception:
-        pass
-    return 0.5
+#: Labelled rows needed to test a candidate: 10 to train on and 2 to test.
+MIN_LABELLED_FOR_TEST = 12
 
 
 def _categorizer_metrics(expenses_df: pd.DataFrame) -> dict[str, float]:
-    """Evaluate a small held-out tail; fall back to a non-empty safe report."""
-    if len(expenses_df) < 12:
-        return {"accuracy": 0.0, "auto_threshold": CATEGORY_CONFIDENCE}
-    split = max(2, len(expenses_df) // 5)
-    train, holdout = expenses_df.iloc[:-split], expenses_df.iloc[-split:]
+    """Train on the older labelled expenses and test on the newest 20 %.
+
+    `auto_threshold` is present only when the model reached 95 % correct at
+    some confidence. `test_rows` is 0 when no test was possible (NJO-141)."""
+    from ml.evaluation import evaluate_classification, suggest_threshold_for_precision
+    # get_expenses gives the newest first.
+    df = expenses_df.dropna(subset=["description", "category"]).sort_values(
+        "date", kind="stable")
+    if len(df) < MIN_LABELLED_FOR_TEST:
+        return {"test_rows": 0}
+    split = len(df) // 5
+    train, holdout = df.iloc[:-split], df.iloc[-split:]
     probe = _CategorizerModel()
     if not probe.train(train):
-        return {"accuracy": 0.0, "auto_threshold": CATEGORY_CONFIDENCE}
-    predictions, confidences = zip(*(probe.predict(text) for text in holdout["description"]))
+        return {"test_rows": 0}
     try:
-        from ml.evaluation import evaluate_classification, suggest_threshold_for_precision
+        predictions, confidences = zip(*(probe.predict(text) for text in holdout["description"]))
         metrics = evaluate_classification(holdout["category"], predictions)
         correct = [actual == predicted for actual, predicted in zip(holdout["category"], predictions)]
-        metrics["auto_threshold"] = suggest_threshold_for_precision(correct, confidences)
-        return metrics or {"accuracy": 0.0, "auto_threshold": CATEGORY_CONFIDENCE}
+        threshold = suggest_threshold_for_precision(correct, confidences)
     except Exception:
-        return {"accuracy": 0.0, "auto_threshold": CATEGORY_CONFIDENCE}
+        return {"test_rows": 0}
+    metrics["test_rows"] = split
+    if threshold is not None:
+        metrics["auto_threshold"] = threshold
+    return metrics
+
+
+def categorizer_doubt(metrics: dict[str, float]) -> str | None:
+    """Why a model version may not choose a category, or None when it may.
+
+    A version from before NJO-141 has no `test_rows` and keeps its stored
+    threshold: its rows were saved without dates, so it cannot be tested again."""
+    if "test_rows" not in metrics or "auto_threshold" in metrics:
+        return None
+    if not metrics["test_rows"]:
+        return (f"not tested yet (a test needs {MIN_LABELLED_FOR_TEST} labelled "
+                "expenses, with at least 2 categories in the older ones)")
+    return ("not good enough yet (it did not reach 95% correct on your "
+            "newest expenses)")
+
+
+CATEGORIZER_NAME = "expense_categorizer"
+_ACTIVE_LOCK = threading.Lock()     # no request may use a half-trained model
+_CANDIDATE_LOCK = threading.Lock()
+_cache_clears = 0
 
 
 def _active_categorizer(expenses_df: pd.DataFrame, user_id):
-    """Train and register a candidate, but predict only from the active version.
+    """The model that may choose a category and its threshold, or None.
 
-    When the expenses changed since the activation, the active version is
-    trained again from the rows stored with it (NJO-62)."""
-    name = "expense_categorizer"
-    fp = _dataset_fingerprint(expenses_df)
-    model = get_categorizer(user_id, CATEGORIZER_MODEL_VERSION, fp)
-    if model.clf is None or model.trained_fingerprint != fp:
-        if model.train(expenses_df):
-            model.trained_fingerprint = fp
+    For a user this only reads (NJO-142): it is the active version, trained
+    once per app start from the rows stored with it (NJO-62)."""
     if user_id is None:
+        fp = _dataset_fingerprint(expenses_df)
+        model = get_categorizer(None, CATEGORIZER_MODEL_VERSION, fp)
+        if model.trained_fingerprint != fp and model.train(expenses_df):
+            model.trained_fingerprint = fp
         return model, CATEGORY_CONFIDENCE
     try:
-        from db import add_missing_ml_training_rows, get_ml_training_rows
-        from ml.registry import get_active, get_registered, make_model_info, register_model
-        existing = get_registered(name, user_id=user_id)
-        if model.clf is not None and not any(
-                info.dataset_fingerprint == fp for info in existing):
-            register_model(make_model_info(
-                name, 0, model.trained_rows, fp,
-                _categorizer_metrics(expenses_df)), user_id=user_id,
-                training_rows=_training_rows(expenses_df))
-        active = get_active(name, user_id=user_id)
-        if active is None:
+        from db import get_ml_training_rows
+        from ml.registry import get_active
+        active = get_active(CATEGORIZER_NAME, user_id=user_id)
+        if active is None or categorizer_doubt(active.metrics):
             return None, CATEGORY_CONFIDENCE
-        if active.dataset_fingerprint == fp:
-            add_missing_ml_training_rows(user_id, name, active.version,
-                                         _training_rows(expenses_df))
-        else:
-            model = get_categorizer(user_id, CATEGORIZER_MODEL_VERSION,
-                                    active.dataset_fingerprint)
-            if model.clf is None:
-                rows = get_ml_training_rows(user_id, name, active.version)
-                if not rows or not model.train(pd.DataFrame(
-                        rows, columns=["description", "category", "subcategory"])):
-                    return None, CATEGORY_CONFIDENCE
-                model.trained_fingerprint = active.dataset_fingerprint
+        fp = active.dataset_fingerprint
+        model = get_categorizer(user_id, CATEGORIZER_MODEL_VERSION, fp)
+        if model.trained_fingerprint != fp:
+            with _ACTIVE_LOCK:
+                if model.trained_fingerprint != fp:
+                    rows = get_ml_training_rows(user_id, CATEGORIZER_NAME, active.version)
+                    if not rows and _dataset_fingerprint(expenses_df) == fp:
+                        rows = _training_rows(expenses_df)
+                    if not rows or not model.train(pd.DataFrame(
+                            rows, columns=["description", "category", "subcategory"])):
+                        return None, CATEGORY_CONFIDENCE
+                    model.trained_fingerprint = fp
         return model, float(active.metrics.get("auto_threshold", CATEGORY_CONFIDENCE))
     except Exception:
         return None, CATEGORY_CONFIDENCE
+
+
+def is_categorizer_ready(user_id: int, fingerprint: str) -> bool:
+    """Whether the version for these expenses is trained and in memory."""
+    return get_categorizer(user_id, CATEGORIZER_MODEL_VERSION,
+                           fingerprint).trained_fingerprint == fingerprint
+
+
+def train_candidate(user_id: int) -> None:
+    """Get the active version ready, then train and register a candidate if
+    the labelled expenses changed. A version that the user discarded does not
+    come back for the same expenses (NJO-162).
+
+    This takes seconds, so only services/daily_jobs.py calls it, never a
+    request (NJO-142). Only the last step writes: a training that stops with
+    the app leaves nothing behind and starts again at the next run."""
+    from db import (add_missing_ml_training_rows, get_expenses,
+                    is_ml_dataset_discarded)
+    from ml.registry import get_registered, make_model_info, register_model
+    with _CANDIDATE_LOCK:
+        clears = _cache_clears
+        expenses_df = get_expenses(user_id)
+        _active_categorizer(expenses_df, user_id)
+        fp = _dataset_fingerprint(expenses_df)
+        rows = _training_rows(expenses_df)
+        known = [info for info in get_registered(CATEGORIZER_NAME, user_id=user_id)
+                 if info.dataset_fingerprint == fp]
+        for info in known:      # a version from before the rows were stored
+            add_missing_ml_training_rows(user_id, CATEGORIZER_NAME, info.version, rows)
+        if known or is_ml_dataset_discarded(user_id, CATEGORIZER_NAME, fp):
+            return
+        model = get_categorizer(user_id, CATEGORIZER_MODEL_VERSION, fp)
+        if model.trained_fingerprint != fp:
+            if not model.train(expenses_df):
+                return
+            model.trained_fingerprint = fp
+        metrics = _categorizer_metrics(expenses_df)
+        if clears != _cache_clears:
+            return      # an account was deleted, and SQLite can use its id again
+        register_model(make_model_info(CATEGORIZER_NAME, 0, model.trained_rows, fp, metrics),
+                       user_id=user_id, training_rows=rows)
 
 
 def _training_rows(expenses_df: pd.DataFrame) -> list[list[str]]:
@@ -899,22 +952,22 @@ def get_categorizer(user_id=None, model_version: int = CATEGORIZER_MODEL_VERSION
                     fingerprint: str = "") -> _CategorizerModel:
     """One classifier per (user, model version, dataset fingerprint).
 
-    The cache keys on all arguments, so when the user corrects or
-    deletes categorised expenses the fingerprint changes and a FRESH model is
-    trained on the new labels — no stale suggestions after edits. Accounts
-    never leak training data into each other's suggestions."""
+    The cache keys on all arguments, so accounts never leak training data into
+    each other's suggestions. `trained_fingerprint` is set when it is ready."""
     return _CategorizerModel()
 
 
 def clear_categorizers():
     """Drop every cached categorizer (e.g. on account deletion)."""
+    global _cache_clears
+    _cache_clears += 1
     get_categorizer.cache_clear()
 
 
 def suggest_category(expenses_df: pd.DataFrame, text: str,
                      min_confidence: float = 0.5, user_id=None):
-    """Train-on-demand categorizer. Returns (category, confidence) or
-    (None, conf) when untrained or below confidence."""
+    """Returns (category, confidence) or (None, conf) when there is no usable
+    model or the confidence is too low."""
     model, evaluated_threshold = _active_categorizer(expenses_df, user_id)
     if model is None or model.clf is None:
         return None, 0.0
@@ -997,22 +1050,60 @@ def pick_manual_suggestion(expenses_df: pd.DataFrame, text: str,
 
 
 def ml_status_line(active_version: int | None, labelled_count: int,
-                   min_labelled: int = MIN_LABELLED_FOR_TRAINING) -> str:
+                   min_labelled: int = MIN_LABELLED_FOR_TRAINING,
+                   doubt: str | None = None, has_candidate: bool = True,
+                   discarded: bool = False, lost: bool = False,
+                   newer: tuple[int, str | None] | None = None) -> str:
     """#23: one-line state of the expense categorizer for the ML tab.
 
     Tells the user plainly whether suggestions are ML-backed right now and,
-    when not, exactly what is missing before a candidate can train."""
+    when not, exactly what is missing before a candidate can train. `doubt` is
+    the categorizer_doubt of the active version. `discarded`: the user
+    discarded the version for the current expenses. `lost`: the active version
+    cannot be trained again (NJO-167). `newer` is the version to activate, with
+    its categorizer_doubt."""
     v = active_version if active_version else None
     n = max(int(labelled_count or 0), 0)
+    if v and lost:
+        missing = max(min_labelled - n, 0)
+        if newer:
+            version, newer_doubt = newer
+            advice = (f"v{version} is {newer_doubt}. A new one comes when they change."
+                      if newer_doubt else f"Activate v{version} to replace it.")
+        elif missing:
+            advice = f"A new version needs {missing} more labelled expense{'s' if missing != 1 else ''}."
+        elif discarded:
+            advice = ("You discarded the newer version. Another one comes after you add "
+                      "or delete an expense or change a description or category.")
+        else:
+            advice = ("The app trains a new version in the background when your expenses "
+                      "have at least 2 categories. Activate it when it appears.")
+        return (f"Keyword rules choose the category — the active ML model v{v} cannot be used any "
+                f"more, because its training data was not kept and your expenses changed. {advice}")
+    if v and doubt:
+        return (f"Keyword rules choose the category — the active ML model "
+                f"v{v} is {doubt}.")
     if v:
         return f"ML model v{v} active — suggestions come from your own history."
+    if newer and not newer[1]:      # also with few expenses left
+        return f"Keyword rules only — v{newer[0]} is ready; activate it to enable ML."
     missing = max(min_labelled - n, 0)
     if missing > 0:
         return (f"Keyword rules only — {missing} more labelled expense"
                 f"{'s' if missing != 1 else ''} until a candidate can train "
                 "(then activate it above).")
+    if newer:
+        return f"Keyword rules only — v{newer[0]} is {newer[1]}."
+    if discarded and not has_candidate:
+        return ("Keyword rules only — you discarded the model for your current "
+                "expenses. The app trains a new one after you add or delete an "
+                "expense or change a description or category.")
+    if not has_candidate:
+        return ("Keyword rules only — no usable model yet. The app trains one in the "
+                "background, soon after it starts and then every hour, when "
+                "your expenses have at least 2 categories.")
     return ("Keyword rules only — enough labelled expenses exist for a "
-            "candidate; activate it above to enable ML.")
+            "candidate; activate it to enable ML.")
 
 
 # ── 4. Subscription / recurring detection (M6 cadence-aware) ─────────────────
@@ -1032,6 +1123,9 @@ _CADENCE_MAX_GAP: dict[str, int] = {
 }
 
 
+PAYMENTS_A_YEAR: dict[str, int] = {"weekly": 52, "monthly": 12, "quarterly": 4, "annual": 1}
+
+
 def _classify_gap(days: float) -> str | None:
     for name, (lo, hi) in _CADENCE_RANGES.items():
         if lo <= days <= hi:
@@ -1039,15 +1133,117 @@ def _classify_gap(days: float) -> str | None:
     return None
 
 
+# Price change of a regular payment (NJO-128)
+PRICE_WINDOW = 12            # only a change in the last payments counts
+PRICE_TOLERANCE = 0.01       # a smaller change is the same price
+PRICE_USUAL_STEPS = 5        # a bill that varies must change by more than 5 usual steps ...
+PRICE_VARIABLE_MIN = 6       # ... and needs this many payments to know its usual step
+
+
+def _price_changes(prices: list[float]):
+    """The lasting changes in the last 12 of the prices p[0..n-1] (oldest
+    first), the newest change first, as (k, old, new). p[k] is the first
+    payment with the new price.
+
+        old = median of the 3 payments before k, or p[k-1] when there are
+              fewer or when p[k-1] is between that median and p[k]
+        u   = median of the steps |p[i] - p[i-1]| except the one at k (usual step)
+        new = p[k], or for a bill that varies (u above 1% of old) the lower
+              median of the 3 payments from k
+        limit = max(1% of old, 5 u)
+
+    k is a change when the step at k and |new - old| are above the limit, the
+    latest payment is still on the same side of old by more than the limit,
+    and neither p[k-1] nor p[k] is one odd payment: |p[k-2] - new|,
+    |p[k+1] - old| and |p[k+1] - p[k-1]| are above the limit. With a fixed
+    price one payment is enough. A bill that varies needs 6 payments, 3 of
+    them before k.
+    """
+    n = len(prices)
+    steps = [abs(after - before) for before, after in zip(prices, prices[1:])]
+    for k in range(n - 1, max(n - PRICE_WINDOW, 1) - 1, -1):
+        old = median(prices[k - 3:k]) if k >= 3 else prices[k - 1]
+        if min(old, prices[k]) < prices[k - 1] < max(old, prices[k]):
+            old = prices[k - 1]
+        usual = median(steps[:k - 1] + steps[k:] or [0.0])
+        varies = usual > PRICE_TOLERANCE * old
+        if varies and (n < PRICE_VARIABLE_MIN or k < 3):
+            continue
+        new = median_low(prices[k:k + 3]) if varies else prices[k]
+        limit = max(PRICE_TOLERANCE * old, PRICE_USUAL_STEPS * usual)
+        rise = 1 if new > old else -1
+        if (min(steps[k - 1], rise * (new - old), rise * (prices[-1] - old)) > limit
+                and (k < 2 or abs(prices[k - 2] - new) > limit)
+                and (k + 1 == n or min(abs(prices[k + 1] - old),
+                                       abs(prices[k + 1] - prices[k - 1])) > limit)):
+            yield k, old, new
+
+
+def _cadence(dates: pd.Series) -> tuple[str | None, float]:
+    """(cadence, average gap in days) of sorted dates; no cadence when the
+    gaps are not regular."""
+    gaps = dates.diff().dropna().dt.days.astype(float)
+    if gaps.empty:
+        return None, 0.0
+    avg_gap = float(gaps.mean())
+    buckets = gaps.map(_classify_gap)
+    counts = {name: int((buckets == name).sum()) for name in _CADENCE_RANGES}
+    cadence = max(counts, key=lambda name: counts[name])
+    share = counts[cadence] / len(gaps)
+    # Require ≥60% of gaps in the dominant bucket for a confident cadence
+    if share < 0.6:
+        cadence = _classify_gap(avg_gap)
+        if not cadence or counts[cadence] == 0:
+            return None, avg_gap
+    if float(gaps.max()) > _CADENCE_MAX_GAP[cadence]:
+        return None, avg_gap
+    # The average can be out of range when at least 80% of the gaps are in it.
+    lo, hi = _CADENCE_RANGES[cadence]
+    if not lo <= avg_gap <= hi and share < 0.8:
+        return None, avg_gap
+    return cadence, avg_gap
+
+
+def _own_payments(grp: pd.DataFrame, min_count: int) -> pd.DataFrame:
+    """The payments without the monthly averages that the user logged (NJO-172).
+
+    A recurring bill of a weekly, quarterly or yearly payment has the average
+    per month: a times the price, with a = payments a year / 12. Logged from
+    that bill, it is an expense beside the payments: not a payment, and not a
+    new price. A logged amount x is an average when |x - a p| <= 0.1 a p for
+    the price p of any payment, and when the rest has the cadence of a."""
+    if "rec_template_id" not in grp.columns:
+        return grp
+    amounts = grp["amount_eur"]
+    logged = grp["rec_template_id"].fillna("") != ""
+    if not logged.any():
+        return grp
+    for cadence, count in PAYMENTS_A_YEAR.items():
+        if cadence == "monthly":        # its average is the payment
+            continue
+        usual = amounts[amounts > 0].to_numpy() * count / 12
+        averages = logged & amounts.map(lambda x: bool((abs(usual - x) <= 0.1 * usual).any()))
+        own = grp[~averages]
+        dates = own["date"].dropna().sort_values()
+        if averages.any() and len(dates) >= min_count and _cadence(dates)[0] == cadence:
+            return own
+    return grp
+
+
 def detect_subscriptions(expenses_df: pd.DataFrame, min_months: int = 3) -> pd.DataFrame:
     """Find recurring merchant charges with cadence detection (M6).
 
     Groups on merchant_key (domain/merchant normalized), examines transaction
-    gaps for weekly/monthly/quarterly/annual cadence, allows amount drift,
-    and detects median amount changes.
+    gaps for weekly/monthly/quarterly/annual cadence, and finds the last price
+    change (_price_changes) in the last PRICE_WINDOW payments. Prices are
+    compared in the currency of these payments, or in euros when they have more
+    than one.
 
-    Returns DataFrame with description, amount_eur (median), months_seen,
-    avg_gap_days, cadence, amount_change_pct, last_date, sorted by most recent.
+    Returns DataFrame with description, months_seen, avg_gap_days, cadence,
+    amount_change_pct, last_date, sorted by most recent. old_median and
+    new_median are in price_currency; without a change they are equal (the
+    median of the last payments) and price_changed_on is missing. new_median is
+    the price now, and amount_eur is the same in euros.
     """
     if expenses_df is None or expenses_df.empty:
         return pd.DataFrame()
@@ -1071,62 +1267,42 @@ def detect_subscriptions(expenses_df: pd.DataFrame, min_months: int = 3) -> pd.D
         return pd.DataFrame()
     groups = []
     for merchant_key, grp in df.groupby("_merchant_key"):
+        grp = _own_payments(grp, min_months)
         if len(grp) < min_months:
             continue
         dates = grp["date"].dropna().sort_values()
         if len(dates) < min_months:
             continue
-        gaps = dates.diff().dropna().dt.days.astype(float)
-        if gaps.empty:
+        cadence, avg_gap = _cadence(dates)
+        if not cadence:
             continue
-        avg_gap = float(gaps.mean()) if len(gaps) else 0.0
-        max_gap = float(gaps.max()) if len(gaps) else 0.0
-        # Cadence classification: majority bucket
-        bucket_counts: dict[str, int] = {k: 0 for k in _CADENCE_RANGES}
-        for g in gaps:
-            b = _classify_gap(float(g))
-            if b:
-                bucket_counts[b] += 1
-        dominant = max(bucket_counts, key=lambda k: bucket_counts[k])
-        dominant_share = bucket_counts[dominant] / max(len(gaps), 1)
-        # Require ≥60% of gaps in dominant bucket for a confident cadence
-        if dominant_share < 0.6:
-            # fallback: check if avg_gap falls in any bucket
-            cadence = _classify_gap(avg_gap)
-            if not cadence:
-                continue
-            # need at least one gap in that bucket
-            if bucket_counts.get(cadence, 0) == 0:
-                continue
-        else:
-            cadence = dominant
-        # Validate max_gap bound for cadence
-        if max_gap > _CADENCE_MAX_GAP.get(cadence, 60):
-            continue
-        # Regularity already enforced by dominant_share; also avg_gap must be in cadence range
-        lo, hi = _CADENCE_RANGES[cadence]
-        if not (lo <= avg_gap <= hi):
-            # allow if dominant_share high but avg slightly off — still accept if 80% gaps in range
-            if dominant_share < 0.8:
-                continue
-        # Amount drift: median overall, old vs new median
         amounts = grp["amount_eur"].dropna().astype(float)
         if amounts.empty:
             continue
         median_amt = float(amounts.median())
-        # split half for drift
-        half = len(amounts) // 2
-        old_median = median_amt
-        new_median = median_amt
+        # Price change in the last payments. Rows without a date or a price
+        # (a free month, a refund) say nothing about it.
+        paid = grp[grp["date"].notna() & (grp["amount_eur"] > 0)]
+        paid = paid.sort_values("date", kind="stable").tail(PRICE_WINDOW + 3)    # 3 for the old price
+        prices, price_currency = paid["amount_eur"], "EUR"
+        if {"amount", "currency"} <= set(paid.columns):
+            # In euros, a stable price in dollars moves with the exchange rate.
+            codes = paid["currency"].fillna("EUR").astype(str).str.upper().unique()
+            if len(codes) == 1 and codes[0] not in ("", "EUR") and (paid["amount"] > 0).all():
+                prices, price_currency = paid["amount"], codes[0]
+        prices = [float(price) for price in prices]
+        changes = list(_price_changes(prices))
+        price_changed_on = None
+        old_median = new_median = median(prices) if prices else median_amt
         amount_change_pct = 0.0
-        if half >= 2:
-            sorted_by_date = grp.sort_values("date")
-            old_median = float(sorted_by_date["amount_eur"].iloc[:half].median())
-            new_median = float(sorted_by_date["amount_eur"].iloc[half:].median())
-            if old_median > 0:
-                amount_change_pct = round((new_median - old_median) / old_median * 100, 1)
-            else:
-                amount_change_pct = 0.0
+        if changes:
+            first, old_median, new_median = changes[0]
+            price_changed_on = paid["date"].iloc[first]
+            amount_change_pct = round((new_median - old_median) / old_median * 100, 1)
+        # The price now in euros, at the rate of the last payment (NJO-166)
+        amount_eur = new_median
+        if price_currency != "EUR":
+            amount_eur *= float(paid["amount_eur"].iloc[-1]) / prices[-1]
         # Pick representative description: most frequent original description for this merchant
         try:
             rep_desc = grp["description"].mode().iloc[0] if not grp["description"].mode().empty else grp.iloc[0]["description"]
@@ -1138,16 +1314,25 @@ def detect_subscriptions(expenses_df: pd.DataFrame, min_months: int = 3) -> pd.D
         except Exception:
             rep_cat = grp.iloc[0].get("category", "")
         narrative = None
-        if old_median > 0 and amount_change_pct >= 10:
-            narrative = (f"{rep_desc} appears to have increased from "
-                         f"€{old_median:.2f} to €{new_median:.2f}.")
+        # The last rise of 10.0% or more, also with a smaller change after it,
+        # as long as the latest payment is still that much above the old price.
+        for first, old, new in changes:
+            if min(new, prices[-1]) >= 1.0995 * old:
+                old_text, new_text = (
+                    f"€{price:.2f}" if price_currency == "EUR" else f"{price:.2f} {price_currency}"
+                    for price in (old, new))
+                narrative = (f"{rep_desc} appears to have increased from {old_text} "
+                             f"to {new_text} on {paid['date'].iloc[first].date()}.")
+                break
         groups.append({
             "description": rep_desc,
             "merchant_key": merchant_key,
             "category": rep_cat,
-            "amount_eur": median_amt,
+            "amount_eur": amount_eur,
             "old_median": old_median,
             "new_median": new_median,
+            "price_currency": price_currency,
+            "price_changed_on": price_changed_on,
             "months_seen": len(grp),
             "avg_gap_days": round(avg_gap, 1),
             "cadence": cadence,

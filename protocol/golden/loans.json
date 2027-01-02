@@ -1,10 +1,10 @@
 {
   "due_dates": [
     {
-      "first": "2026-01-31",
+      "first": "2026-02-28",
       "k": 0,
       "label": "clamp_feb",
-      "next": "2026-01-31"
+      "next": "2026-02-28"
     },
     {
       "first": "2026-02-01",
@@ -23,6 +23,18 @@
       "k": 1,
       "label": "leap_year",
       "next": "2027-03-30"
+    },
+    {
+      "first": "2027-01-01",
+      "k": 0,
+      "label": "same_day",
+      "next": "2027-01-01"
+    },
+    {
+      "first": "2026-03-31",
+      "k": 0,
+      "label": "same_day_clamped",
+      "next": "2026-03-31"
     }
   ],
   "meta": {
@@ -34,16 +46,18 @@
       "label": "on_track",
       "result": {
         "monthly_payment": 438.71,
-        "months_paid": 6,
-        "next_payment_interest": 35.33,
-        "next_payment_principal": 403.38,
+        "months_paid": 5,
+        "next_payment": 438.71,
+        "next_payment_interest": 35.15,
+        "next_payment_principal": 403.56,
+        "payoff_amount": 8436.88,
         "payoff_date": "2028-03-10",
-        "remaining_balance": 8479.42,
+        "remaining_balance": 8436.88,
         "remaining_months": 21,
-        "scheduled_interest_paid": 234.26,
+        "scheduled_interest_paid": 191.72,
         "total_cost": 10967.83,
-        "total_interest_paid": 234.26,
-        "total_interest_remaining": 733.57,
+        "total_interest_paid": 191.72,
+        "total_interest_remaining": 776.11,
         "total_surcharge_paid": 0.0
       }
     },
@@ -52,16 +66,18 @@
       "label": "missed_month",
       "result": {
         "monthly_payment": 438.71,
-        "months_paid": 6,
-        "next_payment_interest": 39.02,
-        "next_payment_principal": 399.7,
+        "months_paid": 5,
+        "next_payment": 438.71,
+        "next_payment_interest": 38.84,
+        "next_payment_principal": 399.87,
+        "payoff_amount": 9321.64,
         "payoff_date": "2028-05-10",
-        "remaining_balance": 9364.18,
+        "remaining_balance": 9321.64,
         "remaining_months": 23,
-        "scheduled_interest_paid": 241.6,
+        "scheduled_interest_paid": 199.06,
         "total_cost": 10967.84,
-        "total_interest_paid": 241.6,
-        "total_interest_remaining": 726.24,
+        "total_interest_paid": 199.06,
+        "total_interest_remaining": 768.78,
         "total_surcharge_paid": 0.0
       }
     },
@@ -70,16 +86,18 @@
       "label": "surcharge_split",
       "result": {
         "monthly_payment": 434.71,
-        "months_paid": 6,
-        "next_payment_interest": 28.54,
-        "next_payment_principal": 406.17,
+        "months_paid": 5,
+        "next_payment": 434.71,
+        "next_payment_interest": 28.32,
+        "next_payment_principal": 406.39,
+        "payoff_amount": 4301.35,
         "payoff_date": "2027-05-05",
-        "remaining_balance": 4335.37,
+        "remaining_balance": 4301.35,
         "remaining_months": 11,
-        "scheduled_interest_paid": 181.21,
+        "scheduled_interest_paid": 147.19,
         "total_cost": 5652.66,
-        "total_interest_paid": 206.21,
-        "total_interest_remaining": 446.45,
+        "total_interest_paid": 172.19,
+        "total_interest_remaining": 480.47,
         "total_surcharge_paid": 25.0
       }
     },
@@ -88,16 +106,18 @@
       "label": "early_payoff",
       "result": {
         "monthly_payment": 256.14,
-        "months_paid": 5,
-        "next_payment_interest": 2.94,
-        "next_payment_principal": 253.2,
+        "months_paid": 4,
+        "next_payment": 256.14,
+        "next_payment_interest": 2.9,
+        "next_payment_principal": 253.24,
+        "payoff_amount": 772.03,
         "payoff_date": "2026-10-01",
-        "remaining_balance": 783.45,
+        "remaining_balance": 772.03,
         "remaining_months": 4,
-        "scheduled_interest_paid": 38.76,
+        "scheduled_interest_paid": 27.34,
         "total_cost": 3279.85,
-        "total_interest_paid": 38.76,
-        "total_interest_remaining": 241.09,
+        "total_interest_paid": 27.34,
+        "total_interest_remaining": 252.51,
         "total_surcharge_paid": 0.0
       }
     },
@@ -106,10 +126,12 @@
       "label": "zero_rate_ceil",
       "result": {
         "monthly_payment": 100.0,
-        "months_paid": 6,
+        "months_paid": 5,
+        "next_payment": 100.0,
         "next_payment_interest": 0.0,
         "next_payment_principal": 100.0,
-        "payoff_date": "2026-08-15",
+        "payoff_amount": 200.0,
+        "payoff_date": "2026-07-15",
         "remaining_balance": 200.0,
         "remaining_months": 2,
         "scheduled_interest_paid": 0.0,
@@ -124,15 +146,17 @@
       "label": "never_amortizes",
       "result": {
         "monthly_payment": 501.44,
-        "months_paid": 6,
+        "months_paid": 5,
+        "next_payment": 501.44,
         "next_payment_interest": 501.44,
         "next_payment_principal": 0.0,
+        "payoff_amount": 12762.82,
         "payoff_date": null,
-        "remaining_balance": 13400.96,
+        "remaining_balance": 12762.82,
         "remaining_months": 0,
-        "scheduled_interest_paid": 3400.96,
-        "total_cost": 13400.96,
-        "total_interest_paid": 3400.96,
+        "scheduled_interest_paid": 2762.82,
+        "total_cost": 12762.82,
+        "total_interest_paid": 2762.82,
         "total_interest_remaining": null,
         "total_surcharge_paid": 0.0
       }
@@ -143,8 +167,10 @@
       "result": {
         "monthly_payment": 100.0,
         "months_paid": 5,
+        "next_payment": 100.0,
         "next_payment_interest": 0.0,
         "next_payment_principal": 100.0,
+        "payoff_amount": 800.0,
         "payoff_date": "2027-02-01",
         "remaining_balance": 800.0,
         "remaining_months": 8,
@@ -160,16 +186,178 @@
       "label": "future_payment_excluded",
       "result": {
         "monthly_payment": 346.68,
-        "months_paid": 5,
-        "next_payment_interest": 24.08,
-        "next_payment_principal": 322.6,
+        "months_paid": 4,
+        "next_payment": 346.68,
+        "next_payment_interest": 23.98,
+        "next_payment_principal": 322.71,
+        "payoff_amount": 5778.56,
         "payoff_date": "2027-11-20",
-        "remaining_balance": 5780.01,
+        "remaining_balance": 5754.59,
         "remaining_months": 18,
-        "scheduled_interest_paid": 121.76,
+        "scheduled_interest_paid": 96.34,
         "total_cost": 6582.05,
-        "total_interest_paid": 121.76,
-        "total_interest_remaining": 460.29,
+        "total_interest_paid": 96.34,
+        "total_interest_remaining": 485.71,
+        "total_surcharge_paid": 0.0
+      }
+    },
+    {
+      "asof": "2026-06-15",
+      "label": "new_loan",
+      "result": {
+        "monthly_payment": 428.04,
+        "months_paid": 0,
+        "next_payment": 428.04,
+        "next_payment_interest": 20.83,
+        "next_payment_principal": 407.2,
+        "payoff_amount": 5020.83,
+        "payoff_date": "2027-06-15",
+        "remaining_balance": 5000.0,
+        "remaining_months": 12,
+        "scheduled_interest_paid": 0.0,
+        "total_cost": 5136.45,
+        "total_interest_paid": 0.0,
+        "total_interest_remaining": 136.45,
+        "total_surcharge_paid": 0.0
+      }
+    },
+    {
+      "asof": "2026-04-15",
+      "label": "whole_cents",
+      "result": {
+        "monthly_payment": 845.53,
+        "months_paid": 3,
+        "next_payment": 845.53,
+        "next_payment_interest": 10.48,
+        "next_payment_principal": 835.05,
+        "payoff_amount": 2515.59,
+        "payoff_date": "2026-07-15",
+        "remaining_balance": 2515.59,
+        "remaining_months": 3,
+        "scheduled_interest_paid": 52.18,
+        "total_cost": 5073.17,
+        "total_interest_paid": 52.18,
+        "total_interest_remaining": 21.0,
+        "total_surcharge_paid": 0.0
+      }
+    },
+    {
+      "asof": "2026-06-15",
+      "label": "whole_cents_last",
+      "result": {
+        "monthly_payment": 333.33,
+        "months_paid": 3,
+        "next_payment": 333.34,
+        "next_payment_interest": 0.0,
+        "next_payment_principal": 333.33,
+        "payoff_amount": 333.34,
+        "payoff_date": "2026-06-15",
+        "remaining_balance": 333.34,
+        "remaining_months": 1,
+        "scheduled_interest_paid": 0.0,
+        "total_cost": 1000.0,
+        "total_interest_paid": 0.0,
+        "total_interest_remaining": 0.0,
+        "total_surcharge_paid": 0.0
+      }
+    },
+    {
+      "asof": "2026-06-10",
+      "label": "due_day_open",
+      "result": {
+        "monthly_payment": 428.04,
+        "months_paid": 5,
+        "next_payment": 428.04,
+        "next_payment_interest": 14.0,
+        "next_payment_principal": 414.03,
+        "payoff_amount": 3374.97,
+        "payoff_date": "2027-01-10",
+        "remaining_balance": 3374.97,
+        "remaining_months": 8,
+        "scheduled_interest_paid": 87.13,
+        "total_cost": 5136.46,
+        "total_interest_paid": 87.13,
+        "total_interest_remaining": 49.33,
+        "total_surcharge_paid": 0.0
+      }
+    },
+    {
+      "asof": "2026-06-11",
+      "label": "due_day_missed",
+      "result": {
+        "monthly_payment": 428.04,
+        "months_paid": 5,
+        "next_payment": 428.04,
+        "next_payment_interest": 14.06,
+        "next_payment_principal": 413.98,
+        "payoff_amount": 3374.97,
+        "payoff_date": "2027-03-10",
+        "remaining_balance": 3374.97,
+        "remaining_months": 9,
+        "scheduled_interest_paid": 87.13,
+        "total_cost": 5564.5,
+        "total_interest_paid": 87.13,
+        "total_interest_remaining": 477.37,
+        "total_surcharge_paid": 0.0
+      }
+    },
+    {
+      "asof": "2026-04-09",
+      "label": "last_before_due_day",
+      "result": {
+        "monthly_payment": 1680.57,
+        "months_paid": 2,
+        "next_payment": 1680.58,
+        "next_payment_interest": 6.97,
+        "next_payment_principal": 1673.6,
+        "payoff_amount": 1680.58,
+        "payoff_date": "2026-04-10",
+        "remaining_balance": 1673.61,
+        "remaining_months": 1,
+        "scheduled_interest_paid": 34.75,
+        "total_cost": 5041.71,
+        "total_interest_paid": 34.75,
+        "total_interest_remaining": 6.96,
+        "total_surcharge_paid": 0.0
+      }
+    },
+    {
+      "asof": "2026-07-10",
+      "label": "half_cents_last",
+      "result": {
+        "monthly_payment": 10.08,
+        "months_paid": 6,
+        "next_payment": 10.11,
+        "next_payment_interest": 0.0,
+        "next_payment_principal": 10.08,
+        "payoff_amount": 10.11,
+        "payoff_date": "2026-07-10",
+        "remaining_balance": 10.11,
+        "remaining_months": 1,
+        "scheduled_interest_paid": 0.0,
+        "total_cost": 60.51,
+        "total_interest_paid": 0.0,
+        "total_interest_remaining": 0.0,
+        "total_surcharge_paid": 0.0
+      }
+    },
+    {
+      "asof": "2026-12-01",
+      "label": "start_on_payment_day",
+      "result": {
+        "monthly_payment": 219.36,
+        "months_paid": 0,
+        "next_payment": 219.36,
+        "next_payment_interest": 20.83,
+        "next_payment_principal": 198.52,
+        "payoff_amount": 5020.83,
+        "payoff_date": "2028-12-01",
+        "remaining_balance": 5000.0,
+        "remaining_months": 24,
+        "scheduled_interest_paid": 0.0,
+        "total_cost": 5264.57,
+        "total_interest_paid": 0.0,
+        "total_interest_remaining": 264.57,
         "total_surcharge_paid": 0.0
       }
     }

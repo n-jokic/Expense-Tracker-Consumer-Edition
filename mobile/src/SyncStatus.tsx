@@ -7,27 +7,31 @@ import { syncStatus } from "./syncText";
 import { useThemeColors } from "./theme";
 
 export function useSyncStatus() {
-  const { conflicts, lastSyncAt, pending, rejected, syncBusy, syncError, syncToken } = useApp();
-  return syncStatus({
+  const colors = useThemeColors();
+  const { conflicts, lastSyncAt, pending, rejected, syncBusy, syncError, syncToken, syncUnreachable } = useApp();
+  const status = syncStatus({
     paired: syncToken !== null, busy: syncBusy, pending: pending.length, rejected: rejected.length,
-    conflicts: conflicts.length, error: syncError, lastSyncAt,
+    conflicts: conflicts.length, error: syncError, unreachable: syncUnreachable, lastSyncAt,
   }, Date.now());
+  const { tone } = status;
+  const calm = tone === "muted" || tone === "neutral";
+  return { ...status, titleColor: calm ? colors.text : colors[tone], dotColor: tone === "muted" ? colors.teal : tone === "neutral" ? colors.muted : colors[tone] };
 }
 
 /** The state of the sync. A tap opens Settings, where the user can sync and correct entries. */
 export function SyncStatus({ onlyIfNeeded = false }: { onlyIfNeeded?: boolean }) {
   const colors = useThemeColors();
   const router = useRouter();
-  const { title, detail, tone } = useSyncStatus();
+  const { title, detail, tone, titleColor, dotColor } = useSyncStatus();
   const { syncToken } = useApp();
   if (onlyIfNeeded && tone === "muted") return null;
   return (
     <Pressable accessibilityRole="button" accessibilityLabel={`${title}. ${detail}`} accessibilityHint="Opens Settings"
                style={({ pressed }) => [st.status, { backgroundColor: pressed ? colors.soft : colors.surface, borderColor: colors.border }]}
                onPress={() => router.push("/(tabs)/sync-security")}>
-      <View style={[st.dot, { backgroundColor: tone === "muted" ? colors.teal : colors[tone] }]} />
+      <View style={[st.dot, { backgroundColor: dotColor }]} />
       <View style={st.copy}>
-        <Text style={[st.title, { color: tone === "muted" ? colors.text : colors[tone] }]}>{title}</Text>
+        <Text style={[st.title, { color: titleColor }]}>{title}</Text>
         {detail !== "" && (syncToken || tone !== "muted") && <Text style={[st.detail, { color: colors.muted }]}>{detail}</Text>}
       </View>
       <View style={[st.arrow, { borderColor: colors.muted }]} />

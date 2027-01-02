@@ -230,7 +230,8 @@ def test_mail_parse_items_and_total_only():
     descs = {c["description"].lower() for c in cands}
     assert any("notebook" in d for d in descs)
     for c in cands:
-        assert c["amount_eur"] > 0
+        assert c["amount"] > 0
+        assert c["currency"] is None
         assert c["date"] == date(2026, 8, 20)
         assert 0 < c["confidence"] <= 1
     # no amounts -> no candidates

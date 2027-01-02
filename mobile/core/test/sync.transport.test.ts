@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import { Outbox } from "../src/outbox.ts";
-import { completeSnapshotPages, getBootstrap, pair, pullAll, pushChanges, resolveConflict, setPinnedRequest } from "../../src/syncClient.ts";
+import { CannotReachPc, completeSnapshotPages, getBootstrap, pair, pullAll, pushChanges, resolveConflict, setPinnedRequest } from "../../src/syncClient.ts";
 
 const CERT = "0a".repeat(32);
 
@@ -26,11 +26,12 @@ test("HTTPS goes only through the pinned request, never through fetch", async ()
       JSON.stringify({ code: "code", device_name: "Phone" }), CERT]]);
 
     setPinnedRequest(async () => { throw Object.assign(new Error("handshake"), { code: "ERR_CERTIFICATE_CHANGED" }); });
-    await assert.rejects(pullAll(`https://127.0.0.1:8502#${CERT}`, "token", null), /pair again/);
+    await assert.rejects(pullAll(`https://127.0.0.1:8502#${CERT}`, "token", null),
+      (error) => /pair again/.test(String(error)) && !(error instanceof CannotReachPc));
 
     setPinnedRequest(async () => { throw Object.assign(new Error("timeout"), { code: "ERR_PINNED_HTTP" }); });
-    await assert.rejects(pullAll(`https://127.0.0.1:8502#${CERT}`, "token", null),
-      /^Error: Cannot reach the PC at https:\/\/127\.0\.0\.1:8502\. .*same network.*\(timeout\)$/);
+    await assert.rejects(pullAll(`https://127.0.0.1:8502#${CERT}`, "token", null), (error) => error instanceof CannotReachPc &&
+      /^Error: Cannot reach the PC at https:\/\/127\.0\.0\.1:8502\. .*same network.*\(timeout\)$/.test(String(error)));
   } finally {
     globalThis.fetch = original;
     setPinnedRequest(null);
@@ -43,9 +44,11 @@ test("a blocked plain HTTP request says what to do on the PC", async () => {
     throw new TypeError("fetch failed: CLEARTEXT communication to 192.168.1.4 not permitted by network security policy");
   };
   try {
-    await assert.rejects(pair("http://192.168.1.4:8502", "code"), /Update and restart the PC app/);
+    await assert.rejects(pair("http://192.168.1.4:8502", "code"),
+      (error) => /Update and restart the PC app/.test(String(error)) && !(error instanceof CannotReachPc));
     globalThis.fetch = async () => { throw new TypeError("Network request failed"); };
-    await assert.rejects(pair("http://192.168.1.4:8502", "code"), /must be in the same network.*Network request failed/);
+    await assert.rejects(pair("http://192.168.1.4:8502", "code"),
+      (error) => /must be in the same network.*Network request failed/.test(String(error)) && error instanceof CannotReachPc);
   } finally {
     globalThis.fetch = original;
   }
@@ -206,15 +209,40 @@ test("a sync sends the stored cursor and the base of each edit", async () => {
 test("a choice that was already made on the PC is not an error, but another refusal is", async () => {
   const original = globalThis.fetch;
   const answer = (status: number, code: string) => { globalThis.fetch = async () => new Response(JSON.stringify({ error: { code, message: "no", details: null } }), { status }); };
-  const choose = () => resolveConflict("http://127.0.0.1:8502", "token", 3, "device");
+  const choose = () => resolveConflict("http://127.0.0.1:8502", "token", { id: 3 }, "device");
   try {
     for (const [status, code] of [[409, "CONFLICT_ALREADY_RESOLVED"], [404, "CONFLICT_NOT_FOUND"]] as const) {
       answer(status, code);
       assert.deepEqual(await choose(), { resolved: false, applied: false });
     }
+    answer(409, "CONFLICT_CHANGED");
+    assert.deepEqual(await choose(), { resolved: false, applied: false, changed: true });
     answer(422, "CONFLICT_RESOLVE_INVALID");
     await assert.rejects(choose(), /CONFLICT_RESOLVE_INVALID/);
   } finally {
     globalThis.fetch = original;
   }
+});
+
+test("a choice names the version the user saw and reuses its key on retry", async () => {
+  const original = globalThis.fetch;
+  const sent: unknown[] = [];
+  globalThis.fetch = async (url, init) => {
+    const headers = init?.headers as Record<string, string>;
+    sent.push([url, headers["If-Match"], headers["Idempotency-Key"], init?.body]);
+    return new Response(JSON.stringify({ resolved: true, applied: true }));
+  };
+  try {
+    for (const conflict of [{ id: 3, revision: "r1" }, { id: 3, revision: "r1" }, { id: 4 }]) {
+      assert.equal((await resolveConflict("http://127.0.0.1:8502", "token", conflict, "device")).resolved, true);
+    }
+  } finally {
+    globalThis.fetch = original;
+  }
+  const url = (id: number) => `http://127.0.0.1:8502/api/v2/conflicts/${id}/resolve`;
+  assert.deepEqual(sent, [
+    [url(3), "r1", "phone-conflict:3:device:r1", '{"choice":"device"}'],
+    [url(3), "r1", "phone-conflict:3:device:r1", '{"choice":"device"}'],
+    [url(4), undefined, undefined, '{"choice":"device"}'],
+  ]);
 });

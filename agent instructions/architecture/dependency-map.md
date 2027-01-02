@@ -1,6 +1,6 @@
 # Dependency Map — Import Graph & Knowledge-File Dependencies
 
-> Source: imports of the root `*.py`, `domain/`, `services/`, `ui/`, `infra/`, `ingestion/`, `ml/`, `ai/` and `server/`; validates the `agent instructions/` doc graph.
+> Source: imports of the root `*.py`, `domain/`, `services/`, `ui/`, `ingestion/`, `ml/`, `ai/` and `server/`; validates the `agent instructions/` doc graph.
 
 ---
 
@@ -108,7 +108,7 @@ bank_import_commands  → forecasting.suggest_category_and_subcategory (inside f
 forecasting           → bank_import_commands.categorize_expense, the keyword map fallback (inside functions)
 ```
 
-**Resolution:** `forecasting.py` owns the model lifecycle (`get_categorizer, _active_categorizer, suggest_category_and_subcategory, clear_categorizers, CATEGORIZER_MODEL_VERSION`); `services/bank_import_commands.py` is a consumer that asks for a suggestion and has the keyword map (`categorize_expense`). Docs break the cycle by making `forecasting-and-anomalies.md` the contract owner; ingestion docs cross-ref it (see section 9 there). No `import cycle` at runtime because both modules import each other only inside functions that run after both modules load (verify in code if adding top-level imports).
+**Resolution:** `forecasting.py` owns the model lifecycle (`get_categorizer, _active_categorizer, train_candidate, suggest_category_and_subcategory, clear_categorizers, CATEGORIZER_MODEL_VERSION`); `services/bank_import_commands.py` is a consumer that asks for a suggestion and has the keyword map (`categorize_expense`). Docs break the cycle by making `forecasting-and-anomalies.md` the contract owner; ingestion docs cross-ref it (see section 9 there). No `import cycle` at runtime because both modules import each other only inside functions that run after both modules load (verify in code if adding top-level imports).
 
 ---
 
@@ -163,7 +163,7 @@ To re-derive this map from source:
 
 ```powershell
 # dump every import/from line with file context
-Get-ChildItem *.py, domain, services, ui, infra, ingestion, ml, ai, server -Recurse -Filter *.py | Select-String -Pattern "^\s*(import|from)\s" | Sort-Object Path
+Get-ChildItem *.py, domain, services, ui, ingestion, ml, ai, server -Recurse -Filter *.py | Select-String -Pattern "^\s*(import|from)\s" | Sort-Object Path
 # or per file
 Get-Content db.py | Select-String "import"
 ```

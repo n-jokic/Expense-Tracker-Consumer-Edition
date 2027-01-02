@@ -59,13 +59,28 @@ export function rowToExpense(row: Record<string, unknown>): ExpenseRow {
   };
 }
 
-export type IncomeRow = { id: string; source: string; amountEur: number; createdAt: string };
+/** Names the part of the PC app that wrote a savings or income entry, or null for an entry of the
+ *  user. The PC refuses changes of its money and its day, and its deletion. Mirrors
+ *  _system_leg_owner and _owned_by_other_flow. */
+export function managedBy(table: "income" | "savings", row: Record<string, unknown>): string | null {
+  const ref = str(row.settlement_ref);
+  if (table === "savings" && isTermTransfer(row)) return "term deposit";
+  if (str(row.accrual_key) || ref.startsWith("savings-interest:")) return "monthly interest";
+  if (ref.startsWith("term-settle:")) return "term deposit interest";
+  if (ref.startsWith("wishlist-buy:")) return "planned purchase";
+  if (ref.startsWith("sell:") || ref.startsWith("portfolio-import:")) return "investment sale";
+  // An entry of an income card is the user's own.
+  return ref && !(table === "income" && ref.startsWith("tpl:")) ? "automatic entry" : null;
+}
+
+export type IncomeRow = { id: string; source: string; amountEur: number; createdAt: string; managedBy: string | null };
 export function rowToIncome(row: Record<string, unknown>): IncomeRow {
   return {
     id: str(row.id),
     source: str(row.source),
     amountEur: num(row.actual_eur),
     createdAt: str(row.date ?? row.created_at ?? "").slice(0, 10),
+    managedBy: managedBy("income", row),
   };
 }
 
@@ -88,7 +103,7 @@ export function isTermTransfer(row: Record<string, unknown>): boolean {
     || /^(term-edit:|term-settle:.*:p$)/.test(str(row.settlement_ref));
 }
 
-export type SavingsEntryRow = { id: string; goalName: string; amountEur: number; createdAt: string; termTransfer?: boolean };
+export type SavingsEntryRow = { id: string; goalName: string; amountEur: number; createdAt: string; termTransfer?: boolean; managedBy: string | null };
 export function rowToSavingsEntry(row: Record<string, unknown>): SavingsEntryRow {
   return {
     id: str(row.id),
@@ -96,6 +111,7 @@ export function rowToSavingsEntry(row: Record<string, unknown>): SavingsEntryRow
     amountEur: num(row.deposited_eur),
     createdAt: day(row.date ?? row.created_at),
     termTransfer: isTermTransfer(row),
+    managedBy: managedBy("savings", row),
   };
 }
 
@@ -152,6 +168,7 @@ export function rowToRecurring(row: Record<string, unknown>): RecurringRow {
     active: row.active === true,
     start_month: nullableStr(row.start_month),
     due_day: nullableNum(row.due_day),
+    notes: nullableStr(row.notes),
   };
 }
 
@@ -164,6 +181,7 @@ export type SnapshotStore = {
     loans?: LoanRow[];
     holdings?: HoldingRow[];
     recurring?: RecurringRow[];
+    trips?: Trip[];
   }): Promise<void>;
   deleteExpense(id: string): Promise<void>;
   deleteIncome(id: string): Promise<void>;
@@ -172,14 +190,16 @@ export type SnapshotStore = {
   deleteLoan(id: string): Promise<void>;
   deleteHolding(id: string): Promise<void>;
   deleteRecurring(id: string): Promise<void>;
+  /** Also removes the link of its expenses, as the PC does. */
+  deleteTrip(id: string): Promise<void>;
 };
 
 /** True for a server row, or a queued change, that means "deleted".
- *  Loans and holdings have only deleted_at. Older app versions deleted a
+ *  Loans, holdings and trips have only deleted_at. Older app versions deleted a
  *  holding by setting its position to zero. */
-function isDeletion(table: string, row: Record<string, unknown>): boolean {
+export function isDeletion(table: string, row: Record<string, unknown>): boolean {
   if (row.is_deleted === true) return true;
-  if (table !== "loans" && table !== "holdings") return false;
+  if (table !== "loans" && table !== "holdings" && table !== "trips") return false;
   return row.deleted_at != null || (table === "holdings"
     && row.quantity === 0 && row.cost_total === 0 && row.cost_eur === 0);
 }
@@ -203,11 +223,10 @@ export async function applySnapshotRows(
     (by[p.table] ??= []).push(fields ? { ...p.row, ...fields } : p.row);
   }
   // Deliberate silent drop: `by` collects every snapshot table, but only the
-  // six on-device ledger tables and the read-only recurring bills are mapped into
-  // upsertSynced. Rows for the remaining server tables (trips, dashboards — see the fixture's
-  // snapshot_tables) are intentionally NOT persisted: the phone keeps no local
-  // table for them (trips travel via the outbox push path in pushmap.ts;
-  // dashboards stay server-authoritative). Extending SnapshotStore.upsertSynced
+  // six on-device ledger tables and the read-only recurring bills and trips are mapped into
+  // upsertSynced. Rows of the dashboards (see the fixture's snapshot_tables) are
+  // intentionally NOT persisted: the phone keeps no local table for them
+  // (dashboards stay server-authoritative). Extending SnapshotStore.upsertSynced
   // and the store schema is the required route if one ever becomes storable.
   await store.upsertSynced({
     expenses: (by.expenses ?? []).map(rowToExpense),
@@ -217,6 +236,7 @@ export async function applySnapshotRows(
     loans: (by.loans ?? []).map(rowToLoan),
     holdings: (by.holdings ?? []).map(rowToHolding),
     recurring: (by.recurring ?? []).map(rowToRecurring),
+    trips: (by.trips ?? []).map(rowToTrip),
   });
   for (const tombstone of tombstones) {
     if (tombstone.table === "expenses") await store.deleteExpense(tombstone.id);
@@ -226,5 +246,6 @@ export async function applySnapshotRows(
     else if (tombstone.table === "loans") await store.deleteLoan(tombstone.id);
     else if (tombstone.table === "holdings") await store.deleteHolding(tombstone.id);
     else if (tombstone.table === "recurring") await store.deleteRecurring(tombstone.id);
+    else if (tombstone.table === "trips") await store.deleteTrip(tombstone.id);
   }
 }

@@ -31,13 +31,14 @@ from fastapi.exceptions import RequestValidationError
 from pydantic import BaseModel, Field
 from starlette.exceptions import HTTPException as StarletteHTTPException
 
-from db import (init_db, complete_pairing, device_by_token, touch_device_sync,
-                new_sync_cursor, bump_data_revision, get_settings, get_budgets, effective_taxonomy,
-                get_data_revision, get_household_by_member,
-                get_sync_conflicts, resolve_sync_conflict_atomic)
+from db import (init_db, complete_pairing, device_by_token, get_settings,
+                get_budgets, effective_taxonomy, get_data_revision, get_household_by_member,
+                get_sync_conflicts)
 from utils import get_rates
 from ai.orchestrator import try_deterministic
 import sync_core
+from services import sync_admin_commands
+from services.plan_commands import PlanCommandError
 from domain.errors import (
     # Re-exported so this module's contract surface still names ErrorResponse
     # (identity-pinned by tests/test_error_envelope.py).
@@ -193,8 +194,9 @@ class Change(BaseModel):
     table: str
     id: Optional[str] = None
     fields: dict
-    # Cursor the device had stored when the user made this edit. Absent for
-    # older clients: the server's own cursor is used.
+    # Cursor the device had stored when the user made this edit. Absent if it
+    # had none, and for older clients: these send no `since` either, and the
+    # server's own cursor is used.
     base: Optional[str] = None
 
 
@@ -269,13 +271,6 @@ def pair(req: PairRequest, request: Request):
     return {"token": token, "user_id": dev["user_id"]}
 
 
-def _bump_after_sync(user_id: int, result: dict) -> None:
-    """Invalidate the web app's cached readers after any real change — the
-    API and the web app share one database and one data-revision counter."""
-    if result.get("applied") or result.get("conflicts"):
-        bump_data_revision(user_id, include_household=True)
-
-
 @app.post(
     "/api/v2/sync",
     responses={
@@ -297,24 +292,29 @@ def _bump_after_sync(user_id: int, result: dict) -> None:
     },
 )
 def sync_v2(request: Request, req: SyncRequest, authorization: Optional[str] = Header(default=None)):
-    init_db()
+    init_db(repair_future_cursors=False)
     _check_schema_version(req.schema_version, req.client_name)
     dev = _auth(request, authorization)
     if req.snapshot_page > 0 and req.changes:
         raise HTTPException(status_code=400, detail={
             "code": "SNAPSHOT_PAGE_INVALID",
             "message": "snapshot continuation pages cannot contain changes"})
+    last_sync, cursors = sync_core.prepare_device_sync(dev["user_id"], dev["id"])
     # Server-owned paging state prevents a client from forging the keyset
     # cursor and advancing its trusted conflict timestamp.
     with _snapshot_lock:
         if req.snapshot_page == 0:
             state = {
                 "page": 0,
-                # A device that never finished a sync gets everything.
-                "since": (sync_core.earlier_cursor(req.since, dev["last_sync_at"])
-                          if dev.get("last_sync_at") else None),
+                # A device that never finished a sync gets everything. The same holds for a
+                # cursor of another PC with a copy of the data: the device can show its rows.
+                "since": (sync_core.earlier_cursor(req.since, last_sync)
+                          if last_sync is not None and (
+                              req.since is None or sync_core.parse_since(req.since) in cursors)
+                          else None),
                 "started_at": None,
                 "after": {},
+                "resend": [],
             }
             _snapshot_sessions[dev["id"]] = state
         else:
@@ -327,12 +327,19 @@ def sync_v2(request: Request, req: SyncRequest, authorization: Optional[str] = H
                                        "out of order; restart at page 0"})
         state = deepcopy(state)
     since = state["since"]
-    result = sync_core.apply_changes(dev["user_id"],
-                                     [c.model_dump() for c in req.changes],
-                                     dev.get("last_sync_at"))
-    _bump_after_sync(dev["user_id"], result)
+
+    def had_cursor(base):
+        """Whether this PC gave ``base`` to a phone of the user. It can also be from another
+        PC with a copy of the data, and the times of the two PCs say nothing about that."""
+        if not base:  # an app that sends `since` also sends `base`
+            return req.since is None and last_sync is not None
+        return sync_core.parse_since(base) in cursors
+    result = sync_core.apply_device_changes(
+        dev["user_id"],
+        [{**c.model_dump(), "had_cursor": had_cursor(c.base)} for c in req.changes],
+        last_sync)
     if req.snapshot_page == 0:
-        started_at = new_sync_cursor(dev["id"])
+        started_at = sync_core.start_device_snapshot(dev["id"])
         with _snapshot_lock:
             current = _snapshot_sessions.get(dev["id"])
             if current is None or current["page"] != 0:
@@ -340,10 +347,11 @@ def sync_v2(request: Request, req: SyncRequest, authorization: Optional[str] = H
                     "code": "SNAPSHOT_SESSION_REPLACED",
                     "message": "snapshot session was replaced; restart at page 0"})
             current["started_at"] = started_at
+            current["resend"] = result["resend"]
             state = deepcopy(current)
     snap, truncated, next_after = sync_core.snapshot_page(
         dev["user_id"], since, after=state["after"],
-        until=state["started_at"])
+        until=state["started_at"], resend=state["resend"])
     with _snapshot_lock:
         current = _snapshot_sessions.get(dev["id"])
         if current is None or current["page"] != req.snapshot_page:
@@ -356,7 +364,7 @@ def sync_v2(request: Request, req: SyncRequest, authorization: Optional[str] = H
         else:
             _snapshot_sessions.pop(dev["id"], None)
     if not truncated:
-        touch_device_sync(dev["id"], state["started_at"])
+        sync_core.complete_device_snapshot(dev["id"], state["started_at"])
     return {"applied": result["applied"], "conflicts": result["conflicts"],
             "failed": result["failed"], "snapshot": snap,
             "truncated": truncated, "snapshot_page": req.snapshot_page,
@@ -501,41 +509,44 @@ def list_conflicts(request: Request, resolved: bool = False,
                    authorization: Optional[str] = Header(default=None)):
     """Unresolved sync conflicts for this device's user (newest first),
     capped at 100. Additive Sync v4 surface: until now only the desktop
-    Settings UI could see these."""
+    Settings UI could see these. ``server_value`` of an open conflict is the
+    record as it is now, and ``revision`` identifies both versions."""
     init_db()
     dev = _auth(request, authorization)
-    rows = get_sync_conflicts(dev["user_id"], resolved=resolved)[:100]
+    rows = (get_sync_conflicts(dev["user_id"], resolved=True)[:100] if resolved
+            else sync_admin_commands.open_conflicts(dev["user_id"]))
     return {"conflicts": rows, "count": len(rows)}
 
 
 @app.post("/api/v2/conflicts/{conflict_id}/resolve",
-          responses=_error_responses(401, 404, 409, 413, 422, 500))
+          responses=_error_responses(400, 401, 404, 409, 413, 422, 500))
 def resolve_conflict(request: Request, conflict_id: Annotated[int, Path(ge=0, le=2**63 - 1)],
                      req: ResolveRequest,
+                     if_match: Optional[str] = Header(default=None, alias="If-Match"),
+                     idempotency_key: Optional[str] = Header(default=None, alias="Idempotency-Key"),
                      authorization: Optional[str] = Header(default=None)):
     """Resolve one conflict. choice="device" writes the device value into
     the server record first; choice="server" keeps the PC version. Both
-    mark the conflict resolved. Cross-user ids resolve to 404."""
+    mark the conflict resolved. Cross-user ids resolve to 404.
+
+    If-Match is the ``revision`` of the conflict that the user saw. If the
+    record changed since then, choice="device" is a 409 and writes nothing.
+    If the device value cannot be written, for example because the record is
+    gone, it is a 422 and the conflict stays open.
+    Older phones send no revision: their last sync decides.
+    Idempotency-Key makes a retry return the first successful result."""
     init_db()
     dev = _auth(request, authorization)
     if req.choice not in ("device", "server"):
         raise HTTPException(status_code=422, detail={
             "code": "CONFLICT_CHOICE_INVALID",
             "message": "choice must be device or server"})
-    uid = dev["user_id"]
     try:
-        result = resolve_sync_conflict_atomic(uid, conflict_id, req.choice)
-    except ValueError as exc:
-        raise HTTPException(status_code=422, detail={
-            "code": "CONFLICT_RESOLVE_INVALID", "message": str(exc)})
-    if result is None:
-        raise HTTPException(status_code=404, detail={
-            "code": "CONFLICT_NOT_FOUND", "message": "conflict not found"})
-    if not result["resolved"]:
-        raise HTTPException(status_code=409, detail={
-            "code": "CONFLICT_ALREADY_RESOLVED",
-            "message": "conflict already resolved"})
-    return result
+        return sync_admin_commands.resolve_phone_conflict(
+            dev["user_id"], conflict_id, req.choice, if_match=if_match,
+            last_sync=dev["last_sync_at"], idempotency_key=idempotency_key)
+    except PlanCommandError as exc:
+        raise HTTPException(status_code=exc.status, detail=exc.detail) from exc
 
 
 if __name__ == "__main__":

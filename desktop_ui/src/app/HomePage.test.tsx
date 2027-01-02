@@ -154,6 +154,15 @@ describe('HomePage', () => {
       .toHaveAttribute('href', '/ask?ask=Where%20does%20my%20money%20go%3F');
   });
 
+  it('says that negative cash lowers the net worth, and shows a net worth of 0 next to a debt', async () => {
+    const homeOverview = vi.fn().mockResolvedValue({
+      ...overview, net_worth_eur: 0, allocation: { ...overview.allocation, unallocated_eur: -20 },
+    });
+    setup({ homeOverview });
+    const tile = (await screen.findByText('Net worth')).closest('section');
+    expect(tile).toHaveTextContent('€0.00Today · lowered by negative unallocated cash');
+  });
+
   it('loads every number and chart for the chosen period', async () => {
     const client = setup();
     await screen.findByText('Upcoming bills');

@@ -24,14 +24,6 @@ export function q2(v: number): number {
   return Number(decimalStringToScaled(String(v), 2, "half-up")) / 100;
 }
 
-/** Mirrors portfolio_commands._holding_fx. */
-function holdingFx(h: HoldingBasis): number {
-  const ce = h.cost_eur || 0;
-  const ct = h.cost_total || 0;
-  if (ce > 0 && ct > 0) return ct / ce;
-  return 1.0;
-}
-
 export type FifoResult = {
   consumedBasisEur: number;
   proceedsEur: number;
@@ -52,13 +44,13 @@ export function fifoSell(
   lots: Lot[],
   qty: number,
   price: number,
+  fx: number, // the exchange rate of the sale day
   taxRate: number,
 ): FifoResult {
   if (qty > holding.quantity + 1e-9) {
     throw new Error(
       "cannot sell " + pyRepr(qty) + " - you hold " + pyRound(holding.quantity, 4));
   }
-  const fx = holdingFx(holding) || 1.0;
   let remaining = qty;
   let cOrig = 0.0;
   let cEur = 0.0;
@@ -76,7 +68,7 @@ export function fifoSell(
     remaining -= take;
   }
   cEur = q2(cEur);
-  const proceedsEur = q2((qty * price) / (fx || 1.0));
+  const proceedsEur = q2((qty * price) / fx);
   const rate = Math.max(0, Math.min(taxRate, 1));
   const gainEur = proceedsEur - cEur;
   const taxEur = q2(Math.max(0, gainEur) * rate);

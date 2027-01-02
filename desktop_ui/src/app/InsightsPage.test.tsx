@@ -34,11 +34,11 @@ const data: InsightsResponse = {
   },
   subscriptions: [
     {
-      description: 'Spotify Premium', category: 'Fun', amount_eur: 12.5,
+      description: 'Spotify Premium', category: 'Fun', amount_eur: 15, price: 16.5, price_currency: 'USD', monthly_price: 16.5, monthly_eur: 15,
       months_seen: 4, avg_gap_days: 30, cadence: 'monthly',
       amount_change_pct: 50,
-      price_change_narrative: 'Spotify Premium appears to have increased from €10.00 to €15.00.',
-      last_date: '2026-04-05',
+      price_change_narrative: 'Spotify Premium appears to have increased from €10.00 to €15.00 on 2026-04-05.',
+      last_date: '2026-04-05', bills: [],
     },
   ],
 };
@@ -202,12 +202,126 @@ describe('InsightsPage', () => {
     render(<InsightsPage client={client} live csrfToken="csrf" />);
     expect(await screen.findByText('Spotify Premium')).toBeInTheDocument();
     expect(screen.getByText(/monthly · 4 months · every ~30 days/)).toBeInTheDocument();
-    expect(screen.getByText('Spotify Premium appears to have increased from €10.00 to €15.00.')).toBeInTheDocument();
+    expect(screen.getByText('Spotify Premium appears to have increased from €10.00 to €15.00 on 2026-04-05.')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Add Spotify Premium to recurring bills' }));
     expect(await screen.findByText('Template saved.')).toBeInTheDocument();
     expect(createRecurring).toHaveBeenCalledWith(expect.objectContaining({
-      description: 'Spotify Premium', category: 'Fun', amount: 12.5, currency: 'EUR', active: true,
+      description: 'Spotify Premium', category: 'Fun', amount: 16.5, currency: 'USD', active: true,
     }), 'csrf', expect.any(String));
+  });
+
+  // NJO-169: a second bill of the same subscription would count twice.
+  it('offers to update the bill with the old price instead of adding a second one', async () => {
+    const [spotify] = data.subscriptions;
+    const old = { id: 'b1', description: 'Spotify', category: 'Fun', due_day: 5, start_month: null, amount: 10, currency: 'EUR', amount_eur: 10, same_price: false };
+    const template = {
+      id: 'b1', description: 'Spotify', category: 'Fun', subcategory: 'Music', amount: 10, currency: 'EUR', amount_eur: 10,
+      due_day: 5, due_date: null, start_month: null, notes: 'card', active: true, state: 'due', sort_order: 0, revision: 'r1',
+    };
+    const insights = vi.fn()
+      .mockResolvedValueOnce({ ...data, subscriptions: [{ ...spotify, bills: [old] }] })
+      .mockResolvedValue({ ...data, subscriptions: [{ ...spotify, bills: [{ ...old, amount: 16.5, currency: 'USD', amount_eur: 15, same_price: true }] }] });
+    const updateRecurring = vi.fn().mockResolvedValue({ message: 'Template updated.' });
+    const createRecurring = vi.fn();
+    const client = {
+      ...rest, insights, updateRecurring, createRecurring, recurring: () => Promise.resolve({ items: [template] }),
+    } as unknown as ApiClient;
+    render(<InsightsPage client={client} live csrfToken="csrf" />);
+    expect(await screen.findByText('In your recurring bills: Spotify, €10.00, Fun, due on day 5.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: 'Add Spotify Premium to recurring bills' })).not.toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Add another recurring bill for Spotify Premium' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: 'Update bill Spotify, €10.00, Fun, due on day 5 to €15.00 (16.50 USD)' }));
+    expect(await screen.findByText('Template updated.')).toBeInTheDocument();
+    expect(updateRecurring).toHaveBeenCalledExactlyOnceWith('b1', {
+      description: 'Spotify', category: 'Fun', subcategory: 'Music', amount: 16.5, currency: 'USD',
+      due_day: 5, start_month: null, notes: 'card', active: true,
+    }, 'csrf', 'r1', expect.any(String));
+    expect(createRecurring).not.toHaveBeenCalled();
+    // The bill has the price now, so nothing is left to do.
+    expect(await screen.findByText('In your recurring bills: Spotify, €15.00 (16.50 USD), Fun, due on day 5.')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /Spotify/ })).not.toBeInTheDocument();
+  });
+
+  it('tells two bills of one payee apart', async () => {
+    const [spotify] = data.subscriptions;
+    const bill = { id: 'b1', description: 'Apple', category: 'Fun', due_day: 5, start_month: null, amount: 10, currency: 'EUR', amount_eur: 10, same_price: false };
+    const bills = [bill, { ...bill, id: 'b2', category: 'Health', due_day: 20, start_month: '2030-01' }];
+    render(<InsightsPage live csrfToken="csrf" client={{
+      ...rest, insights: vi.fn().mockResolvedValue({ ...data, subscriptions: [{ ...spotify, bills }] }),
+    } as unknown as ApiClient} />);
+    expect(await screen.findByText(/^In your recurring bills:/)).toHaveTextContent(
+      'Apple, €10.00, Fun, due on day 5 · Apple, €10.00, Health, due on day 20, from 2030-01. Each one counts.');
+    expect(screen.getByRole('button', { name: /^Update Apple, €10.00, Fun, due on day 5 to/ })).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: /^Update Apple, €10.00, Health, due on day 20, from 2030-01 to/ })).toBeInTheDocument();
+  });
+
+  // NJO-172: a bill counts every month, so another cadence gives the average.
+  it.each([
+    ['weekly', 'each week', 71.5, 65], ['quarterly', 'every 3 months', 5.5, 5], ['annual', 'each year', 1.38, 1.25],
+  ])('adds a %s payment as its average per month and shows it first', async (cadence, every, monthly_price, monthly_eur) => {
+    const [spotify] = data.subscriptions;
+    const createRecurring = vi.fn().mockResolvedValue({ message: 'Template saved.' });
+    const client = {
+      ...rest, createRecurring, insights: vi.fn().mockResolvedValue({ ...data, subscriptions: [{ ...spotify, cadence, monthly_price, monthly_eur }] }),
+    } as unknown as ApiClient;
+    render(<InsightsPage client={client} live csrfToken="csrf" />);
+    const average = `€${monthly_eur.toFixed(2)} (${monthly_price.toFixed(2)} USD)`;
+    expect(await screen.findByText(`Paid ${every}. A recurring bill counts every month, so it gets the average: ${average} a month. Plan does not ask you to log it.`)).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: `Add Spotify Premium to recurring bills as ${average} a month` }));
+    expect(await screen.findByText('Template saved.')).toBeInTheDocument();
+    expect(createRecurring).toHaveBeenCalledWith(expect.objectContaining({
+      amount: monthly_price, currency: 'USD', notes: `Detected from your spending. Average of 16.50 USD ${every}.`,
+    }), 'csrf', expect.any(String));
+  });
+
+  it.each([
+    ['annual', 'mine', 'mine Average of 120.00 EUR each year.'],
+    ['annual', '', 'Average of 120.00 EUR each year.'],
+    ['annual', 'mine Average of 100.00 EUR each year. more', 'mine more Average of 120.00 EUR each year.'],
+    ['monthly', 'mine Average of 40.00 EUR every 3 months.', 'mine'],
+    ['monthly', 'Average of 1.00 EUR each week. Average of 40.00 EUR every 3 months.', ''],
+    ['monthly', ' mine ', ' mine '],
+  ])('updates a bill of a payment that is %s with the notes "%s"', async (cadence, notes, expected) => {
+    const [spotify] = data.subscriptions;
+    const bill = { id: 'b1', description: 'Domain', category: 'Fun', due_day: null, start_month: null, amount: 120, currency: 'EUR', amount_eur: 120, same_price: false };
+    const updateRecurring = vi.fn().mockResolvedValue({ message: 'Template updated.' });
+    const client = {
+      ...rest, updateRecurring, insights: vi.fn().mockResolvedValue({ ...data, subscriptions: [
+        { ...spotify, cadence, amount_eur: 120, price: 120, price_currency: 'EUR', monthly_price: 10, monthly_eur: 10, bills: [bill] }] }),
+      recurring: () => Promise.resolve({ items: [{ ...bill, subcategory: '', notes, active: true, revision: 'r1' }] }),
+    } as unknown as ApiClient;
+    render(<InsightsPage client={client} live csrfToken="csrf" />);
+    fireEvent.click(await screen.findByRole('button', { name: /^Update bill Domain, €120.00, Fun to €10.00/ }));
+    expect(await screen.findByText('Template updated.')).toBeInTheDocument();
+    expect(updateRecurring).toHaveBeenCalledExactlyOnceWith('b1', expect.objectContaining({ amount: 10, currency: 'EUR', notes: expected }), 'csrf', 'r1', expect.any(String));
+  });
+
+  it('says so when the notes of the bill have no room for the average', async () => {
+    const [spotify] = data.subscriptions;
+    const bill = { id: 'b1', description: 'Domain', category: 'Fun', due_day: null, start_month: null, amount: 120, currency: 'EUR', amount_eur: 120, same_price: false };
+    const updateRecurring = vi.fn();
+    const client = {
+      ...rest, updateRecurring, insights: vi.fn().mockResolvedValue({ ...data, subscriptions: [{ ...spotify, cadence: 'annual', bills: [bill] }] }),
+      recurring: () => Promise.resolve({ items: [{ ...bill, subcategory: '', notes: 'x'.repeat(480), active: true, revision: 'r1' }] }),
+    } as unknown as ApiClient;
+    render(<InsightsPage client={client} live csrfToken="csrf" />);
+    fireEvent.click(await screen.findByRole('button', { name: /^Update bill Domain/ }));
+    expect(await screen.findByText(/The notes of this bill are too long/)).toBeInTheDocument();
+    expect(updateRecurring).not.toHaveBeenCalled();
+  });
+
+  it.each([{ amount: 11 }, { description: 'Gym' }, { due_day: 20 }])('does not update a bill that has %o now', async (change) => {
+    const [spotify] = data.subscriptions;
+    const bill = { id: 'b1', description: 'Spotify', category: 'Fun', due_day: null, start_month: null, amount: 10, currency: 'EUR', amount_eur: 10, same_price: false };
+    const updateRecurring = vi.fn();
+    const client = {
+      ...rest, updateRecurring, insights: vi.fn().mockResolvedValue({ ...data, subscriptions: [{ ...spotify, bills: [bill] }] }),
+      recurring: () => Promise.resolve({ items: [{ ...bill, ...change, active: true, revision: 'r2' }] }),
+    } as unknown as ApiClient;
+    render(<InsightsPage client={client} live csrfToken="csrf" />);
+    fireEvent.click(await screen.findByRole('button', { name: /^Update bill Spotify/ }));
+    expect(await screen.findByText('This bill was changed or removed elsewhere. Look at it again.')).toBeInTheDocument();
+    expect(updateRecurring).not.toHaveBeenCalled();
   });
 
   it('shows the cards with bold text and the category comparison', async () => {

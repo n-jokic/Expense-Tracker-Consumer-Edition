@@ -13,7 +13,7 @@ register_activity_import_routes(api, web_current_user, require_csrf).
 from __future__ import annotations
 
 from datetime import date as Date
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
@@ -47,6 +47,8 @@ class ImportPreviewRow(BaseModel):
     amount: float
     currency: str
     amount_eur: float | None = None
+    # No exchange rate for the day of the row: amount_eur uses the latest one.
+    latest_rate: bool = False
     category: str
     subcategory: str
     suggestion: ImportSuggestion
@@ -61,6 +63,20 @@ class ImportCounts(BaseModel):
     importable: int
     duplicate: int
     invalid: int
+    # Rows of a CSV file that are not in `rows`, because the date or the
+    # amount could not be read.
+    unreadable: int
+    # Incoming payments. They are not in `rows` and are not imported.
+    incoming: int
+    # PDF rows whose original amount exceeds the per-expense limit.
+    above_amount_limit: int = 0
+
+
+class ImportIncomingTotal(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    currency: str
+    amount: float
 
 
 class ImportParseResponse(BaseModel):
@@ -68,9 +84,13 @@ class ImportParseResponse(BaseModel):
 
     format: str
     statement_currency: str
+    # Where the currency comes from. With "unknown", statement_currency is only
+    # a proposal (the default currency), and the user has to confirm it.
+    currency_source: Literal["column", "text", "user", "unknown"]
     invert_sign: bool
     unknown_currencies: list[str] = Field(default_factory=list)
     rows: list[ImportPreviewRow] = Field(default_factory=list)
+    incoming_totals: list[ImportIncomingTotal] = Field(default_factory=list)
     counts: ImportCounts
 
 
@@ -89,12 +109,24 @@ class ImportApplyRow(BaseModel):
     subcategory: str | None = Field(default=None, max_length=80)
 
 
+class ImportSkippedDuplicate(BaseModel):
+    """A row that the preview marked as a duplicate and the user left out."""
+
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+    date: Date
+    description: str
+    amount: float
+    currency: str
+
+
 class ImportApplyRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
     rows: list[ImportApplyRow] = Field(min_length=1, max_length=2000)
     statement_currency: str | None = Field(default=None, min_length=1,
                                            max_length=12)
+    skipped_duplicates: list[ImportSkippedDuplicate] = Field(default_factory=list)
 
 
 class ImportSummary(BaseModel):
@@ -193,6 +225,7 @@ def register_activity_import_routes(
                 [row.model_dump() for row in body.rows],
                 idempotency_key=idempotency_key,
                 statement_currency=body.statement_currency,
+                skipped_duplicates=[row.model_dump() for row in body.skipped_duplicates],
             )
         except (bic.ImportCommandError, commands.CommandError) as exc:
             raise _reject_import(exc) from exc

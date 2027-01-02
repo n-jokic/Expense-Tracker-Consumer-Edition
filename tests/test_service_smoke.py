@@ -13,11 +13,13 @@ isolation (throwaway SQLCipher DB under data/_pytest_tmp).
 
 import asyncio
 from datetime import date, timedelta
+from types import SimpleNamespace
 
 import pandas as pd
 import pytest
 
 import db
+import llm
 import services.finance_queries as fq
 import mcp_server as mcp
 from db import (init_db, create_user, delete_user_account, username_exists,
@@ -212,6 +214,29 @@ def test_build_narrative_stats_canonical():
     assert stats["change_pct"] == 0.0
     assert stats["top_category"] == "Food (50.00 EUR)"
     assert stats["budget_remaining"] == 150.0
+
+
+@pytest.mark.parametrize("previous, lines", [
+    (40.0, ["Previous month: 40.0 EUR", "Month-over-month change: 25.0 percent"]),
+    (50.0, ["Previous month: 50.0 EUR", "Month-over-month change: 0.0 percent"]),
+    (0.0, ["Previous month: 0.0 EUR"]),
+    (-10.0, ["Previous month: -10.0 EUR"]),  # more refunds than expenses
+])
+def test_narrative_has_a_change_only_after_a_positive_month(monkeypatch, previous, lines):
+    prompts = []
+    monkeypatch.setattr(llm, "resolve_provider", lambda settings: "local")
+    monkeypatch.setattr(llm, "_generate", lambda settings, system, user:
+                        prompts.append(user) or SimpleNamespace(text="Fine."))
+    df = _df([
+        {"date": "2025-05-01", "category": "Food", "description": "a",
+         "amount_eur": previous},
+        {"date": "2025-06-01", "category": "Food", "description": "b",
+         "amount_eur": 50.0},
+    ])
+    assert llm.generate_narrative(fq.build_narrative_stats(df, {}, 2025, 6), {}) == "Fine."
+    assert prompts == ["\n".join(["Spent this month: 50.0 EUR", *lines,
+                                  "Top category: Food (50.00 EUR)"])
+                       + "\n\nWrite the narrative now."]
 
 
 # ── MCP adapter delegation ────────────────────────────────────────────────────

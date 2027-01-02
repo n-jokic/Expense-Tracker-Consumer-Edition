@@ -92,6 +92,9 @@ const AI_KIND_LABELS: Record<string, string> = {
   gemini: 'Google Gemini',
 };
 
+// LOCAL_CONTEXT_SIZES in llm.py.
+const AI_LOCAL_CONTEXT_SIZES = [2048, 4096, 8192, 16384, 32768];
+
 // Legacy parity (app_pages/settings_ai.py): the provider select wording.
 const AI_PROVIDER_LABELS: Record<string, string> = {
   none: 'Off',
@@ -105,11 +108,14 @@ const AI_PROVIDER_LABELS: Record<string, string> = {
 function formatMetrics(metrics: Record<string, number>): string {
   const parts = Object.entries(metrics ?? {}).map(([key, value]) => {
     if (typeof value !== 'number' || Number.isNaN(value)) return `${key} ${value}`;
+    if (key === 'test_rows') return value > 0 ? `tested on your newest ${value === 1 ? 'expense' : `${value} expenses`}` : 'not tested';
     if (value >= 0 && value <= 1 && key !== 'auto_threshold') {
       return `${key} ${Math.round(value * 100)}%`;
     }
     return `${key} ${value.toFixed(2)}`;
   });
+  // Tested, but no confidence reached 95% correct (forecasting.categorizer_doubt).
+  if (metrics?.test_rows > 0 && !('auto_threshold' in metrics)) parts.push('not good enough yet');
   return parts.length > 0 ? parts.join(' · ') : 'no metrics';
 }
 
@@ -153,6 +159,7 @@ export function SettingsPage({ client, live, onAccountDeleted = () => {} }: { cl
   const [aiApiModel, setAiApiModel] = useState(AI_API_DEFAULTS.openai_compatible.model);
   const [aiLocalModel, setAiLocalModel] = useState('');
   const [aiLocalGpu, setAiLocalGpu] = useState('-1');
+  const [aiLocalContext, setAiLocalContext] = useState('4096');
   const [aiKey, setAiKey] = useState('');
   const original = useRef<SettingsView | null>(null);
   const operationKeys = useRef(createOperationKeys('settings')).current;
@@ -221,6 +228,7 @@ export function SettingsPage({ client, live, onAccountDeleted = () => {} }: { cl
     setAiApiModel(aiApiValue(kind, 'model', view.ai_api_model ?? ''));
     setAiLocalModel(view.ai_local_model ?? '');
     setAiLocalGpu(String(view.ai_local_gpu_layers ?? -1));
+    setAiLocalContext(String(view.ai_local_context ?? 4096));
     setAiKey('');
   }
 
@@ -267,6 +275,7 @@ export function SettingsPage({ client, live, onAccountDeleted = () => {} }: { cl
     if (aiProvider === 'local') {
       body.ai_local_model = aiLocalModel.trim();
       body.ai_local_gpu_layers = Number(aiLocalGpu);
+      body.ai_local_context = Number(aiLocalContext);
     } else if (aiProvider === 'api') {
       body.ai_api_kind = (aiApiKind === 'anthropic' || aiApiKind === 'gemini')
         ? aiApiKind : 'openai_compatible';
@@ -438,7 +447,9 @@ export function SettingsPage({ client, live, onAccountDeleted = () => {} }: { cl
         </details>
         <p className="muted">{settings.rates_updated_at
           ? `Rates last updated from the live API: ${settings.rates_updated_at}`
-          : 'Rates never fetched from the live API — using built-in defaults.'}</p>
+          : 'Rates never fetched from the live API'}
+          {settings.default_rates.length === options.length - 1 ? ' — using built-in defaults.'
+            : settings.default_rates.length > 0 && `. Built-in default rates are in use for ${settings.default_rates.join(', ')}.`}</p>
         </div>
         {formError && <p role="alert" aria-label={formError}>{formError}</p>}
         {savedMessage && <p role="status" aria-label={savedMessage}>{savedMessage}</p>}
@@ -515,6 +526,16 @@ export function SettingsPage({ client, live, onAccountDeleted = () => {} }: { cl
                          value={aiLocalGpu}
                          onChange={(event) => setAiLocalGpu(event.target.value)} />
                 </p>
+                <p className="activity-row">
+                  <label htmlFor="ai-local-context">Context size (tokens)</label>
+                  <select id="ai-local-context" value={aiLocalContext}
+                          onChange={(event) => setAiLocalContext(event.target.value)}>
+                    {AI_LOCAL_CONTEXT_SIZES.map((size) => (
+                      <option key={size} value={size}>{size}</option>
+                    ))}
+                  </select>
+                </p>
+                <p className="muted">A larger context lets the model read longer questions and more results, but needs more memory.</p>
               </>
             )}
             {aiProvider === 'api' && (
@@ -560,7 +581,7 @@ export function SettingsPage({ client, live, onAccountDeleted = () => {} }: { cl
       </section>
       <section id="ml" tabIndex={-1} className="panel" aria-labelledby="ml-heading">
         <h2 id="ml-heading">ML models</h2>
-        <p className="muted">Training runs automatically on your labelled expenses and only ever registers a candidate — activation is always your explicit choice. Any category correction produces a new candidate; the previously active model keeps serving until you switch.</p>
+        <p className="muted">Training runs in the background, soon after the app starts and then every hour, when no version has your current expenses yet. It only ever registers a candidate — activation is always your explicit choice. A discarded version does not come back until you add or delete an expense or change a description or category. Any other category correction produces a new candidate; the active model keeps serving until you switch, unless the next line says that it cannot be used any more.</p>
         {mlError && <p className="muted">{`ML models unavailable: ${mlError}`}</p>}
         {ml && (
           <>
@@ -568,7 +589,7 @@ export function SettingsPage({ client, live, onAccountDeleted = () => {} }: { cl
             {mlActionError && <p role="alert" aria-label={mlActionError}>{mlActionError}</p>}
             {mlMessage && <p role="status" aria-label={mlMessage}>{mlMessage}</p>}
             {ml.models.length === 0 && (
-              <EmptyState message="No trained model yet. Once you have logged a handful of expenses, the app trains a candidate on your own categories automatically — it never goes live on its own. You review and activate it here." />
+              <EmptyState message="No trained model. A new one never goes live on its own: you review and activate it here." />
             )}
             {ml.models.map((group) => {
               const active = group.active;
@@ -601,7 +622,7 @@ export function SettingsPage({ client, live, onAccountDeleted = () => {} }: { cl
                       <p className="muted">{`${formatMetrics(candidate.metrics)} · trained on ${candidate.trained_rows} rows`}</p>
                       <button type="button" onClick={() => void runMlAction('ml-activate', candidate, client.activateMlModel)}
                               disabled={!csrfToken || busyScope !== null}>Activate</button>
-                      <button type="button" title="Remove this candidate only. The active model and other versions are untouched."
+                      <button type="button" title="Remove this candidate only. It does not come back until your expenses change. The active model and other versions are untouched."
                               onClick={() => void runMlAction('ml-discard', candidate, client.discardMlModel)}
                               disabled={!csrfToken || busyScope !== null}>Discard</button>
                     </>
@@ -619,7 +640,7 @@ export function SettingsPage({ client, live, onAccountDeleted = () => {} }: { cl
                                   onClick={() => void runMlAction('ml-activate', v, client.activateMlModel)}
                                   disabled={!csrfToken || busyScope !== null}>Activate</button>
                           <button type="button" aria-label={`Discard ${group.name} v${v.version}`}
-                                  title="Delete this non-active version."
+                                  title="Delete this non-active version. It does not come back until your expenses change."
                                   onClick={() => void runMlAction('ml-discard', v, client.discardMlModel)}
                                   disabled={!csrfToken || busyScope !== null}>Discard</button>
                         </span>
