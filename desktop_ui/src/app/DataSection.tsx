@@ -94,6 +94,7 @@ export function DataSection({ client, csrfToken }: { client: ApiClient; csrfToke
 
       <h3>Backup on this PC</h3>
       <p className="muted">The app saves one backup a day while it is open.{data?.last_backup ? ` Last backup: ${data.last_backup}.` : ''}</p>
+      {data?.last_backup_error && <p className="form-error">The last backup failed ({data.last_backup_error})</p>}
       <button type="button" disabled={!csrfToken || busy}
               onClick={() => { if (csrfToken) void run('backup', (key) => client.backupNow(csrfToken, key)); }}>Back up now</button>
 

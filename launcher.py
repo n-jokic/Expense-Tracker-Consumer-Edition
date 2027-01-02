@@ -467,6 +467,9 @@ def _run_desktop(*, supervise: bool = True) -> None:
         os.environ["EXPENSE_TRACKER_DATA_DIR"] = state
         try:
             application = _desktop_application(secret)
+            # A database that this version cannot open stops the app here, with its reason.
+            import db
+            db.get_engine()
         finally:
             if previous_state is None:
                 os.environ.pop("EXPENSE_TRACKER_DATA_DIR", None)

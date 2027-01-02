@@ -110,6 +110,7 @@ def data_view(user_id: int) -> dict:
         "exports": [{"name": name, "rows": len(table)}
                     for name, table in export_tables(user_id).items()],
         "last_backup": last_backup,
+        "last_backup_error": db.LAST_BACKUP_ERROR,
         "github": {
             "enabled": bool(settings["gh_backup_enabled"]),
             "repo": settings["gh_repo"] or "",

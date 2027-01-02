@@ -275,6 +275,7 @@ export type PairingCode = { code: string; payload: string; qr: string[] };
 export type DataSettings = {
   exports: Array<{ name: string; rows: number }>;
   last_backup: string | null;
+  last_backup_error: string | null;
   github: {
     enabled: boolean; repo: string; retention_days: number; token_set: boolean; running: boolean;
     last_at: string | null; last_status: string | null; last_error: string | null; revision: string;

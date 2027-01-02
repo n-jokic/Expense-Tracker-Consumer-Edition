@@ -238,7 +238,8 @@ def test_native_sync_port_honors_legacy_sync_setting(monkeypatch):
     assert launcher._configured_sync_port() == 9903
 
 
-def test_native_startup_failure_cleans_sync_child_and_releases_mutex(monkeypatch, tmp_path):
+@pytest.mark.parametrize("broken", ["application", "database"])
+def test_native_startup_failure_cleans_sync_child_and_releases_mutex(broken, monkeypatch, tmp_path):
     class Child:
         returncode = None
         terminated = False
@@ -269,10 +270,14 @@ def test_native_startup_failure_cleans_sync_child_and_releases_mutex(monkeypatch
     monkeypatch.setattr(launcher, "_api_healthy", lambda port: False)
     monkeypatch.setattr(launcher, "_start_sync_api", lambda project, state, port: child)
 
-    def fail_desktop_application(secret):
+    def fail(*_args):
         raise RuntimeError("desktop startup failed")
 
-    monkeypatch.setattr(launcher, "_desktop_application", fail_desktop_application)
+    monkeypatch.setattr(launcher, "_desktop_application",
+                        fail if broken == "application" else lambda secret: object())
+    if broken == "database":  # for example a file of a newer version (NJO-195)
+        import db
+        monkeypatch.setattr(db, "get_engine", fail)
 
     with pytest.raises(RuntimeError, match="desktop startup failed"):
         launcher._run_desktop(supervise=False)

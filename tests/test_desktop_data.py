@@ -163,6 +163,17 @@ def test_backup_now_makes_one_file_per_key(desktop):
     assert desktop.get("/data")["last_backup"]
 
 
+def test_a_failed_backup_is_shown_until_the_next_good_one(desktop, monkeypatch, tmp_path):
+    (tmp_path / "file").touch()
+    with monkeypatch.context() as broken:
+        broken.setattr(db, "BACKUP_DIR", str(tmp_path / "file"))
+        with pytest.raises(OSError):
+            db.backup_db(force=True)
+    assert str(tmp_path / "file") in desktop.get("/data")["last_backup_error"]
+    desktop.post("/data/backup", key="after")
+    assert desktop.get("/data")["last_backup_error"] is None
+
+
 def test_github_backup_starts_once_per_key(desktop, monkeypatch):
     assert code(desktop.post("/data/github/run")) == (422, "MUTATION_REJECTED")
     save(desktop, "github", {**GITHUB, "token": "gh-secret"})

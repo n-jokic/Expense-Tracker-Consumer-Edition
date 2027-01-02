@@ -749,7 +749,12 @@ phone sync. Budgets and fun money live on their own pages (see above).
   the manual "Back up now" button always takes a fresh, timestamped copy
   (even twice on the same day), writes are atomic, and old backups are pruned
   after 30 days. Backups are **ciphertext** — the database is SQLCipher-
-  encrypted at rest, so a backup file is useless without the key.
+  encrypted at rest, so a backup file is useless without the key. If a backup
+  fails, Settings → Data shows the reason.
+- **Before a database change**: when a new version of the app changes the
+  database, it first saves a checked copy, `backups\before_schema_<number>_<time>.db`,
+  and keeps the last three. Without a good copy it changes nothing. An older
+  version of the app does not open a database that a newer one changed.
 - **Off-site backups**: Settings → Data can push the encrypted database to a
   **private GitHub repository** automatically (once a day) or on demand — see
   [Backing up to GitHub](#-backing-up-to-github-free).

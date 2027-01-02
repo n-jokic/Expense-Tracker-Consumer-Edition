@@ -5,11 +5,11 @@ import { DataSection } from './DataSection';
 
 afterEach(cleanup);
 
-async function open(github = {}) {
+async function open(github = {}, last_backup_error: string | null = null) {
   const ok = { changed: true, revision: 2, affected_ids: [], message: 'Done.' };
   const client = {
     dataSettings: vi.fn().mockResolvedValue({
-      exports: [{ name: 'term_deposits', rows: 2 }], last_backup: '2026-01-05',
+      exports: [{ name: 'term_deposits', rows: 2 }], last_backup: '2026-01-05', last_backup_error,
       github: { enabled: false, repo: 'me/backup', retention_days: 14, token_set: true, running: false,
         last_at: null, last_status: null, last_error: null, revision: 'g1', ...github },
       inbox: { host: 'imap.example.test', user: 'me', password_set: true, revision: 'i1' },
@@ -80,4 +80,9 @@ it('saves the email alerts and keeps the form after a failure', async () => {
     password: 'secret', reminder_days: 0, weekly_summary: false,
   }, 'csrf', 'e1', expect.any(String)));
   await waitFor(() => expect(field('SMTP password').value).toBe(''));
+});
+
+it('shows why the last backup on this PC failed', async () => {
+  await open({}, '2026-01-06 09:00: No space left on device');
+  expect(screen.getByText('The last backup failed (2026-01-06 09:00: No space left on device)')).toBeTruthy();
 });

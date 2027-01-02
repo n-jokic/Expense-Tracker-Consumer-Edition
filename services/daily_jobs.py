@@ -23,13 +23,23 @@ def run_due_jobs() -> None:
     from services.day_rates import update_history
     from services.rewards_commands import award_due
     from services.settings_commands import rates_refresh
+    migrated = True
     try:
         db_module.init_db()
+    except Exception:
+        log.exception("database migration failed")
+        migrated = False
+    try:
         db_module.backup_db()
+    except Exception:
+        log.exception("daily backup failed")
+    if not migrated:
+        return
+    try:
         with db_module.get_session() as session:
             user_ids = [row.id for row in session.query(db_module.User.id)]
     except Exception:
-        log.exception("daily backup failed")
+        log.exception("daily jobs failed")
         return
     try:
         update_history()

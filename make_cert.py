@@ -29,49 +29,13 @@ import os
 import socket
 import tempfile
 import threading
-from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
-from app_paths import state_dir
+from app_paths import file_lock, state_dir
 
 CERT_DIR  = os.path.join(state_dir(), "certs")
 CERT_FILE = os.path.join(CERT_DIR, "cert.pem")
 KEY_FILE  = os.path.join(CERT_DIR, "key.pem")
 _CERT_LOCK = threading.Lock()
-
-
-@contextmanager
-def _generation_lock(cert_dir):
-    """Hold an OS lock; the operating system releases it after a crash."""
-    lock_path = os.path.join(cert_dir, ".cert-generation.lock")
-    os.makedirs(cert_dir, exist_ok=True)
-    with open(lock_path, "a+b") as lock:
-        lock.seek(0)
-        if os.name == "nt":
-            import msvcrt
-            if not os.path.getsize(lock_path):
-                lock.write(b"0")
-                lock.flush()
-            lock.seek(0)
-            while True:
-                try:
-                    msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
-                    break
-                except OSError:
-                    import time
-                    time.sleep(0.05)
-        else:
-            import fcntl
-            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
-        try:
-            yield
-        finally:
-            if os.name == "nt":
-                import msvcrt
-                lock.seek(0)
-                msvcrt.locking(lock.fileno(), msvcrt.LK_UNLCK, 1)
-            else:
-                import fcntl
-                fcntl.flock(lock.fileno(), fcntl.LOCK_UN)
 
 
 def _cert_paths():
@@ -135,7 +99,7 @@ def ensure_cert():
     """
     cert_dir, cert_file, key_file = _cert_paths()
     with _CERT_LOCK:
-        with _generation_lock(cert_dir):
+        with file_lock(os.path.join(cert_dir, ".cert-generation.lock")):
             if _complete_pair(cert_file, key_file):
                 return cert_file, key_file
             # The lock is held now, so an interrupted prior generation can be
