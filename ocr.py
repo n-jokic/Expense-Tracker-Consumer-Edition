@@ -21,6 +21,15 @@ _AMOUNT_RE = re.compile(
     r"|\d+[.,]\d{2}"                          # 1234,56
     r")(?![\d.,])"
 )
+# "12 990,00": one plain or no-break space for thousands. Wider gaps are columns.
+_NUMBER_RE = re.compile(
+    r"(?P<spaced>(?:(?<![\w.,/])(?<!\w-)(?<!\d:)|(?<=RSD|EUR|USD|CHF|GBP|din))"
+    r"[1-9]\d{0,2}(?:[ \u00a0\u202f]\d{3})+[.,]\d{2}(?!\d|[.,]\d))"
+    r"|" + _AMOUNT_RE.pattern
+)
+# In front of a price there is a sign, a currency or "2 x", not a quantity.
+_BEFORE_PRICE_RE = re.compile(
+    r"(?:[:=(+\-\u2212\u2013€$£]|\d\s*[x×*]|\b(?:rsd|eur|usd|chf|gbp|din\.?))$", re.I)
 _DATE_RE = re.compile(r"\b\d{1,2}[./]\d{1,2}[./]\d{2,4}\b|\b\d{4}-\d{2}-\d{2}\b")
 _TOTAL_KEYS = ("total", "ukupno", "suma", "svega", "amount due",
                "to pay", "grand total", "плати", "укупно")
@@ -83,13 +92,53 @@ def ocr_image(image_bytes: bytes):
         return None, "ocr_failed"
 
 
+def join_space_thousands(text: str) -> tuple[str, dict[int, str]]:
+    """Write "12 990,00" as "12990,00" (NJO-229).
+
+    "Mleko 2 350,40" can also be 2 pieces at 350,40. The number stays apart only
+    when the amount next to it proves that: "2 350,40 700,80" or "350,40 2 700,80".
+    Also returns {line index: the line with its doubtful numbers left apart}."""
+    from pdf_import import _parse_amount_core
+    lines, doubtful = [], {}
+    for index, line in enumerate(text.splitlines()):
+        is_total = any(k in line.lower() for k in _TOTAL_KEYS)
+        numbers = list(_NUMBER_RE.finditer(line))
+        values = [_parse_amount_core("".join(m.group().split())) for m in numbers]
+        joined, apart, end = "", "", 0
+        for i, m in enumerate(numbers):
+            whole = split = m.group()
+            if m["spaced"]:
+                quantity, *groups = whole.split()
+                whole, price = quantity + "".join(groups), "".join(groups)
+                split = f"{quantity} {price}"
+                front = line[max(0, m.start() - 40):m.start()].rstrip()
+                before = values[i - 1] if i else None
+                after = values[i + 1] if i + 1 < len(numbers) else None
+                count, unit = int(quantity), _parse_amount_core(price)
+                if (round(count * unit, 2) == after
+                        or before and round(count * before, 2) == unit):
+                    whole, values[i] = split, unit
+                elif (is_total or price[0] == "0"   # nobody writes 2 x 050,40
+                        or _BEFORE_PRICE_RE.search(front)
+                        # "2 x 1 289,99 2 579,98": the 2 is already in front
+                        or before and re.search(rf"\b{values[i] / before:.6g}\b", front)):
+                    split = whole
+            joined += line[end:m.start()] + whole
+            apart += line[end:m.start()] + split
+            end = m.end()
+        lines.append(joined + line[end:])
+        if apart != joined:
+            doubtful[index] = apart + line[end:]
+    return "\n".join(lines), doubtful
+
+
 def extract_amounts(text: str) -> list[float]:
     """Parse amounts; dates stripped first."""
     from pdf_import import _parse_amount_core
     out = []
     if not text:
         return out
-    cleaned = _DATE_RE.sub(" ", text)
+    cleaned = _DATE_RE.sub(" ", join_space_thousands(text)[0])
     for m in _AMOUNT_RE.finditer(cleaned):
         val = _parse_amount_core(m.group())
         if val is not None and 0.01 <= val <= 1_000_000:

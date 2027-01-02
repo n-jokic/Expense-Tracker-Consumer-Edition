@@ -6,9 +6,10 @@ the receipt pipeline uses (ocr.guess_total_amount, the line-item grammar,
 bank_import's keyword category map) and produces structured candidates:
 
     {"description", "amount", "currency", "category", "subcategory",
-     "date", "confidence"}
+     "date", "confidence", "other_amount"}
 
 ``currency`` is None when the text does not name one clearly (NJO-194).
+``other_amount`` is the second reading of an unclear amount, else None (NJO-229).
 
 Nothing books silently: the UI renders per-candidate Accept/Discard cards and
 Accept routes through services.commands.add_expense (audited, undoable).
@@ -56,7 +57,7 @@ def _categorize(description: str) -> tuple[str, str]:
         return "Other", ""
 
 
-def _confidence(item_amounts: int, has_date: bool,
+def _confidence(item_amounts: bool, has_date: bool,
                 desc_len: int) -> float:
     score = 0.45
     if item_amounts:
@@ -83,11 +84,12 @@ def _currency_reader(text: str):
     "Ron" is a name."""
     from domain.money import SUPPORTED_CURRENCIES
     from ingestion.receipt.currency_extractor import currencies_in
-    from ocr import _AMOUNT_RE, _DATE_RE
+    from ocr import _AMOUNT_RE, _DATE_RE, join_space_thousands
     from pdf_import import _parse_amount_core
 
     signs = {sign: code for code, sign in SUPPORTED_CURRENCIES.items()}
-    text = _DATE_RE.sub(" ", unescape(text))
+    joined, doubtful = join_space_thousands(text)
+    text = _DATE_RE.sub(" ", "\n".join([joined, *doubtful.values()]))
     found: dict[float, set] = {}  # None stands for a currency we do not know
     for m in _AMOUNT_RE.finditer(text):
         codes = found.setdefault(_parse_amount_core(m.group()), set())
@@ -112,7 +114,7 @@ def _currency_reader(text: str):
 
 def parse_email_text(text: str | None) -> list[dict]:
     """Turn pasted email text into booking candidates (never writes)."""
-    raw = str(text or "").strip()
+    raw = unescape(str(text or "")).strip()
     if not raw:
         return []
     from ocr import guess_total_amount
@@ -152,7 +154,9 @@ def parse_email_text(text: str | None) -> list[dict]:
             "category": cat,
             "subcategory": sub,
             "date": found_date,
-            "confidence": _confidence(1, found_date is not None, len(desc)),
+            "confidence": _confidence("other_total" not in it, found_date is not None,
+                                      len(desc)),
+            "other_amount": it.get("other_total"),
         })
 
     # 2) fallback: no item rows parsed but a total exists -> one candidate
@@ -170,8 +174,9 @@ def parse_email_text(text: str | None) -> list[dict]:
             "category": cat,
             "subcategory": sub,
             "date": found_date,
-            "confidence": _confidence(0, found_date is not None,
+            "confidence": _confidence(False, found_date is not None,
                                       len(subject)),
+            "other_amount": None,
         })
 
     # dedupe identical description+amount rows; newest parse wins

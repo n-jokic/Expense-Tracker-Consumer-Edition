@@ -7,7 +7,7 @@ afterEach(cleanup);
 
 const lamp: EmailCandidate = {
   description: 'Desk lamp', amount: 24.9, currency: 'EUR', category: 'Home', subcategory: '', date: '2026-08-21',
-  confidence: 0.85, source_email: null, uid: null,
+  confidence: 0.85, other_amount: null, source_email: null, uid: null,
 };
 const saved = { changed: true, revision: 2, affected_ids: ['e1'], undo_token: 'undo-1', message: 'Expense added.' };
 
@@ -78,4 +78,19 @@ it('uses the currency of the email, and books nothing until an unknown one is ch
   fireEvent.click(book);
   await waitFor(() => expect(client.createExpense).toHaveBeenCalledWith(
     expect.objectContaining({ description: 'Bulb', currency: 'USD' }), 'csrf', expect.anything()));
+});
+
+it('books nothing until one of two possible amounts is chosen', async () => {
+  const { client } = open({ parseEmail: vi.fn().mockResolvedValue({ candidates: [
+    { ...lamp, amount: 2350.4, other_amount: 350.4 }] }) });
+  fireEvent.change(screen.getByLabelText('Email text'), { target: { value: 'an order' } });
+  click('Find items');
+  const amount = await screen.findByLabelText('Amount of Desk lamp');
+  const book = screen.getByRole('button', { name: 'Book Desk lamp', hidden: true });
+  expect(book).toBeDisabled();
+  fireEvent.change(amount, { target: { value: '350.4' } });
+  expect(book).toBeEnabled();
+  fireEvent.click(book);
+  await waitFor(() => expect(client.createExpense).toHaveBeenCalledWith(
+    expect.objectContaining({ amount: 350.4 }), 'csrf', expect.anything()));
 });

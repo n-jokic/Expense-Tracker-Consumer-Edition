@@ -11,6 +11,7 @@ are REPORTED (delta, ok=False), never silently accepted or clamped.
 from __future__ import annotations
 
 import re
+from itertools import product
 
 EUR_TOLERANCE = 0.01
 
@@ -70,6 +71,10 @@ def extract_line_items(raw_text: str | None = None,
     Accepts raw OCR text directly (preferred) or an OCRDocument whose tokens
     are grouped by line_id. Returns a list of
     ``{"description", "quantity", "unit_price", "line_total"}``.
+
+    "Mleko 2 350,40" can be 2,350.40 or 2 pieces at 350.40. The reading whose
+    sum is a total of the receipt wins. Without one, the row has the larger
+    amount and also ``other_total``, the smaller one (NJO-229).
     """
     if not raw_text and document is not None and getattr(document, "tokens", None):
         by_line: dict[int, list[str]] = {}
@@ -79,8 +84,14 @@ def extract_line_items(raw_text: str | None = None,
     if not raw_text:
         return []
 
-    items: list[dict] = []
-    for line in raw_text.splitlines():
+    from ocr import _TOTAL_KEYS, extract_amounts, join_space_thousands
+    joined, doubtful = join_space_thousands(raw_text)
+    lines = joined.splitlines()
+    items: dict[int, dict] = {}    # by line
+    others: dict[int, dict] = {}   # the same lines with the numbers left apart
+    rows = [(items, n, line) for n, line in enumerate(lines)]
+    rows += [(others, n, line) for n, line in doubtful.items()]
+    for found, n, line in rows:
         # One space per gap: the patterns below are slow on long gaps.
         s = re.sub(r"\s+", " ", line).strip()
         if not s or len(s) < 3:
@@ -133,13 +144,28 @@ def extract_line_items(raw_text: str | None = None,
             unit_price = round(line_total / quantity, 2)
         else:
             unit_price = round(float(line_total), 2)
-        items.append({
+        found[n] = {
             "description": description,
             "quantity": quantity,
             "unit_price": unit_price,
             "line_total": round(float(line_total), 2),
-        })
-    return items
+        }
+
+    unclear = [n for n in items if n in others
+               and others[n]["line_total"] != items[n]["line_total"]]
+    if unclear and len(unclear) <= 10:   # 2^10 sums at most
+        totals = {amount for line in lines if any(k in line.lower() for k in _TOTAL_KEYS)
+                  for amount in extract_amounts(line)}
+        fits = []
+        for choice in product((items, others), repeat=len(unclear)):
+            reading = {**items, **{n: source[n] for n, source in zip(unclear, choice)}}
+            if round(sum(row["line_total"] for row in reading.values()), 2) in totals:
+                fits.append(reading)
+        if len(fits) == 1:
+            return list(fits[0].values())
+    for n in unclear:
+        items[n]["other_total"] = others[n]["line_total"]
+    return list(items.values())
 
 
 def reconcile(items: list[dict], stated_total: float | None) -> dict:

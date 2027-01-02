@@ -265,6 +265,11 @@ def _analyze_response(result: dict, default_currency: str
             f"says {stated_total:.2f} (difference {rec['delta']:+.2f}). "
             "Accept, edit or reject each row before importing.")
 
+    warnings += [
+        f"{item['description']}: {item['line_total']:.2f} can also be "
+        f"{item['other_total']:.2f}. Check this row."
+        for item in items if "other_total" in item]
+
     line_items = [ReceiptLineItemOut(
         description=str(item["description"]),
         qty=int(item.get("quantity") or 1),
