@@ -13,7 +13,7 @@ register_activity_import_routes(api, web_current_user, require_csrf).
 from __future__ import annotations
 
 from datetime import date as Date
-from typing import Any, Callable
+from typing import Any, Callable, Literal
 
 from fastapi import APIRouter, Depends, File, Form, Header, HTTPException, Query, UploadFile
 from pydantic import BaseModel, ConfigDict, Field
@@ -84,6 +84,9 @@ class ImportParseResponse(BaseModel):
 
     format: str
     statement_currency: str
+    # Where the currency comes from. With "unknown", statement_currency is only
+    # a proposal (the default currency), and the user has to confirm it.
+    currency_source: Literal["column", "text", "user", "unknown"]
     invert_sign: bool
     unknown_currencies: list[str] = Field(default_factory=list)
     rows: list[ImportPreviewRow] = Field(default_factory=list)

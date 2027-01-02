@@ -8,7 +8,9 @@ Semantic choices kept from the legacy import (documented per the slice):
   (``session.begin_nested``) so one poisoned row cannot roll back the
   already-imported rows of the same batch.
 * Unknown/blank currency: blank/NaN -> EUR; an unknown code never converts
-  1:1 — the row is flagged and skipped.
+  1:1 — the row is flagged and skipped. A file that does not name its currency
+  gets ``currency_source`` "unknown" in the preview, and the Import page asks
+  for it (NJO-194).
 * Money is recomputed SERVER-side via domain.money.to_eur semantics; the
   client never supplies amount_eur.
 * No undo tokens: the legacy import had none.
@@ -268,6 +270,10 @@ _NOT_MONEY_HEADER = re.compile(
     r"account|\bcard\b|limit|number|\bname|\btype\b|descr|"
     r"kontonummer|\bkonto\b|(?<!sa )(?<!na )ra[čc]un|broj|naziv|svrha|opis|"
     r"uplatila|uplatioc|(?<!са )(?<!на )рачун|број|назив|сврха|опис|уплатила|уплатиоц")
+# "Valuta" can also be the value date, so these count as a currency column only
+# when the values are currency codes.
+_CURRENCY_HEADER = re.compile(r"valuta|валута|währung|waehrung|moneta")
+_CURRENCY_NAME = re.compile(rf"currency|{_CURRENCY_HEADER.pattern}")
 _AMOUNT_HEADER = re.compile(
     r"amount|value|sum|total|bedrag|betrag|umsatz|iznos|износ|"
     r"kwota|montant")
@@ -440,14 +446,32 @@ def _parse_date_series(series):
 
 
 def _clean_currency(series):
-    """Normalise a currency column: strip/upper-case, leaving missing cells
-    EMPTY (""). The statement-currency fill uses these blanks, and
+    """Normalise a currency column: strip/upper-case and "din" as RSD, leaving
+    missing cells EMPTY (""). The statement-currency fill uses these blanks, and
     _to_eur_amount treats a still-blank cell as EUR as a final safety net."""
     import pandas as pd
     return (series.fillna("")
             .astype(str)
             .str.strip()
-            .str.upper())
+            .str.upper()
+            .replace({"DIN": "RSD", "DIN.": "RSD"}))
+
+
+def _currency_columns(df, names: dict) -> list:
+    """The columns that can hold the currency of the amount, best first."""
+    columns = []
+    for c, name in names.items():
+        if re.search(r"\borig|foreign", name):  # of a purchase abroad
+            continue
+        if _CURRENCY_HEADER.search(name):
+            # A code without a rate is allowed: the review flags its row.
+            codes = {v for v in _clean_currency(df[c]) if v}
+            if not codes or not all(re.fullmatch("[A-Z]{3}", code) for code in codes):
+                continue
+        elif "currency" not in name:
+            continue
+        columns.append(c)
+    return sorted(columns, key=lambda c: not _CURRENCY_NAME.fullmatch(names[c].strip()))
 
 
 def normalize_bank_csv(df, bank_format: str):
@@ -457,10 +481,14 @@ def normalize_bank_csv(df, bank_format: str):
     the date or the amount could not be read, without those with no amount.
     ``attrs["sign_known"]`` is True when a credit column, or the Revolut format,
     shows which rows are incoming payments (NJO-139).
+    ``attrs["currency_source"]`` is "text" when a header names the currency of
+    the amounts, as in "Amount (EUR)", else "column".
 
     Raises ImportFileInvalid for a file that it cannot parse."""
     import pandas as pd
+    from ingestion.receipt.currency_extractor import currencies_in
     sign_known = bank_format == "revolut"
+    currency_source = "text" if bank_format == "n26" else "column"
     try:
         if bank_format == "revolut":
             out = pd.DataFrame()
@@ -502,7 +530,9 @@ def normalize_bank_csv(df, bank_format: str):
             out = pd.DataFrame()
             names = {c: str(c).lower().replace("_", " ") for c in df.columns}
             balance = [c for c in names if _BALANCE_HEADER.search(names[c])]
-            dates = [c for c in names if _DATE_HEADER.search(names[c])]
+            currencies = _currency_columns(df, names)
+            dates = [c for c in names
+                     if _DATE_HEADER.search(names[c]) and c not in currencies]
             numbers = {c: _to_numeric_locale(df[c]) for c in names
                        if c not in balance and c not in dates}
             # Columns that can hold money: no balance, no "Value date", no
@@ -540,6 +570,7 @@ def normalize_bank_csv(df, bank_format: str):
                 amount = amount.mask((amount == 0) & (
                     (has_debit & debit.isna()) | (has_credit & credit.isna())))
                 sign_known = True
+                amount_cols = [debit_col, credit_col]
             elif single:
                 amount_col = next((c for c in single if numbers[c].notna().any()),
                                   single[0])
@@ -547,6 +578,7 @@ def normalize_bank_csv(df, bank_format: str):
                     [df[amount_col]], [df[c] for c in balance], bank_format))
                 has_amount = _has_amount_text(df[amount_col])
                 sign_known = amount_col in credits and amount_col not in debits
+                amount_cols = [amount_col]
             else:
                 raise ImportFileInvalid({
                     "code": "IMPORT_FILE_INVALID",
@@ -562,17 +594,25 @@ def normalize_bank_csv(df, bank_format: str):
                                                              "name", "detail"])), None)
             if desc_col is None:
                 # The second column, unless it is a date, a balance or an amount.
-                used = {date_col, *dates, *balance, *debits, *credits, *plain}
+                used = {date_col, *dates, *balance, *debits, *credits, *plain, *currencies}
                 desc_col = next((c for c in df.columns[1:] if c not in used),
                                 next((c for c in df.columns if c not in used),
                                      df.columns[1] if df.shape[1] > 1 else None))
-            cur_col = next((c for c in df.columns if "currency" in c.lower()), None)
             out["date"] = _parse_date_series(df[date_col])
             out["description"] = (df[desc_col].fillna("").astype(str)
                                   if desc_col else pd.Series(dtype=object))
             out["amount"] = amount
-            out["currency"] = (_clean_currency(df[cur_col]) if cur_col
-                               else pd.Series([""] * len(df)))
+            header_codes = currencies_in(" ".join(names[c] for c in amount_cols))
+            if len(header_codes) == 1:
+                out["currency"] = header_codes.pop()
+                currency_source = "text"
+            elif currencies and (
+                    _CURRENCY_NAME.fullmatch(names[currencies[0]].strip())
+                    or all(_clean_currency(df[c]).equals(_clean_currency(df[currencies[0]]))
+                           for c in currencies)):
+                out["currency"] = _clean_currency(df[currencies[0]])
+            else:  # no column, or several that do not agree
+                out["currency"] = ""
 
         out["has_amount"] = has_amount
         clean = _sanitize_normalized_frame(out)
@@ -580,6 +620,7 @@ def normalize_bank_csv(df, bank_format: str):
         clean = clean.drop(columns="has_amount")
         clean.attrs["unreadable"] = unreadable
         clean.attrs["sign_known"] = sign_known
+        clean.attrs["currency_source"] = currency_source
         return clean
     except ImportCommandError:
         raise
@@ -890,6 +931,8 @@ def _parse_statement(user_id: int, filename: str, content: bytes,
         from pdf_import import extract_transactions_from_pdf
         normalised = _sanitize_normalized_frame(
             extract_transactions_from_pdf(content or b""))
+        normalised["currency"] = normalised.attrs.get("statement_currency") or ""
+        normalised.attrs["currency_source"] = "text"
         bank_fmt = "pdf"
         if normalised is None or normalised.empty:
             raise ImportFileInvalid({
@@ -937,34 +980,33 @@ def _parse_statement(user_id: int, filename: str, content: bytes,
             "code": "IMPORT_FILE_INVALID",
             "message": "No importable rows found.", "details": None})
 
-    # Statement currency: explicit value wins, else the legacy inference;
-    # blanks are filled with it.
+    # A currency in a cell belongs to its row. The user's choice fills empty
+    # cells and replaces a currency that was only read from the text.
     import db as db_module
     settings = db_module.get_settings(int(user_id)) or {}
-    default_cur = settings.get("default_currency", "EUR")
-    if default_cur not in SUPPORTED_CURRENCIES:
-        default_cur = "EUR"
     stmt_cur = str(statement_currency or "").strip().upper() or None
-    if stmt_cur is None:
-        if bank_fmt == "pdf":
-            inferred = "EUR"
+    currency_source = normalised.attrs["currency_source"]
+    cells = {*expenses_only["currency"], *incoming["currency"]}
+    codes = cells - {""}
+    if stmt_cur and (currency_source == "text" or "" in cells):
+        if currency_source == "text":
+            expenses_only["currency"] = incoming["currency"] = stmt_cur
+        currency_source = "user"
+    elif stmt_cur is None:
+        if len(codes) == 1 and codes <= SUPPORTED_CURRENCIES.keys():
+            stmt_cur = next(iter(codes))
         else:
-            source = incoming if expenses_only.empty else expenses_only
-            codes = [str(c).strip().upper() for c in source["currency"].dropna()
-                     if str(c).strip()]
-            inferred = codes[0] if len(set(codes)) == 1 else default_cur
-            if inferred not in SUPPORTED_CURRENCIES:
-                inferred = default_cur
-        stmt_cur = inferred
+            if "" in cells:
+                currency_source = "unknown"
+            stmt_cur = settings.get("default_currency", "EUR")
+            if stmt_cur not in SUPPORTED_CURRENCIES:
+                stmt_cur = "EUR"
     for frame in (expenses_only, incoming):
-        if bank_fmt == "pdf":
-            frame["currency"] = stmt_cur
-        else:
-            frame["currency"] = (frame["currency"]
-                                 .fillna(stmt_cur).replace("", stmt_cur))
+        frame["currency"] = frame["currency"].replace("", stmt_cur)
 
     return {"format": bank_fmt, "frame": expenses_only, "incoming": incoming,
-            "statement_currency": stmt_cur, "invert_sign": bool(invert_sign),
+            "statement_currency": stmt_cur, "currency_source": currency_source,
+            "invert_sign": bool(invert_sign),
             "unreadable": normalised.attrs.get("unreadable", 0),
             "above_amount_limit": above_amount_limit,
             "settings": settings}
@@ -1041,6 +1083,7 @@ def preview_bank_import(user_id: int, filename: str, content_bytes: bytes,
     return {
         "format": parsed["format"],
         "statement_currency": parsed["statement_currency"],
+        "currency_source": parsed["currency_source"],
         "invert_sign": parsed["invert_sign"],
         "unknown_currencies": unknown_currencies,
         "rows": rows,

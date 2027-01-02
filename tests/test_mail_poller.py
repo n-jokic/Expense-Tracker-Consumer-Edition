@@ -44,4 +44,4 @@ def test_fetched_email_text_parses_to_candidates():
     text = ("Order confirmation\n\nThanks for your order on 2026-08-21.\n\n"
             "1 x Desk lamp 24.90\nTotal 24.90\n")
     cands = parse_email_text(text if isinstance(text, str) else "".join(text))
-    assert cands and cands[0]["amount_eur"] > 0
+    assert cands and cands[0]["amount"] > 0

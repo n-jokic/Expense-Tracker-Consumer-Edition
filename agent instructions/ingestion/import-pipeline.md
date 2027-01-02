@@ -26,8 +26,8 @@ savings flows, market-price fetching.
 | **revolut** | `"Started Date"` in lower-cased headers | `"Amount"` (pos 5) | `"Currency"` | `"Started Date"` |
 | **n26** | `"Amount (EUR)"` anywhere | first column with `"amount"` | hardcoded `"EUR"` | `"Date"` |
 | **wise** | `"Source amount"` / `"Source currency"` | `"Source amount (after fees)"` → `"Amount"` | `"Source currency"` | `"Date"` |
-| **generic** | fallback | separate debit and credit columns → credit minus debit; else first header with `amount`, `value`, `sum`, `total`, `iznos`, `betrag`, ...; else a single debit or credit column; else `ImportFileInvalid`. Never a balance (`Stanje`, `Saldo`, `Balance`) or a date column (NJO-133) | first `"currency"` else blank | first `"date"`, else `datum`, `buchungstag`, ..., else col 0 |
-| **pdf** | file extension `.pdf` | pdfplumber table / text parse | hardcoded EUR (see §5) | pdfplumber parse |
+| **generic** | fallback | separate debit and credit columns → credit minus debit; else first header with `amount`, `value`, `sum`, `total`, `iznos`, `betrag`, ...; else a single debit or credit column; else `ImportFileInvalid`. Never a balance (`Stanje`, `Saldo`, `Balance`) or a date column (NJO-133) | a code in the amount header (`Iznos (RSD)`), else `"currency"`, or `Valuta`, `Währung`, `Moneta` when the values are codes; several that disagree, or none → blank (NJO-194) | first `"date"`, else `datum`, `buchungstag`, ..., else col 0 |
+| **pdf** | file extension `.pdf` | pdfplumber table / text parse | `find_statement_currency` (see §6.3) | pdfplumber parse |
 
 * Upload widget (`render_bank_import_page`): `st.file_uploader(..., type=["csv","pdf"])`, 20 MB limit (`MAX_UPLOAD_MB`). In the Streamlit app, `maxUploadSize = 10` in `.streamlit/config.toml` stops the upload earlier, at 10 MB. The desktop route uses the 20 MB limit.
 * PDF branch: `extract_transactions_from_pdf(uploaded.getvalue())` → same normalized frame as CSV; empty result → warning and early return.
@@ -36,7 +36,7 @@ savings flows, market-price fetching.
 ### Header normalisation
 
 * `_pick(df, names, fallback_idx)` — first matching name wins, else positional fallback; returns empty Series if neither exists.
-* Generic fallback searches by substring: date ← `"date"`, description ← `"desc" | "payee" | "merchant" | "name" | "detail"`, amount ← `"amount" | "value" | "debit" | "credit" | "sum" | "total" | "iznos" | "betrag" | ...`, currency ← `"currency"`.
+* Generic fallback searches by substring: date ← `"date"`, description ← `"desc" | "payee" | "merchant" | "name" | "detail"`, amount ← `"amount" | "value" | "debit" | "credit" | "sum" | "total" | "iznos" | "betrag" | ...`, currency ← see the table.
 * All currencies go through `_clean_currency`: `fillna("") → str → strip() → upper()` — never NaN. Empty/blank is left as `""` so the downstream "Statement currency" selector can fill it (§5).
 
 ## 3. CSV Dialect, Locale & Date Handling
@@ -142,7 +142,7 @@ Every path converges to:
 | `date` | `datetime.date` (via `_parse_date_token`) | ISO → ambiguous day-first |
 | `description` | `str` ("" if missing) | never amount-parsed when role=description |
 | `amount` | `float` (signed in PDF, negative=debit in CSV) | locale-aware, zero/huge filtered |
-| `currency` | `str` (upper, `""` when unknown) | PDF hardcoded EUR; CSV via `_clean_currency` |
+| `currency` | `str` (upper, `""` when unknown) | PDF from `attrs["statement_currency"]`; CSV via `_clean_currency` |
 | `category` | `str` (filled post-normalisation) | classifier → keyword fallback |
 | `subcategory` | `str` | same chain |
 | `_suggest_*` | hidden telemetry columns | see §7 |
@@ -163,8 +163,9 @@ Every path converges to:
 
 ### 6.3 Statement currency & FX (legacy page)
 
-* PDF: `inferred = "EUR"` (parser hardcodes EUR).
-* CSV: collect distinct non-blank `currency` values; single distinct code → inferred, else user's `settings.default_currency` (fallback EUR if not in `SUPPORTED_CURRENCIES`).
+* The preview returns `currency_source` (NJO-194): `column` (each row has its own), `text` (an amount header, or the text of a PDF), `user` or `unknown`. The user's choice fills empty cells and replaces a currency from the text, never one from a column. With `unknown`, `statement_currency` is only a proposal (the default currency); the Import page keeps the import off until the user confirms a currency, and then parses the file again with it.
+* PDF: `find_statement_currency` reads the lines with a label (`Valuta`, `Currency`), the title (`Izvod`, `Statement`, `Račun`) or money headers. `din` means RSD. Amounts with a code do not count. Two codes, or a code only after the first transaction, mean unknown.
+* CSV: one distinct known code also fills the empty cells. Otherwise empty cells mean `unknown`, with the user's `settings.default_currency` as the proposal (EUR if not in `SUPPORTED_CURRENCIES`).
 * User picks `stmt_cur` via `st.selectbox(key=f"stmt_cur_{name}_{size}")`:
   * PDF: `expenses_only["currency"] = stmt_cur`.
   * CSV: `fillna(stmt_cur).replace("", stmt_cur)` — empty/NaN cells inherit the statement currency.

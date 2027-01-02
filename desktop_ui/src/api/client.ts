@@ -178,6 +178,8 @@ export type HistoryExpense = {
 // Order email candidates. `uid` names the unread email of a fetched one.
 export type EmailCandidate = {
   description: string; amount: number; category: string; subcategory: string; date: string | null;
+  /** null: the email does not name the currency clearly. */
+  currency: string | null;
   confidence: number; source_email: string | null; uid: string | null;
 };
 export type FetchedEmails = { candidates: EmailCandidate[]; checked: number; uids_without_candidates: string[] };
@@ -756,6 +758,8 @@ export type ImportCounts = {
 };
 export type ImportParseResponse = {
   format: string; statement_currency: string; invert_sign: boolean;
+  /** unknown: statement_currency is only a proposal that the user has to confirm. */
+  currency_source: 'column' | 'text' | 'user' | 'unknown';
   unknown_currencies: string[]; rows: ImportPreviewRow[]; counts: ImportCounts;
   incoming_totals: { currency: string; amount: number }[];
 };

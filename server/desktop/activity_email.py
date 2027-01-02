@@ -29,12 +29,13 @@ class EmailText(BaseModel):
 
 
 class EmailCandidate(BaseModel):
-    """``amount`` has no currency: the parser does not read one."""
+    """``currency`` is None when the email does not name one clearly."""
 
     model_config = ConfigDict(extra="forbid")
 
     description: str
     amount: float
+    currency: str | None
     category: str
     subcategory: str
     date: date | None
@@ -61,12 +62,6 @@ class SeenEmails(BaseModel):
         min_length=1, max_length=50)
 
 
-def _candidates(items: list[dict]) -> list[dict]:
-    return [{"amount": item["amount_eur"],
-             **{key: value for key, value in item.items() if key != "amount_eur"}}
-            for item in items]
-
-
 def _reject(exc: mail_poller.InboxError) -> HTTPException:
     return HTTPException(
         status_code=422 if exc.code == "INBOX_NOT_CONFIGURED" else 502,
@@ -79,17 +74,15 @@ def register_activity_email_routes(
 
     @router.post("/parse", response_model=EmailCandidates, responses=_ERRORS)
     def parse(body: EmailText, user: dict[str, Any] = Depends(require_csrf)):
-        return {"candidates": _candidates(
-            mail_ingestion.parse_email_text(body.text))}
+        return {"candidates": mail_ingestion.parse_email_text(body.text)}
 
     @router.post("/fetch", response_model=FetchedCandidates,
                  responses=_INBOX_ERRORS)
     def fetch(user: dict[str, Any] = Depends(require_csrf)):
         try:
-            result = mail_poller.fetch_candidates(int(user["user_id"]))
+            return mail_poller.fetch_candidates(int(user["user_id"]))
         except mail_poller.InboxError as exc:
             raise _reject(exc) from exc
-        return {**result, "candidates": _candidates(result["candidates"])}
 
     @router.post("/seen", status_code=204, response_class=Response,
                  responses=_INBOX_ERRORS)

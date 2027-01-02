@@ -33,7 +33,7 @@ const suggestion = {
 };
 
 const preview: ImportParseResponse = {
-  format: 'csv', statement_currency: 'EUR', invert_sign: false,
+  format: 'csv', statement_currency: 'EUR', currency_source: 'column', invert_sign: false,
   unknown_currencies: ['XYZ'],
   rows: [
     {
@@ -143,6 +143,26 @@ describe('ImportPage', () => {
     fireEvent.change(amount, { target: { value: '1000000' } });
     expect(button).toBeEnabled();
     expect(screen.queryByText('Amount exceeds the 1,000,000 limit.')).not.toBeInTheDocument();
+  });
+
+  it('blocks the import until the user confirms an unknown currency', async () => {
+    const parseImport = vi.fn()
+      .mockResolvedValueOnce({ ...preview, currency_source: 'unknown', counts: { ...preview.counts, incoming: 1 },
+        incoming_totals: [{ currency: 'EUR', amount: 90000 }] })
+      .mockResolvedValueOnce({ ...preview, statement_currency: 'CHF', currency_source: 'user' });
+    await parsePreview({ bootstrap: vi.fn().mockResolvedValue(bootstrap), parseImport } as unknown as ApiClient);
+
+    expect(screen.getByLabelText('Currency of this file')).toHaveValue('EUR');
+    expect(screen.getByRole('button', { name: 'Import 1 selected row' })).toBeDisabled();
+    expect(screen.getByLabelText('Amount for row 1')).toBeDisabled();
+    expect(screen.queryByText('€12.40')).not.toBeInTheDocument();
+    expect(screen.getByText('1 incoming payment is not imported.')).toBeInTheDocument();
+
+    fireEvent.change(screen.getByLabelText('Currency of this file'), { target: { value: 'CHF' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Use CHF' }));
+    await waitFor(() => expect(screen.getByRole('button', { name: 'Import 1 selected row' })).toBeEnabled());
+    expect(parseImport).toHaveBeenLastCalledWith(expect.any(File), 'CHF', false, 'csrf-token');
+    expect(screen.queryByLabelText('Currency of this file')).not.toBeInTheDocument();
   });
 
   it('shows no table and no import button for a file with only incoming payments', async () => {
