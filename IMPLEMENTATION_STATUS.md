@@ -45,6 +45,14 @@ Desktop and emulator captures are in [docs/ui-redesign](docs/ui-redesign).
 The integration preserves the upstream period labels, Settings focus behavior,
 mobile currency handling and navigation from Insights to Activity.
 
+## Sync cursor authorization (2027-01-02)
+
+The sync service repairs future cursors after device authentication and reads
+the corrected last and issued cursors before accepting edits or paging a
+snapshot. Windows verification passed 175 API, sync, protocol and golden
+checks, including invalid tokens on cold and warm starts and legacy sync
+after a clock correction.
+
 ## Current state (2026-12-29, commit b31247f)
 
 This section replaces the earlier list of open items. The dated sections below are

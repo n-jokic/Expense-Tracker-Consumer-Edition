@@ -213,8 +213,8 @@ def test_snapshot_pages_hold_cursor_until_final_page(client, auth_token,
         return {"expenses": [{"id": "row-2"}]}, False, {"expenses": "row-2"}
 
     monkeypatch.setattr(api.sync_core, "snapshot_page", fake_snapshot_page)
-    monkeypatch.setattr(api, "touch_device_sync",
-                        lambda device_id, synced_at=None: touched.append((device_id, synced_at)))
+    monkeypatch.setattr(api.sync_core, "complete_device_snapshot",
+                        lambda device_id, cursor: touched.append((device_id, cursor)))
 
     headers = {"Authorization": f"Bearer {auth_token}"}
     first = client.post("/api/v2/sync",

@@ -538,15 +538,15 @@ def test_a_pc_change_after_the_first_part_of_a_long_sync_is_a_conflict(user, pho
     """The PC changes the entry after it accepted the first part, but before the cursor."""
     rid = _old_expense(user, changed=False)
     phone.sync()
-    real = api.new_sync_cursor
+    real = api.sync_core.start_device_snapshot
 
     def later(device):
         sleep(0.05)
         db.update_expense(user, rid, {"description": "PC"})
         return real(device)
-    monkeypatch.setattr(api, "new_sync_cursor", later)
+    monkeypatch.setattr(api.sync_core, "start_device_snapshot", later)
     rest = _edit_during(phone, rid, {"notes": "x"}, description="phone")
-    monkeypatch.setattr(api, "new_sync_cursor", real)
+    monkeypatch.setattr(api.sync_core, "start_device_snapshot", real)
     assert phone.sync(rest)["conflicts"] == [{"id": rid, "table": "expenses"}]
 
 
@@ -646,6 +646,40 @@ def test_a_change_after_the_clock_of_this_pc_was_corrected(user, phone, synced, 
     assert phone.rows[rid]["description"] == phone.rows[other]["description"] == "PC"
     # From now on the phone has a new cursor, and its edits are accepted.
     assert phone.sync(phone.edit(other, description="phone"))["conflicts"] == []
+
+
+@pytest.mark.parametrize("initialized", [True, False], ids=["warm", "cold"])
+def test_sync_without_a_valid_token_does_not_prune_device_cursors(
+        user, phone, monkeypatch, initialized):
+    with monkeypatch.context() as ahead:
+        ahead.setattr(db, "_utcnow", lambda: datetime.now(timezone.utc) + timedelta(minutes=5))
+        phone.sync()
+    [device] = db.get_devices(user)
+    future = device["last_sync_at"]
+    monkeypatch.setattr(db, "_MIGRATED", initialized)
+
+    denied = phone.client.post("/api/v2/sync", headers={"Authorization": "Bearer invalid"},
+                               json={"schema_version": 4, "changes": []})
+    assert denied.status_code == 401, denied.text
+    assert denied.json()["error"]["code"] == "UNAUTHORIZED"
+    [device] = db.get_devices(user)
+    assert device["last_sync_at"] == future
+
+
+def test_legacy_sync_uses_the_cursor_after_clock_repair(user, phone, monkeypatch):
+    rid = _pc_expense(user)
+    with monkeypatch.context() as ahead:
+        ahead.setattr(db, "_utcnow", lambda: datetime.now(timezone.utc) + timedelta(minutes=5))
+        phone.sync()
+    future = phone.cursor
+
+    # Older phones omit both since and the per-entry base.
+    response = phone.client.post("/api/v2/sync", headers=phone.headers,
+                                 json={"schema_version": 4, "changes": []})
+    assert response.status_code == 200, response.text
+    packet = response.json()
+    assert rid in {row["id"] for row in packet["snapshot"]["expenses"]}
+    assert datetime.fromisoformat(packet["cursor"]) < datetime.fromisoformat(future)
 
 
 def test_a_conflict_with_a_row_from_a_clock_that_ran_ahead_sends_the_row(user, phone):
