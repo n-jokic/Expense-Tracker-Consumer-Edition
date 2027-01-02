@@ -27,6 +27,7 @@ from services.mail_ingestion import parse_email_text
     "Milk 2,00" + "\t" * 60_000 + "x",
     "a" + "." * 60_000 + "b 2,00",
     "1,00 " * 20_000,
+    "123 " * 25_000,
 ])
 def test_a_long_line_is_parsed_quickly(text):
     parse_email_text("Milk 2,00")  # loads the parser

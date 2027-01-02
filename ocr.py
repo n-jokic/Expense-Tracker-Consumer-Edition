@@ -22,9 +22,10 @@ _AMOUNT_RE = re.compile(
     r")(?![\d.,])"
 )
 # "12 990,00": one plain or no-break space for thousands. Wider gaps are columns.
+# At most three groups: without a limit, a long row of groups takes minutes.
 _NUMBER_RE = re.compile(
     r"(?P<spaced>(?:(?<![\w.,/])(?<!\w-)(?<!\d:)|(?<=RSD|EUR|USD|CHF|GBP|din))"
-    r"[1-9]\d{0,2}(?:[ \u00a0\u202f]\d{3})+[.,]\d{2}(?!\d|[.,]\d))"
+    r"[1-9]\d{0,2}(?:[ \u00a0\u202f]\d{3}){1,3}[.,]\d{2}(?!\d|[.,]\d))"
     r"|" + _AMOUNT_RE.pattern
 )
 # In front of a price there is a sign, a currency or "2 x", not a quantity.
